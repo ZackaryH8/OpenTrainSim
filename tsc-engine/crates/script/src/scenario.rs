@@ -1,0 +1,339 @@
+//! `SysCall`: the scenario and the global managers (spec: `lua-api/README.md`, "How SysCall finds its target").
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use lua::{LResult, Value};
+
+use crate::args::{b, flag, n, num, s, text};
+use crate::object::ObjectRef;
+
+pub type ScenarioRef = Rc<RefCell<dyn Scenario>>;
+
+/// What `SysCall("Target:Fn", ...)` reaches.
+pub trait Scenario {
+    /// `path` is the part before the last colon ("ScenarioManager", "PlayerEngine", "Obj:Child", or empty).
+    fn syscall(&mut self, path: &str, func: &str, args: &[Value]) -> Option<LResult<Vec<Value>>>;
+    /// A frame of `dt` seconds has passed.
+    fn advance(&mut self, dt: f64);
+    /// Deferred events that came due; the host calls `OnEvent(name)` for each.
+    fn take_due_events(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Conditions being tested; the host calls `TestCondition(name)` once per frame for each.
+    fn active_conditions(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// What `TestCondition` returned; non-zero ends the test (spec: lifecycle, scenario scripts).
+    fn condition_result(&mut self, _name: &str, _result: i32) {}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MessageKind {
+    Info,
+    Alert,
+}
+
+#[derive(Clone, Debug)]
+pub struct Message {
+    pub kind: MessageKind,
+    pub text: String,
+    /// Seconds on screen; 0 until dismissed.
+    pub seconds: f32,
+}
+
+struct Deferred {
+    name: String,
+    due: f64,
+}
+
+/// A working scenario model: clocks, conditions, deferred events, messages and named objects.
+pub struct ScenarioState {
+    /// Seconds since midnight.
+    pub time_of_day: f64,
+    /// Seconds since the scenario started.
+    pub scenario_time: f64,
+    /// Seconds since the game started simulating (never reset).
+    pub simulation_time: f64,
+    /// 0 spring, 1 summer, 2 autumn, 3 winter.
+    pub season: i32,
+    pub expert_mode: bool,
+    /// `LockControls`: the player's keyboard and cab controls are out of use.
+    pub controls_locked: bool,
+    pub objects: HashMap<String, ObjectRef>,
+    pub messages: Vec<Message>,
+    pub complete: bool,
+    pub failed: Option<String>,
+    pub weather: Weather,
+    pub camera: String,
+    pub sounds_playing: Vec<String>,
+    pub highlighted: Vec<String>,
+    pub stats: HashMap<String, f32>,
+    conditions: Vec<String>,
+    condition_status: HashMap<String, i32>,
+    deferred: Vec<Deferred>,
+    due: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Weather {
+    pub precipitation_type: i32,
+    pub density: f32,
+    pub speed: f32,
+    pub event_chain: String,
+}
+
+impl Default for ScenarioState {
+    fn default() -> Self {
+        ScenarioState {
+            time_of_day: 12.0 * 3600.0,
+            scenario_time: 0.0,
+            simulation_time: 0.0,
+            season: 1,
+            expert_mode: true,
+            controls_locked: false,
+            objects: HashMap::new(),
+            messages: Vec::new(),
+            complete: false,
+            failed: None,
+            weather: Weather::default(),
+            camera: String::new(),
+            sounds_playing: Vec::new(),
+            highlighted: Vec::new(),
+            stats: HashMap::new(),
+            conditions: Vec::new(),
+            condition_status: HashMap::new(),
+            deferred: Vec::new(),
+            due: Vec::new(),
+        }
+    }
+}
+
+impl ScenarioState {
+    pub fn new() -> ScenarioState {
+        ScenarioState::default()
+    }
+
+    pub fn into_ref(self) -> Rc<RefCell<ScenarioState>> {
+        Rc::new(RefCell::new(self))
+    }
+
+    /// Names the player's own engine and any other object `SysCall` can address.
+    pub fn add_object(&mut self, name: &str, o: ObjectRef) {
+        self.objects.insert(name.to_string(), o);
+    }
+
+    fn manager(&mut self, m: &str, func: &str, a: &[Value]) -> Option<Vec<Value>> {
+        let one = |v: Value| Some(vec![v]);
+        match (m, func) {
+            // ----- ScenarioManager -----
+            ("ScenarioManager" | "", "GetTimeOfDay") => one(n(self.time_of_day as f32)),
+            ("ScenarioManager" | "", "GetScenarioTime") => one(n(self.scenario_time as f32)),
+            ("ScenarioManager" | "", "GetSimulationTime") => one(n(self.simulation_time as f32)),
+            ("ScenarioManager" | "", "GetSeason") => one(n(self.season as f32)),
+            ("ScenarioManager" | "", "IsExpertMode") => one(b(self.expert_mode)),
+            (
+                "ScenarioManager" | "",
+                "ShowMessage" | "ShowInfoMessageExt" | "ShowAlertMessageExt",
+            ) => {
+                let kind = if func == "ShowAlertMessageExt" {
+                    MessageKind::Alert
+                } else {
+                    MessageKind::Info
+                };
+                let text = text(a, 1).or_else(|| text(a, 0)).unwrap_or_default();
+                self.messages.push(Message {
+                    kind,
+                    text,
+                    seconds: num(a, 2).unwrap_or(0.0),
+                });
+                Some(vec![])
+            }
+            ("ScenarioManager" | "", "TriggerScenarioComplete") => {
+                self.complete = true;
+                Some(vec![])
+            }
+            ("ScenarioManager" | "", "TriggerScenarioFailure") => {
+                self.failed = Some(text(a, 0).unwrap_or_default());
+                Some(vec![])
+            }
+            ("ScenarioManager" | "", "TriggerDeferredEvent") => {
+                let name = text(a, 0)?;
+                let delay = f64::from(num(a, 1).unwrap_or(0.0));
+                self.deferred.retain(|d| d.name != name);
+                self.deferred.push(Deferred {
+                    name,
+                    due: self.simulation_time + delay,
+                });
+                one(b(true))
+            }
+            ("ScenarioManager" | "", "CancelDeferredEvent") => {
+                let name = text(a, 0)?;
+                let before = self.deferred.len();
+                self.deferred.retain(|d| d.name != name);
+                one(b(self.deferred.len() != before))
+            }
+            ("ScenarioManager" | "", "BeginConditionCheck") => {
+                let c = text(a, 0)?;
+                if !self.conditions.contains(&c) {
+                    self.conditions.push(c.clone());
+                }
+                self.condition_status.insert(c, 0);
+                one(b(true))
+            }
+            ("ScenarioManager" | "", "EndConditionCheck") => {
+                let c = text(a, 0)?;
+                self.conditions.retain(|x| *x != c);
+                one(b(true))
+            }
+            ("ScenarioManager" | "", "GetConditionStatus") => {
+                let c = text(a, 0)?;
+                one(n(self.condition_status.get(&c).copied().unwrap_or(0) as f32))
+            }
+            ("ScenarioManager" | "", "PlayDialogueSound") => {
+                if let Some(f) = text(a, 0) {
+                    self.sounds_playing.push(f);
+                }
+                Some(vec![])
+            }
+            ("ScenarioManager" | "", "StopDialogueSound") => {
+                let f = text(a, 0);
+                self.sounds_playing.retain(|x| Some(x) != f.as_ref());
+                Some(vec![])
+            }
+            ("ScenarioManager" | "", "IsDialogueSoundPlaying") => {
+                let f = text(a, 0)?;
+                one(b(self.sounds_playing.contains(&f)))
+            }
+            ("ScenarioManager" | "", "IsVideoMessagePlaying") => one(b(false)),
+            (
+                "ScenarioManager" | "",
+                "PlayVideoMessage"
+                | "StopVideoMessage"
+                | "UnhideDriverInstruction"
+                | "RegisterRecordedMessage",
+            ) => Some(vec![]),
+            ("ScenarioManager" | "", "FormatString") => {
+                // FormatString(format, ...): `%s`/`%d`-style substitution with the game's own text
+                let f = text(a, 0)?;
+                let mut out = String::new();
+                let mut it = a[1..].iter();
+                let mut chars = f.chars().peekable();
+                while let Some(c) = chars.next() {
+                    if c == '%' && chars.peek().is_some_and(|x| x.is_ascii_alphabetic()) {
+                        chars.next();
+                        out.push_str(&it.next().map(Value::to_display).unwrap_or_default());
+                    } else {
+                        out.push(c);
+                    }
+                }
+                one(s(&out))
+            }
+            ("ScenarioManager" | "", "GetLocalisedString") => {
+                one(s(&text(a, 0).unwrap_or_default()))
+            }
+            ("ScenarioManager" | "", "IsAtDestination") => one(b(false)),
+            // ----- WeatherController -----
+            ("WeatherController" | "", "GetCurrentPrecipitationType") => {
+                one(n(self.weather.precipitation_type as f32))
+            }
+            ("WeatherController" | "", "GetPrecipitationDensity") => one(n(self.weather.density)),
+            ("WeatherController" | "", "GetPrecipitationSpeed") => one(n(self.weather.speed)),
+            ("WeatherController" | "", "SetCurrentWeatherEventChain") => {
+                self.weather.event_chain = text(a, 0).unwrap_or_default();
+                Some(vec![])
+            }
+            // ----- CameraManager, WindowsManager -----
+            ("CameraManager" | "", "ActivateCamera") => {
+                self.camera = text(a, 0).unwrap_or_default();
+                Some(vec![])
+            }
+            ("WindowsManager" | "", "HighlightControl") => {
+                if let Some(c) = text(a, 0) {
+                    self.highlighted.push(c);
+                }
+                Some(vec![])
+            }
+            ("WindowsManager" | "", "StopHighlightControl") => {
+                let c = text(a, 0);
+                self.highlighted.retain(|x| Some(x) != c.as_ref());
+                Some(vec![])
+            }
+            // ----- AchievementManager -----
+            ("AchievementManager" | "", "GetStatValueFloat" | "GetStatValueInt") => {
+                let k = text(a, 0)?;
+                one(n(self.stats.get(&k).copied().unwrap_or(0.0)))
+            }
+            ("AchievementManager" | "", "SetStatValueFloat" | "SetStatValueInt") => {
+                let k = text(a, 0)?;
+                self.stats.insert(k, num(a, 1).unwrap_or(0.0));
+                Some(vec![])
+            }
+            _ => None,
+        }
+    }
+}
+
+const MANAGERS: [&str; 5] = [
+    "ScenarioManager",
+    "AchievementManager",
+    "WeatherController",
+    "CameraManager",
+    "WindowsManager",
+];
+
+impl Scenario for ScenarioState {
+    fn syscall(&mut self, path: &str, func: &str, args: &[Value]) -> Option<LResult<Vec<Value>>> {
+        // managers are searched first, by name; with no name, every manager in turn
+        if path.is_empty() || MANAGERS.contains(&path) {
+            if let Some(r) = self.manager(path, func, args) {
+                return Some(Ok(r));
+            }
+            if MANAGERS.contains(&path) {
+                return None;
+            }
+        }
+        // otherwise the path names an object of the scenario ("Obj" or "Obj:Child")
+        let (obj, child) = path.split_once(':').unwrap_or((path, ""));
+        let o = self.objects.get(obj)?.clone();
+        let mut o = o.try_borrow_mut().ok()?;
+        o.call(child, func, args)
+    }
+
+    fn advance(&mut self, dt: f64) {
+        self.time_of_day = (self.time_of_day + dt) % 86400.0;
+        self.scenario_time += dt;
+        self.simulation_time += dt;
+        let now = self.simulation_time;
+        let mut i = 0;
+        while i < self.deferred.len() {
+            if self.deferred[i].due <= now {
+                let d = self.deferred.remove(i);
+                self.due.push(d.name);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn take_due_events(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.due)
+    }
+
+    fn active_conditions(&self) -> Vec<String> {
+        self.conditions.clone()
+    }
+
+    fn condition_result(&mut self, name: &str, result: i32) {
+        if result != 0 {
+            self.condition_status.insert(name.to_string(), result);
+            self.conditions.retain(|c| c != name);
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn _unused(a: &[Value]) -> bool {
+    flag(a, 0)
+}

@@ -1,0 +1,19 @@
+# Raw traces and reverse-engineering artefacts never leave this machine.
+traces/*
+!traces/README.md
+*.idb
+*.i64
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.exe
+*.dll
+# Serz test files (S03)
+*.bin
+
+tools/tq/target/
+tools/hook/target/
+# Contains internal layouts of the game
+tools/hook/selftest/

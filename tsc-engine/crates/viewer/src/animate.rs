@@ -1,0 +1,321 @@
+//! What moves on a vehicle's model: its animations, and the nodes controls show and hide
+//! (spec: `animation.md`).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use animation::{Exterior, NodePose};
+use assets::{Animation, Library};
+use controls::{ControlSet, Difficulty};
+use glam::{Quat, Vec3};
+use render::GpuModel;
+use script::VehicleObject;
+use world::VehicleAnimations;
+
+/// What changed on a vehicle's models since last time. A node that is not in a model is left out
+/// there. The cab often names nodes as the vehicle's own model does (the Class 156's wipers), with
+/// other places for them, so what moves one must not move the other.
+#[derive(Debug, Default, PartialEq)]
+pub struct Update {
+    /// Of the vehicle's own model: exterior animations and the clips scripts move.
+    pub poses: Vec<NodePose>,
+    /// Of the cab: the animations of its levers, needles and so on.
+    pub cab_poses: Vec<NodePose>,
+    /// What scripts show and hide, on both.
+    pub shown: Vec<(String, bool)>,
+    /// What the cab's visibility objects show and hide.
+    pub cab_shown: Vec<(String, bool)>,
+    /// Wheel nodes and how far each has turned about its X axis, radians.
+    pub spins: Vec<(String, f32)>,
+}
+
+impl Update {
+    pub fn is_empty(&self) -> bool {
+        self.poses.is_empty()
+            && self.cab_poses.is_empty()
+            && self.shown.is_empty()
+            && self.cab_shown.is_empty()
+            && self.spins.is_empty()
+    }
+}
+
+struct Exteriors {
+    control: String,
+    clip: String,
+    difficulty: Difficulty,
+    state: Exterior,
+    seen: Option<f32>,
+}
+
+struct CabClip {
+    control: String,
+    animation: Arc<Animation>,
+    difficulty: Difficulty,
+    seen: Option<f32>,
+}
+
+struct Visibility {
+    def: world::VisibilityObject,
+    seen: Option<bool>,
+}
+
+/// One vehicle's animations and the controls that run them.
+pub struct Animator {
+    exterior: Vec<Exteriors>,
+    cab: Vec<CabClip>,
+    visibility: Vec<Visibility>,
+    nodes: HashMap<String, bool>,
+    /// Wheel nodes with their radius in metres.
+    wheels: Vec<(String, f32)>,
+    references: Vec<world::ControlReference>,
+    /// Metres the vehicle has run, kept below one turn of the largest wheel's worth by wrapping
+    /// each wheel's angle instead.
+    run: f64,
+}
+
+impl Animator {
+    /// Reads the vehicle's animation files into `object`'s clips.
+    pub fn new(
+        library: &Library,
+        list: &VehicleAnimations,
+        wheels: Vec<(String, f32)>,
+        object: &mut VehicleObject,
+    ) -> Self {
+        let read = |path: &str| match library.read_animation(path)? {
+            Ok(animation) => Some(Arc::new(animation)),
+            Err(error) => {
+                eprintln!("animation {path}: {error}");
+                None
+            }
+        };
+        for named in &list.named {
+            if let Some(animation) = read(&named.path) {
+                object.clips.add(&named.id, animation);
+            }
+        }
+        let exterior = list
+            .exterior
+            .iter()
+            .filter_map(|def| {
+                let length = object.clips.length(&def.animation)?;
+                Some(Exteriors {
+                    control: def.control.clone(),
+                    clip: def.animation.clone(),
+                    difficulty: def.difficulty,
+                    state: Exterior::new(def.style, length),
+                    seen: None,
+                })
+            })
+            .collect();
+        let mut loaded: HashMap<&str, Option<Arc<Animation>>> = HashMap::new();
+        let cab = list
+            .cab
+            .iter()
+            .filter_map(|def| {
+                let animation = loaded
+                    .entry(def.path.as_str())
+                    .or_insert_with(|| read(&def.path))
+                    .clone()?;
+                Some(CabClip {
+                    control: def.control.clone(),
+                    animation,
+                    difficulty: def.difficulty,
+                    seen: None,
+                })
+            })
+            .collect();
+        Self {
+            exterior,
+            cab,
+            visibility: list
+                .visibility
+                .iter()
+                .map(|def| Visibility {
+                    def: def.clone(),
+                    seen: None,
+                })
+                .collect(),
+            nodes: HashMap::new(),
+            wheels,
+            references: list.references.clone(),
+            run: 0.0,
+        }
+    }
+
+    /// Moves everything on by `seconds` for a player at `level`.
+    pub fn step(
+        &mut self,
+        seconds: f32,
+        moved: f64,
+        level: Difficulty,
+        object: &mut VehicleObject,
+    ) -> Update {
+        let mut update = Update::default();
+        if moved != 0.0 {
+            self.run += moved;
+            update.spins = self
+                .wheels
+                .iter()
+                .map(|(node, radius)| {
+                    let turns = self.run / (std::f64::consts::TAU * f64::from(*radius));
+                    (node.clone(), (turns.fract() * std::f64::consts::TAU) as f32)
+                })
+                .collect();
+        }
+        for reference in &self.references {
+            let Some(value) = object.controls.value(&reference.control) else {
+                continue;
+            };
+            let out = reference_output(reference, value);
+            if object.controls.value(&reference.reference) != Some(out) {
+                object.controls.apply(&reference.reference, out);
+            }
+        }
+        let controls = &object.controls;
+        for slot in &mut self.exterior {
+            let Some(value) = controls.value(&slot.control) else {
+                continue;
+            };
+            let first = slot.seen.is_none();
+            let changed = slot.seen.is_some_and(|seen| seen != value);
+            slot.seen = Some(value);
+            if first {
+                let at = slot.state.rest_for(value);
+                object.clips.set_wrapped(&slot.clip, at);
+            } else if changed
+                && slot.difficulty.usable_at(level)
+                && let Some(at) = slot.state.value_changed(value)
+            {
+                object.clips.set_wrapped(&slot.clip, at);
+            }
+            if let Some(at) = slot.state.step(seconds, value) {
+                object.clips.set_wrapped(&slot.clip, at);
+            }
+        }
+        for slot in &mut self.cab {
+            let Some(value) = controls.value(&slot.control) else {
+                continue;
+            };
+            if slot.seen == Some(value) || !slot.difficulty.usable_at(level) {
+                continue;
+            }
+            slot.seen = Some(value);
+            let ratio = position(controls, &slot.control, value);
+            let time = slot.animation.duration * ratio;
+            update
+                .cab_poses
+                .extend(slot.animation.sample(time).map(|pose| NodePose {
+                    node: pose.node.to_owned(),
+                    translation: pose.translation,
+                    rotation: pose.rotation,
+                    mirrored: pose.mirrored,
+                }));
+        }
+        for slot in &mut self.visibility {
+            if !slot.def.difficulty.usable_at(level) {
+                continue;
+            }
+            let value = if slot.def.by_target {
+                controls.target(&slot.def.control)
+            } else {
+                controls.value(&slot.def.control)
+            };
+            let Some(value) = value else { continue };
+            let shown = slot.def.lower <= value && value <= slot.def.upper;
+            if slot.seen != Some(shown) {
+                slot.seen = Some(shown);
+                update.cab_shown.push((slot.def.node.clone(), shown));
+            }
+        }
+        for (node, shown) in &object.nodes {
+            if self.nodes.get(node) != Some(shown) {
+                self.nodes.insert(node.clone(), *shown);
+                update.shown.push((node.clone(), *shown));
+            }
+        }
+        object.clips.advance(seconds);
+        update.poses.extend(object.clips.apply());
+        update
+    }
+}
+
+/// What a multi-reference lever sets its other control to: the matching point between the two
+/// outputs, held at the nearer one outside the lever's range.
+fn reference_output(reference: &world::ControlReference, value: f32) -> f32 {
+    let span = reference.maximum - reference.minimum;
+    let ratio = if span > 0.0 {
+        ((value - reference.minimum) / span).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    reference.output_at_min + (reference.output_at_max - reference.output_at_min) * ratio
+}
+
+/// How far a control is from its minimum to its maximum, 0 to 1 (1 if it has no range).
+fn position(controls: &ControlSet, name: &str, value: f32) -> f32 {
+    let (Some(min), Some(max)) = (controls.minimum(name), controls.maximum(name)) else {
+        return 1.0;
+    };
+    if max > min {
+        ((value - min) / (max - min)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Puts an update on a copy of the vehicle's own model, whose nodes are in `pose`.
+pub fn apply(model: &GpuModel, pose: &mut render::NodePose, update: &Update) {
+    move_to(model, pose, &update.poses);
+    for (node, angle) in &update.spins {
+        model.spin_node(pose, node, *angle);
+    }
+    show(model, pose, &update.shown);
+    model.solve(pose);
+}
+
+/// As [`apply`], for a copy of the vehicle's cab.
+pub fn apply_cab(model: &GpuModel, pose: &mut render::NodePose, update: &Update) {
+    move_to(model, pose, &update.cab_poses);
+    show(model, pose, &update.cab_shown);
+    show(model, pose, &update.shown);
+    model.solve(pose);
+}
+
+fn move_to(model: &GpuModel, pose: &mut render::NodePose, changes: &[NodePose]) {
+    for change in changes {
+        let scale = Vec3::splat(if change.mirrored { -1.0 } else { 1.0 });
+        model.pose_node(
+            pose,
+            &change.node,
+            change.translation.map(Vec3::from),
+            change.rotation.map(Quat::from_array),
+            Some(scale),
+        );
+    }
+}
+
+fn show(model: &GpuModel, pose: &mut render::NodePose, shown: &[(String, bool)]) {
+    for (node, shown) in shown {
+        model.show_node(pose, node, *shown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_multi_reference_lever_maps_its_range() {
+        let reference = world::ControlReference {
+            control: "L".into(),
+            reference: "R".into(),
+            minimum: 0.5,
+            maximum: 1.0,
+            output_at_min: 0.0,
+            output_at_max: 10.0,
+        };
+        assert_eq!(reference_output(&reference, 0.0), 0.0);
+        assert_eq!(reference_output(&reference, 0.75), 5.0);
+        assert_eq!(reference_output(&reference, 2.0), 10.0);
+    }
+}

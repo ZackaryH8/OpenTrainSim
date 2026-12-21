@@ -1,0 +1,496 @@
+//! Loading scripts and running their lifecycle (spec: `script-lifecycle.md`).
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use lua::{Lua, Value};
+
+use crate::args::{flag, text};
+use crate::object::{Callback, Event, ObjectRef};
+use crate::scenario::ScenarioRef;
+
+/// Longest time step a script is told about, seconds (spec: lifecycle rule 7).
+pub const MAX_DT: f64 = 1.0 / 15.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct ScriptId(pub usize);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScriptKind {
+    /// Engine, coach or wagon script: asks for `Update` with `BeginUpdate`.
+    Engine,
+    /// Engine simulation: `Setup` once, then `Update` every frame without asking.
+    EngineSim,
+    /// The scenario's script (`ScenarioScript.luac`).
+    Scenario,
+    /// Signals, level crossings and scenery.
+    Scenery,
+}
+
+/// What came of calling a function in a script.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Handled {
+    /// The script has no such function.
+    NotDefined,
+    Ok,
+    /// The function raised an error (logged; the script stays loaded, spec: runtime rule 8).
+    Failed,
+}
+
+struct Ctx {
+    owner: Option<ObjectRef>,
+    scenario: ScenarioRef,
+    wants_update: Cell<bool>,
+    /// `SetStateName`: the name the owner shows for its state (debug text only).
+    state_name: RefCell<String>,
+    /// `SetDebugDisplay`: whether the owner shows its debug text.
+    debug_display: Cell<bool>,
+    log: Rc<RefCell<Vec<String>>>,
+    name: String,
+}
+
+struct Script {
+    name: String,
+    kind: ScriptKind,
+    lua: Lua,
+    ctx: Rc<Ctx>,
+    in_list: bool,
+}
+
+type Reader = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
+type Finder = Rc<dyn Fn(&str) -> Option<PathBuf>>;
+
+pub struct ScriptHost {
+    scripts: Vec<Script>,
+    list: Vec<usize>,
+    paused: bool,
+    scenario: ScenarioRef,
+    log: Rc<RefCell<Vec<String>>>,
+    reader: Reader,
+    finder: Option<Finder>,
+    events: Vec<(ScriptId, Event)>,
+    reported: Vec<*const u8>,
+    next_address: usize,
+}
+
+fn owner_key(o: &ObjectRef) -> *const u8 {
+    Rc::as_ptr(o) as *const u8
+}
+
+impl ScriptHost {
+    /// `reader` finds files for `require`, `dofile` and [`load_path`](Self::load_path).
+    pub fn new(
+        scenario: ScenarioRef,
+        reader: impl Fn(&str) -> Option<Vec<u8>> + 'static,
+    ) -> ScriptHost {
+        ScriptHost {
+            scripts: Vec::new(),
+            list: Vec::new(),
+            paused: false,
+            scenario,
+            log: Rc::new(RefCell::new(Vec::new())),
+            reader: Rc::new(reader),
+            finder: None,
+            events: Vec::new(),
+            reported: Vec::new(),
+            next_address: 0x1000,
+        }
+    }
+
+    // ----- loading --------------------------------------------------------------------
+
+    /// `finder` says where `io.open` reads a file from. Applies to scripts loaded afterwards.
+    pub fn set_file_finder(&mut self, finder: impl Fn(&str) -> Option<PathBuf> + 'static) {
+        self.finder = Some(Rc::new(finder));
+    }
+
+    /// Load a script from source or compiled bytes: run its top level, then `Initialise`
+    /// (`Setup` first for an engine simulation). Errors are logged and the script stays.
+    pub fn load(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        kind: ScriptKind,
+        owner: Option<ObjectRef>,
+    ) -> Result<ScriptId, String> {
+        let ctx = Rc::new(Ctx {
+            owner,
+            scenario: self.scenario.clone(),
+            wants_update: Cell::new(false),
+            state_name: RefCell::new(String::new()),
+            debug_display: Cell::new(false),
+            log: self.log.clone(),
+            name: name.to_string(),
+        });
+        let mut lua = Lua::new();
+        install(&mut lua, &ctx, &self.reader, self.next_address);
+        if let Some(finder) = self.finder.clone() {
+            lua.find_file = Some(Box::new(move |p| finder(p)));
+        }
+        self.next_address += 0x20;
+        let log = self.log.clone();
+        let tag = name.to_string();
+        lua.out = Box::new(move |s| log.borrow_mut().push(format!("{tag}: {s}")));
+        let func = lua
+            .load(bytes, &format!("@{name}"))
+            .inspect_err(|e| self.log.borrow_mut().push(format!("{name}: {e}")))?;
+        let id = self.scripts.len();
+        self.scripts.push(Script {
+            name: name.to_string(),
+            kind,
+            lua,
+            ctx,
+            in_list: false,
+        });
+        let sid = ScriptId(id);
+        if let Err(e) = self.scripts[id].lua.call(func, vec![]) {
+            self.log.borrow_mut().push(format!("{name}: {}", e.text()));
+        }
+        if kind == ScriptKind::EngineSim {
+            self.invoke(sid, "Setup", vec![]);
+        }
+        self.invoke(sid, "Initialise", vec![]);
+        Ok(sid)
+    }
+
+    /// Load by path: `.out` wins over `.lua` when both exist (spec: runtime rule 6); the
+    /// content, not the extension, says whether it is compiled.
+    pub fn load_path(
+        &mut self,
+        path: &str,
+        kind: ScriptKind,
+        owner: Option<ObjectRef>,
+    ) -> Result<ScriptId, String> {
+        let stem = path
+            .rsplit_once('.')
+            .filter(|(_, e)| matches!(*e, "out" | "lua" | "luac"))
+            .map_or(path, |(s, _)| s);
+        for ext in ["out", "luac", "lua"] {
+            let p = format!("{stem}.{ext}");
+            if let Some(bytes) = (self.reader)(&p) {
+                return self.load(&p, &bytes, kind, owner);
+            }
+        }
+        Err(format!("script not found: {path}"))
+    }
+
+    pub fn len(&self) -> usize {
+        self.scripts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.scripts.is_empty()
+    }
+
+    pub fn name(&self, id: ScriptId) -> &str {
+        &self.scripts[id.0].name
+    }
+
+    /// What the script last gave `SetStateName`.
+    pub fn state_name(&self, id: ScriptId) -> String {
+        self.scripts[id.0].ctx.state_name.borrow().clone()
+    }
+
+    /// What the script last gave `SetDebugDisplay`.
+    pub fn debug_display(&self, id: ScriptId) -> bool {
+        self.scripts[id.0].ctx.debug_display.get()
+    }
+
+    /// Messages scripts printed, and errors they raised, since the last call.
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.log.borrow_mut())
+    }
+
+    /// Things scripts asked the simulation to do, with the script that asked.
+    pub fn take_events(&mut self) -> Vec<(ScriptId, Event)> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Read a global of a script (tests, tools).
+    pub fn global(&self, id: ScriptId, name: &str) -> Value {
+        self.scripts[id.0].lua.get_global(name)
+    }
+
+    // ----- calling into scripts -------------------------------------------------------
+
+    /// Call a function if the script defines it. Errors are logged, never raised.
+    pub fn invoke(&mut self, id: ScriptId, func: &str, args: Vec<Value>) -> Handled {
+        self.invoke_with(id, func, args).0
+    }
+
+    /// As [`invoke`](Self::invoke), and the function's results.
+    pub fn invoke_with(
+        &mut self,
+        id: ScriptId,
+        func: &str,
+        args: Vec<Value>,
+    ) -> (Handled, Vec<Value>) {
+        let s = &mut self.scripts[id.0];
+        let f = s.lua.get_global(func);
+        if !matches!(f, Value::Func(_) | Value::Native(_)) {
+            return (Handled::NotDefined, vec![]);
+        }
+        let r = s.lua.call(f, args);
+        let (h, vals) = match r {
+            Ok(v) => (Handled::Ok, v),
+            Err(e) => {
+                self.log
+                    .borrow_mut()
+                    .push(format!("{}: {func}: {}", s.name, e.text()));
+                (Handled::Failed, vec![])
+            }
+        };
+        self.after_call(id.0);
+        (h, vals)
+    }
+
+    fn after_call(&mut self, idx: usize) {
+        let s = &mut self.scripts[idx];
+        if s.ctx.wants_update.get() && !s.in_list {
+            s.in_list = true;
+            self.list.push(idx);
+        }
+        if let Some(o) = s.ctx.owner.clone() {
+            for ev in o.borrow_mut().drain_events() {
+                self.events.push((ScriptId(idx), ev));
+            }
+        }
+    }
+
+    /// Deliver a callback to every script of `owner`. True if one of them handled it.
+    fn deliver(&mut self, owner: &ObjectRef, cb: &Callback) -> bool {
+        let key = owner_key(owner);
+        let mut handled = false;
+        for i in 0..self.scripts.len() {
+            let s = &self.scripts[i];
+            if s.kind == ScriptKind::EngineSim
+                || s.ctx.owner.as_ref().is_none_or(|o| owner_key(o) != key)
+            {
+                continue;
+            }
+            if self.invoke(ScriptId(i), &cb.name, cb.args.clone()) == Handled::Ok {
+                handled = true;
+            }
+        }
+        handled
+    }
+
+    /// Deliver a callback to every script attached to `object` (signal messages, camera events ...).
+    pub fn deliver_to_object(&mut self, object: &ObjectRef, cb: &Callback) -> bool {
+        self.deliver(object, cb)
+    }
+
+    /// Deliver a callback to every script of the owner of `id` (consist messages, camera
+    /// events, ...). Returns whether any script handled it.
+    pub fn deliver_to_owner_of(&mut self, id: ScriptId, cb: &Callback) -> bool {
+        match self.scripts[id.0].ctx.owner.clone() {
+            Some(o) => self.deliver(&o, cb),
+            None => self.invoke(id, &cb.name, cb.args.clone()) == Handled::Ok,
+        }
+    }
+
+    // ----- the frame ------------------------------------------------------------------
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// One frame of `real_dt` seconds. Paused: nothing is called at all (spec: rules 13, 14).
+    ///
+    /// Order, as in the game: the update pass over scripts that asked for it, the engine
+    /// simulations, then lever movement and the change reports.
+    pub fn frame(&mut self, real_dt: f64) {
+        if self.paused {
+            return;
+        }
+        let dt = real_dt.clamp(0.0, MAX_DT);
+        self.scenario.borrow_mut().advance(dt);
+        self.run_scenario_scripts();
+
+        // update pass; a script that joins during it is visited in the same pass
+        let mut i = 0;
+        while i < self.list.len() {
+            let idx = self.list[i];
+            if self.scripts[idx].ctx.wants_update.get() {
+                self.invoke(ScriptId(idx), "Update", vec![Value::Num(dt as f32)]);
+            }
+            i += 1;
+        }
+        let scripts = &mut self.scripts;
+        self.list.retain(|&idx| {
+            let keep = scripts[idx].ctx.wants_update.get();
+            scripts[idx].in_list = keep;
+            keep
+        });
+
+        for idx in 0..self.scripts.len() {
+            if self.scripts[idx].kind == ScriptKind::EngineSim {
+                self.invoke(ScriptId(idx), "Update", vec![Value::Num(dt as f32)]);
+            }
+        }
+
+        // owners, each once, in the order their first script loaded
+        let mut owners: Vec<ObjectRef> = Vec::new();
+        for s in &self.scripts {
+            if let Some(o) = &s.ctx.owner
+                && !owners.iter().any(|x| owner_key(x) == owner_key(o))
+            {
+                owners.push(o.clone());
+            }
+        }
+        for o in owners {
+            let key = owner_key(&o);
+            let first = !self.reported.contains(&key);
+            let mut cbs = o.borrow_mut().frame(dt);
+            if first {
+                self.reported.push(key);
+                let mut init = o.borrow_mut().initial_callbacks();
+                init.append(&mut cbs);
+                cbs = init;
+            }
+            for cb in cbs {
+                if !self.deliver(&o, &cb) {
+                    o.borrow_mut().unhandled(&cb);
+                }
+            }
+        }
+    }
+
+    /// Deferred events come due (`OnEvent`) and running condition tests get a turn (`TestCondition`).
+    fn run_scenario_scripts(&mut self) {
+        let due = self.scenario.borrow_mut().take_due_events();
+        let conds = self.scenario.borrow().active_conditions();
+        for i in 0..self.scripts.len() {
+            if self.scripts[i].kind != ScriptKind::Scenario {
+                continue;
+            }
+            for ev in &due {
+                self.invoke(ScriptId(i), "OnEvent", vec![Value::str(ev)]);
+            }
+            for c in &conds {
+                let (h, r) = self.invoke_with(ScriptId(i), "TestCondition", vec![Value::str(c)]);
+                if h == Handled::Ok
+                    && let Some(v) = r.first().and_then(Value::to_num)
+                {
+                    self.scenario.borrow_mut().condition_result(c, v as i32);
+                }
+            }
+        }
+    }
+
+    /// The saved game is loaded: scripts start again from nothing (spec: rule 15).
+    /// The caller loads the scripts again; this forgets the old ones.
+    pub fn clear(&mut self) {
+        self.scripts.clear();
+        self.list.clear();
+        self.reported.clear();
+        self.events.clear();
+    }
+}
+
+fn install(lua: &mut Lua, ctx: &Rc<Ctx>, reader: &Reader, address: usize) {
+    {
+        let r = reader.clone();
+        lua.read_file = Some(Box::new(move |p| r(p)));
+    }
+    let c = ctx.clone();
+    lua.register("Call", move |_, a| call(&c, a));
+    let c = ctx.clone();
+    lua.register("SysCall", move |_, a| sys_call(&c, a));
+    let c = ctx.clone();
+    lua.register("Print", move |_, a| {
+        let t = a
+            .iter()
+            .map(Value::to_display)
+            .collect::<Vec<_>>()
+            .join(" ");
+        c.log.borrow_mut().push(format!("{}: {t}", c.name));
+        Ok(vec![])
+    });
+    lua.register("Is64Bit", |_, _| Ok(vec![Value::Bool(true)]));
+    for (n, off) in [("mEntityAddress", 0usize), ("mScriptAddress", 0x10)] {
+        let u = lua::Userdata {
+            data: RefCell::new(Box::new(address + off)),
+            meta: RefCell::new(None),
+        };
+        lua.set_global(n, Value::Userdata(Rc::new(u)));
+    }
+}
+
+fn split_target(target: &str) -> (&str, &str) {
+    target.rsplit_once(':').unwrap_or(("", target))
+}
+
+fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
+    let Some(target) = text(&a, 0) else {
+        return Err(lua::Throw::msg(
+            "bad argument #1 to 'Call' (string expected)",
+        ));
+    };
+    let (child, func) = split_target(&target);
+    match func {
+        "BeginUpdate" => {
+            ctx.wants_update.set(true);
+            return Ok(vec![]);
+        }
+        "EndUpdate" => {
+            ctx.wants_update.set(false);
+            return Ok(vec![]);
+        }
+        // Registered by every script component (IDA: `cScriptComponent::Lua_SetStateName` and
+        // `Lua_SetDebugDisplay`): they only hand a string / a flag to the owning object's debug
+        // text, so nothing in the simulation changes.
+        "SetStateName" if child.is_empty() => {
+            *ctx.state_name.borrow_mut() = text(&a, 1).unwrap_or_default();
+            return Ok(vec![]);
+        }
+        "SetDebugDisplay" if child.is_empty() => {
+            ctx.debug_display.set(flag(&a, 1));
+            return Ok(vec![]);
+        }
+        // Registered by every script component (IDA: cScriptComponent::Lua_GetSimulationTime):
+        // the simulation clock in seconds, whatever the script is attached to.
+        // `IsExpertMode` too (1 if the difficulty option is Expert). Scripts also ask through
+        // the any-part target, `Call("*:GetSimulationTime", 0)`.
+        "GetSimulationTime" | "IsExpertMode" if child.is_empty() || child == "*" => {
+            let answer = ctx
+                .scenario
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut s| s.syscall("", func, &[]));
+            return answer.unwrap_or(Ok(vec![]));
+        }
+        _ => {}
+    }
+    let Some(owner) = &ctx.owner else {
+        return Ok(vec![]);
+    };
+    let Ok(mut o) = owner.try_borrow_mut() else {
+        return Ok(vec![]);
+    };
+    match o.call(child, func, &a[1..]) {
+        Some(r) => r,
+        None => Ok(vec![]),
+    }
+}
+
+fn sys_call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
+    let Some(target) = text(&a, 0) else {
+        return Err(lua::Throw::msg(
+            "bad argument #1 to 'SysCall' (string expected)",
+        ));
+    };
+    let (path, func) = split_target(&target);
+    let Ok(mut s) = ctx.scenario.try_borrow_mut() else {
+        return Ok(vec![]);
+    };
+    match s.syscall(path, func, &a[1..]) {
+        Some(r) => r,
+        None => Ok(vec![]),
+    }
+}

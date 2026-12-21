@@ -1,0 +1,14 @@
+# Local tool settings and notes
+.continue/
+docs/ida-lumina-setup.md
+
+# Run output
+*-telemetry.csv
+
+# Game files and captures never get committed
+*.bin
+*.ap
+*.exe
+*.dll
+*.otst
+*.GeoPcDx

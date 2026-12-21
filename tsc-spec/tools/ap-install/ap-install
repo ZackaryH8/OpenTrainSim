@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Install Armstrong Powerhouse (InstallShield) packs straight into the RailWorks folder on Linux.
+
+The installers don't work usefully under Proton (they only run their prerequisites), but they all
+unpack a data.msi whose cab holds a plain data.7z laid out relative to the RailWorks root. This runs
+each installer just long enough to drop that MSI, kills it, then extracts the 7z into the game dir.
+
+  ap-install <exe-or-dir> [...]        main packs first, "Patch" exes last (patches overwrite)
+  ap-install --dry-run <exe-or-dir>    list what the archive would write, change nothing
+  ap-install --run-bat                 only run Assets/InstallMe.bat's steps on the installed game
+The packs ship Assets/InstallMe.bat, which the real installer runs last: it copies the shared body
+models (.GeoPcDx) into each livery folder, because the pack may not ship them. Without it the trains
+are invisible. After each install this runs the same steps (Copy, 7za extract, Del) with native 7z.
+
+Env overrides: RAILWORKS_DIR, STEAM_ROOT, PROTON, COMPAT_DATA.
+"""
+import argparse, os, shlex, shutil, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+
+HOME = Path.home()
+STEAM = Path(os.environ.get("STEAM_ROOT", HOME / ".local/share/Steam"))
+RW = Path(os.environ.get("RAILWORKS_DIR", STEAM / "steamapps/common/RailWorks"))
+PROTON = Path(os.environ.get("PROTON", STEAM / "steamapps/common/Proton - Experimental/proton"))
+COMPAT = Path(os.environ.get("COMPAT_DATA", STEAM / "steamapps/compatdata/24010"))
+WTEMP = COMPAT / "pfx/drive_c/users/steamuser/AppData/Local/Temp"
+
+
+def sh(*a, **k):
+    return subprocess.run([str(x) for x in a], check=True, capture_output=True, text=True, **k)
+
+
+def pids_matching(*needles):
+    out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout
+    me = os.getpid()
+    res = []
+    for line in out.splitlines()[1:]:
+        pid, _, args = line.strip().partition(" ")
+        if int(pid) != me and any(n in args for n in needles):
+            res.append(int(pid))
+    return res
+
+
+def grab_msi(exe: Path, dest: Path, timeout=300) -> Path:
+    """Run the installer under Proton until its data.msi is fully written; copy it to dest."""
+    before = {p.name for p in WTEMP.iterdir()} if WTEMP.exists() else set()
+    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(COMPAT), STEAM_COMPAT_CLIENT_INSTALL_PATH=str(STEAM))
+    proc = subprocess.Popen([str(PROTON), "run", str(exe)], env=env, start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    guid = None
+    try:
+        end = time.time() + timeout
+        while time.time() < end:
+            for d in WTEMP.iterdir() if WTEMP.exists() else []:
+                msi = d / "data.msi"
+                if d.name in before or not msi.exists():
+                    continue
+                s1 = msi.stat().st_size
+                time.sleep(3)
+                if msi.exists() and msi.stat().st_size == s1 and s1 > 0:
+                    guid = d.name
+                    out = dest / "data.msi"
+                    shutil.copyfile(msi, out)
+                    return out
+            time.sleep(1)
+        sys.exit(f"timed out waiting for data.msi from {exe.name}")
+    finally:
+        # Stop only what we started: our process group plus wine children naming the exe / temp GUID.
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        needles = [exe.name] + ([guid] if guid else [])
+        for pid in pids_matching(*needles):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
+def extract_7z(msi: Path, work: Path) -> Path:
+    cabs = work / "cabs"
+    cabs.mkdir()
+    sh("7z", "e", f"-o{cabs}", msi, "*.cab", "-y")
+    found = sorted(cabs.glob("*.cab"))
+    if not found:
+        sys.exit("no .cab inside data.msi (different installer layout?)")
+    for cab in found:
+        sh("7z", "e", f"-o{cabs}", cab, "data.7z", "-y")
+        if (cabs / "data.7z").exists():
+            return cabs / "data.7z"
+    sys.exit("no data.7z inside the cab (different installer layout?)")
+
+
+def install(exe: Path, dry: bool):
+    is_patch = "patch" in exe.name.lower()
+    print(f"== {exe.name} ({'patch: overwrite' if is_patch else 'pack: skip existing'})")
+    with tempfile.TemporaryDirectory(prefix="ap-install-") as w:
+        work = Path(w)
+        msi = grab_msi(exe, work)
+        data = extract_7z(msi, work)
+        if dry:
+            lst = sh("7z", "l", "-slt", data).stdout
+            files = [l[7:] for l in lst.splitlines() if l.startswith("Path = ")][1:]
+            tops = sorted({"/".join(f.split("/")[:3]) for f in files})
+            print(f"   {len(files)} entries; would write under:\n   " + "\n   ".join(tops))
+            return
+        mode = "-aoa" if is_patch else "-aos"
+        r = sh("7z", "x", mode, f"-o{RW}", data, "-y")
+        tail = [l for l in r.stdout.splitlines() if l.startswith(("Files:", "Folders:", "Size:"))]
+        print("   " + "  ".join(tail))
+        run_bat(False)
+
+
+def resolve(base: Path, rel: str, create=False) -> Path:
+    """`rel` (with \\ or /) under `base`, matching existing names in any case. With create, the parts
+    that do not exist are made as spelt."""
+    path = base
+    for part in [x for x in rel.replace("\\", "/").split("/") if x]:
+        have = {c.name.lower(): c for c in path.iterdir()} if path.is_dir() else {}
+        path = have.get(part.lower(), path / part)
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def run_bat(dry: bool):
+    """The steps of Assets/InstallMe.bat: Copy "a" "b", 7za.exe e "archive" inner -o"dir" -y, Del."""
+    assets = RW / "Assets"
+    bat = resolve(assets, "InstallMe.bat")
+    if not bat.exists():
+        print("   no InstallMe.bat")
+        return
+    done = skipped = 0
+    for line in bat.read_text(errors="replace").splitlines():
+        words = shlex.split(line.strip().replace("\\", "/").replace("%~dp0", ""), posix=True) if line.strip() else []
+        if not words:
+            continue
+        cmd = words[0].lower()
+        if cmd == "copy" and len(words) == 3:
+            src, dst = resolve(assets, words[1]), resolve(assets, words[2], create=not dry)
+            if not src.exists():
+                print(f"   skip (no source): {words[1]}")
+                skipped += 1
+            elif dst.exists() and dst.stat().st_size == src.stat().st_size:
+                skipped += 1
+            else:
+                done += 1
+                if not dry:
+                    dst.unlink(missing_ok=True)  # may be read-only
+                    shutil.copyfile(src, dst)
+        elif cmd == "7za.exe" and len(words) >= 4 and words[1] == "e":
+            archive, inner = resolve(assets, words[2]), words[3]
+            out = next((w[2:] for w in words[4:] if w.startswith("-o")), None)
+            if not out or not archive.exists():
+                print(f"   skip (no archive): {words[2]}")
+                skipped += 1
+                continue
+            outdir = resolve(assets, out, create=not dry)
+            if (outdir / Path(inner).name).exists() or (outdir.exists() and any(
+                    c.name.lower() == Path(inner).name.lower() for c in outdir.iterdir())):
+                skipped += 1
+                continue
+            done += 1
+            if not dry:
+                outdir.mkdir(parents=True, exist_ok=True)
+                sh("7z", "e", f"-o{outdir}", archive, inner.replace("\\", "/"), "-y")
+        # `Del 7za.exe` and anything else is for the Windows installer: ignored.
+    print(f"   InstallMe.bat: {done} {'to write' if dry else 'written'}, {skipped} already there or skipped")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("paths", nargs="*", type=Path, help="installer .exe files or folders containing them")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--run-bat", action="store_true", help="only run the steps of Assets/InstallMe.bat")
+    a = ap.parse_args()
+    for need in ("7z", "ps"):
+        if not shutil.which(need):
+            sys.exit(f"missing dependency: {need}")
+    for p in (RW, PROTON, COMPAT):
+        if not p.exists():
+            sys.exit(f"not found: {p} (set RAILWORKS_DIR / PROTON / COMPAT_DATA)")
+    if a.run_bat:
+        run_bat(a.dry_run)
+        return
+    exes = []
+    for p in a.paths:
+        exes += sorted(p.glob("*.exe")) if p.is_dir() else [p]
+    if not exes:
+        sys.exit("no .exe files found")
+    for exe in sorted(exes, key=lambda e: "patch" in e.name.lower()):  # stable: packs, then patches
+        install(exe.resolve(), a.dry_run)
+    print("done ->", RW)
+
+
+if __name__ == "__main__":
+    main()

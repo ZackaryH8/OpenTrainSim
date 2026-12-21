@@ -1,0 +1,12 @@
+[package]
+name = "animation"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+assets = { version = "0.1.0", path = "../assets" }
+world = { version = "0.1.0", path = "../world" }

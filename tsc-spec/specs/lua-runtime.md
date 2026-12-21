@@ -1,0 +1,52 @@
+# Lua runtime
+
+Status: draft (checked in engine scripts; signal and scenario scripts not probed)
+Related Lua API: [Call](lua-api/Call.md), [SysCall](lua-api/SysCall.md), [Print](lua-api/Print.md), [Is64Bit](lua-api/Is64Bit.md), [Update](lua-api/Update.md)
+Evidence: `tools/probe/` added to the stock Class 166 engine script, captures `physics-gradient-c166-20261219` and `luaapi-register-20261219`. Read with `tq strings <file> ControlExists "S01 "`. Points marked *static* come from static analysis only.
+
+## Purpose
+What a script can rely on: the Lua version, its numbers, its libraries, how its file is found,
+and what happens when it fails.
+
+## Behaviour
+1. **Version**: `_VERSION` is `Lua 5.0.2`.
+2. **Numbers are single precision** (32-bit float) when a script runs. `1/3` is 0.3333333432674408,
+   and `16777216 + 1 == 16777216` is true. There is no integer type: `7/2` is 3.5 and `4/2` prints as `2`.
+   - Compiled scripts still store numbers as 8-byte doubles ([luac-out](formats/luac-out.md)). They
+     lose the extra digits when used.
+   - An engine using doubles will drift from the original in long sums, such as a clock built by
+     adding `Update`'s time step.
+3. **One Lua state per script instance.** A global set by one car's script was not visible to the other
+   two cars, which run the same file.
+4. **Libraries in an engine script**:
+
+   | Library | Present |
+   |---|---|
+   | base | yes, with `loadstring`, `loadfile`, `dofile`, `require`, `newproxy`, `gcinfo`, `getfenv`, `setfenv` |
+   | `string`, `math`, `table`, `coroutine` | yes, as in 5.0: `string.gfind`, `math.mod`, `table.getn`, `table.setn` |
+   | `io` | yes, with `popen` |
+   | `os` | yes, with `execute` |
+   | `loadlib` | yes |
+   | `debug` | no |
+
+   A script can thus read files and start programs. The engine should decide what to allow, not copy this blindly.
+5. **Added by the game**: the functions `Call`, `SysCall`, `Print`, `Is64Bit`, and the values
+   `mEntityAddress` and `mScriptAddress` (userdata, for the game's own use). `Is64Bit()` returns true in the 64-bit game.
+6. **File choice**: the blueprint names one script. If both `<name>.out` and `<name>.lua` exist as loose files,
+   `.out` is used. The content decides how it is read, not the extension: a `.out` holding plain Lua text works.
+7. **`require`** searches `?;?.lua` only. A missing module raises
+   ``could not load package `name' from path `?;?.lua'``.
+8. **A script error does not disable the script.** An error raised in `Update` ended that call only. The next
+   tick called `Update` again, and it was still being called 100 ticks later. The script stays in the update list.
+
+## Timing
+The error test: error at 10.005 s, next `Update` at 10.022 s, one tick later.
+
+## Edge cases
+- An error skips the rest of that `Update`. Values set before the error keep their new value.
+
+## Open questions
+- Is `io` missing in some script types? *Static*: it and `loadlib` are opened only under some condition.
+- Where is a script error reported? No message appeared on screen during the test.
+- Does an error in `Initialise`, or at the top level of the file, behave the same way?
+- `.lua` or `.out` inside an `.ap`, against a loose file (F02).

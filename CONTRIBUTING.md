@@ -1,0 +1,39 @@
+# Contributing
+
+## Pick something
+
+Open items are in [tsc-engine/TODO.md](tsc-engine/TODO.md) (code) and
+[tsc-spec/TODO.md](tsc-spec/TODO.md) (research). Notes for an engine item are in
+`tsc-engine/tasks/<ID>.md`. Unknowns are in [tsc-engine/QUESTIONS.md](tsc-engine/QUESTIONS.md).
+Open an issue before starting something large.
+
+The working rules in [tsc-engine/CLAUDE.md](tsc-engine/CLAUDE.md) and
+[tsc-spec/CLAUDE.md](tsc-spec/CLAUDE.md) apply to people as well as AI assistants. You do not need
+IDA or an AI assistant: the specs are enough for most engine work.
+
+## Before opening a pull request
+
+In `tsc-engine/`:
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```
+
+Tests that need the game are ignored by default. If you have it, set `RAILWORKS_DIR` and run
+`cargo test --workspace -- --ignored`. Some of them need particular add-on packs.
+
+Say in the pull request what you tested, and whether you tried it against the game.
+
+## Never include
+
+- Game or add-on files (models, textures, sounds, blueprints, `.ap`, `.exe`, `.dll`), or keys taken
+  from them
+- Decompiled code or pseudocode, IDA databases, or raw traces
+- Code translated line by line from the original: write your own design from the described behaviour
+
+## Licence
+
+By submitting a contribution you agree that it is your own work, and that it is licensed under
+[LICENSE.md](LICENSE.md).

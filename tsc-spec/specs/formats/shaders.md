@@ -1,0 +1,94 @@
+# Shader and sky-library files
+
+Status: draft (file types; looks of the most used shaders)
+
+| Extension | Format | Origin |
+|---|---|---|
+| `.fx`, `.fxh` | Direct3D effect source, text | game (`dev/Shaders`), sky library |
+| `.fx.o` | compiled Direct3D 9 effect | game |
+| `.shaders` | XML list of named shaders | older tools |
+| `.vsh` | compiled vertex shader | older tools |
+| `.vcl`, `.vsm` | PlayStation 2 vector-unit source | leftovers, unused |
+| `.hlsl`, `.glsl`, `.glsl15`, `.vert`, `.frag` | shader source text | sky library |
+| `.cso` | compiled Direct3D shader (`DXBC`) | sky library |
+| `.cso.vars` | binary list of shader variable positions | sky library |
+| `.spv` | SPIR-V | sky library |
+| `.dat` (under `data/SilverLining/Clouds`) | cloud voxel models | sky library |
+| `.wrl`, `.in` | VRML model, small text tables for clouds | sky library |
+
+The sky library is SilverLining, a commercial third-party product in
+`data/SilverLining`. Its files are private to it and are not specified; a
+reimplementation needs its own sky.
+
+Shaders are copyrighted code. Do not copy them. What matters is the **names** that
+models refer to ([geopcdx.md](geopcdx.md), [xsec.md](xsec.md)), since each name
+implies a look, a set of textures and a vertex layout.
+
+## Looks
+From the shipped effect sources and the deferred lighting pass. All arithmetic is on stored colour values,
+with no sRGB conversion.
+
+- **Lit:** colour · (ambient + sun · max(0, N·L)).
+- **Highlight:** power · max(0, N·H)^exponent · min(1, 16 · N·L) · sun, if the exponent is above 0.
+  Power is `SPECULARPOWER`, exponent is `CUSTOMPARAM0`.
+- **Reflection:** strength · surroundings cube map in the mirrored direction.
+- **Light map:** the ambient part alone is multiplied by the light map's red channel; the sun's part is not.
+
+| Shader | Look | Textures | Vertex needs |
+|---|---|---|---|
+| `TrainBasicObjectDiffuse.fx` | lit | diffuse | normal, UV 0 |
+| `TrainBumpSpecEnvMask.fx` | lit + highlight + reflection (0.3), the last two scaled by diffuse alpha | diffuse, normal map, cube map | normal, tangent, UV 0, UV 1 for the normal map |
+| `TrainSpecEnvMask.fx` | as above without normal map; reflection 0.2 | diffuse, cube map | normal, UV 0 |
+| `TrainGlass.fx` | lit + highlight, mixed with the reflection by f = 0.3 + 0.4 · (1 − \|V·N\|)^5; alpha goes from the texture's to 1 by f. Alpha blended, no Z write, one-sided | diffuse, cube map | normal, UV 0 |
+| `TrainDecal.fx` | texture, alpha blended over the solid surface before it is lit | diffuse | UV 0 |
+| `Lit3DirSingle` | lit | diffuse | normal, UV 0 |
+| `UnlitSingle` | texture as it is | diffuse | UV 0 |
+| `TrainLightMapWithDiffuse.fx` | lit, with light map | diffuse, light map | normal, UV 0, UV 1 for the light map |
+| `TrainUprightViewFacingFlora.fx`, `TrainViewFacingFlora.fx` | the same shader twice. Always faces the camera: all corners of a quad share one position, and UV 1 is added to x and y in view space; lit with an upward normal | diffuse | UV 0, UV 1 |
+| `TrainFlora.fx` | lit with an upward normal, shape as modelled | diffuse | UV 0 |
+| `PrelitViewSpaceOffset` | texture · vertex colour; corners placed as for flora. Glows of lamps | diffuse | colour, UV 0, UV 1 |
+| `PrelitPerpAxisViewSpaceOffset` | as above, but turns only around the normal n: corners move by UV 1 x along normalize(n × p), p = position from the camera | diffuse | normal, colour, UV 0, UV 1 |
+| `…UVOffset` (older shaders) | as without the ending, with moving texture coordinates ([geopcdx.md](geopcdx.md), Animated materials) | diffuse | as without the ending |
+| `TrainGlassWeatherEffects.fx` | lit, alpha blended, no Z write, no reflection; raindrops bend what is behind and lower the alpha | diffuse, raindrop normals | normal, UV 0 |
+| `StencilShadow.fx`, `TrainShadowOnly.fx` | not visible; shapes for casting shadows | | |
+
+Relatives of `TrainBumpSpecEnvMask.fx`. "· a" means scaled by diffuse alpha. `TrainBump…` has a normal map
+on UV 1, the others have none.
+
+| Shader | Highlight | Reflection |
+|---|---|---|
+| `TrainBumpSpec.fx` | yes | – |
+| `TrainBumpSpecMask.fx` | · a | – |
+| `TrainBumpSpecEnv.fx` | · a | 0.3 |
+| `TrainBumpEnv.fx` / `TrainBumpEnvMask.fx` | – | 0.5 / 0.5 · a |
+| `TrainSpecEnv.fx` | yes | 0.2 |
+| `TrainEnv.fx` / `TrainEnvMask.fx` | – | 0.2 / 0.2 · a, and no ambient light |
+
+## Replacement of older shaders (IDA)
+On loading, every `cHcExplicitStateMaterial` that is not under a `cHcSGNodeZSorter` gets an effect instead,
+chosen by vertex format and not by its shader name. `cHcAnimatedMaterial` is left alone.
+
+| FVF | Effect |
+|---|---|
+| 66 | `TrainBasicObjectVertexColoured.fx` |
+| 266 | `TrainBasicObjectUnLit.fx`, or `TrainEmissiveUniformGlowUnLit.fx` if the emissive colour is not black |
+| 274 | `TrainBasicObjectDiffuse.fx`, or `TrainEmissiveUniformGlow.fx` if the emissive colour is not black |
+| 594 | `TrainViewFacingLegacyUnlit.fx` for `PrelitPerpAxisViewSpaceOffset`, otherwise `TrainViewFacingLegacy.fx` |
+| other | `TrainBasicObjectDiffuse.fx` |
+
+In the models that load, every blended older material is under a Z sorter, so only solid ones are replaced. The
+engine goes by shader name instead; whether names and vertex formats always agree was not checked.
+
+The cube map slot of a model names a texture called `dummy`; the game supplies the real one.
+
+## Open questions
+- The same for the other shaders. Most used by models: `SkinDiffuse.fx` (173 materials),
+  `TrainEmissiveGlow.fx` (96), `TrainPostDPPObjectDiffuse.fx` (96), `LoftTexDiff.fx` (80).
+- What the emissive colour adds to older materials that are not replaced.
+- How the glow of the `…Glow` shaders is drawn.
+
+## IDA references
+| Rule | Function | Address | What is there |
+|---|---|---|---|
+| Replacement | `cHcGeometry::ReplaceLegacyMaterials` | `0x180760a90` | choice by vertex format |
+| Replacement | `cHcGeometry::IsMaterialUnderZSorter` | `0x180762070` | which materials keep their shader |

@@ -1,0 +1,20 @@
+[package]
+name = "tsc-hook"
+version = "0.1.0"
+edition = "2024"
+description = "Trace hook for Train Simulator Classic (64-bit); writes .otst files for tq"
+
+# Built as version.dll, which the game loads as a stand-in for the Windows one.
+[lib]
+name = "version"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 2

@@ -1,0 +1,256 @@
+# Brakes
+
+Status: draft (structure, blueprint fields, lever layer, all 23 handle states and the air brake step from IDA; checked
+against one capture for the first car, see "Checked"; the pipe along the train is not found, see "Not done")
+
+Everything here is *static* (IDA, `GameManagerVC64.dll`, image base `0x180000000`) unless it says traced.
+No capture exercises the engine-side brake state: the traces only show scripts writing `TrainBrakeControl`.
+Scripts are part of the picture: the Class 166 engine simulation script turns `ThrottleAndBrake` into
+`TrainBrakeControl` steps 1 / 0.98 / 0.72 / 0.44 / 0, and the native code only ever sees that control.
+
+## Classes
+
+| Class | vtable | Role |
+|---|---|---|
+| `cEngineSimBraking` | 0x181294520 | base of a vehicle's brake: cylinder, force, hand brake, fade / lock |
+| `cEngineSimAirBrake` | 0x181294b90 | air brake (triple valve / distributor); ctor 0x180bf7270 |
+| `cEngineSimBrakeControl` | 0x181294cd8 | the driver's brake valve ("handle"): lever → brake pipe pressure; ctor 0x180bf8330 |
+| `cEngineSimDualBraking`, `…EPBrake`, `…VacuumBrake`, `…SteamBrake`, `…DynamicBrake` | 0x181294d18 … | other kinds, not read |
+| `cBrakePowerSource` | 0x18129d988 | main reservoir; `0x180c4b4f0` draws air from it |
+
+`cEngineSimBrakingBase::createBrakeAssemblyFromBlueprint` (0x180be97f0) chooses the class from the blueprint's
+`EquipmentType`; `cRailVehicle::createBrakeAssembly` (0x180c0d930) makes the train brake (blueprint +64) or the
+loco brake (+72). A vehicle has up to two (`TrainBrakeAssembly`, `LocoBrakeAssembly`).
+
+## State (names the Lua `Get` / `Set` tables use, with offsets)
+
+`cEngineSimBraking`: `CylinderPressure` 0x18, `BrakeForce` 0x1C, `HandBrakeSetting` 0x20,
+`TargetCylinderPressure` 0x24, `EmergencyResPressure` 0x28, `TrainAirPipePressure` 0x30,
+`MainResAirPipePressure` 0x38, `MaxUsablePressure` 0x40, `BrakeFade` 0x44, `BrakeLock` 0x48,
+`RetainingBrakeState` 0x60, `AuxResPressure` 0x64, `MaxAuxResPressure` 0x68, `EmergencyBrakeTriggerRate` 0x70.
+
+`cEngineSimBrakeControl`: `BrakePipePressure` 0x08, `BrakeControlState` 0x10, `LappedTrainPipePressure` 0x14,
+`TargetBrakeCylinderPressure` 0x18, `OldTrainPipePressure` 0x1C, `EqualisingResPressure` 0x20,
+`MaxUsablePressure` 0x24. Also 0x0C lever fraction, 0x28 and 0x20 as used by the update below.
+
+## Blueprint fields (offsets inside the blueprint object)
+
+- `cBrakeControlBlueprint`: `CabControlName` 0x08, `MaxQuickReleaseRate` 0x10, `EmergencyApplicationRate` 0x14,
+  `MinimumReductionPressure` 0x18, `FullServicePressureDrop` 0x1C, `MaxPressureDropInNormalApplication` 0x20,
+  `MinContinuousServiceReleaseRate` 0x24.
+- Train air brake data (`cTrainAirBrakeDataBlueprint`): `EquipmentType` 0x08, `MaxForcePercentOfVehicleWeight` 0x0C,
+  `Control` 0x10, `Handbrake` 0x28, `GraduatedRelease` 0x40, `ProportionalBrake` 0x44, `MaxReleaseRate` 0x48,
+  `MaxApplicationRate` 0x4C, `MaxCylinderPressure` 0x50, `PressureForMaxForce` 0x54, `MaxSystemPressure` 0x58,
+  `MinSystemPressure` 0x5C, `Distributor` 0x60, `EmergencyBraking` 0x78, `AuxiliaryBraking` 0x90,
+  `PressureGainedFromOnePipePounds` 0xAC, `PressureUsedFromPipePerPoundGained` 0xA8, `RetainerType` 0xB0,
+  `TripleValve` 0xB4, `TripleValveRatio` 0xB8, `RetainerSlowReleaseRate` 0xBC.
+- Distributor: `NormalFullReleasePressure` 0x08… (see the property tables at 0x1815f8440).
+- Emergency braking: `TriggerRate` 0x00, `ReservoirPressure` 0x04, `ReservoirCapacity` 0x08,
+  `ReservoirVolumeMultiplier` 0x0C, `ApplicationRate` 0x10, `ChargeRate` 0x14. Auxiliary: `MaxChargingRate` 0x00,
+  `MaxReservoirPressure` 0x04.
+- Air system: `HasLowPressureTest` 0x14, `MinAirPressure` 0x04, `CutOutPressure` 0x08, `RestartPressure` 0x0C,
+  `ReservoirVolume` 0x10, `MainResMaxAirPressure` 0x14.
+
+The blueprint's virtual getters (train air data): +64 `MaxCylinderPressure`, +72 `PressureForMaxForce`,
++80 `MaxReleaseRate`, +88 `MaxApplicationRate`, +96 `MaxSystemPressure`, +104 `MinSystemPressure`,
++112 percent field, +120 `EquipmentType`, +144 `RetainerType`, +152 `TripleValve`, +160 `TripleValveRatio`,
++168 `RetainerSlowReleaseRate`, +176 `PressureGainedFromOnePipePounds`, +184 `EmergencyBraking`,
++192 `AuxiliaryBraking`, +200 `Distributor`.
+
+## Air brake construction (0x180bf7270)
+
+Cylinder pressure starts at 0; aux reservoir (0x64) at `MaxSystemPressure`; its maximum (0x68) is
+`AuxiliaryBraking.MaxReservoirPressure` and its charge rate `AuxiliaryBraking.MaxChargingRate` (else
+`MaxSystemPressure` and `MaxReleaseRate`). The emergency reservoir
+takes `EmergencyBraking.ReservoirPressure`, `ChargeRate` and `TriggerRate` (0 without one).
+`cEngineSimBraking`'s constructors (0x180bea1a0, 0x180bea260) start the pipe pressure (0x30) and three more
+fields from the brake blueprint's +96 getter (`MaxSystemPressure` for the train air data).
+
+## The lever layer: control value → handle state → lever fraction (`0x180bfa210`, `0x180bf9670`)
+
+1. Read the control named by `CabControlName`: its notch identifier and the position `p` inside the notch
+   (controls.md, "Notch state").
+2. Look the identifier up in this table; not found gives state 0 (and the name is kept for diagnostics):
+   0 Direct, 1 MaxQuickRelease, 2 HoldLapped, 3 Hold, 4 SelfLapped, 5 NeutralHandleOff, 6 MinimalReduction,
+   7 FullService, 8 Suppression, 9 Emergency, 10 GraduatedQuickRelease, 11 Release, 12 ReleaseLapped, 13 EPApply,
+   14 EPHold, 15 Running, 16 GraduatedSelfLap, 17 Apply, 18 ContinuousService, 19 GraduatedSelfLapLimited,
+   20 GraduatedSelfLapLimitedHolding, 21 GraduatedSelfLapLimitedKeepPressure, 22 Throttle.
+3. Lever fraction (0x0C): states 1-9 give 0; states 11 (Release), 12 (ReleaseLapped) and 22 (Throttle) give
+   `1 - p`; states 10 and 13-21 give `p`; anything else (state 0) gives `p`, and the state is stored as 0.
+4. Entering state 9 (Emergency) and leaving it each raise an event on the global manager (vtable +176 / +184).
+
+Real data: the Class 166 `TrainBrakeControl` has notches `Release` 0, `Direct` 0.1, `Emergency` 1.0, so the
+script's 0.44 / 0.72 / 0.98 sit in `Direct` (p = (v - 0.1) / 0.9) and 1 is `Emergency` (its notch is empty:
+p = 0/0). Most stock vehicles list some of Apply, Direct, Emergency, FullService, GraduatedSelfLap, Release,
+Throttle (checked over 195 vehicle blueprints).
+
+## Handle valve (`0x180bf86d0`, called from `0x180bec090` with `dt` and a pressure limit `lim`)
+
+`lim` is read from +0x0C of an object that `0x180bec090` holds at +0x48 (not identified). Every call starts with the
+lever layer (above), so state and fraction `f` are fresh. Fields of the control: pipe pressure `P` +0x08, `f` +0x0C,
+state +0x10, lapped pressure `L` +0x14, a second lap pressure `X` +0x1C (states 19-21), `M` = `MaxUsablePressure`
++0x24, the pressure of the last call +0x20 (out). From the brake blueprint: `up` = `MaxReleaseRate` (+80), `dn` =
+`MaxApplicationRate` (+88), `Pmin` = `MinSystemPressure` (+104); a bool getter (slot 0) that is constant true for
+the air data. From the control blueprint: `QR` `MaxQuickReleaseRate`, `ER` `EmergencyApplicationRate`, `MR`
+`MinimumReductionPressure`, `FS` `FullServicePressureDrop`, `ND` `MaxPressureDropInNormalApplication` (written
+once, state 17), `CR` `MinContinuousServiceReleaseRate`.
+
+`toward(T)`: P moves to T by at most `up·dt` rising and `dn·dt` falling. Before the switch, every state except
+2, 4, 8, 18, 19, 20 sets `L = P` (so `Hold` and the rest lap at the pressure they entered with).
+
+| State | Rule (`f` set as shown, else left) |
+|---|---|
+| 0 Direct | `toward((1 - f)·min(M, lim))` |
+| 1 MaxQuickRelease | `f = 1`; if `lim > P`: `P += min(QR·dt, M - P, lim - P)` |
+| 2 HoldLapped, 3 Hold | `f = 0`; P unchanged |
+| 4 SelfLapped | `f = 1`; `toward(L)` |
+| 5 NeutralHandleOff | `f = 1`; P unchanged |
+| 6 MinimalReduction | `f = 1`; `toward(M - MR)`, P kept at 0 or more |
+| 7 FullService | `f = 1`; `toward(M - FS)` |
+| 8 Suppression | `f = 1`; target `min(L - FS, M - MR)`; falls by at most `min(P, dn·dt)`, never rises; then `P = max(P, Pmin)` |
+| 9 Emergency | `f = 1`; `P -= min(P, ER·dt)` |
+| 10 GraduatedQuickRelease | `f = 1 - f`; if `lim > P`: `P += min(QR·dt·f, M - P, lim - P)` |
+| 11 Release, 12 ReleaseLapped, 22 Throttle | `P += min(up·dt·f, M - P)`, but only if `lim > P` and then by at most `lim - P` |
+| 13 EPApply | `toward(M)` |
+| 14 EPHold | nothing (an empty call) |
+| 15 Running | if `lim > P`: `P += min(0.66·up·dt·f, M - P, lim - P)` |
+| 16 GraduatedSelfLap | `c = min(M - Pmin, lim - Pmin)`; target `min(M - MR, M - c·f)`; `toward(target)` |
+| 17 Apply | `P -= min(P, dn·f·dt)`; if `ND = 0`: `ND = M - Pmin` (when that is not 0) |
+| 18 ContinuousService | `P -= min(dt·f·dn + CR, P - (L - FS))`; then `P = max(P, Pmin)` |
+| 19 GraduatedSelfLapLimited | `t = L - ((FS - MR)·f + (M - FS) - MR)`. If `t > X`: `P += min(up·dt, M - P, lim - P)` and `X = L - FS`. Else, if `t < P`: `P -= min(P, dn·dt, P - t)` and `X = P`. Then P is clamped to `Pmin ..= M` |
+| 20, 21 (…Holding, …KeepPressure) | `t = L - ((FS - MR)·f + MR)`; if `t < P`: `P -= min(P, dn·dt, P - t)` and `X = P`; clamp to `Pmin ..= M` |
+
+After the switch: `X = P` unless the state is 19 or 20; the old pressure +0x20 is `P`. Static reading only: not
+checked against any capture (no capture drives the engine-side valve).
+
+## Main reservoir draw (0x180c4b4f0)
+
+`V = ReservoirVolume · 1728`; a draw `c` leaves `p' = (V·p - min(c · k, V·p)) / V`, `k` the object's 0x08 field.
+
+## Air brake per-step update (`cEngineSimAirBrake::update`, 0x180bf7380)
+
+Order: `chargeAuxReservoir` (0x180bf7c20), `updateEmergencyReservoir` (0x180bf7e20), then `updateWithDistributor`
+(0x180bf7530) if the blueprint has a distributor, else `updateTripleValve` (0x180bf7950); `updateRetainers`
+(0x180bf7780) if `RetainerType` is not 0. Brake fields (bytes): cylinder 0x18, force 0x1C, target cylinder 0x24
+(a floor), emergency reservoir 0x28, pipe 0x30, pipe trend 0x34 (1 release, 2 apply), main-reservoir pipe 0x38,
+max usable 0x40, retainer state 0x60, aux reservoir 0x64, max aux 0x68, emergency charge rate 0x6C, aux charge
+rate 0x74. `g` is `PressureGainedFromOnePipePounds`, `r` the `TripleValveRatio`. Checked by reading only.
+
+- **Aux charge** (equipment type 3): if `main_pipe > aux` and `max_aux > aux`, `m = min(main_pipe - aux,
+  dt·MaxChargingRate) / (g + 2)`, limited to `(min(max_aux, max_usable) - aux) / g` (not under 0); the main pipe
+  loses `m`, the aux reservoir gains `g·m`. Type 2: the same from the train pipe, `min(dt·aux_rate, (pipe - aux)/2)`.
+- **Emergency reservoir**: the code for types 2, 3, 6, 7 compares the reservoir with itself, so it never charges
+  and never changes anything; `0x180bf7e20` only returns the pipe pressure.
+- **Distributor**: the aux reservoir (and the emergency reservoir, if the distributor's `MaxEmergencyResPressure`
+  is above it) charge from the main-reservoir pipe at their rates, gaining `g` per unit taken. Wanted cylinder
+  pressure `w = clamp((NormalFullReleasePressure - pipe) · TrainPipeControlRatio, 0, d₁₄)` (`d₁₄` the distributor
+  float at +0x14). Cylinder above `w`: falls by at most `dt·MaxReleaseRate`. Below: gains `min(w - cyl,
+  dt·MaxApplicationRate) · ratio`, at most what the aux reservoir holds, which loses `gain / ratio`.
+  Distributor floats: +0 `NormalFullReleasePressure`, +4 `FullServicePressure`, +8 `TrainPipeControlRatio`,
+  +0xC `MaxEmergencyResPressure`, +0x10 `MaxAuxResPressure`.
+- **Triple valve**: floor `= max(target cylinder, retainer)`; the retainer term is 20 (state 2, type 1) or 10
+  (state 8, type not 0), only if the blueprint has `AuxiliaryBraking`. Release when `pipe >= aux` (sets trend 1):
+  types 2 and 3 lower the cylinder by `dt·MaxReleaseRate` (graduated release: by at most `r·(pipe - aux)` and not
+  under the floor); a floor above 0 then holds the cylinder up to `min(floor, aux)`. Otherwise (trend 2) it moves
+  `min((aux - pipe)/(r + 1), dt·MaxApplicationRate, aux - cyl)` into the cylinder times `r` (cylinder at most
+  `MaxCylinderPressure`) and takes that from the aux reservoir.
+- **Retainers**: state 2 tops the cylinder up to 20, state 8 (type 2) to 10 (rate `MaxReleaseRate`), state 4
+  lets it down at `RetainerSlowReleaseRate` while `pipe > aux`; refills come from the aux reservoir.
+- **Force**: `F = MaxForce · min(1, cyl / PressureForMaxForce)`, 0 when `PressureForMaxForce <= 0`. The game then
+  takes the larger of that and the hand-brake part (not read).
+- `cEngineSimBraking::calcBrakeForce` (0x180bea860, vtable +0xB8) is not a pressure step: it applies `HandBrake`
+  from the vehicle's controls, fade and lock, and writes the sum into the vehicle's brake-force pair
+  (`iEngineSim` +48, setters at +0x28 / +0x30). The per-vehicle driver `0x180bec090` calls it, runs the handle
+  valve with `lim` = the main reservoir pressure (`cBrakePowerSource` +0x0C, held at `this+0x48`) and draws
+  from that reservoir.
+
+## The loco brake (`LocoBrakeAssembly`, read from IDA 2026-12-20)
+
+- **Same object as the train brake.** `cRailVehicle::createBrakeAssembly` (0x180c0d930) takes the train blueprint
+  (blueprint +64, flag 1) or the loco blueprint (+72, flag 0) and calls `cRailVehicle::setBrakeAssembly`
+  (0x180c08bd0, vtable +296), which runs the one factory `createBrakeAssemblyFromBlueprint` for both and stores the result
+  in the vehicle at +128 (train) or +136 (loco). So a loco brake is a `cEngineSimAirBrake` (or vacuum / EP, by
+  `EquipmentType`) with its own `Control` (own `CabControlName`, own handle valve), its own distributor and its own
+  `MaxForcePercentOfVehicleWeight`; the force scale is that percent / 100 · the vehicle's mass (vehicle +352), as for the
+  train brake.
+- **One driver for both** (`updateBrakeAssemblies`, 0x180bec090, per vehicle; `getTrainBrakeAssembly` 0x180be9470 and
+  `getLocoBrakeAssembly` 0x180be94e0 fetch them through the vehicle's vtable +144 / +152). It runs each assembly's
+  handle valve and its reservoir draw, then sets the **loco brake's cylinder pressure**:
+  - `P_own` = the loco brake's own distributor pressure (`vf7`, its target cylinder pressure);
+  - when the loco brake has a control: `P_own = max(P_own, Pmax - pipe)` where `pipe` is the loco valve's pipe
+    pressure (+0x08) and `Pmax` its `MaxUsablePressure` (+0x24). The brake is applied by the loco valve *dropping*
+    its pipe. A blueprint test (`vf36`, blueprint vtable +40) turns this round to `P_own = max(P_own, pipe)`
+    (not identified); with no train brake control it is set from the valve alone, not as a max;
+  - the loco brake's cylinder is then `max(P_own, P_train)`, where `P_train` is the train brake's cylinder
+    pressure (+0x18) (scaled by the ratio of maxima in a vacuum-only case that cannot happen: both of its tests
+    read the same blueprint flag). So **the train brake applies the loco brake too**, and the independent loco valve
+    adds on top by `max`, never by sum.
+  - With no train brake the loco cylinder is not set here.
+- **Force**: `cEngineSimBraking::calcBrakeForce` (0x180bea860) runs per assembly and writes into the vehicle's
+  *train* slot or *loco* slot (two setters, +0x28 and +0x30 of the vehicle's engine-sim object at +88/+720).
+  How the physics adds the two slots was not found (Q39). The loco force is
+  `max(cyl_force · (1 - fade), handbrake · lock)` like the train's.
+
+## Checked
+
+Capture `capture-20261220-165941` (Class 166, three cars; only the first car reports pressures): the handle at
+0.44 and 0.72 (state `Direct`, `p = (v - 0.1) / 0.9`) gives a cylinder of 1.133 and 2.066 bar. The maths above gives
+the same from the blueprint alone: handle valve target `(1 - p)·43.5` psi, distributor `wanted = 43.5 - pipe`
+(`TrainPipeControlRatio` 1), 43.5 psi = 3 bar, so 16.5 psi = 1.14 bar and 30 psi = 2.07 bar. The main reservoir
+gauge reads 140 psi = 9.65 bar. After release the cylinder falls to 0 in about 4 s (release rate 15 psi/s from
+43.5 psi gives 3 s). 1 bar = 14.5038 psi.
+
+## Checked against the second capture (`brake-3car-get-20261220`)
+
+Class 166, first car, handle in `Direct` at 0.44 and 0.72, released, repeated: the cylinder rises 19.7 psi/s
+(`MaxApplicationRate` 20) and falls 15 psi/s (`MaxReleaseRate` 15), as the distributor step says. The main
+reservoir (`MainReservoirPressureBAR`):
+
+- **Draw**: it loses nothing while the cylinder rises, and 0.2894 psi for every psi the cylinder lets go
+  (4.756 psi for a release of 16.43 psi, 8.67 psi for 29.97 psi): `drawAir` with `k` = 500 over `V` = 1728 ·
+  `ReservoirVolume` (1.0). Taken as the first car's cylinder; the other cars are not measurable (their gauges
+  are never written).
+- **Compressor**: it starts when the reservoir is under `RestartPressure` (120 psi = 8.27 bar) and stops at
+  `CutOutPressure` (140 psi = 9.653 bar), adding 3.5 psi/s, the `PowerRating` of the `cCompressorBlueprint`
+  (measured 3.44 to 3.51).
+- The eight forms of `Call("Get", a, b)` tried from the Class 166 engine script (see lua-api/Get.md) all
+  return nothing; no per-car pipe pressure came out of this capture.
+
+## Enumerations (from the game's string tables)
+
+`EquipmentType`: 1 `eSteam`, 2 `eAirSinglePipe`, 3 `eAirTwinPipe`, 4 `eVacuumSinglePipe`, 5 `eVacuumTwinPipe`,
+6 `eElectroPneumatic`, 7 `eElectronicallyControlledPneumatic`, 8 `eAirPiped`, 9 `eVacuumPiped`.
+`RetainerType`: 0 `eNoRetainer`, 1 `e3PositionRetainer`, 2 `e4PositionRetainer`.
+Distributor field +0x14 is `EmergencyApplicationPressure` (the most cylinder pressure it asks for).
+Hand brake force = `MaxForce` (pounds force) · 4.4482 · `HandBrake` · 0.001 kN. A vehicle's brake force is the
+larger of the cylinder force (reduced by `BrakeFade`), the hand-brake force and `BrakeLock` · full force.
+Blueprint example (Class 166, `TrainBrakeAssembly`): `cTrainAirBrakeDataBlueprint` inside `BrakeType`, with
+`Control` (`cBrakeControlBlueprint`), `Distributor`, `EmergencyBraking`, `AuxiliaryBraking`, `Handbrake`; the main
+reservoir is the sub-system's `AirSystem` (`cBrakeAirSystemBlueprint`).
+
+## Not done (what the engine needs next)
+
+- How the pipe pressure goes from the driver's valve along the other vehicles (`TrainAirPipePressure` on each car):
+  not found. No consist-level code casts to `cEngineSimBraking`; `0x180bec090` is per vehicle. The probe reads
+  the gauge controls (`TrainBrakeCylinderPressureBAR`, ...), and the game only writes those on the first car (the
+  other two read 0), so a capture needs a probe that reads `TrainAirPipePressure` per car through the engine
+  simulation's `Get` table (which call exposes it is not known yet).
+- Which call to `drawAir` makes the draw (found by measurement only, above), and the compressor's switching in the
+  code (also only measured).
+- `LocoBrakeAssembly`: construction and pressure rule are read (above); how its force joins the train brake's is Q39. EP / ECP, dual, vacuum, steam and dynamic brakes.
+- The hand-off of force to the axles per axle (`cEngineSimComponent::applyBrake`, 0x180bcf650): the engine uses
+  the sum of the vehicles' forces on the whole consist.
+
+## IDA references
+
+| Name | Address | What is there |
+|---|---|---|
+| `cEngineSimBrakeControl::getBrakeStateFromIdentifier` | 0x180bf9670 | identifier → state 0-22 |
+| `cEngineSimBrakeControl::getIrregularNotchedControlValue` | 0x180bf94a0 | identifier and position of the lever |
+| lever layer | 0x180bfa210 | state and lever fraction |
+| handle valve | 0x180bf86d0 | pipe pressure per state |
+| air brake ctor / update | 0x180bf7270 / 0x180bf7380 | and the five steps named under the update section |
+| brake force (base) | 0x180bea860 | handbrake, fade, lock, `1 - failure` |
+| engine brake update (`updateBrakeAssemblies`) | 0x180bec090 | runs both assemblies' handle valves and draws; sets the loco cylinder |
+| `cRailVehicle::setBrakeAssembly` | 0x180c08bd0 | builds the train (+128) or loco (+136) brake |
+| `cEngineSimComponent::applyBrake` | 0x180bcf650 | force to the axles |

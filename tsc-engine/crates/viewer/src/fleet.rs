@@ -1,0 +1,222 @@
+//! The trains a pack ships, found from `Assets/<provider>/<product>/PreLoad`.
+
+use std::path::{Path, PathBuf};
+
+use assets::Library;
+use world::{BlueprintId, ConsistBlueprint, Error, VehicleBlueprint};
+
+use crate::loader::Result;
+
+/// A train to pick from a menu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub name: String,
+    /// The loco group TSC lists it under (the consist's `LocoName`); the name if it has none.
+    pub group: String,
+    /// `Electric`, `Diesel` or `Steam`.
+    pub engine_type: String,
+    /// The consist's `.bin`.
+    pub file: PathBuf,
+}
+
+/// One vehicle of an expanded train.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub blueprint: PathBuf,
+    /// The model to draw, if the pack has it.
+    pub model: Option<PathBuf>,
+    pub flipped: bool,
+    /// Metres between its couplers.
+    pub length: f32,
+}
+
+/// An expanded train, front to back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Train {
+    pub vehicles: Vec<Placed>,
+    /// Index into `vehicles` of the one the player drives.
+    pub driver: usize,
+}
+
+/// Every train in the installed packs, by name, but those whose `engine_type` is in `leave_out`.
+pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
+    let root = library.root();
+    let mut choices = Vec::new();
+    for provider in folders(root) {
+        for product in folders(&provider) {
+            let Some(preload) = library.find(&relative(root, &product, "PreLoad")) else {
+                continue;
+            };
+            let Ok(files) = std::fs::read_dir(preload) else {
+                continue;
+            };
+            for file in files.flatten().map(|file| file.path()) {
+                if !file
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("bin"))
+                {
+                    continue;
+                }
+                let Ok(bytes) = std::fs::read(&file) else {
+                    continue;
+                };
+                let Ok(consist) = ConsistBlueprint::read(&bytes) else {
+                    continue;
+                };
+                // Pieces of trains have no name or power of their own.
+                if consist.name.is_empty() || consist.entries.is_empty() {
+                    continue;
+                }
+                if leave_out.contains(&consist.engine_type.as_str()) {
+                    continue;
+                }
+                let group = if consist.loco_name.is_empty() {
+                    consist.name.clone()
+                } else {
+                    consist.loco_name
+                };
+                choices.push(Choice {
+                    name: consist.name,
+                    group,
+                    engine_type: consist.engine_type,
+                    file,
+                });
+            }
+        }
+    }
+    choices.sort_by_key(|choice| (choice.group.to_lowercase(), choice.name.to_lowercase()));
+    choices
+}
+
+fn folders(of: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<_> = std::fs::read_dir(of)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
+}
+
+/// `folder`/`name` as a path relative to `root` for [`Library::find`].
+fn relative(root: &Path, folder: &Path, name: &str) -> String {
+    let inside = folder.strip_prefix(root).unwrap_or(folder);
+    format!("{}/{name}", inside.to_string_lossy())
+}
+
+/// Reads a train's file and everything it names, down to the vehicles.
+pub fn open(library: &Library, file: &Path) -> Result<Train> {
+    let consist = read_consist(file)?;
+    let mut vehicles = Vec::new();
+    for entry in &consist.entries {
+        expand(library, &entry.blueprint, entry.flipped, &mut vehicles, 0)?;
+    }
+    if vehicles.is_empty() {
+        return Err(format!("{} has no vehicles", file.display()).into());
+    }
+    let driver = consist.driving_engine.min(vehicles.len() - 1);
+    Ok(Train { vehicles, driver })
+}
+
+fn read_consist(file: &Path) -> Result<ConsistBlueprint> {
+    let bytes = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    Ok(ConsistBlueprint::read(&bytes).map_err(|error| format!("{}: {error}", file.display()))?)
+}
+
+/// Adds a vehicle, or the vehicles of a fragment, to the end of `into`.
+fn expand(
+    library: &Library,
+    id: &BlueprintId,
+    flipped: bool,
+    into: &mut Vec<Placed>,
+    depth: usize,
+) -> Result<()> {
+    let file = library
+        .find_blueprint(&id.provider, &id.product, &id.path)
+        .ok_or_else(|| {
+            format!(
+                "{}/{}/{} is not installed",
+                id.provider, id.product, id.path
+            )
+        })?;
+    let bytes = std::fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
+    match ConsistBlueprint::read(&bytes) {
+        Ok(fragment) if depth < 4 => {
+            let mut inner = Vec::new();
+            for entry in &fragment.entries {
+                expand(
+                    library,
+                    &entry.blueprint,
+                    entry.flipped,
+                    &mut inner,
+                    depth + 1,
+                )?;
+            }
+            // ASSUMPTION(Q23): a flipped fragment is the same cars turned end for end.
+            if flipped {
+                inner.reverse();
+                for vehicle in &mut inner {
+                    vehicle.flipped = !vehicle.flipped;
+                }
+            }
+            into.extend(inner);
+            Ok(())
+        }
+        Ok(_) => Err("fragments inside fragments go too deep".into()),
+        Err(Error::WrongRoot(_)) => {
+            let vehicle = VehicleBlueprint::read(&bytes)
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+            let model = library.find_model(&vehicle.geometry).map(|(path, _)| path);
+            into.push(Placed {
+                blueprint: file,
+                model,
+                flipped,
+                length: (vehicle.front_pivot - vehicle.back_pivot).abs().max(1.0),
+            });
+            Ok(())
+        }
+        Err(error) => Err(format!("{}: {error}", file.display()).into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assets() -> String {
+        world::install_dir().join("Assets").display().to_string()
+    }
+
+    /// Needs the game: `cargo test -p viewer -- --ignored`.
+    #[test]
+    #[ignore = "needs the game's files"]
+    fn installed_trains_expand() {
+        let library = Library::new(assets());
+        let trains = list(&library, &["Steam"]);
+        assert!(trains.len() > 50, "{} trains", trains.len());
+        let mut failed = 0;
+        for choice in &trains {
+            match open(&library, &choice.file) {
+                Ok(train) => assert!(train.driver < train.vehicles.len()),
+                Err(error) => {
+                    failed += 1;
+                    println!("{}: {error}", choice.name);
+                }
+            }
+        }
+        println!("{} trains, {failed} did not open", trains.len());
+        let mut groups: Vec<_> = trains.iter().map(|t| t.group.as_str()).collect();
+        groups.dedup();
+        println!("{} loco groups: {groups:?}", groups.len());
+        assert!(groups.len() < trains.len(), "no train shares a group");
+        let nine = trains
+            .iter()
+            .find(|t| t.name.contains("GreyYellow (9 Cars)"))
+            .unwrap();
+        let train = open(&library, &nine.file).unwrap();
+        assert_eq!(train.vehicles.len(), 9);
+        assert!(train.vehicles.iter().all(|v| v.model.is_some()));
+    }
+}

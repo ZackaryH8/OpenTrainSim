@@ -1,0 +1,591 @@
+//! Moving along the track (spec: `track.md`, "Behaviour (follower)").
+
+use std::collections::{HashMap, HashSet};
+
+use crate::{End, Guid, Network};
+
+/// Which ribbon comes next at each end of each ribbon.
+#[derive(Debug, Clone, Default)]
+pub struct TrackGraph {
+    lengths: HashMap<Guid, f32>,
+    joins: HashMap<(Guid, End), Join>,
+    /// The ribbon ends on a node where more than two ribbons meet.
+    branching: HashSet<(Guid, End)>,
+    /// Per junction, the state of its points (spec `track.md`, G03).
+    states: Vec<u8>,
+    /// Per junction, how many states it has. 0 for kinds that are not decoded.
+    state_counts: Vec<u8>,
+    /// Per junction of a turnout or three-way, the ribbon each state leads to from the toe.
+    branches: Vec<Vec<Guid>>,
+}
+
+/// What lies beyond one end of a ribbon.
+#[derive(Debug, Clone)]
+enum Join {
+    /// The ribbons this end can go on to, tried in order.
+    Fixed(Vec<(Guid, End)>),
+    /// The toe of points: the exit taken is the one the state of `junction` selects.
+    Points {
+        junction: usize,
+        /// Indexed by state.
+        exits: Vec<(Guid, End)>,
+    },
+}
+
+/// How a node of a pattern leads on, for a vehicle (follower flag 0), from the game's
+/// `getNextRibbon` of each pattern (spec `track.md`, G03).
+enum Rule {
+    /// Connection 0 is the toe. From it, the state picks the connection in `by_state`;
+    /// from any other connection the way is always to the toe.
+    Toe { by_state: &'static [usize] },
+    /// Four connections, straight across: the one two further on, whatever the state.
+    Across,
+}
+
+fn rule(kind: &str, node_index: i32, connections: usize) -> Option<Rule> {
+    Some(match (kind, node_index, connections) {
+        ("cTurnoutPattern", _, 3) => Rule::Toe { by_state: &[1, 2] },
+        ("c3WayPattern", _, 4) => Rule::Toe {
+            by_state: &[1, 2, 3],
+        },
+        // Slipping, crossing line, main line.
+        ("cSingleSlipPattern", 0 | 1, 3) => Rule::Toe {
+            by_state: &[2, 1, 1],
+        },
+        // Slipping 1, slipping 2, main line, crossing line.
+        ("cDoubleSlipPattern", 0..=3, 3) => Rule::Toe {
+            by_state: &[2, 2, 1, 1],
+        },
+        ("cSingleSlipPattern", 2, 4)
+        | ("cDoubleSlipPattern", 4, 4)
+        | ("cCrossingPattern", _, 4) => Rule::Across,
+        _ => return None,
+    })
+}
+
+impl TrackGraph {
+    pub fn new(network: &Network) -> Self {
+        let lengths = network.ribbons.iter().map(|r| (r.id, r.length)).collect();
+        let mut joins: HashMap<(Guid, End), Join> = HashMap::new();
+        let count = network.junctions.len();
+        let mut state_counts = vec![0u8; count];
+        let mut branches = vec![Vec::new(); count];
+        let mut branching = HashSet::new();
+        for node in &network.nodes {
+            if node.connections.len() > 2 {
+                branching.extend(node.connections.iter().map(|c| (c.ribbon, c.end)));
+            }
+            // The game appends connections in file order when it loads a node, so the file's
+            // order is the index the patterns use (IDA, G03).
+            let all = &node.connections;
+            let target = |c: &crate::Connection| (c.ribbon, c.end);
+            let pattern = node.junction.and_then(|(index, node_index)| {
+                Some((index, node_index, network.junctions.get(index)?))
+            });
+            let decoded = pattern.and_then(|(index, node_index, junction)| {
+                Some((index, rule(&junction.kind, node_index, all.len())?))
+            });
+            match decoded {
+                Some((index, Rule::Toe { by_state })) => {
+                    state_counts[index] = by_state.len() as u8;
+                    if pattern.is_some_and(|(_, _, j)| {
+                        matches!(j.kind.as_str(), "cTurnoutPattern" | "c3WayPattern")
+                    }) {
+                        branches[index] = by_state.iter().map(|&i| all[i].ribbon).collect();
+                    }
+                    joins.insert(
+                        (all[0].ribbon, all[0].end),
+                        Join::Points {
+                            junction: index,
+                            exits: by_state.iter().map(|&i| target(&all[i])).collect(),
+                        },
+                    );
+                    for branch in &all[1..] {
+                        joins.insert(
+                            (branch.ribbon, branch.end),
+                            Join::Fixed(vec![target(&all[0])]),
+                        );
+                    }
+                }
+                Some((_, Rule::Across)) => {
+                    for (i, from) in all.iter().enumerate() {
+                        joins.insert(
+                            (from.ribbon, from.end),
+                            Join::Fixed(vec![target(&all[(i + 2) % all.len()])]),
+                        );
+                    }
+                }
+                None => {
+                    for from in all {
+                        let others: Vec<_> = all
+                            .iter()
+                            .filter(|other| *other != from)
+                            .map(target)
+                            .collect();
+                        // Without a pattern only a plain join of two goes anywhere: three or
+                        // more is a dead end (IDA, G03). ASSUMPTION(Q10): a pattern the game
+                        // has but that is not decoded (traverser, turntable, road patterns)
+                        // takes the first other connection.
+                        let others = if pattern.is_none() && all.len() != 2 {
+                            Vec::new()
+                        } else {
+                            others
+                        };
+                        if let Join::Fixed(list) = joins
+                            .entry((from.ribbon, from.end))
+                            .or_insert_with(|| Join::Fixed(Vec::new()))
+                        {
+                            list.extend(others);
+                        }
+                    }
+                }
+            }
+        }
+        let states = network
+            .junctions
+            .iter()
+            .map(|junction| initial_state(&junction.kind, &junction.state))
+            .collect();
+        Self {
+            lengths,
+            joins,
+            branching,
+            states,
+            state_counts,
+            branches,
+        }
+    }
+
+    /// Whether more than two ribbons meet at this end.
+    pub fn branches_at(&self, ribbon: Guid, end: End) -> bool {
+        self.branching.contains(&(ribbon, end))
+    }
+
+    pub fn length(&self, ribbon: Guid) -> Option<f32> {
+        self.lengths.get(&ribbon).copied()
+    }
+
+    /// The state of the points of junction `index` (a position in `Network::junctions`).
+    pub fn state(&self, junction: usize) -> Option<u8> {
+        self.states.get(junction).copied()
+    }
+
+    /// Sets the points of a junction. Returns false if it is unknown, a kind with no state
+    /// that moves traffic, or the state is out of range for it.
+    pub fn set_state(&mut self, junction: usize, state: u8) -> bool {
+        match (
+            self.states.get_mut(junction),
+            self.state_counts.get(junction),
+        ) {
+            (Some(slot), Some(&count)) if state < count => {
+                *slot = state;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sets the turnout or three-way so that the toe leads to the branch starting with
+    /// `branch` (the game sets the state to that connection's index minus one).
+    pub fn set_points_towards(&mut self, junction: usize, branch: Guid) -> bool {
+        let Some(state) = self
+            .branches
+            .get(junction)
+            .and_then(|branches| branches.iter().position(|id| *id == branch))
+        else {
+            return false;
+        };
+        self.set_state(junction, state as u8)
+    }
+
+    /// The ribbon to carry on along after `end` of `ribbon`, and the end it is entered at.
+    ///
+    /// Ribbons that are not in the network are skipped.
+    pub fn next(&self, ribbon: Guid, end: End) -> Option<(Guid, End)> {
+        self.next_preferring(ribbon, end, |_| true)
+    }
+
+    /// Like `next`, but a ribbon `wanted` accepts is taken before any other. At the toe of
+    /// points the exit the state selects counts as first, so `|_| true` follows the state.
+    pub fn next_preferring(
+        &self,
+        ribbon: Guid,
+        end: End,
+        wanted: impl Fn(Guid) -> bool,
+    ) -> Option<(Guid, End)> {
+        let known = |id: &Guid| self.lengths.contains_key(id);
+        match self.joins.get(&(ribbon, end))? {
+            Join::Fixed(joins) => {
+                let mut known = joins.iter().copied().filter(|(id, _)| known(id));
+                let first = known.clone().next();
+                known.find(|(id, _)| wanted(*id)).or(first)
+            }
+            Join::Points { junction, exits } => {
+                let chosen = *exits.get(usize::from(self.states[*junction]))?;
+                if !known(&chosen.0) {
+                    return None;
+                }
+                if wanted(chosen.0) {
+                    return Some(chosen);
+                }
+                exits
+                    .iter()
+                    .copied()
+                    .find(|(id, _)| known(id) && wanted(*id))
+                    .or(Some(chosen))
+            }
+        }
+    }
+}
+
+/// The state in the file's words, as the game's enum tables give them (IDA, G03).
+/// Every pattern constructor starts at 0.
+fn initial_state(kind: &str, name: &str) -> u8 {
+    match (kind, name) {
+        ("cTurnoutPattern", "turnOutState") => 1,
+        ("c3WayPattern", "turnOutLeftState") => 1,
+        ("c3WayPattern", "turnOutRightState") => 2,
+        ("cSingleSlipPattern", "crossingLineState") => 1,
+        ("cSingleSlipPattern", "mainLineState") => 2,
+        ("cDoubleSlipPattern", "slippingState2") => 1,
+        ("cDoubleSlipPattern", "mainLineState") => 2,
+        ("cDoubleSlipPattern", "crossingLineState") => 3,
+        ("cCrossingPattern", "crossing") => 1,
+        _ => 0,
+    }
+}
+
+/// A place on the track that faces one way along it, like a bogie.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackFollower {
+    pub ribbon: Guid,
+    /// Metres from the ribbon's start.
+    pub at: f32,
+    /// Facing towards the ribbon's finish.
+    pub forward: bool,
+}
+
+impl TrackFollower {
+    /// Moves `distance` metres the way the follower faces (negative goes backwards), across
+    /// as many ribbons as that takes. Returns how much could not be travelled because the
+    /// track ends, always positive or zero.
+    pub fn advance(&mut self, graph: &TrackGraph, distance: f32) -> f32 {
+        self.advance_preferring(graph, distance, |_| true)
+    }
+
+    /// `advance`, taking a ribbon `wanted` accepts where the track branches. Cars use it to
+    /// follow the ribbons the front of the train went over.
+    pub fn advance_preferring(
+        &mut self,
+        graph: &TrackGraph,
+        distance: f32,
+        wanted: impl Fn(Guid) -> bool,
+    ) -> f32 {
+        if distance.is_nan() {
+            return 0.0;
+        }
+        let Some(mut length) = graph.length(self.ribbon) else {
+            return distance.abs();
+        };
+        // Going backwards the follower moves against the way it faces, and keeps facing the
+        // same way round a node: only the direction of travel follows the ribbon entered.
+        let reversing = distance < 0.0;
+        let mut left = if self.forward { distance } else { -distance };
+        // Each pass crosses a node, so a bound keeps a loop of tiny ribbons from spinning.
+        for _ in 0..10_000 {
+            let position = self.at + left;
+            if (0.0..=length).contains(&position) {
+                self.at = position;
+                return 0.0;
+            }
+            let (end, excess) = if position > length {
+                (End::Finish, position - length)
+            } else {
+                (End::Start, -position)
+            };
+            self.at = if end == End::Finish { length } else { 0.0 };
+            let Some((next, entered)) = graph.next_preferring(self.ribbon, end, &wanted) else {
+                return excess;
+            };
+            self.ribbon = next;
+            length = graph.length(next).unwrap_or(0.0);
+            // Entered at the start we travel towards the finish, and the other way round.
+            let towards_finish = entered == End::Start;
+            self.forward = towards_finish != reversing;
+            self.at = if towards_finish { 0.0 } else { length };
+            left = if towards_finish { excess } else { -excess };
+        }
+        left.abs()
+    }
+
+    /// The direction of travel reversed.
+    pub fn turn_round(&mut self) {
+        self.forward = !self.forward;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Connection, Node, Ribbon};
+
+    fn ribbon(id: u64, length: f32) -> Ribbon {
+        Ribbon {
+            id: Guid([id, 0]),
+            length,
+            heights: vec![],
+            properties: vec![],
+            curves: vec![],
+            superelevated: false,
+        }
+    }
+
+    fn join(a: (u64, End), b: (u64, End)) -> Node {
+        let connection = |(id, end)| Connection {
+            ribbon: Guid([id, 0]),
+            end,
+        };
+        Node {
+            connections: vec![connection(a), connection(b)],
+            junction: None,
+        }
+    }
+
+    /// 1 (100 m) → 2 (50 m), where 2 is drawn the other way round, so 1's finish meets 2's finish.
+    fn graph() -> TrackGraph {
+        TrackGraph::new(&Network {
+            ribbons: vec![ribbon(1, 100.0), ribbon(2, 50.0), ribbon(3, 10.0)],
+            nodes: vec![
+                join((1, End::Finish), (2, End::Finish)),
+                join((2, End::Start), (3, End::Start)),
+            ],
+            junctions: vec![],
+        })
+    }
+
+    fn at(id: u64, at: f32, forward: bool) -> TrackFollower {
+        TrackFollower {
+            ribbon: Guid([id, 0]),
+            at,
+            forward,
+        }
+    }
+
+    fn tee() -> Vec<Connection> {
+        [(1, End::Finish), (2, End::Start), (3, End::Start)]
+            .map(|(id, end)| Connection {
+                ribbon: Guid([id, 0]),
+                end,
+            })
+            .to_vec()
+    }
+
+    fn three_way(state: &str) -> TrackGraph {
+        let node = Node {
+            connections: tee(),
+            junction: Some((0, 0)),
+        };
+        TrackGraph::new(&Network {
+            ribbons: vec![ribbon(1, 10.0), ribbon(2, 10.0), ribbon(3, 10.0)],
+            nodes: vec![node],
+            junctions: vec![crate::Junction {
+                kind: "cTurnoutPattern".into(),
+                state: state.into(),
+                manual: false,
+                entities: vec![],
+            }],
+        })
+    }
+
+    #[test]
+    fn turnout_toe_follows_the_state() {
+        let mut graph = three_way("straightOnState");
+        assert_eq!(
+            graph.next(Guid([1, 0]), End::Finish),
+            Some((Guid([2, 0]), End::Start))
+        );
+        assert!(graph.set_state(0, 1));
+        assert_eq!(
+            graph.next(Guid([1, 0]), End::Finish),
+            Some((Guid([3, 0]), End::Start))
+        );
+        assert!(!graph.set_state(0, 2));
+        assert!(graph.set_points_towards(0, Guid([2, 0])));
+        assert_eq!(graph.state(0), Some(0));
+        assert_eq!(three_way("turnOutState").state(0), Some(1));
+    }
+
+    #[test]
+    fn turnout_branches_run_through_to_the_toe() {
+        let mut graph = three_way("straightOnState");
+        for state in 0..2 {
+            graph.set_state(0, state);
+            for branch in [2, 3] {
+                assert_eq!(
+                    graph.next(Guid([branch, 0]), End::Start),
+                    Some((Guid([1, 0]), End::Finish))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn three_connections_without_points_end_the_track() {
+        let mut network = Network {
+            ribbons: vec![ribbon(1, 10.0), ribbon(2, 10.0), ribbon(3, 10.0)],
+            ..Network::default()
+        };
+        network.nodes.push(Node {
+            connections: tee(),
+            junction: None,
+        });
+        let graph = TrackGraph::new(&network);
+        assert_eq!(graph.next(Guid([1, 0]), End::Finish), None);
+    }
+
+    /// One node of `kind` as pattern node `index`, whose connections are ribbons 1.. (all
+    /// entered at their start).
+    fn pattern_graph(kind: &str, state: &str, index: i32, connections: u64) -> TrackGraph {
+        TrackGraph::new(&Network {
+            ribbons: (1..=connections).map(|id| ribbon(id, 10.0)).collect(),
+            nodes: vec![Node {
+                connections: (1..=connections)
+                    .map(|id| Connection {
+                        ribbon: Guid([id, 0]),
+                        end: End::Start,
+                    })
+                    .collect(),
+                junction: Some((0, index)),
+            }],
+            junctions: vec![crate::Junction {
+                kind: kind.into(),
+                state: state.into(),
+                manual: false,
+                entities: vec![],
+            }],
+        })
+    }
+
+    /// The connection (1-based, as the ribbon id) reached from connection `from`.
+    fn leads(graph: &TrackGraph, from: u64) -> Option<u64> {
+        graph
+            .next(Guid([from, 0]), End::Start)
+            .map(|(id, _)| id.0[0])
+    }
+
+    #[test]
+    fn crossing_goes_straight_across() {
+        let graph = pattern_graph("cCrossingPattern", "crossing", 0, 4);
+        let across: Vec<_> = (1..=4).map(|from| leads(&graph, from)).collect();
+        assert_eq!(across, [Some(3), Some(4), Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn single_slip_follows_its_state() {
+        let mut graph = pattern_graph("cSingleSlipPattern", "slippingState", 0, 3);
+        assert_eq!(leads(&graph, 1), Some(3));
+        assert!(graph.set_state(0, 1));
+        assert_eq!(leads(&graph, 1), Some(2));
+        assert!(graph.set_state(0, 2));
+        assert_eq!(leads(&graph, 1), Some(2));
+        assert!(!graph.set_state(0, 3));
+        assert_eq!((leads(&graph, 2), leads(&graph, 3)), (Some(1), Some(1)));
+        let across = pattern_graph("cSingleSlipPattern", "mainLineState", 2, 4);
+        assert_eq!(leads(&across, 1), Some(3));
+        assert_eq!(across.state(0), Some(2));
+    }
+
+    #[test]
+    fn double_slip_follows_its_state() {
+        let names = [
+            "slippingState1",
+            "slippingState2",
+            "mainLineState",
+            "crossingLineState",
+        ];
+        for (state, name) in names.iter().enumerate() {
+            let graph = pattern_graph("cDoubleSlipPattern", name, 3, 3);
+            assert_eq!(graph.state(0), Some(state as u8));
+            assert_eq!(leads(&graph, 1), Some(if state < 2 { 3 } else { 2 }));
+            assert_eq!((leads(&graph, 2), leads(&graph, 3)), (Some(1), Some(1)));
+        }
+        let across = pattern_graph("cDoubleSlipPattern", "", 4, 4);
+        assert_eq!(leads(&across, 2), Some(4));
+    }
+
+    #[test]
+    fn patterns_not_decoded_take_the_first_other() {
+        let graph = pattern_graph("cTurntablePattern", "", 0, 3);
+        assert_eq!(leads(&graph, 2), Some(1));
+    }
+
+    #[test]
+    fn stays_on_a_ribbon() {
+        let mut follower = at(1, 10.0, true);
+        assert_eq!(follower.advance(&graph(), 30.0), 0.0);
+        assert_eq!(follower, at(1, 40.0, true));
+        assert_eq!(follower.advance(&graph(), -15.0), 0.0);
+        assert_eq!(follower, at(1, 25.0, true));
+    }
+
+    #[test]
+    fn crosses_a_node_and_turns_round() {
+        let mut follower = at(1, 90.0, true);
+        assert_eq!(follower.advance(&graph(), 25.0), 0.0);
+        // Entered 2 at its finish, so it now faces the start.
+        assert_eq!(follower, at(2, 35.0, false));
+    }
+
+    #[test]
+    fn keeps_going_over_several_ribbons() {
+        let mut follower = at(1, 90.0, true);
+        // 10 to the node, 50 over ribbon 2, 5 of ribbon 3.
+        assert_eq!(follower.advance(&graph(), 65.0), 0.0);
+        assert_eq!(follower, at(3, 5.0, true));
+    }
+
+    #[test]
+    fn backwards_goes_the_other_way() {
+        let mut follower = at(3, 5.0, true);
+        assert_eq!(follower.advance(&graph(), -65.0), 0.0);
+        // Still facing the way it did over the junctions: along 3, 2 and 1 it faced the
+        // finish, the start, and the finish again.
+        assert_eq!(follower, at(1, 90.0, true));
+        assert_eq!(follower.advance(&graph(), -40.0), 0.0);
+        assert_eq!(follower, at(1, 50.0, true));
+    }
+
+    #[test]
+    fn a_car_behind_faces_the_way_the_front_does() {
+        // The front is on 3 facing its finish; a car 65 m behind is on 1. Moving the
+        // follower back and then forward again must bring it to the same place and facing.
+        let graph = graph();
+        let front = at(3, 5.0, true);
+        let mut car = front;
+        car.advance(&graph, -65.0);
+        car.advance(&graph, 65.0);
+        assert_eq!(car.ribbon, front.ribbon);
+        assert_eq!(car.forward, front.forward);
+        assert!((car.at - front.at).abs() < 1e-4);
+    }
+
+    #[test]
+    fn stops_at_the_end_of_the_track() {
+        let mut follower = at(3, 5.0, true);
+        let left = follower.advance(&graph(), 20.0);
+        assert!((left - 15.0).abs() < 1e-5);
+        assert_eq!(follower, at(3, 10.0, true));
+
+        let mut follower = at(1, 10.0, false);
+        let left = follower.advance(&graph(), 15.0);
+        assert!((left - 5.0).abs() < 1e-5);
+        assert_eq!(follower, at(1, 0.0, false));
+    }
+
+    #[test]
+    fn unknown_ribbon_does_not_move() {
+        let mut follower = at(9, 0.0, true);
+        assert_eq!(follower.advance(&graph(), 5.0), 5.0);
+        assert_eq!(follower.advance(&graph(), f32::NAN), 0.0);
+    }
+}

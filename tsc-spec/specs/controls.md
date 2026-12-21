@@ -1,0 +1,165 @@
+# Controls
+
+Status: draft
+Related Lua API: [GetControlValue](lua-api/GetControlValue.md), [SetControlValue](lua-api/SetControlValue.md), [GetControlTargetValue](lua-api/GetControlTargetValue.md), [SetControlTargetValue](lua-api/SetControlTargetValue.md), [GetControlMinimum](lua-api/GetControlMinimum.md), [GetControlMaximum](lua-api/GetControlMaximum.md), [ControlExists](lua-api/ControlExists.md), [LockControl](lua-api/LockControl.md), [OnControlValueChange](lua-api/OnControlValueChange.md)
+Evidence: capture `capture-20261218-220015` (Class 166, throttle and reverser moved by the player) with `tq track ... OnControlValueChange --min 0.004 --script <front engine>`; settings read from the vehicle's own blueprint. Points marked *static* come from static analysis only.
+
+## Purpose
+Every lever, switch, button and gauge of a vehicle is a named number. Player input, scripts and
+the engine simulation all read and write these numbers.
+
+## Inputs
+Settings of each control, from the vehicle blueprint:
+
+| Input | Units | Range | Source |
+|---|---|---|---|
+| Name | - | - | `ControlName` |
+| Minimum, maximum | control's own | any, e.g. -1 to 1 | `MinimumValue`, `MaximumValue` |
+| Default | control's own | within the limits | `DefaultValue` |
+| Speed | value units per second | 0 and up | `DigitalInputSensitivity` (keys) |
+| Evenly spaced notches | count | 2 and up | `NumberOfNotches` |
+| Listed notches | control's own | within the limits | `Value` of each notch |
+| Rests in a notch | yes/no | | `RestInNotchedPosition` |
+| Springs back | yes/no | buttons only | `AutoRelease` |
+| Difficulty | StopGo, StopGoOnly, Intermediate, Expert | | `DifficultyType` |
+
+## Outputs
+| Output | Units | Range | Consumer |
+|---|---|---|---|
+| Value | control's own | minimum to maximum | scripts, engine simulation, cab animation |
+| Change report | name, 0, new value | | `OnControlValueChange` |
+
+## Behaviour
+
+### Setting a value
+1. Any value that is set is limited to the minimum and maximum (*static*).
+2. The cab animation uses the position `p = (v - min) / (max - min)`, or 1 if max is not above
+   min (*static*).
+
+### Moving a lever
+3. A lever has a value and, while it is moving, a target. Holding a key sets the target to the
+   maximum or the minimum (*static*; confirmed in IDA: the control container's `IncreaseControlStart` / `DecreaseControlStart`, vtable 0x181299a00 slots +208 / +224, copy the definition's maximum / minimum into the target, notched or not). `GetControlTargetValue` returns that stored target field whether or not a movement is in progress (0x180bae470 reads it without a flag test).
+4. Each frame the value moves toward the target by `s · dt`, where `s` is the speed setting and
+   `dt` is the same capped time step as in [Update](script-lifecycle.md). If the step would pass
+   the target, the value becomes the target and the movement ends. With `s = 0` it jumps straight to the target.
+5. `s` is in value units, not a share of the range: the reverser (range -1 to 1, `s = 1`) takes
+   1 s from 0 to 1.
+
+### Who applies the change
+6. **The game does not change the value itself if the script handles it.** For each step it calls
+   `OnControlValueChange(name, 0, newValue)`. If the script defines that function and it runs
+   without error, the game does nothing more. The script must call `SetControlValue`, or the
+   lever does not move (*static*; in the trace the Class 166 script makes exactly one such call
+   for each of its 2,401 callbacks).
+7. If there is no such function, or it fails, the game sets the value itself (*static*).
+8. `SetControlValue` does not call `OnControlValueChange`. So setting a control inside the callback is
+   safe, and a script is not told about values that it or another script sets.
+
+### Letting go
+9. A lever that rests in notches moves to the nearest one, at the same speed `s`:
+   - Listed notches: the notch with the smallest `|v - notch|`. In a tie, the first in the list (*static*).
+   - `N` evenly spaced notches: number `k = floor(p·(N - 1) + 0.5)`, value
+     `min + k/(N - 1)·(max - min)`.
+10. A notched lever that does not rest in notches stops where it is (*static*). So does a lever without notches.
+11. A button that springs back moves to its minimum at speed `s`.
+
+Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlStop`, vtable +216 / +232, call `cEngineSimCabControls::StopControl`; the three controllers `cEngineSimController_StopGo` / `_Intermediate` / `_Expert` share one `cEngineSimController::StopControl`): on a stop action the notch chooser `cEngineSimCabControls::GetCurrentNotch` answers "no notch rule" (the lever stops where it is, rule 10), "no notch found" (a spring-back element then sends the target to the minimum, rule 11, else the lever stops), or a notch value, which becomes the target (rules 9, 4). Evenly spaced notches use `k = floor(p·(N-1) + 0.5)`. The listed-notch scan walks the list in order and keeps the earlier notch on a tie.
+
+11a. `ToggleControl` (vtable +240, `cControlContainer::ToggleControl`): the target becomes the maximum if the stored target equals the minimum, otherwise the minimum. A control that is idle has its value as target (rule 3a), so on a switch at 0 of 0..1 it goes to 1, and a 3-position switch standing at 1 of 0..2 goes to 0.
+3a. (Related to rule 3.) The container's update (0x180ba9f70) sets every control's target to its default once, with the movement flag raised, so a new control moves to its default. After that, each update copies the value into the target of every idle control (one with no movement and no active link) before stepping it. `SetControlValue` leaves the target alone until that update.
+
+### Linked levers
+12. A lever can drive other controls. Each link has a source range and an output range. Inside the
+    source range the output is linear; outside it, the output stays at the nearer end. The result is
+    both the value and the target of the driven control (*static*).
+
+### Difficulty and locking
+13. The player can use a control only at these difficulty levels (*static*):
+
+    | Setting | Simple | Intermediate | Expert |
+    |---|---|---|---|
+    | StopGo | yes | yes | yes |
+    | StopGoOnly | yes | no | no |
+    | Intermediate | no | yes | yes |
+    | Expert | no | no | yes |
+14. A locked control ignores the player. Scripts can still change it (*static*).
+
+### Lua functions
+15. `index` selects between controls with the same name, counting from 0 (*static*).
+16. For an unknown control, `GetControlValue`, `GetControlTargetValue`, `GetControlMinimum` and
+    `GetControlMaximum` return nothing (nil in Lua), and the functions that set something do nothing.
+    None raises an error (*static*).
+17. `SetControlTargetValue` starts a movement as in rule 4, so `OnControlValueChange` is called on the way.
+    The target itself is not limited (*static*).
+
+## Timing
+- Lever movement happens once per frame, after the scripts' `Update`.
+- In a new scenario each control that has a lever, button or gauge in the cab starts at 0 and moves to its
+  default as in rule 4 (Class 166: `ThrottleAndBrake` to 0.25, `SimpleChangeDirection` to 1, both as in
+  its data). A control with `s = 1` and default 1 takes 1 s.
+- After a resumed save, each of those controls is reported once with its saved value, with no movement.
+
+## Edge cases
+- A slow frame moves levers by at most `s/15`.
+- A short key press on a notched lever can spring back: 0.2 s moved the reverser to 0.22, and it returned to 0.
+
+Checks for an implementation (Class 166, `s = 1`, notches 0, 0.08, 0.18, 0.25, 0.35, 0.45, 0.55, 0.65,
+0.75, 0.85, 0.9, 1):
+
+| Let go at | Settles at |
+|---|---|
+| 0.669 | 0.65 |
+| 0.798 | 0.75 |
+| 0.928 | 0.9 |
+| 0.731 | 0.75 |
+| 0.511 | 0.55 |
+
+## IDA references
+
+| Function | Address | What is there |
+|---|---|---|
+| `cControlContainer::IncreaseControlStart` / `IncreaseControlStop` | 0x180bac560 / 0x180bac640 | vtable +208 / +216; start copies the maximum into the target and raises the flag, stop calls `StopControl` |
+| `cControlContainer::DecreaseControlStart` / `DecreaseControlStop` | 0x180bac710 / 0x180bac7f0 | vtable +224 / +232; the same with the minimum |
+| `cControlContainer::ToggleControl` | 0x180bac8c0 | vtable +240, rule 11a |
+| `cControlContainer::cChildControl::SetTarget` | 0x180bb2510 | target = value, flag raised |
+| `cControlContainer::cChildControl::Advance` | 0x180bb2720 | value steps towards the target by `s·dt` (rule 4) |
+| container update | 0x180ba9f70 | rule 3a |
+| `cEngineSimCabControls::StopControl` / `GetCurrentNotch` | 0x180c41c20 / 0x180c41c50 | stop actions, notch chooser (rules 9-11) |
+| `cEngineSimController::StopControl` | 0x180c40da0 | shared by the StopGo, Intermediate and Expert controllers |
+| `cControlContainer::Lua_*` | 0x180bae020 .. 0x180baec40 | the Lua functions; `GetControlTargetValue` (0x180bae470) reads the stored target, `SetControlTargetValue` (0x180bae560) writes it and raises the flag |
+| `ResolveActionControl` | 0x180f03380 | HUD only (`cHUDControls.cpp`): `Regulator` becomes `VirtualThrottle` / `ThrottleAndBrake`, `TrainBrakeControl` becomes `VirtualBrake` / `M8Brake` / `EngineBrakeControl` ... by `HUDControlID` 104 / 105 / 106. Mapper keys do not pass through it. |
+| `GetRegulatorFraction` | 0x180bec980 | physics: `Regulator` value over its maximum, else the `CombinedThrottleBrake` notch state (see "Power the physics reads") |
+| `cEngineSimBrakeControl::getCombinedThrottleFraction` | 0x180bfa0b0 | `1 - within` when the combined control's notch is `Throttle`, else 0 |
+| `cEngineSimBrakeControl::setCombinedThrottleBrakeValue` | 0x180bf9e70 | asks for power `t`: notch `Throttle`, position `1 - t` (asserts 0 ≤ t ≤ 1) |
+| `cEngineSimCabControls::GetNotchState` / `SetCurrentNotch` | 0x180c422a0 / 0x180c42510 | value ⇄ (notch identifier, position in the notch) |
+| `cEngineSimCabControls::FindIrregularNotchedElement` | 0x180c42b00 | the first irregular notched element of the control, any difficulty |
+
+## Power the physics reads
+*Static* (IDA, `GetRegulatorFraction` 0x180bec980 and the functions around it). The engine never splits
+`ThrottleAndBrake`; only a vehicle's script does (the Class 166 and 375 write `Regulator` and `TrainBrakeControl`).
+
+1. If the vehicle has a control `Regulator`: power = value / maximum, or 0 if the value or the maximum is not above 0
+   (the minimum is ignored).
+2. Else, if it has a control `CombinedThrottleBrake` (named by input mappers of vehicles such as the HST and the
+   Class 101; not in any loose blueprint): its state is a notch identifier and a position `p` in 0..1 inside the notch.
+   Power = `1 - p` when the identifier is `Throttle`, else 0.
+3. Else 0. A vehicle with only `ThrottleAndBrake` and no script has no power.
+
+Notch state: the control's first irregular notched element (whatever its difficulty) lists notches with an
+`Identifier` and a start `Value`, in ascending order. A value `v` is in notch `i` when `start_i ≤ v < start_(i+1)`;
+the last notch runs to the control's maximum. `p = (v - start_i) / (end_i - start_i)`. A value below the first start
+reads as the last notch with `p` worked out from it. Setting a state sets the *target* to
+`start_i + p · (end_i - start_i)`. Asking for power `t` sets state (`Throttle`, `1 - t`).
+
+Notch identifiers the brake control knows (index: name): 0 Direct, 1 MaxQuickRelease, 2 HoldLapped, 3 Hold,
+4 SelfLapped, 5 NeutralHandleOff, 6 MinimalReduction, 7 FullService, 8 Suppression, 9 Emergency,
+10 GraduatedQuickRelease, 11 Release, 12 ReleaseLapped, 13 EPApply, 14 EPHold, 15 Running, 16 GraduatedSelfLap,
+17 Apply, 18 ContinuousService, 19 GraduatedSelfLapLimited, 20 GraduatedSelfLapLimitedHolding,
+21 GraduatedSelfLapLimitedKeepPressure, 22 Throttle. (`cEngineSimBrakeControl::getBrakeStateFromIdentifier`, 0x180bf9670.)
+The brake side of a combined lever (the brake control's use of these, 0x180bfa210) is not worked out.
+
+## Open questions
+- `ApplyToConsist`: which vehicles get the value, and when?
+- Analogue input (joystick, RailDriver): how `AnalogInputSensitivity` is used. Mouse input is in [cab-input.md](cab-input.md).
+- How controls without a cab element (such as `RPM`) get their default.
+- A target outside the limits: does the movement ever end? (`cControlContainer::cChildControl::Advance`, 0x180bb2720: the value steps by `s·dt` towards the stored target, and the movement ends when the next step would pass it or `s` is 0; the target is not limited there, so a target beyond the range moves the value beyond the range unless the setter limits it. Not confirmed which.)

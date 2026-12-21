@@ -1,0 +1,8 @@
+# No C toolchain or Windows SDK needed: rustc writes the import libraries itself and
+# its bundled LLD links. One-off setup: rustup target add x86_64-pc-windows-msvc
+[build]
+target = "x86_64-pc-windows-msvc"
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+rustflags = ["-Clink-arg=/NODEFAULTLIB"]

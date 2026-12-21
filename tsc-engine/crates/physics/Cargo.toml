@@ -1,0 +1,11 @@
+[package]
+name = "physics"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+controls = { version = "0.1.0", path = "../controls" }

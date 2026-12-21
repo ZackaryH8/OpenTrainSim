@@ -1,0 +1,7 @@
+target/
+# Game files never get committed.
+*.bin
+*.ap
+*.exe
+*.dll
+*.otst
