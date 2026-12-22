@@ -4,6 +4,7 @@
 //! rectangles are those of `Dialogs/DriverInterface*.dlg` and `Dialogs/HUD/*.dlg`, 1024 units
 //! across; how the groups sit beside each other follows the guide's pictures.
 
+use crate::camera::View;
 use std::path::Path;
 
 use render::{Image, Overlay, Renderer};
@@ -43,7 +44,7 @@ impl Lever {
     }
 
     /// Percent of the end it is moved towards: a lever with braking below 0 reads -100 to 100.
-    fn percent(self) -> f32 {
+    pub(crate) fn percent(self) -> f32 {
         let end = if self.value < 0.0 {
             -self.min
         } else {
@@ -115,6 +116,16 @@ pub enum Viewpoint {
     Cab,
     Chase,
     Free,
+}
+
+impl Viewpoint {
+    pub fn of(view: View) -> Self {
+        match view {
+            View::Cab => Self::Cab,
+            View::Free => Self::Free,
+            _ => Self::Chase,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]

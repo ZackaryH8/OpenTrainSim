@@ -3,10 +3,12 @@ use std::path::PathBuf;
 use glam::DVec3;
 use render::Camera;
 
+use crate::camera::{BASE_FOV, View};
 use crate::hud::Mode;
 
 pub const USAGE: &str = "\
-usage: viewer MODEL.GeoPcDx [options]
+usage: viewer [options]                    choose a route and train in the window
+       viewer MODEL.GeoPcDx [options]
        viewer RailWorks/Content/Routes/ID [options]
 
   --camera X,Y,Z,YAW,PITCH   start here (metres, degrees) instead of beside the model or above
@@ -21,35 +23,41 @@ usage: viewer MODEL.GeoPcDx [options]
   --loco VEHICLE.bin         drive the --train: its blueprint (mass, resistance, electric engine)
                              sets how it moves, and --speed is not used
   --consist TRAIN.bin        on a route, start this ready-made train (from a pack's PreLoad folder)
-                             at a spawn point, and drive it. Without --consist (and --loco), a
-                             menu in the window picks a scenario, a start and a train
-  --scenario NAME            with --consist: the scenario, by the start of its folder name
-                             (the first with a spawn point)
+                             at a spawn point, and drive it. Without --consist, --scenario and
+                             --loco, a menu in the window picks a scenario, a start and a train
+  --scenario NAME            on a route, the scenario, by the start of its folder name (the
+                             first that fits). Without --consist, drive the train it has placed
+                             for the player
   --spawn N                  with --consist: which spawn point of the scenario, from 0 (0)
-  --cab                      start in the driver's seat (V in the window)
+  --clock HH:MM              with --consist or --scenario: the time of day to start at, not the scenario's
+  --view NAME                the camera to start with: cab, front, headout, rear, trackside,
+                             passenger, coupling, yard or free. A driven train starts in the cab
   --throttle 0..1            the throttle to start with when driving (0)
   --time SECONDS             start animated textures this far in
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
   --hud full|minimal|off     which HUD a driven train starts with (full)
   --screenshot FILE.png      save one picture instead of opening a window
+  --ui setup|pause|settings|controls
+                             with --screenshot: the screen of the interface to show
 
-In the window: hold a mouse button and move to look, W A S D to fly, E and Q for up and
-down, Shift for faster, Escape to quit.
-Following a train (C): hold a mouse button to turn round it, the wheel zooms the lens, Up and
-Down move nearer and further, Left and Right turn, Shift for faster; with Control, Up and Down
-tilt and Left and Right look at the next vehicle.
-Menu: Up and Down choose, Enter goes on, Backspace goes back, Escape closes it. M opens it again.
-Driving (--loco or a menu train): hold Up or Down to move the throttle lever (the train's combined throttle
-and brake, or its throttle), let go to settle in a notch; ' and ; apply and release a separate
-train brake; X returns the lever to 0, R changes the reverser (forwards, neutral, backwards),
-F4 shows or hides the full HUD, F3 the minimal one, F5 (with the HUD off) engine information;
-C follows the train with the camera, V looks from the driver's seat (hold the right mouse
-button to look around). In the cab, point at a lever or switch to see its name, click a button
-or switch, and drag a lever with the left button.";
+Cameras, with the game's keys: 1 cab, 2 outside the front, Shift+2 head out of the window,
+3 outside the rear, 4 beside the track, 5 passenger, 6 coupling, 7 overhead, 8 free. Hold the
+right mouse button to look round; the wheel zooms. Arrows move the camera, Shift for faster:
+cab: Up / Down zoom, Left / Right change seat; outside: Up / Down nearer / further, Left / Right
+turn, and with Control tilt and change vehicle; head out: Left / Right change side, Up / Down
+look forwards / back; passenger: as the cab, Control with Left / Right walks; coupling: Left /
+Right / Up pick the side, Down zooms away, Control steps along the train; overhead: height; free:
+fly, with Control Up / Down rise and sink.
+G switches the next points ahead of the train, Shift+G the next behind it.
+Driving: the keys of the train's own input mapper, such as A / D for the throttle and brake and
+W / S for the reverser. In the cab, point at a lever or switch to see its name, click a button or
+switch, and drag a lever with the left button.
+Also: Escape pauses and leads to the choice of route and train, Ctrl+Q quits, F11 full screen,
+F3 minimal HUD, F4 full HUD, F5 engine information with the HUD off.";
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Args {
-    /// A model, or the folder of a route.
+    /// A model, or the folder of a route; empty to choose in the window.
     pub path: PathBuf,
     /// Metres.
     pub distance: f64,
@@ -73,26 +81,35 @@ pub struct Args {
     pub scenario: Option<String>,
     /// Which spawn point of the scenario.
     pub spawn: usize,
+    /// The time of day to start at, seconds since midnight.
+    pub clock: Option<u32>,
     pub screenshot: Option<PathBuf>,
-    /// Start in the driver's seat.
-    pub cab: bool,
+    /// The camera to start with.
+    pub view: Option<View>,
     /// The HUD to start with.
     pub hud: Mode,
     /// Where the control panel listens; 0 for nowhere.
     pub panel: u16,
+    /// The screen of the interface to take a screenshot of.
+    pub ui: Option<String>,
+    /// Whether `--hud` and `--distance` were given, which then count over the settings.
+    pub hud_given: bool,
+    pub distance_given: bool,
 }
 
 /// Vertical field of view in radians.
-pub const FOV: f32 = 0.8;
+pub const FOV: f32 = BASE_FOV;
 
 /// `None` if the user asked for help.
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
     let (mut poses, mut set) = (Vec::new(), Vec::new());
-    let (mut panel, mut cab, mut hud) = (8787, false, Mode::Full);
+    let (mut panel, mut view, mut hud) = (8787, None, Mode::Full);
     let (mut time, mut distance) = (0.0, 4000.0);
     let (mut train, mut speed, mut loco, mut throttle) = (None, 20.0, None, 0.0);
     let (mut consist, mut scenario, mut spawn) = (None, None, 0);
+    let (mut clock, mut ui) = (None, None);
+    let (mut hud_given, mut distance_given) = (false, false);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -122,13 +139,24 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             "--distance" => {
                 let kilometres = parse_number("--distance", &value()?)?;
                 distance = kilometres.clamp(0.0, 30.0) * 1000.0;
+                distance_given = true;
             }
             "--train" => train = Some(value()?.into()),
             "--speed" => speed = parse_number("--speed", &value()?)?,
             "--throttle" => {
                 throttle = parse_number("--throttle", &value()?)?.clamp(0.0, 1.0) as f32
             }
-            "--cab" => cab = true,
+            "--clock" => clock = Some(parse_clock(&value()?)?),
+            "--view" => {
+                let text = value()?;
+                view = Some(
+                    View::ALL
+                        .into_iter()
+                        .find(|(_, name)| *name == text)
+                        .ok_or_else(|| format!("--view does not have a camera called {text:?}"))?
+                        .0,
+                );
+            }
             "--loco" => loco = Some(value()?.into()),
             "--consist" => consist = Some(value()?.into()),
             "--scenario" => scenario = Some(value()?),
@@ -139,7 +167,15 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                     .parse()
                     .map_err(|_| format!("--panel needs a port number, not {text:?}"))?;
             }
+            "--ui" => {
+                let text = value()?;
+                if !["setup", "pause", "settings", "controls"].contains(&text.as_str()) {
+                    return Err(format!("--ui does not have a screen called {text:?}"));
+                }
+                ui = Some(text);
+            }
             "--hud" => {
+                hud_given = true;
                 hud = match value()?.as_str() {
                     "full" => Mode::Full,
                     "minimal" => Mode::Minimal,
@@ -153,7 +189,19 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             _ => path = Some(arg.into()),
         }
     }
-    let path = path.ok_or("no model or route given")?;
+    // Without a route there is nothing for these to work on.
+    if path.is_none()
+        && (!hidden.is_empty()
+            || !poses.is_empty()
+            || !set.is_empty()
+            || train.is_some()
+            || loco.is_some()
+            || consist.is_some()
+            || scenario.is_some())
+    {
+        return Err("no model or route given".to_owned());
+    }
+    let path = path.unwrap_or_default();
     if loco.is_some() && train.is_none() {
         return Err("--loco needs --train, the model to drive".to_owned());
     }
@@ -172,16 +220,29 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         consist,
         scenario,
         spawn,
+        clock,
         screenshot,
-        cab,
+        view,
         hud,
         panel,
+        ui,
+        hud_given,
+        distance_given,
     }))
 }
 
 fn parse_number(option: &str, text: &str) -> Result<f64, String> {
     text.parse()
         .map_err(|_| format!("{option} needs a number, not {text:?}"))
+}
+
+/// `HH:MM` as seconds since midnight.
+fn parse_clock(text: &str) -> Result<u32, String> {
+    text.split_once(':')
+        .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
+        .filter(|&(h, m)| h < 24 && m < 60)
+        .map(|(h, m)| h * 3600 + m * 60)
+        .ok_or_else(|| format!("--clock needs HH:MM, not {text:?}"))
 }
 
 fn parse_camera(text: &str) -> Result<Camera, String> {
@@ -241,6 +302,16 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_time_of_day() {
+        let clock = |line: &str| parsed(line).unwrap().unwrap().clock;
+        assert_eq!(clock("a --clock 00:00"), Some(0));
+        assert_eq!(clock("a --clock 23:59"), Some(86_340));
+        for line in ["a --clock 24:00", "a --clock 12:60", "a --clock 12"] {
+            assert!(parsed(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
     fn rejects_mistakes() {
         for line in [
             "--hide a",
@@ -252,6 +323,7 @@ mod tests {
             "a --speed fast",
             "a --loco b.bin",
             "a --camera 1,2",
+            "a --view roof",
         ] {
             assert!(parsed(line).is_err(), "{line}");
         }

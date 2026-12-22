@@ -1,17 +1,19 @@
 //! A player's hands on a train: the levers, and the physics that answers them.
 
 use std::cell::{Ref, RefCell, RefMut};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use assets::Library;
 use controls::ControlSet;
 use glam::Mat3;
 use physics::{Car, Consist, Controls, Curve, Diesel, Electric, Engine, Resistance};
 use script::{
-    Callback, Event, ScenarioState, ScriptHost, ScriptId, ScriptKind, Value, VehicleObject,
+    Callback, Message, ScenarioState, ScriptHost, ScriptId, ScriptKind, TrackProfile, Value,
+    VehicleObject,
 };
 use winit::keyboard::KeyCode;
 use world::{
@@ -24,6 +26,8 @@ use crate::audio::{Audio, AudioVehicle, Under};
 use crate::cab_input::CabInput;
 use crate::hud::{Lever, Reading};
 use crate::loader::Result;
+
+const DOORS: [&str; 2] = ["DoorsOpenCloseRight", "DoorsOpenCloseLeft"];
 
 /// A reading of the instruments.
 pub struct Gauges {
@@ -43,6 +47,8 @@ pub struct Vehicle {
     pub blueprint: std::path::PathBuf,
     /// Faces the back of the train.
     pub flipped: bool,
+    /// The running number to give it; `None` for one from its numbering list.
+    pub number: Option<String>,
 }
 
 /// The notches the `EmergencyBrake` button moves a brake lever to, the first one it has
@@ -68,7 +74,7 @@ enum Units {
 
 /// Writes a gauge in each of the units a cab may have a control for: `<name>PSI`, `<name>BAR`
 /// and `<name>INCHES` (IDA 0x180bef8d0).
-// ASSUMPTION(Q67): a vacuum pressure in `PSI` and `BAR` is the inches of mercury converted.
+// ASSUMPTION(Q68): a vacuum pressure in `PSI` and `BAR` is the inches of mercury converted.
 fn apply_pressure(controls: &mut ControlSet, name: &str, value: f32, units: Units) {
     const PSI_PER_INCH: f32 = 0.491_154;
     let psi = match units {
@@ -98,6 +104,9 @@ pub(crate) const LEVEL: controls::Difficulty = controls::Difficulty::Expert;
 /// The most script messages (`Print`, errors) shown in all.
 const LOG_LIMIT: usize = 200;
 
+/// The distances of each vehicle's front and rear on a [`TrackProfile`].
+pub type Places = Vec<(f32, f32)>;
+
 pub struct Drive {
     consist: Consist,
     /// The driven vehicle: its levers, and what its scripts see and set.
@@ -111,8 +120,12 @@ pub struct Drive {
     /// Which vehicles face the back of the train.
     flipped: Vec<bool>,
     host: ScriptHost,
+    /// What the scripts' scenario and global calls see.
+    scenario: Rc<RefCell<ScenarioState>>,
     /// The driven vehicle has a script that handles its levers; otherwise the engine does it.
     scripted: bool,
+    /// The scenario's own script is loaded.
+    scenario_script: bool,
     logged: usize,
     /// The lever the throttle keys move: the combined throttle and brake if the vehicle has
     /// one, else the throttle. `None` if it has neither.
@@ -144,6 +157,8 @@ pub struct Drive {
     cab_input: CabInput,
     /// Whether the driven vehicle's scripts were last told the camera is in its cab.
     camera_in_cab: bool,
+    /// The line, for the scripts, and each vehicle's front and rear on it.
+    line: Option<(Rc<TrackProfile>, Places)>,
 }
 
 impl Drive {
@@ -152,6 +167,7 @@ impl Drive {
         let vehicle = Vehicle {
             blueprint: path.to_owned(),
             flipped: false,
+            number: None,
         };
         Self::open_consist(library, &[vehicle], 0, throttle)
     }
@@ -195,10 +211,11 @@ impl Drive {
             .map(|(blueprint, _)| (blueprint.front_pivot - blueprint.back_pivot).abs())
             .sum();
         let cab = blueprint.cab_camera.as_ref().and_then(|id| {
-            let file = library.find_blueprint(&id.provider, &id.product, &id.path)?;
-            let read = std::fs::read(&file).map_err(|e| e.to_string());
-            read.and_then(|bytes| CabCamera::read(&bytes).map_err(|e| e.to_string()))
-                .map_err(|error| eprintln!("{}: {error}", file.display()))
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path)?;
+            bytes
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| CabCamera::read(&bytes).map_err(|e| e.to_string()))
+                .map_err(|error| eprintln!("{}: {error}", id.path))
                 .ok()
         });
         let cab_model = library
@@ -246,7 +263,8 @@ impl Drive {
         vehicle.state.has_key = true;
         let vehicle = vehicle.into_ref();
         let reader = library.clone();
-        let mut host = ScriptHost::new(ScenarioState::new().into_ref(), move |path| {
+        let scenario = ScenarioState::new().into_ref();
+        let mut host = ScriptHost::new(scenario.clone(), move |path| {
             reader.read(&in_assets(path))?.ok()
         });
         // The game's own `io.open` reads loose files only, from its folder.
@@ -256,17 +274,42 @@ impl Drive {
         let mut owners = HashMap::new();
         let mut animators = Vec::new();
         let mut scripted = false;
-        for (index, (blueprint, sim_script)) in opened.iter().enumerate() {
-            let object = if index == driver {
-                vehicle.clone()
-            } else {
+        let mut numbering_usage = HashMap::new();
+        let mut number_seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos();
+        let objects: Vec<_> = opened
+            .iter()
+            .enumerate()
+            .map(|(index, (blueprint, _))| {
+                if index == driver {
+                    return vehicle.clone();
+                }
                 let mut other = VehicleObject::new(ControlSet::new(blueprint.controls.clone()));
                 other.state.is_player = true;
                 other.into_ref()
-            };
-            // The game chooses a number from the vehicle's CSV numbering list. Consist blueprints
-            // contain the list reference, but not an already-assigned number.
-            if let Some(number) = vehicle_number(library, &blueprint.numbering_list, index) {
+            })
+            .collect();
+        // Before the scripts, which may send messages along the train as they start.
+        host.set_consist(
+            objects
+                .iter()
+                .zip(vehicles)
+                .map(|(object, vehicle)| (object.clone() as script::ObjectRef, vehicle.flipped)),
+        );
+        for (index, ((blueprint, sim_script), object)) in opened.iter().zip(objects).enumerate() {
+            // The game randomly chooses among the least-used numbers in a shared CSV list.
+            let number = vehicles[index].number.clone().or_else(|| {
+                vehicle_number(
+                    library,
+                    &blueprint.numbering_list,
+                    &mut numbering_usage,
+                    &mut number_seed,
+                )
+            });
+            if let Some(number) = number {
+                println!("vehicle {index}: RV number {number}");
                 object.borrow_mut().rv_number = number;
             }
             // Before the scripts, which may move the animations as they start.
@@ -276,6 +319,12 @@ impl Drive {
                 wheels_of(library, blueprint),
                 &mut object.borrow_mut(),
             ));
+            object.borrow_mut().child_names = child_names(library, &vehicles[index].blueprint);
+            add_cab_parts(
+                library,
+                &vehicles[index].blueprint,
+                &mut object.borrow_mut(),
+            );
             fleet.push(object.clone());
             object.borrow_mut().state.is_engine = cars[index].engine.is_some();
             let mut load = |name: &str, kind| match host.load_path(name, kind, Some(object.clone()))
@@ -311,12 +360,6 @@ impl Drive {
             }
         );
         let count = fleet.len();
-        for (index, object) in fleet.iter().enumerate() {
-            // [front, behind] as the vehicle faces
-            let has = [index > 0, index + 1 < count];
-            let flipped = vehicles[index].flipped;
-            object.borrow_mut().neighbours = if flipped { [has[1], has[0]] } else { has };
-        }
         let audio = Audio::open(
             library,
             &vehicles
@@ -331,7 +374,7 @@ impl Drive {
             blueprint.cab_occlusion.as_ref(),
         );
         let cab_input = CabInput::new(blueprint.cab_elements.clone());
-        let mut drive = Self {
+        let drive = Self {
             consist: {
                 let mut consist = Consist::new(cars);
                 consist.driver = driver;
@@ -344,6 +387,7 @@ impl Drive {
             flipped: vehicles.iter().map(|vehicle| vehicle.flipped).collect(),
             host,
             scripted,
+            scenario_script: false,
             logged: 0,
             power,
             brake,
@@ -354,14 +398,77 @@ impl Drive {
             animators,
             updates: Vec::new(),
             audio,
+            scenario,
             axes: vec![Mat3::IDENTITY; count],
             driver,
             cab_input,
             last_throttle: 0.0,
             camera_in_cab: false,
+            line: None,
         };
-        drive.deliver_messages();
         Ok(drive)
+    }
+
+    /// Loads the `ScenarioScript` of the scenario in `folder`, if it has one. Its
+    /// `PlayerEngine` is the driven vehicle.
+    pub fn load_scenario_script(&mut self, folder: &Path) {
+        let found = ["out", "luac", "lua"].iter().find_map(|extension| {
+            let path = folder.join(format!("ScenarioScript.{extension}"));
+            Some((assets::read_file(&path).ok()?, path))
+        });
+        let Some((bytes, path)) = found else {
+            return;
+        };
+        let mut scenario = self.scenario.borrow_mut();
+        // Scripts name the player's vehicles by their running numbers too. The scenario's
+        // other trains are not simulated.
+        for object in &self.fleet {
+            let number = object.borrow().rv_number.clone();
+            if !number.is_empty() {
+                scenario.add_object(&number, object.clone());
+            }
+        }
+        let player: script::ObjectRef = self.vehicle.clone();
+        scenario.add_object("PlayerEngine", player);
+        drop(scenario);
+        let name = path.display().to_string();
+        match self.host.load(&name, &bytes, ScriptKind::Scenario, None) {
+            Ok(_) => {
+                println!("scenario script: {name}");
+                self.scenario_script = true;
+                self.show_log();
+            }
+            Err(error) => eprintln!("script: {error}"),
+        }
+    }
+
+    /// The messages the scenario's script has shown since the last call.
+    pub fn take_messages(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.scenario.borrow_mut().messages)
+    }
+
+    /// Has the scenario script's `OnEvent(name)` called.
+    pub fn raise_event(&mut self, name: &str) {
+        self.scenario.borrow_mut().raise(name);
+    }
+
+    /// Whether a door is open; `None` if the driver has no door control.
+    pub fn doors_open(&self) -> Option<bool> {
+        let controls = self.controls();
+        DOORS
+            .into_iter()
+            .filter_map(|name| controls.value(name))
+            .map(|value| value > 0.5)
+            .reduce(|a, b| a || b)
+    }
+
+    /// The key that works the doors.
+    pub fn door_key(&self) -> Option<&str> {
+        let entries = &self.mapper.as_ref()?.entries;
+        DOORS.into_iter().find_map(|door| {
+            let entry = entries.iter().find(|entry| entry.control == door)?;
+            Some(entry.button.trim_start_matches("Button_"))
+        })
     }
 
     fn controls(&self) -> Ref<'_, ControlSet> {
@@ -461,23 +568,6 @@ impl Drive {
         self.controls_mut().set_value(name, value);
     }
 
-    pub fn set_throttle(&mut self, throttle: f32) {
-        if let Some(power) = self.power {
-            let mut controls = self.controls_mut();
-            if power == "CombinedThrottleBrake" {
-                controls.set_combined_throttle(throttle);
-            } else {
-                controls.set_value(power, throttle.clamp(0.0, 1.0));
-            }
-        }
-    }
-
-    /// 1 forwards, 0 neutral, -1 backwards.
-    pub fn set_reverser(&mut self, reverser: f32) {
-        self.controls_mut()
-            .set_value("Reverser", reverser.clamp(-1.0, 1.0).round());
-    }
-
     /// Updates a vehicle's world position, for script calls such as `getNearPosition` and for
     /// its sounds, and which way its axes point.
     pub fn set_place(&mut self, vehicle: usize, position: [f32; 3], axes: Mat3) {
@@ -487,6 +577,19 @@ impl Drive {
         if let Some(object) = self.fleet.get(vehicle) {
             object.borrow_mut().position = position;
         }
+    }
+
+    /// The latest `SetText` values sent by scripts, indexed by vehicle, child, and texture set.
+    pub fn texts(&self, vehicle: usize) -> HashMap<(String, i32), String> {
+        self.fleet
+            .get(vehicle)
+            .map(|object| object.borrow().texts.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the driver's vehicle faces the rear of the train.
+    pub fn driver_turned(&self) -> bool {
+        self.flipped.get(self.driver) == Some(&true)
     }
 
     /// What the instruments show.
@@ -501,16 +604,39 @@ impl Drive {
         }
     }
 
+    /// Tells the scripts and the sounds the time of day (seconds), the season and the weather.
+    /// Returns the weather event chain a script has asked for since the last call.
+    pub fn set_surroundings(
+        &mut self,
+        time: f64,
+        season: i32,
+        weather: &environment::Conditions,
+    ) -> Option<String> {
+        if let Some(audio) = &mut self.audio {
+            audio.set_surroundings(time, season, weather.weather_type as i32);
+        }
+        let mut scenario = self.scenario.borrow_mut();
+        scenario.time_of_day = time.rem_euclid(86400.0);
+        scenario.season = season;
+        scenario.weather.precipitation_type = weather.precipitation_type;
+        scenario.weather.density = weather.precipitation_density;
+        scenario.weather.speed = weather.precipitation_speed;
+        scenario.weather.chain_request.take()
+    }
+
     /// Runs the physics and returns how far the train went along its way, metres.
     /// `slope` is the rise per metre in the direction it faces.
     pub fn advance(&mut self, seconds: f64, slope: f32) -> f64 {
         self.cab_input.step(seconds);
         self.tell_scripts(slope);
-        if self.scripted {
+        if self.scripted || self.scenario_script {
             self.host.frame(seconds);
-            self.deliver_messages();
             self.show_log();
-        } else {
+        }
+        // The host moves the levers of every vehicle that has a script of any kind.
+        if !(self.scripted
+            || self.scenario_script && self.owners.values().any(|&i| i == self.driver))
+        {
             // The engine reads `Regulator` or `CombinedThrottleBrake` and nothing else: a lever
             // that only a script turns into power (`ThrottleAndBrake`) gives none without one.
             self.controls_mut().update(seconds);
@@ -559,6 +685,23 @@ impl Drive {
         }
     }
 
+    /// The line as it is now. `places` are the front and rear of each vehicle on it, and
+    /// `train` the stretch the whole train covers, whose lowest limit is the current one.
+    // ASSUMPTION(Q61): the lowest limit anywhere under the train.
+    pub fn set_line(&mut self, profile: Rc<TrackProfile>, places: Places, train: (f32, f32)) {
+        let (back, front) = train;
+        let under = profile
+            .limits
+            .iter()
+            .filter(|&&(from, _)| back < from && from <= front)
+            .filter_map(|&(_, limit)| limit);
+        let limit = under.chain(profile.limit_at(back)).reduce(f32::min);
+        for object in &self.fleet {
+            object.borrow_mut().state.track_speed_limit = limit;
+        }
+        self.line = Some((profile, places));
+    }
+
     /// Tells the driven vehicle's scripts when the camera comes into its cab or goes out
     /// (IDA `cControlContainer::vf3_o56` 0x180baa680): `OnCameraEnter(cab end, passenger view)`
     /// and `OnCameraLeave()`. The cab end is the one `cConsist::MovedToCab` gave the vehicle: 1
@@ -578,7 +721,6 @@ impl Drive {
         };
         let target: script::ObjectRef = self.vehicle.clone();
         self.host.deliver_to_object(&target, &callback);
-        self.deliver_messages();
     }
 
     /// Moves every vehicle's animations on, and notes what that changed.
@@ -729,9 +871,15 @@ impl Drive {
             .iter()
             .map(|car| car.mass + car.cargo)
             .sum();
-        for (object, flipped) in self.fleet.iter().zip(&self.flipped) {
+        for (index, (object, flipped)) in self.fleet.iter().zip(&self.flipped).enumerate() {
             let mut object = object.borrow_mut();
             let state = &mut object.state;
+            if let Some((profile, places)) = &self.line
+                && let Some(&(front, rear)) = places.get(index)
+            {
+                state.track = Some(profile.clone());
+                (state.front, state.rear) = (front, rear);
+            }
             // Speed and effort take the sign of the way the vehicle faces; acceleration is the
             // consist's and is the same for every vehicle (spec: GetSpeed, GetAcceleration).
             let facing = if *flipped { -1.0 } else { 1.0 };
@@ -743,58 +891,6 @@ impl Drive {
             state.total_mass = mass;
             state.consist_mass = mass;
             state.consist_length = self.length;
-        }
-    }
-
-    /// Delivers what scripts asked to be sent along the train: `OnConsistMessage` goes to the
-    /// vehicle in front (direction 0) or behind (1), as the vehicle itself faces.
-    // ASSUMPTION(Q25): a flipped vehicle swaps front and back, and the receiver hears the
-    // direction in its own terms.
-    fn deliver_messages(&mut self) {
-        // A script that answers with another message is heard in the same frame, up to a limit.
-        for _ in 0..8 {
-            let events = self.host.take_events();
-            if events.is_empty() {
-                return;
-            }
-            for (script, event) in events {
-                let Event::ConsistMessage {
-                    id,
-                    text,
-                    direction,
-                } = event
-                else {
-                    continue;
-                };
-                let Some(&from) = self.owners.get(&script) else {
-                    continue;
-                };
-                let behind = (direction != 0) != self.flipped[from];
-                let to = if behind {
-                    from + 1
-                } else {
-                    match from.checked_sub(1) {
-                        Some(to) => to,
-                        None => continue,
-                    }
-                };
-                let Some(target) = self.fleet.get(to) else {
-                    continue;
-                };
-                // The receiver hears the direction as it faces, so that forwarding it on keeps it
-                // going the same way along the train.
-                let heard = i32::from(behind != self.flipped[to]);
-                let callback = Callback::new(
-                    "OnConsistMessage",
-                    vec![
-                        Value::Num(id as f32),
-                        Value::str(&text),
-                        Value::Num(heard as f32),
-                    ],
-                );
-                let target: script::ObjectRef = target.clone();
-                self.host.deliver_to_object(&target, &callback);
-            }
         }
     }
 
@@ -826,13 +922,15 @@ impl Drive {
             name.and_then(|name| Some(format!("{name} {:+.2}", self.controls().value(name)?)))
                 .unwrap_or_default()
         };
+        // Forwards is the way the driver faces.
+        let facing = if self.driver_turned() { -1.0 } else { 1.0 };
         format!(
             "{:.1} mph   {}   {}   reverser {reverser}   effort {:.2}   accel {:+.2} m/s²",
-            self.consist.speed() * 2.236_94,
+            self.consist.speed() * facing * 2.236_94,
             lever(self.power),
             lever(self.brake),
-            self.consist.effort(),
-            self.consist.acceleration(),
+            self.consist.effort() * facing as f32,
+            self.consist.acceleration() * facing,
         )
     }
 
@@ -888,11 +986,124 @@ impl Drive {
     }
 }
 
-fn vehicle_number(library: &Library, list: &Option<String>, index: usize) -> Option<String> {
-    let path = format!("{}.dcsv", list.as_deref()?.replace('\\', "/"));
-    let bytes = library.read(&path)?.ok()?;
-    let numbers = world::read_numbering_list(&bytes).ok()?;
-    (!numbers.is_empty()).then(|| numbers[index % numbers.len()].clone())
+/// The names of a vehicle blueprint's children and theirs, in lower case, as a script may
+/// address them. `None` if the blueprint cannot be read.
+fn child_names(library: &Library, path: &Path) -> Option<HashSet<String>> {
+    /// Objects that hold each other are not followed deeper than this.
+    const DEPTH: usize = 8;
+
+    fn add(library: &Library, bytes: &[u8], depth: usize, names: &mut HashSet<String>) -> bool {
+        let Ok(object) = world::ObjectBlueprint::read(bytes) else {
+            return false;
+        };
+        for child in object.children {
+            names.insert(child.name.to_ascii_lowercase());
+            let id = &child.blueprint;
+            if let Some(Ok(bytes)) = library.read_blueprint(&id.provider, &id.product, &id.path)
+                && depth > 0
+            {
+                add(library, &bytes, depth - 1, names);
+            }
+        }
+        true
+    }
+
+    let mut names = HashSet::new();
+    add(library, &std::fs::read(path).ok()?, DEPTH, &mut names).then_some(names)
+}
+
+/// The children of a vehicle's blueprint that have a model seen only from inside: each with
+/// its blueprint file.
+pub(crate) fn cab_children(
+    library: &Library,
+    blueprint: &[u8],
+) -> Vec<(world::Child, Vec<u8>, world::ObjectBlueprint)> {
+    let Ok(vehicle) = world::ObjectBlueprint::read(blueprint) else {
+        return Vec::new();
+    };
+    let children = vehicle.children.into_iter();
+    children
+        .filter_map(|child| {
+            let id = &child.blueprint;
+            let bytes = library
+                .read_blueprint(&id.provider, &id.product, &id.path)?
+                .ok()?;
+            let part = world::ObjectBlueprint::read(&bytes).ok()?;
+            let seen = part.internal_view && !part.is_editor_only() && part.geometry.is_some();
+            seen.then_some((child, bytes, part))
+        })
+        .collect()
+}
+
+/// Gives the vehicle's cab children their own nodes and animations, for scripts to move.
+fn add_cab_parts(library: &Library, path: &Path, object: &mut VehicleObject) {
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    for (child, _, blueprint) in cab_children(library, &bytes) {
+        let part = object
+            .parts
+            .entry(child.name.to_ascii_lowercase())
+            .or_default();
+        for (id, path) in &blueprint.named_animations {
+            match library.read_animation(path) {
+                Some(Ok(animation)) => part.clips.add(id, Arc::new(animation)),
+                Some(Err(error)) => eprintln!("animation {path}: {error}"),
+                None => eprintln!("animation {path}: not found"),
+            }
+        }
+    }
+}
+
+fn vehicle_number(
+    library: &Library,
+    list: &Option<String>,
+    usage: &mut HashMap<String, Vec<u32>>,
+    seed: &mut u32,
+) -> Option<String> {
+    let list = list.as_deref()?;
+    let path = format!("{}.dcsv", list.replace('\\', "/"));
+    let Some(bytes) = library.read(&path) else {
+        eprintln!("numbering list not found: {path}");
+        return None;
+    };
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("numbering list {path}: {error}");
+            return None;
+        }
+    };
+    let numbers = match world::read_numbering_list(&bytes) {
+        Ok(numbers) => numbers,
+        Err(error) => {
+            eprintln!("numbering list {path}: {error}");
+            return None;
+        }
+    };
+    if numbers.is_empty() {
+        return None;
+    }
+
+    let counts = usage
+        .entry(list.replace('\\', "/").to_lowercase())
+        .or_insert_with(|| vec![0; numbers.len()]);
+    if counts.len() != numbers.len() {
+        *counts = vec![0; numbers.len()];
+    }
+    let least_used = *counts.iter().min()?;
+    let candidates: Vec<usize> = counts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &count)| (count == least_used).then_some(index))
+        .collect();
+
+    // Match the game's rand() % candidate_count tie-break (MSVC CRT LCG).
+    *seed = seed.wrapping_mul(214013).wrapping_add(2531011);
+    let random = (*seed >> 16) & 0x7fff;
+    let selected = candidates[random as usize % candidates.len()];
+    counts[selected] = counts[selected].saturating_add(1);
+    Some(numbers[selected].clone())
 }
 
 /// The mapper file for the driver's difficulty level, Expert unless the vehicle has no Expert
@@ -1117,11 +1328,11 @@ fn wheels_of(library: &Library, blueprint: &VehicleBlueprint) -> Vec<(String, f3
     let mut wheels = Vec::new();
     for bogie in &blueprint.bogies {
         let id = &bogie.blueprint;
-        let Some(file) = library.find_blueprint(&id.provider, &id.product, &id.path) else {
+        let Some(bytes) = library.read_blueprint(&id.provider, &id.product, &id.path) else {
             continue;
         };
-        let read = std::fs::read(&file).map_err(|e| e.to_string());
-        match read.and_then(|bytes| world::BogieBlueprint::read(&bytes).map_err(|e| e.to_string()))
+        let bytes = bytes.map_err(|e| e.to_string());
+        match bytes.and_then(|bytes| world::BogieBlueprint::read(&bytes).map_err(|e| e.to_string()))
         {
             Ok(bogie) => wheels.extend(
                 bogie
@@ -1130,7 +1341,7 @@ fn wheels_of(library: &Library, blueprint: &VehicleBlueprint) -> Vec<(String, f3
                     .filter(|a| !a.node.is_empty())
                     .map(|a| (a.node, a.radius)),
             ),
-            Err(error) => eprintln!("{}: {error}", file.display()),
+            Err(error) => eprintln!("{}: {error}", id.path),
         }
     }
     wheels.retain(|(_, radius)| *radius > 0.001);
@@ -1170,11 +1381,12 @@ fn open_car(library: &Library, path: &Path) -> Result<(Car, VehicleBlueprint, Op
     }
     let mut sim_script = None;
     if let Some(id) = &vehicle.engine_simulation {
-        let file = library
-            .find_blueprint(&id.provider, &id.product, &id.path)
-            .ok_or_else(|| format!("the engine simulation {} is not installed", id.path))?;
-        let simulation = EngineSimBlueprint::read(&read(&file)?)
-            .map_err(|error| format!("{}: {error}", file.display()))?;
+        let bytes = library
+            .read_blueprint(&id.provider, &id.product, &id.path)
+            .ok_or_else(|| format!("the engine simulation {} is not installed", id.path))?
+            .map_err(|error| format!("{}: {error}", id.path))?;
+        let simulation =
+            EngineSimBlueprint::read(&bytes).map_err(|error| format!("{}: {error}", id.path))?;
         let curve = |name: &str| -> Result<Curve> {
             if name.is_empty() {
                 return Ok(Curve::new(Vec::new()));
@@ -1287,6 +1499,7 @@ mod tests {
             .map(|vehicle| Vehicle {
                 blueprint: vehicle.blueprint.clone(),
                 flipped: vehicle.flipped,
+                number: None,
             })
             .collect();
         let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 1.0).unwrap();
@@ -1372,6 +1585,7 @@ mod tests {
             .map(|vehicle| Vehicle {
                 blueprint: vehicle.blueprint.clone(),
                 flipped: vehicle.flipped,
+                number: None,
             })
             .collect();
         let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap();
@@ -1514,6 +1728,7 @@ mod tests {
                 .map(|vehicle| Vehicle {
                     blueprint: vehicle.blueprint.clone(),
                     flipped: vehicle.flipped,
+                    number: None,
                 })
                 .collect();
             Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap()

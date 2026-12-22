@@ -1,14 +1,15 @@
 use std::error::Error;
 use std::path::Path;
 
-use assets::Texture;
+use assets::{Model, Texture};
 use glam::{DVec3, Mat3};
 use render::{Batch, Camera, GpuModel, NodePose, Placement, REQUIRED_FEATURES, Renderer, Scene};
 
 use crate::animate::{Update, apply};
 use crate::args::{Args, FOV, default_camera};
-use crate::chase::{self, ChaseCamera};
-use crate::route::RouteView;
+use crate::camera::{Held, Rig, View};
+use crate::route::{RouteView, load_reflection};
+use crate::ui::ScenarioItem;
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -38,6 +39,8 @@ pub async fn open_gpu(
 
 /// What is shown.
 pub enum Content {
+    /// Nothing yet: the player is choosing.
+    Empty,
     /// A model, and where its nodes are.
     Model(Box<(GpuModel, NodePose)>),
     Route(Box<RouteView>),
@@ -46,32 +49,29 @@ pub enum Content {
 impl Content {
     /// Loads what is named on the command line, and the camera to start with.
     pub fn load(args: &Args, renderer: &mut Renderer) -> Result<(Self, Camera)> {
+        if args.path.as_os_str().is_empty() {
+            let camera = default_camera([0.0; 3], [1.0; 3]);
+            return Ok((Self::Empty, camera));
+        }
         if !args.path.is_dir() {
+            load_reflection(renderer, &world::install_dir());
             let (model, pose, camera) = load_model(args, renderer)?;
             return Ok((Self::Model(Box::new((model, pose))), camera));
         }
         let mut route = RouteView::open(args, renderer)?;
-        if let Some(consist) = &args.consist {
-            spawn_from_args(&mut route, args, consist, renderer)?;
+        if args.consist.is_some() || args.scenario.is_some() {
+            start_from_args(&mut route, args, renderer)?;
         }
         if let Some(drive) = route.drive_mut() {
             for (name, value) in &args.set {
                 drive.set_control(name, *value);
             }
         }
-        // A train that is driven is where the action is.
-        let chase = (args.loco.is_some() || args.consist.is_some())
-            .then(|| route.chase(0.0, chase::Keys::default()))
-            .flatten();
         let camera = match args.camera {
             Some(mut camera) => {
                 camera.position.y += route.height(camera.position).unwrap_or(0.0);
                 camera
             }
-            None if args.cab && route.cab([0.0; 2]).is_some() => {
-                route.cab([0.0; 2]).expect("checked above")
-            }
-            None if chase.is_some() => chase.expect("checked above"),
             None => {
                 let (position, yaw) = route.start()?;
                 Camera {
@@ -89,7 +89,7 @@ impl Content {
     pub fn route_mut(&mut self) -> Option<&mut RouteView> {
         match self {
             Self::Route(route) => Some(route),
-            Self::Model(_) => None,
+            Self::Model(_) | Self::Empty => None,
         }
     }
 
@@ -100,26 +100,18 @@ impl Content {
         }
     }
 
-    /// Height of the ground under `position`, on a route.
-    pub fn ground_height(&self, position: DVec3) -> Option<f64> {
-        match self {
-            Self::Route(route) => route.height(position),
-            Self::Model(_) => None,
-        }
-    }
-
     /// The driver's controls, if a train is driven.
     pub fn drive_mut(&mut self) -> Option<&mut crate::drive::Drive> {
         match self {
             Self::Route(route) => route.drive_mut(),
-            Self::Model(_) => None,
+            Self::Model(_) | Self::Empty => None,
         }
     }
 
     pub fn status(&self) -> Option<String> {
         match self {
             Self::Route(route) => route.status(),
-            Self::Model(_) => None,
+            Self::Model(_) | Self::Empty => None,
         }
     }
 
@@ -127,29 +119,22 @@ impl Content {
     pub fn situation(&self) -> Option<crate::hud::Situation> {
         match self {
             Self::Route(route) => route.situation(),
-            Self::Model(_) => None,
+            Self::Model(_) | Self::Empty => None,
         }
     }
 
     pub fn debug_lines(&self) -> Option<Vec<String>> {
         match self {
             Self::Route(route) => route.debug_lines(),
-            Self::Model(_) => None,
+            Self::Model(_) | Self::Empty => None,
         }
     }
 
-    /// Whether the camera is in the driver's seat.
-    pub fn set_in_cab(&mut self, in_cab: bool) {
-        if let Self::Route(route) = self {
-            route.set_in_cab(in_cab);
-        }
-    }
-
-    /// The view from the driver's seat, turned by `head`.
-    pub fn cab(&self, head: [f32; 2]) -> Option<Camera> {
+    /// Where the camera in use is after `seconds`.
+    pub fn camera(&mut self, rig: &mut Rig, seconds: f64, held: Held) -> Camera {
         match self {
-            Self::Route(route) => route.cab(head),
-            Self::Model(_) => None,
+            Self::Route(route) => route.camera(rig, seconds as f32, held),
+            Self::Model(_) | Self::Empty => rig.update(seconds as f32, held, None),
         }
     }
 
@@ -157,31 +142,7 @@ impl Content {
     pub fn cab_node(&self, camera: &Camera, at: [f32; 2], aspect: f32) -> Option<String> {
         match self {
             Self::Route(route) => route.cab_node(camera, at, aspect).map(str::to_owned),
-            Self::Model(_) => None,
-        }
-    }
-
-    /// How far the driver can turn their head.
-    pub fn cab_turn(&self) -> Option<[f32; 2]> {
-        match self {
-            Self::Route(route) => route.cab_turn(),
-            Self::Model(_) => None,
-        }
-    }
-
-    /// The camera that follows the train, `seconds` on.
-    pub fn chase(&mut self, seconds: f64, keys: chase::Keys) -> Option<Camera> {
-        match self {
-            Self::Route(route) => route.chase(seconds, keys),
-            Self::Model(_) => None,
-        }
-    }
-
-    /// The camera outside the train, and how many vehicles the train has.
-    pub fn chase_camera(&mut self) -> Option<(&mut ChaseCamera, usize)> {
-        match self {
-            Self::Route(route) => route.chase_camera(),
-            Self::Model(_) => None,
+            Self::Model(_) | Self::Empty => None,
         }
     }
 
@@ -193,7 +154,7 @@ impl Content {
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         renderer: &mut Renderer,
         target: &wgpu::TextureView,
         size: (u32, u32),
@@ -201,6 +162,7 @@ impl Content {
         time: f64,
     ) {
         match self {
+            Self::Empty => {}
             Self::Model(shown) => {
                 let (model, pose) = &**shown;
                 let poses = [Some(pose)];
@@ -228,7 +190,7 @@ fn load_model(args: &Args, renderer: &mut Renderer) -> Result<(GpuModel, NodePos
     let (gpu_model, model) = open_model(&args.path, &args.hidden, renderer)?;
     let mut pose = gpu_model.rest_pose();
     for (file, seconds) in &args.poses {
-        let animation = assets::read_animation(&std::fs::read(file)?)
+        let animation = assets::read_animation(&assets::read_file(file)?)
             .map_err(|error| format!("{}: {error}", file.display()))?;
         let poses = animation.sample(*seconds).map(|pose| animation::NodePose {
             node: pose.node.to_owned(),
@@ -259,7 +221,7 @@ pub fn open_model(
     hidden: &[String],
     renderer: &mut Renderer,
 ) -> Result<(GpuModel, assets::Model)> {
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let bytes = assets::read_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
     // Add-on packs scramble their models; the key is in the pack, found from the file's path.
     let key = pack_key(path);
     let model = assets::read_model_with_key(&bytes, key.as_deref())
@@ -287,6 +249,106 @@ pub fn open_model(
     Ok((gpu_model, model))
 }
 
+/// The cameras at the start, with the free camera at `camera`. A driven train is seen from its
+/// cab, or from outside if it has none.
+pub fn start_rig(args: &Args, camera: Camera) -> Rig {
+    let mut rig = Rig::new(camera);
+    let driven = args.loco.is_some() || args.consist.is_some() || args.scenario.is_some();
+    let wanted = args
+        .view
+        .or_else(|| (driven && args.camera.is_none()).then_some(View::Cab));
+    if let Some(view) = wanted {
+        // The outside camera stands in for one the train does not have.
+        rig.select(View::Front);
+        rig.select(view);
+    }
+    rig
+}
+
+/// One named texture set's text on a model.
+pub struct Text<'a> {
+    pub text: &'a str,
+    /// Written with the secondary set, not the primary one.
+    pub secondary: bool,
+    /// The texture of each character in the set.
+    pub digits: &'a std::collections::HashMap<String, String>,
+}
+
+/// Opens a model that shows `texts` with the characters of its named texture sets.
+pub fn open_text_model(path: &Path, texts: &[Text], renderer: &mut Renderer) -> Result<GpuModel> {
+    let bytes = assets::read_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let key = pack_key(path);
+    let mut model = assets::read_model_with_key(&bytes, key.as_deref())
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    for text in texts {
+        set_text(&mut model, text.text, text.secondary, text.digits);
+    }
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let uploader = renderer.uploader().clone();
+    let gpu_model = GpuModel::new(&uploader, &model, |name| {
+        load_texture(folder, name)
+            .and_then(|texture| Ok(uploader.texture(&texture).ok_or("does not fit the GPU")?))
+            .inspect_err(|error| eprintln!("texture {name}: {error}"))
+            .ok()
+    });
+    renderer.prepare(&gpu_model);
+    Ok(gpu_model)
+}
+
+/// Writes `text` on a model as the game does (lua-api/SetText): the `primarynumber_N` textures
+/// take the
+/// N-th character counted from the end, and of the nodes `primarydigits_<count>` only the one
+/// for the text's length is shown.
+pub(crate) fn set_text(
+    model: &mut Model,
+    text: &str,
+    secondary: bool,
+    digits: &std::collections::HashMap<String, String>,
+) {
+    let set = if secondary { "secondary" } else { "primary" };
+    let characters: Vec<char> = text.chars().rev().collect();
+    let slot = format!("{set}number_");
+    // The slot is named by the end of the texture's name, whatever the material is called.
+    for texture in model.materials.iter_mut().flat_map(|m| &mut m.textures) {
+        let name = texture.to_ascii_lowercase();
+        let character = name
+            .rfind(&slot)
+            .and_then(|at| name[at + slot.len()..].parse().ok())
+            .and_then(|position: usize| characters.get(position));
+        let Some(character) = character else { continue };
+        let character = character.to_string();
+        let drawn = digits.get(&character).or_else(|| {
+            digits
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&character))
+                .map(|(_, drawn)| drawn)
+        });
+        // A character the set lacks leaves the model's own texture.
+        if let Some(drawn) = drawn {
+            texture.clone_from(drawn);
+        }
+    }
+    let node = format!("{set}digits_");
+    let transforms = &model.transforms;
+    model.draws.retain(|draw| {
+        let mut at = draw.transform;
+        while let Some(transform) = at.and_then(|at| transforms.get(at)) {
+            let count = lower_suffix(&transform.name, &node)
+                .or_else(|| lower_suffix(&transform.name, &format!("decal_{node}")));
+            if count.is_some_and(|count| count != characters.len()) {
+                return false;
+            }
+            at = transform.parent;
+        }
+        true
+    });
+}
+
+/// The number that follows `prefix` (given in lower case) in a name, whatever its case.
+fn lower_suffix(name: &str, prefix: &str) -> Option<usize> {
+    name.to_ascii_lowercase().strip_prefix(prefix)?.parse().ok()
+}
+
 /// The key of the pack a model file is in, if its path is `.../Assets/<Provider>/<Product>/...`.
 fn pack_key(path: &Path) -> Option<std::sync::Arc<[u8]>> {
     let path = std::path::absolute(path).ok()?;
@@ -304,38 +366,67 @@ fn pack_key(path: &Path) -> Option<std::sync::Arc<[u8]>> {
 fn load_texture(folder: &Path, name: &str) -> Result<Texture> {
     // A bare file name has the empty path as its folder, which has no parent to follow `..` to.
     let folder = std::path::absolute(folder.join("."))?;
-    let path = assets::resolve_texture(&folder, name).ok_or("not found")?;
-    Ok(assets::read_texture(&std::fs::read(path)?)?)
+    let path = assets::resolve_texture(&folder, name)
+        .or_else(|| {
+            // Beside the model in a folder that differs only in case, else from `Assets`.
+            let assets = folder.ancestors().find(|folder| {
+                folder
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Assets"))
+            })?;
+            let library = assets::Library::new(assets);
+            let inside = folder.strip_prefix(assets).ok()?.to_str()?;
+            library
+                .find_texture(inside, name)
+                .or_else(|| library.find_texture("", name))
+        })
+        .ok_or("not found")?;
+    Ok(assets::read_texture(&assets::read_file(&path)?)?)
 }
 
-/// Puts the `--consist` train on the `--scenario` and `--spawn` start.
-fn spawn_from_args(
-    route: &mut RouteView,
-    args: &Args,
-    consist: &Path,
-    renderer: &mut Renderer,
-) -> Result<()> {
-    let scenarios = route.scenarios();
+/// Starts what `--scenario`, `--consist` and `--spawn` ask for: the `--consist` train on a
+/// spawn point, or without one the train the scenario has placed.
+fn start_from_args(route: &mut RouteView, args: &Args, renderer: &mut Renderer) -> Result<()> {
+    let scenarios = crate::ui::read_scenarios(&args.path);
+    let fits = |scenario: &&ScenarioItem| match &args.consist {
+        Some(_) => !scenario.spawns.is_empty(),
+        None => scenario.player.is_some(),
+    };
     let scenario = match &args.scenario {
-        Some(wanted) => scenarios.iter().find(|scenario| {
+        Some(wanted) => scenarios.iter().filter(fits).find(|scenario| {
             scenario
                 .folder
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with(wanted.as_str()))
         }),
-        None => scenarios.first(),
+        None => scenarios.iter().find(fits),
     }
-    .ok_or("the route has no scenario like that with a place to start a train")?;
-    let spawn = scenario.spawns.get(args.spawn).ok_or_else(|| {
-        format!(
-            "{} has {} starts, so --spawn {} is too many",
-            scenario.name,
-            scenario.spawns.len(),
-            args.spawn
-        )
-    })?;
-    println!("starting at {} in {}", spawn.name, scenario.name);
-    let train = crate::fleet::open(route.library(), consist)?;
-    route.set_time(scenario.start_time);
-    route.spawn(renderer, &train, spawn, args.throttle)
+    .ok_or("the route has no scenario like that to start this way")?;
+    let spawn = args
+        .consist
+        .as_deref()
+        .map(|consist| {
+            let spawn = scenario.spawns.get(args.spawn).ok_or_else(|| {
+                format!(
+                    "{} has {} starts, so --spawn {} is too many",
+                    scenario.name,
+                    scenario.spawns.len(),
+                    args.spawn
+                )
+            })?;
+            println!("starting at {} in {}", spawn.name, scenario.name);
+            Ok::<_, String>((spawn, crate::fleet::open(route.library(), consist)))
+        })
+        .transpose()?;
+    route.start_scenario(&scenario.folder, None)?;
+    if let Some(seconds) = args.clock {
+        route.set_time_of_day(seconds);
+    }
+    match spawn {
+        Some((spawn, train)) => route.spawn(renderer, &train?, spawn, args.throttle),
+        None => {
+            println!("starting the train of {}", scenario.name);
+            route.drive_placed(renderer, args.throttle)
+        }
+    }
 }

@@ -180,8 +180,7 @@ impl Controls {
             brake: set.value("TrainBrakeControl").unwrap_or(0.0),
             brake_lever: lever("TrainBrakeControl"),
             hand_brake: set.value("HandBrake").unwrap_or(0.0),
-            // ASSUMPTION(Q39): the loco valve's `CabControlName` is `EngineBrakeControl`, as on
-            // the stock locomotives checked.
+            // Stock locos (Class 47, BR 155) name their loco valve's control this.
             loco_lever: lever("EngineBrakeControl"),
             dynamic_brake: set.value("DynamicBrake").unwrap_or(0.0),
             anti_slip: set.value("AntiSlip").is_some_and(|v| v > 0.0),
@@ -424,7 +423,7 @@ impl Consist {
             };
             if let Some(mut loco) = car.loco_gear.take() {
                 let is_lead = Some(index) == lead;
-                // ASSUMPTION(Q39): only the driven vehicle's loco valve is worked; the others'
+                // ASSUMPTION(Q69): only the driven vehicle's loco valve is worked; the others'
                 // stay released.
                 if is_lead && let Some(handle) = controls.loco_lever {
                     let valve = car.brake_gear.as_mut().and_then(|g| g.valve.as_mut());
@@ -507,13 +506,19 @@ impl Consist {
 
     /// Total force of the engines along the train, kN.
     fn drive_force(&mut self, controls: Controls) -> f64 {
+        // Forwards is the way the driver's vehicle faces.
+        let facing = if self.cars.get(self.driver).is_some_and(|car| car.reversed) {
+            -1.0
+        } else {
+            1.0
+        };
         let direction = if controls.reverser > 0.0 {
             1.0
         } else if controls.reverser < 0.0 {
             -1.0
         } else {
             0.0
-        };
+        } * facing;
         let throttle = controls.throttle.clamp(0.0, 1.0);
         let mut total = 0.0;
         let mut first = true;
@@ -776,6 +781,14 @@ mod tests {
         train.advance(600.0, FULL, 0.0);
         assert!(train.speed() < 110.0 / 2.25);
         assert!(train.speed() > 40.0);
+    }
+
+    #[test]
+    fn forwards_is_the_way_the_driver_faces() {
+        let mut train = class_375();
+        train.driver = 2;
+        train.advance(3.0, FULL, 0.0);
+        assert!(train.speed() < -1.0);
     }
 
     #[test]

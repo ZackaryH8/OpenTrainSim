@@ -1,25 +1,31 @@
-//! Shows one model or a route with a free camera.
+//! Shows one model, or a route with a train and the game's cameras.
 
 mod animate;
 mod args;
 mod audio;
 mod cab_input;
-mod chase;
+mod camera;
 mod consist_sound;
 mod coupler;
 mod cursor;
+mod dash;
 mod drive;
 mod fleet;
 mod hud;
 mod loader;
-mod menu;
 mod panel;
 mod place;
+mod points;
+mod popup;
 mod route;
 mod scenery;
 mod screenshot;
+mod surroundings;
+mod timetable;
 mod track;
+mod track_ahead;
 mod track_sound;
+mod ui;
 mod window;
 mod work;
 

@@ -5,8 +5,12 @@ use std::path::Path;
 use render::Renderer;
 
 use crate::args::Args;
-use crate::hud::{Hud, Viewpoint};
-use crate::loader::{Content, Result, open_gpu};
+use crate::camera::View;
+use crate::dash;
+use crate::hud::{Hud, Mode, Viewpoint};
+use crate::loader::{Content, Result, open_gpu, start_rig};
+use crate::ui::settings::Settings;
+use crate::ui::{Screen, Ui};
 
 const SIZE: (u32, u32) = (1280, 720);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -16,21 +20,23 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     let (_, device, queue) = pollster::block_on(open_gpu(&instance, None))?;
     let mut renderer = Renderer::new(device.clone(), queue.clone(), FORMAT);
     let (mut content, mut camera) = Content::load(args, &mut renderer)?;
-    content.set_in_cab(args.cab);
+    let mut rig = start_rig(args, camera);
     // `--time` runs the train too.
     content.advance(args.time);
-    // The camera outside the train goes where the train went.
-    if !args.cab
-        && args.camera.is_none()
-        && (args.loco.is_some() || args.consist.is_some())
-        && let Some(followed) = content.chase(args.time, Default::default())
-    {
-        camera = followed;
+    // A camera given on the command line stays exactly there.
+    if args.camera.is_none() || args.view.is_some() {
+        camera = content.camera(&mut rig, args.time, Default::default());
     }
     if let Some(status) = content.status() {
         println!("{status}");
     }
     content.update(&mut renderer, &camera, true);
+    // The trackside shot was chosen before there was scenery to hide the line.
+    if rig.view() == View::Trackside {
+        rig.select(View::Trackside);
+        camera = content.camera(&mut rig, args.time, Default::default());
+        content.update(&mut renderer, &camera, true);
+    }
 
     let extent = wgpu::Extent3d {
         width: SIZE.0,
@@ -50,28 +56,53 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     });
     let view = target.create_view(&Default::default());
     content.draw(&mut renderer, &view, SIZE, &camera, args.time);
-    // The window asks which train to start unless the command line said.
-    if args.loco.is_none()
-        && args.consist.is_none()
-        && let Some(route) = content.route_mut()
-    {
-        let menu = crate::window::open_menu(route);
-        let mut overlay = render::Overlay::new(&renderer);
-        menu.draw(&mut overlay, SIZE);
-        overlay.draw(&renderer, &view, SIZE);
+    // The window asks what to drive unless the command line said.
+    let screen = match args.ui.as_deref() {
+        Some("pause") => Screen::Pause,
+        Some("settings") => Screen::Settings,
+        Some("controls") => Screen::Controls,
+        Some(_) => Screen::Setup,
+        None if args.loco.is_none()
+            && args.consist.is_none()
+            && args.scenario.is_none()
+            && matches!(content, Content::Empty | Content::Route(_)) =>
+        {
+            Screen::Setup
+        }
+        None => Screen::Closed,
+    };
+    let mut overlay = render::Overlay::new(&renderer);
+    if screen != Screen::Closed {
+        let game = content
+            .route_mut()
+            .map_or_else(world::install_dir, |route| route.game_folder().to_owned());
+        // Not the player's settings, so that a picture is the same for everyone.
+        let mut ui = Ui::new(&game, Settings::default());
+        if content.route_mut().is_some() {
+            ui.show_route(&std::path::absolute(&args.path)?);
+        }
+        ui.driving = content.drive_mut().is_some();
+        ui.open(screen);
+        ui.wait();
+        ui.draw(&mut overlay, &renderer, SIZE);
     } else if let Some(situation) = content.situation()
         && let Some(route) = content.route_mut()
     {
-        let mut overlay = render::Overlay::new(&renderer);
-        let hud = Hud::load(route.game_folder(), &mut overlay, &renderer);
-        let view_point = if args.cab {
-            Viewpoint::Cab
-        } else {
-            Viewpoint::Chase
-        };
-        hud.draw(&mut overlay, SIZE, args.hud, view_point, &situation);
-        overlay.draw(&renderer, &view, SIZE);
+        // `--hud` picks how much; the game's own pictures are kept for comparing with it.
+        if std::env::var_os("CLASSIC_HUD").is_some() {
+            let hud = Hud::load(route.game_folder(), &mut overlay, &renderer);
+            let view_point = Viewpoint::of(rig.view());
+            hud.draw(&mut overlay, SIZE, args.hud, view_point, &situation);
+        } else if args.hud != Mode::Off {
+            dash::draw(&mut overlay, SIZE, Ui::scale(SIZE.1), args.hud, &situation);
+        }
     }
+    if screen == Screen::Closed
+        && let Some(route) = content.route_mut()
+    {
+        route.draw_scenario(&mut overlay, &renderer, SIZE, args.hud != Mode::Off);
+    }
+    overlay.draw(&renderer, &view, SIZE);
 
     let pixels = read_back(&device, &queue, &target, extent)?;
     let mut encoder = png::Encoder::new(BufWriter::new(File::create(output)?), SIZE.0, SIZE.1);

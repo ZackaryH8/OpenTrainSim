@@ -1,34 +1,28 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use glam::DVec3;
 use render::{Camera, Overlay, Renderer};
 use winit::application::ApplicationHandler;
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
 };
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Cursor, CursorIcon, CustomCursor, Window, WindowId};
+use winit::window::{Cursor, CursorIcon, CustomCursor, Fullscreen, Window, WindowId};
 
 use crate::args::Args;
-use crate::chase;
+use crate::camera::{Arrow, Held, Rig, View as Seen};
 use crate::cursor;
+use crate::dash;
 use crate::fleet;
 use crate::hud::{Hud, Mode, Viewpoint};
-use crate::loader::{Content, Result, open_gpu};
-use crate::menu::{Menu, Outcome};
-use crate::panel::{Command, Panel};
-
-/// Metres per second.
-const SPEED: f64 = 6.0;
-const FAST_SPEED: f64 = 40.0;
-/// How much faster to fly on a route.
-const ROUTE_SPEED: f64 = 5.0;
-/// Radians for each pixel of mouse movement.
-const LOOK_SPEED: f64 = 0.003;
+use crate::loader::{Content, Result, open_gpu, start_rig};
+use crate::panel::Panel;
+use crate::route::RouteView;
+use crate::ui::settings::Settings;
+use crate::ui::{From, Request, Screen, Start, Ui};
 
 pub fn run(args: &Args) -> Result<()> {
     let event_loop = EventLoop::new()?;
@@ -56,11 +50,17 @@ struct View {
     overlay: Overlay,
     /// Only on a route.
     hud: Option<Hud>,
-    hud_mode: Mode,
-    /// Open while the player chooses a train.
-    menu: Option<Menu>,
+    ui: Ui,
+    /// What the command line said, for opening another route.
+    args: Args,
+    /// The drive to start once the loading screen is on the window.
+    pending: Option<Box<Start>>,
+    /// Something happened that a still screen has to show.
+    dirty: bool,
     content: Content,
     camera: Camera,
+    /// The cameras of the game, one of which is in use.
+    rig: Rig,
     keys: HashSet<KeyCode>,
     looking: bool,
     /// Where the pointer is in the window, pixels from the top left.
@@ -68,12 +68,6 @@ struct View {
     /// What the pointer is over in the cab.
     tooltip: Option<String>,
     cursors: Cursors,
-    /// Follow the train.
-    chasing: bool,
-    /// Look from the driver's seat.
-    in_cab: bool,
-    /// Where the driver's head is turned: right and up, radians.
-    head: [f32; 2],
     /// Seconds until the title shows the speed again.
     title_wait: f64,
     last_frame: Instant,
@@ -105,6 +99,9 @@ impl ApplicationHandler for App<'_> {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(view) = &mut self.view else { return };
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            view.dirty = true;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => view.resize(size.width, size.height),
@@ -113,55 +110,92 @@ impl ApplicationHandler for App<'_> {
                     return;
                 };
                 if event.state == ElementState::Pressed {
-                    if key == KeyCode::Escape && view.menu.is_none() {
+                    if key == KeyCode::KeyQ && view.held().ctrl {
                         event_loop.exit();
+                        return;
                     }
-                    if view.menu.is_some() {
-                        if view.press_menu(key) {
+                    if key == KeyCode::F11 {
+                        view.ui.settings.fullscreen = !view.ui.settings.fullscreen;
+                        view.ui.settings.save();
+                        view.apply_settings();
+                        return;
+                    }
+                    if view.ui.screen != Screen::Closed {
+                        if let Some(request) = view.ui.key(key, event.text.as_deref())
+                            && view.obey(request)
+                        {
                             event_loop.exit();
                         }
+                        return;
+                    }
+                    if key == KeyCode::Escape {
+                        view.open_ui(Screen::Pause);
+                        return;
+                    }
+                    if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
+                        && !event.repeat
+                        && view
+                            .content
+                            .route_mut()
+                            .is_some_and(|route| route.close_message())
+                    {
                         return;
                     }
                     if !event.repeat {
                         view.press(key);
                     }
+                    if view.ui.screen != Screen::Closed {
+                        return;
+                    }
                     view.keys.insert(key);
                 } else {
                     view.keys.remove(&key);
-                    if matches!(key, KeyCode::ArrowUp | KeyCode::ArrowDown)
-                        && let Some((camera, _)) = view.content.chase_camera()
+                    if let Some(arrow) = arrow(key) {
+                        view.rig.release(arrow);
+                    } else if camera_key(key, false).is_none()
+                        && let Some(drive) = view.content.drive_mut()
                     {
-                        camera.stop_zoom();
-                    }
-                    if let Some(drive) = view.content.drive_mut() {
                         drive.key_up(key);
                     }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                view.click(button, state == ElementState::Pressed);
+                if view.ui.screen == Screen::Closed {
+                    view.click(button, state == ElementState::Pressed);
+                } else if button == MouseButton::Left
+                    && state == ElementState::Pressed
+                    && let Some(request) = view.ui.click()
+                    && view.obey(request)
+                {
+                    event_loop.exit();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 view.pointer = [position.x, position.y];
-                view.point();
+                view.ui.pointer(view.pointer);
+                if view.ui.screen == Screen::Closed {
+                    view.point();
+                }
             }
-            WindowEvent::CursorLeft { .. } => view.tooltip = None,
+            WindowEvent::CursorLeft { .. } => {
+                view.tooltip = None;
+                view.ui.pointer([-1.0; 2]);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 // 120 units a notch, as the game gets them.
                 let units = match delta {
                     MouseScrollDelta::LineDelta(_, lines) => lines * 120.0,
                     MouseScrollDelta::PixelDelta(at) => at.y as f32,
                 };
-                if view.chasing
-                    && !view.in_cab
-                    && let Some((camera, _)) = view.content.chase_camera()
-                {
-                    camera.wheel(units);
+                if view.ui.screen != Screen::Closed {
+                    view.ui.wheel(units / 120.0);
+                } else {
+                    view.rig.wheel(units);
                 }
             }
             // Releases are not reported to a window without focus.
             WindowEvent::Focused(false) => {
-                view.keys.clear();
+                view.drop_keys();
                 view.looking = false;
                 view.release_cab();
             }
@@ -179,40 +213,52 @@ impl ApplicationHandler for App<'_> {
         if let (Some(view), DeviceEvent::MouseMotion { delta: (x, y) }) = (&mut self.view, event)
             && view.looking
         {
-            if view.in_cab
-                && let Some([sideways, vertical]) = view.content.cab_turn()
-            {
-                // The head turns within what the cab allows.
-                let (x, y) = ((x * LOOK_SPEED) as f32, (y * LOOK_SPEED) as f32);
-                view.head[0] = (view.head[0] + x).clamp(-sideways, sideways);
-                view.head[1] = (view.head[1] - y).clamp(-vertical, vertical);
-                return;
-            }
-            let fast = view.camera_keys().fast;
-            if view.chasing
-                && !view.in_cab
-                && let Some((camera, _)) = view.content.chase_camera()
-            {
-                camera.look(x as f32, y as f32, fast);
-                return;
-            }
-            view.camera.yaw += (x * LOOK_SPEED) as f32;
-            view.camera.pitch = (view.camera.pitch - (y * LOOK_SPEED) as f32).clamp(-1.55, 1.55);
+            let fast = view.held().fast;
+            view.rig.look(x as f32, y as f32, fast);
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(view) = &self.view {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(view) = &mut self.view else { return };
+        view.dirty |= view.ui.poll();
+        // A screen that hides the drive only changes when something happens, so it is only
+        // drawn then: the program sleeps in between.
+        if view.ui.shows_the_drive() || view.pending.is_some() || view.dirty {
+            event_loop.set_control_flow(ControlFlow::Poll);
             view.window.request_redraw();
+        } else {
+            let soon = Instant::now() + Duration::from_millis(50);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(soon));
         }
     }
 }
 
 impl View {
     fn new(args: &Args, event_loop: &ActiveEventLoop) -> Result<Self> {
-        let name = args.path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut name = args
+            .path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if name.is_empty() {
+            "OpenTrainSim".clone_into(&mut name);
+        }
+        let mut settings = Settings::load();
+        if args.hud_given {
+            settings.hud = args.hud;
+        }
+        if args.distance_given {
+            settings.distance = (args.distance / 1000.0).round().max(1.0) as u32;
+        }
+        let mut args = args.clone();
+        args.distance = if args.distance_given {
+            args.distance
+        } else {
+            f64::from(settings.distance) * 1000.0
+        };
         let attributes = Window::default_attributes()
-            .with_title(name)
+            .with_title(&name)
             .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
@@ -233,22 +279,36 @@ impl View {
         {
             config.format = format;
         }
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        config.present_mode = present_mode(settings.vsync);
         surface.configure(&device, &config);
+        if settings.fullscreen {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
         let mut renderer = Renderer::new(device, queue, config.format);
-        let (mut content, camera) = Content::load(args, &mut renderer)?;
+        let (mut content, camera) = Content::load(&args, &mut renderer)?;
+        let mut rig = start_rig(&args, camera);
+        let camera = content.camera(&mut rig, 0.0, Held::default());
         let mut overlay = Overlay::new(&renderer);
         let hud = content
             .route_mut()
             .map(|route| Hud::load(route.game_folder(), &mut overlay, &renderer));
+        let game = content
+            .route_mut()
+            .map_or_else(world::install_dir, |route| route.game_folder().to_owned());
+        let cursors = Cursors::load(Some(&game), event_loop);
+        let mut ui = Ui::new(&game, settings);
         // Without a train chosen on the command line, ask.
-        let menu = (args.loco.is_none() && args.consist.is_none())
-            .then(|| content.route_mut().map(|route| open_menu(route)))
-            .flatten();
-        let cursors = Cursors::load(
-            content.route_mut().map(|route| route.game_folder()),
-            event_loop,
-        );
+        let ask = args.loco.is_none()
+            && args.consist.is_none()
+            && args.scenario.is_none()
+            && matches!(content, Content::Empty | Content::Route(_));
+        if ask {
+            if content.route_mut().is_some() {
+                ui.show_route(&std::path::absolute(&args.path)?);
+            }
+            ui.open(Screen::Setup);
+        }
+        ui.driving = content.drive_mut().is_some();
         Ok(Self {
             cursors,
             pointer: [0.0; 2],
@@ -259,75 +319,111 @@ impl View {
             renderer,
             overlay,
             hud,
-            hud_mode: args.hud,
-            menu,
+            ui,
+            pending: None,
+            dirty: true,
             content,
             camera,
+            rig,
             keys: HashSet::new(),
             looking: false,
-            chasing: args.loco.is_some() || args.consist.is_some(),
-            in_cab: args.cab,
-            head: [0.0; 2],
             title_wait: 0.0,
             last_frame: Instant::now(),
             time: args.time,
             frames: FrameCounter::new(),
             panel: Panel::start(args.panel),
-            name: args
-                .path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
+            name,
+            args,
             fps: 0.0,
             panel_wait: 0.0,
             debug: false,
         })
     }
 
-    /// A key goes down while the menu is open. True if the program should end.
-    fn press_menu(&mut self, key: KeyCode) -> bool {
-        let Some(menu) = &mut self.menu else {
-            return false;
-        };
-        match menu.key(key) {
-            Outcome::Open => {}
-            Outcome::Close => {
-                // With nothing to drive yet, closing the menu has nothing to show.
-                if self.content.drive_mut().is_none() {
-                    return true;
-                }
-                self.menu = None;
+    fn open_ui(&mut self, screen: Screen) {
+        self.drop_keys();
+        self.looking = false;
+        self.release_cab();
+        self.tooltip = None;
+        self.cursors.show(&self.window, Shape::Arrow);
+        self.ui.driving = self.content.drive_mut().is_some();
+        self.ui.open(screen);
+    }
+
+    /// Does what the interface asked. True if the program should end.
+    fn obey(&mut self, request: Request) -> bool {
+        match request {
+            Request::Quit => return true,
+            Request::Resume => {
+                self.ui.open(Screen::Closed);
+                self.drop_keys();
             }
-            Outcome::Start {
-                spawn,
-                train,
-                start_time,
-            } => {
-                let started = self.content.route_mut().map(|route| {
-                    let train = fleet::open(route.library(), &train)?;
-                    route.set_time(start_time);
-                    route.spawn(&mut self.renderer, &train, &spawn, 0.0)
-                });
-                match started {
-                    Some(Ok(())) => {
-                        self.menu = None;
-                        self.chasing = true;
-                    }
-                    Some(Err(error)) => {
-                        eprintln!("{error}");
-                        menu.message = error.to_string();
-                    }
-                    None => {}
-                }
-            }
+            Request::Apply => self.apply_settings(),
+            Request::Drive(start) => self.pending = Some(start),
         }
         false
     }
 
+    fn apply_settings(&mut self) {
+        let settings = &self.ui.settings;
+        let mode = present_mode(settings.vsync);
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface.configure(self.renderer.device(), &self.config);
+        }
+        self.window
+            .set_fullscreen(settings.fullscreen.then_some(Fullscreen::Borderless(None)));
+        self.args.distance = f64::from(settings.distance) * 1000.0;
+        if let Some(route) = self.content.route_mut() {
+            route.set_distance(self.args.distance);
+        }
+        self.dirty = true;
+    }
+
+    /// Loads the route if it is not the one shown, and puts the train on it.
+    fn start(&mut self, start: &Start) -> Result<()> {
+        let same = self.content.route_mut().is_some()
+            && std::path::absolute(&self.args.path)? == start.route;
+        if !same {
+            let mut args = self.args.clone();
+            args.path.clone_from(&start.route);
+            args.train = None;
+            args.loco = None;
+            let mut route = RouteView::open(&args, &mut self.renderer)?;
+            let hud = Hud::load(route.game_folder(), &mut self.overlay, &self.renderer);
+            // The old route goes only once the new one has opened.
+            route.set_distance(args.distance);
+            self.content = Content::Route(Box::new(route));
+            self.hud.get_or_insert(hud);
+            self.args = args;
+        }
+        let Some(route) = self.content.route_mut() else {
+            return Ok(());
+        };
+        route.start_scenario(&start.scenario, start.season)?;
+        if let Some(seconds) = start.time {
+            route.set_time_of_day(seconds);
+        }
+        match &start.from {
+            From::Spawn { spawn, train } => {
+                let train = fleet::open(route.library(), train)?;
+                route.spawn(&mut self.renderer, &train, spawn, 0.0)?;
+            }
+            From::Placed { .. } => route.drive_placed(&mut self.renderer, 0.0)?,
+        }
+        // In the driver's seat. A train with no cab is seen from outside.
+        self.rig = Rig::new(self.camera);
+        self.rig.select(Seen::Front);
+        self.rig.select(Seen::Cab);
+        self.camera = self.content.camera(&mut self.rig, 0.0, Held::default());
+        // Everything round the train is loaded before the loading screen goes.
+        self.content.update(&mut self.renderer, &self.camera, true);
+        Ok(())
+    }
+
     /// Whether the mouse works the cab: the view is from the driver's seat of a driven train.
-    fn works_cab(&mut self) -> bool {
-        self.in_cab && self.menu.is_none() && self.content.cab(self.head).is_some()
+    fn works_cab(&self) -> bool {
+        self.rig.view() == Seen::Cab && self.ui.screen == Screen::Closed
     }
 
     /// The pointer as shares of the window, 0 to 1 from the left and from the bottom, and the
@@ -343,6 +439,15 @@ impl View {
 
     fn click(&mut self, button: MouseButton, pressed: bool) {
         if button == MouseButton::Left {
+            let at = [self.pointer[0] as f32, self.pointer[1] as f32];
+            if pressed
+                && self
+                    .content
+                    .route_mut()
+                    .is_some_and(|route| route.click_message(at))
+            {
+                return;
+            }
             if !pressed {
                 self.release_cab();
             } else if !self.looking && self.works_cab() {
@@ -362,11 +467,13 @@ impl View {
                 }
             }
         }
-        // Any other button, and the left one away from the cab's controls, turns the view.
-        self.looking = pressed;
-        if pressed {
-            self.tooltip = None;
-            self.cursors.show(&self.window, Shape::Arrow);
+        // The right button turns the view while it is held.
+        if button == MouseButton::Right {
+            self.looking = pressed;
+            if pressed {
+                self.tooltip = None;
+                self.cursors.show(&self.window, Shape::Arrow);
+            }
         }
     }
 
@@ -412,72 +519,64 @@ impl View {
     /// A key goes down.
     fn press(&mut self, key: KeyCode) {
         match key {
-            KeyCode::F3 => self.hud_mode = self.hud_mode.toggle(Mode::Minimal),
-            KeyCode::F4 => self.hud_mode = self.hud_mode.toggle(Mode::Full),
+            KeyCode::F3 | KeyCode::F4 => {
+                let wanted = if key == KeyCode::F3 {
+                    Mode::Minimal
+                } else {
+                    Mode::Full
+                };
+                self.ui.settings.hud = self.ui.settings.hud.toggle(wanted);
+                self.ui.settings.save();
+            }
             // The game's engine information, shown with the HUD off.
             KeyCode::F5 => self.debug = !self.debug,
             _ => {}
         }
-        if key == KeyCode::KeyM
-            && let Some(route) = self.content.route_mut()
-        {
-            self.menu = Some(open_menu(route));
+        if let Some(arrow) = arrow(key) {
+            self.rig.press(arrow, self.held().ctrl);
+            return;
         }
-        if key == KeyCode::KeyC {
-            self.chasing = !self.chasing;
-            self.in_cab = false;
+        if let Some(view) = camera_key(key, self.held().fast) {
+            self.rig.select(view);
+            return;
         }
-        if key == KeyCode::KeyV {
-            self.in_cab = !self.in_cab;
-            self.head = [0.0; 2];
-        }
-        // Outside the train the arrows move the camera and do not drive.
-        let arrow = matches!(
-            key,
-            KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
-        );
-        if self.chasing && !self.in_cab && arrow {
-            // ASSUMPTION(Q65): left is towards the front of the train.
-            let step = match key {
-                KeyCode::ArrowLeft => -1,
-                KeyCode::ArrowRight => 1,
-                _ => 0,
-            };
-            if step != 0
-                && self.camera_keys().modifier
-                && let Some((camera, vehicles)) = self.content.chase_camera()
+        // The game's keys for the points ahead and behind.
+        if key == KeyCode::KeyG && !self.held().ctrl {
+            let behind = self.held().fast;
+            if let Some(route) = self.content.route_mut()
+                && let Some(said) = route.throw_points(behind)
             {
-                camera.step_target(step, vehicles);
+                println!("{said}");
             }
             return;
         }
-        // Where the camera flies, the same keys move it; only in the cab or chasing do they drive.
-        if (self.chasing || self.in_cab)
-            && !matches!(key, KeyCode::KeyM | KeyCode::KeyC | KeyCode::KeyV)
-        {
-            let held = |left, right| self.keys.contains(&left) || self.keys.contains(&right);
-            let modifiers = world::Modifiers {
-                shift: held(KeyCode::ShiftLeft, KeyCode::ShiftRight),
-                control: held(KeyCode::ControlLeft, KeyCode::ControlRight),
-            };
-            if let Some(drive) = self.content.drive_mut() {
-                drive.key(key, modifiers);
-            }
+        let modifiers = world::Modifiers {
+            shift: self.held().fast,
+            control: self.held().ctrl,
+        };
+        if let Some(drive) = self.content.drive_mut() {
+            drive.key(key, modifiers);
         }
     }
 
-    /// The keys held that move the camera outside the train.
-    // ASSUMPTION(Q65): which keys the game binds to the camera moves is not read.
-    fn camera_keys(&self) -> chase::Keys {
+    /// The keys held that move the camera.
+    fn held(&self) -> Held {
         let held = |key| self.keys.contains(&key);
-        chase::Keys {
-            nearer: held(KeyCode::ArrowUp),
-            further: held(KeyCode::ArrowDown),
+        Held {
+            up: held(KeyCode::ArrowUp),
+            down: held(KeyCode::ArrowDown),
             left: held(KeyCode::ArrowLeft),
             right: held(KeyCode::ArrowRight),
             fast: held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight),
-            modifier: held(KeyCode::ControlLeft) || held(KeyCode::ControlRight),
+            ctrl: held(KeyCode::ControlLeft) || held(KeyCode::ControlRight),
         }
+    }
+
+    /// Forgets the keys held, whose releases may not be seen.
+    fn drop_keys(&mut self) {
+        self.keys.clear();
+        self.rig.release(Arrow::Up);
+        self.rig.release(Arrow::Down);
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -492,37 +591,14 @@ impl View {
         // Capped so that a pause does not throw the camera far away.
         let seconds = (now - self.last_frame).as_secs_f64().min(0.1);
         self.last_frame = now;
-        self.time += seconds;
-        self.obey_panel();
-        self.content.advance(seconds);
-        let cab = self.content.cab(self.head).filter(|_| self.in_cab);
-        self.content.set_in_cab(cab.is_some());
-        // Leaving the cab, or opening the menu, lets go of everything in it.
-        if cab.is_none() || self.menu.is_some() {
-            self.release_cab();
-            if self.tooltip.take().is_some() {
-                self.cursors.show(&self.window, Shape::Arrow);
-            }
+        // The interface pauses the drive.
+        if self.ui.screen == Screen::Closed {
+            self.run(seconds);
         }
-        let keys = self.camera_keys();
-        let chase = (cab.is_none() && self.chasing)
-            .then(|| self.content.chase(seconds, keys))
-            .flatten();
-        match cab.or(chase) {
-            Some(camera) => self.camera = camera,
-            None => self.fly(seconds),
+        let shows_the_drive = self.ui.shows_the_drive();
+        if shows_the_drive {
+            self.content.update(&mut self.renderer, &self.camera, false);
         }
-        if let Some(drive) = self.content.drive_mut() {
-            drive.listen(&self.camera, cab.is_some());
-        }
-        self.title_wait -= seconds;
-        if self.title_wait <= 0.0 {
-            self.title_wait = 0.25;
-            if let Some(status) = self.content.status() {
-                self.window.set_title(&status);
-            }
-        }
-        self.content.update(&mut self.renderer, &self.camera, false);
         self.tell_panel(seconds);
 
         use wgpu::CurrentSurfaceTexture as Current;
@@ -537,32 +613,45 @@ impl View {
         };
         let view = target.texture.create_view(&Default::default());
         let size = (self.config.width, self.config.height);
-        self.content
-            .draw(&mut self.renderer, &view, size, &self.camera, self.time);
+        if shows_the_drive {
+            self.content
+                .draw(&mut self.renderer, &view, size, &self.camera, self.time);
+        }
         self.overlay.clear();
-        if let Some(menu) = &self.menu {
-            menu.draw(&mut self.overlay, size);
-        } else if let Some(hud) = &self.hud
-            && self.hud_mode != Mode::Off
+        if shows_the_drive
+            && self.ui.settings.hud != Mode::Off
             && let Some(situation) = self.content.situation()
         {
-            let view_point = if cab.is_some() {
-                Viewpoint::Cab
-            } else if self.chasing {
-                Viewpoint::Chase
-            } else {
-                Viewpoint::Free
-            };
-            hud.draw(
-                &mut self.overlay,
-                size,
-                self.hud_mode,
-                view_point,
-                &situation,
-            );
+            let view_point = Viewpoint::of(self.rig.view());
+            // Paused, the HUD would only show through the menu.
+            if self.ui.screen == Screen::Closed {
+                match &self.hud {
+                    Some(hud) if self.ui.settings.classic_hud => hud.draw(
+                        &mut self.overlay,
+                        size,
+                        self.ui.settings.hud,
+                        view_point,
+                        &situation,
+                    ),
+                    _ => dash::draw(
+                        &mut self.overlay,
+                        size,
+                        Ui::scale(size.1),
+                        self.ui.settings.hud,
+                        &situation,
+                    ),
+                }
+            }
+        }
+        let hud_shown = self.ui.settings.hud != Mode::Off;
+        if self.ui.screen == Screen::Closed
+            && let Some(route) = self.content.route_mut()
+        {
+            route.draw_scenario(&mut self.overlay, &self.renderer, size, hud_shown);
         }
         if self.debug
-            && self.hud_mode == Mode::Off
+            && self.ui.screen == Screen::Closed
+            && self.ui.settings.hud == Mode::Off
             && let Some(lines) = self.content.debug_lines()
         {
             let width = 430.0;
@@ -582,45 +671,63 @@ impl View {
         if let Some(text) = &self.tooltip {
             draw_tooltip(&mut self.overlay, size, self.pointer, text);
         }
+        self.ui.draw(&mut self.overlay, &self.renderer, size);
+        if self.ui.settings.show_fps && self.ui.shows_the_drive() {
+            let text = format!("{:.0} fps", self.fps);
+            let width = self.overlay.text_width(14.0, &text);
+            let left = size.0 as f32 - width - 20.0;
+            self.overlay
+                .round_rect(left, 10.0, width + 12.0, 22.0, 4.0, [0.0, 0.0, 0.0, 0.6]);
+            self.overlay.text(left + 6.0, 13.0, 14.0, [1.0; 4], &text);
+        }
         self.overlay.draw(&self.renderer, &view, size);
         self.window.pre_present_notify();
         self.renderer.queue().present(target);
-        self.frames.count();
+        self.dirty = false;
+        if self.ui.shows_the_drive() {
+            self.frames.count();
+        }
+        // The loading screen is on the window now; loading may take a while.
+        if let Some(start) = self.pending.take() {
+            match self.start(&start) {
+                Ok(()) => {
+                    self.ui.driving = true;
+                    self.ui.open(Screen::Closed);
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    self.ui.fail(error.to_string());
+                }
+            }
+            self.keys.clear();
+            self.last_frame = Instant::now();
+            self.dirty = true;
+        }
         Ok(())
     }
 
-    /// Does what the browser page asked.
-    fn obey_panel(&mut self) {
-        let Some(panel) = &self.panel else { return };
-        for command in panel.take() {
-            match command {
-                Command::Throttle(value) => {
-                    if let Some(drive) = self.content.drive_mut() {
-                        drive.set_throttle(value);
-                    }
-                }
-                Command::Reverser(value) => {
-                    if let Some(drive) = self.content.drive_mut() {
-                        drive.set_reverser(value);
-                    }
-                }
-                Command::Chase(on) => {
-                    self.chasing = on;
-                    self.in_cab = false;
-                }
-                Command::Cab(on) => {
-                    self.in_cab = on;
-                    self.head = [0.0; 2];
-                }
-                Command::Camera([x, y, z, yaw, pitch]) => {
-                    let mut position = DVec3::new(x, y, z);
-                    position.y += self.content.ground_height(position).unwrap_or(0.0);
-                    self.camera.position = position;
-                    self.camera.yaw = yaw.to_radians() as f32;
-                    self.camera.pitch = (pitch.to_radians() as f32).clamp(-1.55, 1.55);
-                    self.chasing = false;
-                    self.in_cab = false;
-                }
+    /// Moves everything on by `seconds`.
+    fn run(&mut self, seconds: f64) {
+        self.time += seconds;
+        self.content.advance(seconds);
+        let held = self.held();
+        self.camera = self.content.camera(&mut self.rig, seconds, held);
+        let in_cab = self.rig.view() == Seen::Cab;
+        // Leaving the cab lets go of everything in it.
+        if !in_cab {
+            self.release_cab();
+            if self.tooltip.take().is_some() {
+                self.cursors.show(&self.window, Shape::Arrow);
+            }
+        }
+        if let Some(drive) = self.content.drive_mut() {
+            drive.listen(&self.camera, in_cab);
+        }
+        self.title_wait -= seconds;
+        if self.title_wait <= 0.0 {
+            self.title_wait = 0.25;
+            if let Some(status) = self.content.status() {
+                self.window.set_title(&status);
             }
         }
     }
@@ -643,25 +750,41 @@ impl View {
             None => "null".to_owned(),
         };
         panel.publish(format!(
-            r#"{{"name":{:?},"fps":{:.1},"chasing":{},"cab":{},"camera":[{},{},{}],"drive":{drive}}}"#,
-            self.name, self.fps, self.chasing, self.in_cab, position.x, position.y, position.z
+            r#"{{"name":{:?},"fps":{:.1},"view":{:?},"camera":[{},{},{}],"drive":{drive}}}"#,
+            self.name,
+            self.fps,
+            self.rig.view().name(),
+            position.x,
+            position.y,
+            position.z
         ));
     }
+}
 
-    fn fly(&mut self, seconds: f64) {
-        let axis = |plus, minus| {
-            f64::from(i8::from(self.keys.contains(&plus)) - i8::from(self.keys.contains(&minus)))
-        };
-        let direction = self.camera.forward().as_dvec3() * axis(KeyCode::KeyW, KeyCode::KeyS)
-            + self.camera.right().as_dvec3() * axis(KeyCode::KeyD, KeyCode::KeyA)
-            + DVec3::Y * axis(KeyCode::KeyE, KeyCode::KeyQ);
-        let fast = self.keys.contains(&KeyCode::ShiftLeft);
-        let mut speed = if fast { FAST_SPEED } else { SPEED };
-        if matches!(self.content, Content::Route(_)) {
-            speed *= ROUTE_SPEED;
-        }
-        self.camera.position += direction.normalize_or_zero() * speed * seconds;
-    }
+fn arrow(key: KeyCode) -> Option<Arrow> {
+    Some(match key {
+        KeyCode::ArrowUp => Arrow::Up,
+        KeyCode::ArrowDown => Arrow::Down,
+        KeyCode::ArrowLeft => Arrow::Left,
+        KeyCode::ArrowRight => Arrow::Right,
+        _ => return None,
+    })
+}
+
+/// The camera a number key selects, as the game's drive mapper has them.
+fn camera_key(key: KeyCode, shift: bool) -> Option<Seen> {
+    Some(match key {
+        KeyCode::Digit1 => Seen::Cab,
+        KeyCode::Digit2 if shift => Seen::HeadOut,
+        KeyCode::Digit2 => Seen::Front,
+        KeyCode::Digit3 => Seen::Rear,
+        KeyCode::Digit4 => Seen::Trackside,
+        KeyCode::Digit5 => Seen::Passenger,
+        KeyCode::Digit6 => Seen::Coupling,
+        KeyCode::Digit7 => Seen::Yard,
+        KeyCode::Digit8 => Seen::Free,
+        _ => return None,
+    })
 }
 
 /// The pointers of the cab: the arrow, the open hand and the closed hand.
@@ -747,9 +870,10 @@ impl FrameCounter {
     }
 }
 
-/// The menu of what can be started on this route.
-pub fn open_menu(route: &crate::route::RouteView) -> Menu {
-    // ASSUMPTION(Q24): steam engines have no physics yet, so they are not offered.
-    let trains = fleet::list(route.library(), &["Steam"]);
-    Menu::new(route.scenarios(), trains)
+fn present_mode(vsync: bool) -> wgpu::PresentMode {
+    if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    }
 }

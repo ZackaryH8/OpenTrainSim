@@ -20,16 +20,7 @@
   .stat b{font-size:18px;font-variant-numeric:tabular-nums;font-weight:500}
   .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px}
   .bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .1s}
-  input[type=range]{width:100%;accent-color:var(--accent);height:32px}
-  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-  button{background:var(--line);color:var(--text);border:1px solid #3a4250;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
-  button:hover{border-color:var(--accent)}
-  button.active{background:var(--accent);border-color:var(--accent);color:#04121f;font-weight:600}
-  label.t{display:flex;justify-content:space-between;color:var(--dim)}
-  label.t b{color:var(--text);font-variant-numeric:tabular-nums}
   .none{color:var(--dim)}
-  input[type=text]{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px;font:inherit;font-variant-numeric:tabular-nums}
-  .hint{color:var(--dim);font-size:12px;margin-top:8px}
 </style>
 <header><div class="dot" id="dot"></div><h1>OpenTrainSim</h1><span class="none" id="what">connecting…</span></header>
 <div class="grid">
@@ -46,49 +37,24 @@
   </section>
   <section>
     <h2>Driver</h2>
-    <div id="nodrive" class="none" hidden>No train is being driven. Start the viewer with <code>--train</code> and <code>--loco</code>.</div>
-    <div id="drive">
-      <label class="t">Throttle <b id="thv">0%</b></label>
-      <input type="range" id="th" min="0" max="100" value="0">
-      <div class="row">
-        <button data-th="0">Cut</button><button data-th="25">25</button><button data-th="50">50</button>
-        <button data-th="75">75</button><button data-th="100">Full</button>
-      </div>
-      <label class="t" style="margin-top:16px">Reverser</label>
-      <div class="row" id="rev">
-        <button data-rev="-1">Backwards</button><button data-rev="0">Neutral</button><button data-rev="1">Forwards</button>
-      </div>
+    <div id="nodrive" class="none" hidden>No train is being driven.</div>
+    <div id="drive" class="stats" style="margin-top:0">
+      <div class="stat"><small>Throttle</small><b id="thv">–</b></div>
+      <div class="stat"><small>Reverser</small><b id="rev">–</b></div>
     </div>
   </section>
   <section>
     <h2>Camera</h2>
-    <div class="row" style="margin-top:0">
-      <button id="chase">Follow train</button>
-      <button id="cab">Driver's seat</button>
-    </div>
-    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+    <div class="stat"><small>View</small><b id="view">–</b></div>
+    <div class="stats">
       <div class="stat"><small>East</small><b id="cx">–</b></div>
       <div class="stat"><small>Up</small><b id="cy">–</b></div>
       <div class="stat"><small>South</small><b id="cz">–</b></div>
     </div>
-    <div style="margin-top:14px"><label class="t">Go to <span>x, y, z, yaw°, pitch°</span></label>
-      <input type="text" id="goto" placeholder="0, 20, 0, 90, -10">
-      <div class="hint">Enter to jump. Y is height above the ground. Mouse and WASD still work in the window.</div></div>
   </section>
 </div>
 <script>
 const $ = id => document.getElementById(id);
-const send = (k, v) => fetch('/do?' + k + '=' + encodeURIComponent(v), {method: 'POST'}).catch(() => {});
-let dragging = false;
-$('th').oninput = e => { dragging = true; $('thv').textContent = e.target.value + '%'; send('throttle', e.target.value / 100); };
-$('th').onchange = () => dragging = false;
-document.querySelectorAll('[data-th]').forEach(b => b.onclick = () => send('throttle', b.dataset.th / 100));
-document.querySelectorAll('[data-rev]').forEach(b => b.onclick = () => send('reverser', b.dataset.rev));
-let chasing = false;
-$('chase').onclick = () => send('chase', chasing ? 0 : 1);
-let inCab = false;
-$('cab').onclick = () => send('cab', inCab ? 0 : 1);
-$('goto').onkeydown = e => { if (e.key === 'Enter') send('camera', e.target.value.replace(/\s+/g, '')); };
 const fix = (n, d = 1) => n.toFixed(d);
 async function tick() {
   try {
@@ -96,10 +62,7 @@ async function tick() {
     $('dot').classList.add('on');
     $('what').textContent = s.name || '';
     $('fps').textContent = fix(s.fps, 0);
-    chasing = s.chasing;
-    $('chase').classList.toggle('active', chasing);
-    inCab = s.cab;
-    $('cab').classList.toggle('active', inCab);
+    $('view').textContent = s.view || '';
     $('cx').textContent = fix(s.camera[0], 0); $('cy').textContent = fix(s.camera[1], 0); $('cz').textContent = fix(s.camera[2], 0);
     const g = s.drive;
     $('drive').hidden = !g; $('nodrive').hidden = !!g;
@@ -109,9 +72,8 @@ async function tick() {
       $('acc').textContent = (g.acceleration >= 0 ? '+' : '') + fix(g.acceleration, 2);
       $('eff').style.width = Math.min(100, Math.abs(g.effort) * 100) + '%';
       $('effv').textContent = fix(g.effort * 100, 0) + '%';
-      if (!dragging) { $('th').value = g.throttle * 100; $('thv').textContent = fix(g.throttle * 100, 0) + '%'; }
-      document.querySelectorAll('[data-rev]').forEach(b => b.classList.toggle('active', +b.dataset.rev === g.reverser));
-      document.querySelectorAll('[data-th]').forEach(b => b.classList.toggle('active', Math.abs(+b.dataset.th - g.throttle * 100) < 1));
+      $('thv').textContent = fix(g.throttle * 100, 0) + '%';
+      $('rev').textContent = g.reverser > 0 ? 'Forwards' : g.reverser < 0 ? 'Backwards' : 'Neutral';
     }
   } catch { $('dot').classList.remove('on'); $('what').textContent = 'viewer not running'; }
 }

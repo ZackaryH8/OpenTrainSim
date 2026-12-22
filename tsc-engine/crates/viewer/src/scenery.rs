@@ -1,24 +1,44 @@
 //! Turns placed objects into models on the GPU. Everything is loaded once and shared.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use assets::{Animation, Library, Model, Outline};
 use glam::{Mat3, Mat4, Vec3};
-use render::{GpuModel, GpuTexture, NodePose, Placement, Uploader};
-use world::{BlueprintId, Entity, ObjectBlueprint, SectionBlueprint};
+use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Uploader};
+use world::{BlueprintId, Clock, Entity, JunctionProperties, ObjectBlueprint, SectionBlueprint};
 
-use crate::loader::Result;
+use crate::loader::{Result, set_text};
+use crate::route::named_texture_set;
 
 /// A model in an object.
 pub struct Part {
     model: Arc<GpuModel>,
+    /// Its surfaces, for what can be seen past it.
+    surfaces: Arc<PickMesh>,
     to_object: Mat4,
     /// What it plays all the time.
     animation: Option<Arc<Animation>>,
+    /// Set if the model shows the time.
+    clock: Option<Face>,
+}
+
+/// What of a clock follows the time.
+#[derive(Clone)]
+enum Face {
+    /// The animations of the hour, minute and second hands, each a whole turn.
+    Hands(Arc<Vec<Option<Arc<Animation>>>>),
+    Digits(Arc<Digits>),
+}
+
+/// A digital clock's model before its digits are written.
+struct Digits {
+    model: Model,
+    folder: String,
+    primary: HashMap<String, String>,
+    secondary: HashMap<String, String>,
 }
 
 /// The shapes swept along a ribbon.
@@ -26,7 +46,100 @@ pub struct Section {
     pub outlines: Vec<Outline>,
     /// Where its textures are looked for.
     pub folder: String,
+    /// What it is built from in junctions. Only track has this.
+    pub junction: Option<JunctionKit>,
 }
+
+/// The parts of a junction, from the track section blueprint.
+pub struct JunctionKit {
+    pub properties: JunctionProperties,
+    /// From the centre line to the middle of each rail.
+    pub half: f32,
+    /// One rail, about its own middle.
+    pub rail: Vec<Outline>,
+    /// Ballast without sleepers.
+    pub ballast: Vec<Outline>,
+    /// Where the textures of `rail` and `ballast` are looked for.
+    pub folder: String,
+    /// The surface of a timber, with no shape of its own.
+    pub timber: Outline,
+    /// Height of the timbers' tops.
+    pub timber_top: f32,
+    /// Height of the underside of the rail.
+    rail_foot: f32,
+}
+
+impl JunctionKit {
+    /// `section` is the plain track's and `junction` the cross-section for junctions.
+    fn new(
+        properties: JunctionProperties,
+        section: &[Outline],
+        junction: Vec<Outline>,
+        folder: String,
+    ) -> Option<Self> {
+        let width = properties.rail_width;
+        let extent = |outline: &Outline, axis: usize| {
+            let points = outline.segments.iter().flat_map(|s| s.points);
+            points.fold([f32::MAX, f32::MIN], |[low, high], point| {
+                [low.min(point[axis]), high.max(point[axis])]
+            })
+        };
+        let (rail, rest): (Vec<_>, Vec<_>) = junction.into_iter().partition(|outline| {
+            let [left, right] = extent(outline, 0);
+            left >= -width && right <= width
+        });
+        let ballast: Vec<_> = rest
+            .into_iter()
+            .filter(|outline| {
+                let [left, right] = extent(outline, 0);
+                right - left > 2.0
+            })
+            .collect();
+        let [foot, top] = extent(rail.first()?, 1);
+        // The plain section's rail heads: flat, as wide as a rail, at its height.
+        let heads: Vec<f32> = section
+            .iter()
+            .flat_map(|outline| &outline.segments)
+            .filter_map(|segment| {
+                let [[a, high], [b, other]] = segment.points;
+                let flat = (high - top).abs() < 0.01 && (other - top).abs() < 0.01;
+                (flat && ((a - b).abs() - width).abs() < 0.01).then_some(((a + b) / 2.0).abs())
+            })
+            .collect();
+        let half = heads.iter().sum::<f32>() / heads.len() as f32;
+        let timber = Outline {
+            name: "Timber".to_owned(),
+            shader: "LoftTexDiff.fx".to_owned(),
+            textures: vec![properties.sleeper_texture.clone()],
+            stride: 0.0,
+            visible: [0.0, f32::INFINITY],
+            segments: Vec::new(),
+        };
+        (half.is_finite() && !ballast.is_empty()).then_some(Self {
+            properties,
+            half,
+            rail,
+            ballast,
+            folder,
+            timber,
+            // Just above the ballast, which is level with the foot of the rail.
+            timber_top: foot + 0.004,
+            rail_foot: foot,
+        })
+    }
+
+    /// Whether a part of the plain section is left out in junctions: the rails and the ballast.
+    pub fn replaces(&self, outline: &Outline) -> bool {
+        let mut points = outline.segments.iter().flat_map(|segment| segment.points);
+        let on_a_rail =
+            |[across, _]: [f32; 2]| (across.abs() - self.half).abs() <= self.properties.rail_width;
+        let low = |[_, up]: [f32; 2]| up <= self.rail_foot + 0.005;
+        points.clone().all(on_a_rail) || points.all(low)
+    }
+}
+
+/// A model on the GPU and its surfaces kept here.
+type Solid = (Arc<GpuModel>, Arc<PickMesh>);
 
 /// What to draw for a blueprint.
 type Parts = Arc<Vec<Part>>;
@@ -37,11 +150,18 @@ pub struct Object {
     place: Placement,
 }
 
+impl Object {
+    /// Its first model and where that stands.
+    pub fn into_model(self) -> Option<(Arc<GpuModel>, Placement)> {
+        Some((self.parts.first()?.model.clone(), self.place))
+    }
+}
+
 pub struct Loader {
     library: Arc<Library>,
     uploader: Uploader,
     blueprints: Shared<BlueprintId, Parts>,
-    models: Shared<String, Option<Arc<GpuModel>>>,
+    models: Shared<String, Option<Solid>>,
     animations: Shared<String, Option<Arc<Animation>>>,
     sections: Shared<BlueprintId, Option<Arc<Section>>>,
     textures: Shared<PathBuf, Option<GpuTexture>>,
@@ -50,6 +170,10 @@ pub struct Loader {
 impl Loader {
     /// Objects that hold each other are not followed deeper than this.
     const DEPTH: usize = 8;
+
+    pub fn library(&self) -> &Library {
+        &self.library
+    }
 
     pub fn new(library: Arc<Library>, uploader: Uploader) -> Self {
         Self {
@@ -101,11 +225,11 @@ impl Loader {
     }
 
     fn read_section(&self, id: &BlueprintId) -> Result<Option<Section>> {
-        let path = self
+        let bytes = self
             .library
-            .find_blueprint(&id.provider, &id.product, &id.path)
-            .ok_or("not installed")?;
-        let blueprint = SectionBlueprint::read(&fs::read(path)?)?;
+            .read_blueprint(&id.provider, &id.product, &id.path)
+            .ok_or("not installed")??;
+        let blueprint = SectionBlueprint::read(&bytes)?;
         let Some(name) = blueprint.cross_section.filter(|_| !blueprint.editor_only) else {
             return Ok(None);
         };
@@ -113,9 +237,26 @@ impl Loader {
             .library
             .find_cross_section(&name)
             .ok_or_else(|| format!("cross-section {name} not found"))?;
+        let outlines = assets::read_cross_sections(&assets::read_file(path)?)?;
+        let junction =
+            blueprint
+                .junction
+                .zip(blueprint.junction_section)
+                .and_then(|(properties, name)| {
+                    let (path, folder) = self.library.find_cross_section(&name)?;
+                    let parts = assets::read_file(path)
+                        .map_err(|error| error.to_string())
+                        .and_then(|bytes| {
+                            assets::read_cross_sections(&bytes).map_err(|error| error.to_string())
+                        })
+                        .inspect_err(|error| eprintln!("cross-section {name}: {error}"))
+                        .ok()?;
+                    JunctionKit::new(properties, &outlines, parts, folder.to_owned())
+                });
         Ok(Some(Section {
-            outlines: assets::read_cross_sections(&fs::read(path)?)?,
+            outlines,
             folder: folder.to_owned(),
+            junction,
         }))
     }
 
@@ -132,8 +273,10 @@ impl Loader {
         });
         let part = Part {
             model: Arc::new(gpu),
+            surfaces: Arc::new(PickMesh::new(model)),
             to_object: Mat4::IDENTITY,
             animation: None,
+            clock: None,
         };
         Some(Object {
             parts: Arc::new(vec![part]),
@@ -161,11 +304,11 @@ impl Loader {
     }
 
     fn read_parts(&self, id: &BlueprintId, depth: usize) -> Result<Vec<Part>> {
-        let path = self
+        let bytes = self
             .library
-            .find_blueprint(&id.provider, &id.product, &id.path)
-            .ok_or("not installed")?;
-        let blueprint = ObjectBlueprint::read(&fs::read(path)?)?;
+            .read_blueprint(&id.provider, &id.product, &id.path)
+            .ok_or("not installed")??;
+        let blueprint = ObjectBlueprint::read(&bytes)?;
         if blueprint.is_editor_only() {
             return Ok(Vec::new());
         }
@@ -173,15 +316,29 @@ impl Loader {
             .geometry
             .as_deref()
             .and_then(|name| self.model(name));
+        let clock = match &blueprint.clock {
+            Some(Clock::Analog(hands)) => Some(Face::Hands(Arc::new(
+                hands.iter().map(|name| self.animation(name)).collect(),
+            ))),
+            Some(Clock::Digital) => blueprint
+                .geometry
+                .as_deref()
+                .map(|name| self.digits(name, &bytes))
+                .transpose()?
+                .map(|digits| Face::Digits(Arc::new(digits))),
+            None => None,
+        };
         let animation = blueprint
             .animation
             .as_deref()
             .and_then(|name| self.animation(name));
         let mut parts: Vec<_> = own
-            .map(|model| Part {
+            .map(|(model, surfaces)| Part {
                 model,
+                surfaces,
                 to_object: Mat4::IDENTITY,
                 animation,
+                clock,
             })
             .into_iter()
             .collect();
@@ -194,19 +351,20 @@ impl Loader {
             let inner = self.parts(&child.blueprint, depth - 1);
             parts.extend(inner.iter().map(|part| Part {
                 model: part.model.clone(),
+                surfaces: part.surfaces.clone(),
                 to_object: to_parent * part.to_object,
                 animation: part.animation.clone(),
+                clock: part.clock.clone(),
             }));
         }
         Ok(parts)
     }
 
-    fn model(&self, name: &str) -> Option<Arc<GpuModel>> {
+    fn model(&self, name: &str) -> Option<Solid> {
         self.models.get(name.to_lowercase(), || {
             self.read_model(name)
                 .inspect_err(|error| eprintln!("model {name}: {error}"))
                 .ok()
-                .map(Arc::new)
         })
     }
 
@@ -222,13 +380,39 @@ impl Loader {
         })
     }
 
-    fn read_model(&self, name: &str) -> Result<GpuModel> {
+    fn read_model(&self, name: &str) -> Result<Solid> {
         let (path, folder) = self.library.find_model(name).ok_or("not found")?;
         let key = self.library.model_key(name);
-        let model = assets::read_model_with_key(&fs::read(path)?, key.as_deref())?;
-        Ok(GpuModel::new(&self.uploader, &model, |texture| {
+        let model = assets::read_model_with_key(&assets::read_file(path)?, key.as_deref())?;
+        let gpu = GpuModel::new(&self.uploader, &model, |texture| {
             self.texture(folder, texture)
-        }))
+        });
+        Ok((Arc::new(gpu), Arc::new(PickMesh::new(&model))))
+    }
+
+    fn digits(&self, geometry: &str, blueprint: &[u8]) -> Result<Digits> {
+        let (path, folder) = self.library.find_model(geometry).ok_or("not found")?;
+        let key = self.library.model_key(geometry);
+        let set =
+            |field| named_texture_set(&self.library, blueprint, field).ok_or("no digit textures");
+        Ok(Digits {
+            model: assets::read_model_with_key(&assets::read_file(path)?, key.as_deref())?,
+            folder: folder.to_owned(),
+            primary: set("PrimaryNamedTextureSet")?,
+            secondary: set("SecondaryNamedTextureSet")?,
+        })
+    }
+
+    /// The clock's model showing `second` of the day (bin-blueprint.md "Clocks").
+    fn show(&self, digits: &Digits, second: u32) -> GpuModel {
+        let mut model = digits.model.clone();
+        let text = format!("{:02}{:02}", second / 3600, second / 60 % 60);
+        set_text(&mut model, &text, false, &digits.primary);
+        let text = format!("{:02}", second % 60);
+        set_text(&mut model, &text, true, &digits.secondary);
+        GpuModel::new(&self.uploader, &model, |texture| {
+            self.texture(&digits.folder, texture)
+        })
     }
 
     fn texture(&self, folder: &str, name: &str) -> Option<GpuTexture> {
@@ -236,13 +420,18 @@ impl Loader {
         if name.to_lowercase().ends_with("dummy") {
             return None;
         }
-        let Some(path) = self.library.find_texture(folder, name) else {
+        // Beside the model, or else from `Assets`, as the names in a texture set are.
+        let found = self
+            .library
+            .find_texture(folder, name)
+            .or_else(|| self.library.find_texture("", name));
+        let Some(path) = found else {
             eprintln!("texture {name} of {folder}: not found");
             return None;
         };
         self.textures.get(path.clone(), || {
             let read = || -> Result<_> {
-                let texture = assets::read_texture(&fs::read(&path)?)?;
+                let texture = assets::read_texture(&assets::read_file(&path)?)?;
                 Ok(self
                     .uploader
                     .texture(&texture)
@@ -263,7 +452,7 @@ impl Loader {
         self.models.retain(|model| {
             model
                 .as_ref()
-                .is_none_or(|model| Arc::strong_count(model) > 1)
+                .is_none_or(|(model, _)| Arc::strong_count(model) > 1)
         });
         self.animations
             .retain(|animation| animation.as_ref().is_none_or(|a| Arc::strong_count(a) > 1));
@@ -276,8 +465,16 @@ impl Loader {
 #[derive(Default)]
 pub struct Crowd {
     pub models: Vec<(Arc<GpuModel>, Vec<Placement>)>,
+    /// The surfaces of each model, in the same order.
+    surfaces: Vec<Arc<PickMesh>>,
     /// For each placement of each model: what moves it, if anything.
     moving: Vec<Vec<Option<Moving>>>,
+    /// The models that show the time, by their index in `models`.
+    clocks: Vec<(usize, Face)>,
+    /// Where the hands are, the same for every copy of a clock.
+    hands: HashMap<usize, NodePose>,
+    /// The second of the day the clocks show.
+    second: Option<u32>,
 }
 
 /// A copy of a model that plays an animation all the time.
@@ -294,11 +491,17 @@ impl Crowd {
         let mut index = HashMap::new();
         let mut models: Vec<(Arc<GpuModel>, Vec<Placement>)> = Vec::new();
         let mut moving: Vec<Vec<Option<Moving>>> = Vec::new();
+        let mut clocks = Vec::new();
+        let mut surfaces = Vec::new();
         for Object { parts, place } in objects {
             for part in parts.iter() {
                 let at = *index.entry(Arc::as_ptr(&part.model)).or_insert_with(|| {
                     models.push((part.model.clone(), Vec::new()));
                     moving.push(Vec::new());
+                    surfaces.push(part.surfaces.clone());
+                    if let Some(face) = &part.clock {
+                        clocks.push((models.len() - 1, face.clone()));
+                    }
                     models.len() - 1
                 });
                 let offset = place.axes * part.to_object.w_axis.truncate();
@@ -314,9 +517,41 @@ impl Crowd {
                 }));
             }
         }
-        let mut crowd = Self { models, moving };
+        let mut crowd = Self {
+            models,
+            surfaces,
+            moving,
+            clocks,
+            ..Self::default()
+        };
         crowd.advance(0.0);
         crowd
+    }
+
+    /// Whether anything stands between two places.
+    pub fn blocks(&self, from: glam::DVec3, to: glam::DVec3) -> bool {
+        let line = (to - from).as_vec3();
+        let length_squared = line.length_squared().max(1e-6);
+        self.models
+            .iter()
+            .zip(&self.surfaces)
+            .any(|((model, placements), surfaces)| {
+                placements.iter().any(|place| {
+                    // Objects nowhere near the line are passed over before their triangles.
+                    let offset = (place.position - from).as_vec3();
+                    let along = (offset.dot(line) / length_squared).clamp(0.0, 1.0);
+                    let scale = [place.axes.x_axis, place.axes.y_axis, place.axes.z_axis]
+                        .into_iter()
+                        .fold(0.0_f32, |most, axis| most.max(axis.length()));
+                    if offset.distance(line * along) > model.reach() * scale {
+                        return false;
+                    }
+                    let into = place.axes.inverse();
+                    surfaces.blocks(into * -offset, into * line, 1.0, |node| {
+                        model.node_matrix(node, None)
+                    })
+                })
+            })
     }
 
     /// Lets time pass for everything that plays an animation.
@@ -328,16 +563,30 @@ impl Crowd {
                     continue;
                 }
                 moving.time = (moving.time + seconds) % length;
-                for pose in moving.animation.sample(moving.time) {
-                    model.pose_node(
-                        &mut moving.pose,
-                        pose.node,
-                        pose.translation.map(Vec3::from),
-                        pose.rotation.map(glam::Quat::from_array),
-                        Some(Vec3::splat(if pose.mirrored { -1.0 } else { 1.0 })),
-                    );
-                }
+                apply(model, &mut moving.pose, &moving.animation, moving.time);
                 model.solve(&mut moving.pose);
+            }
+        }
+    }
+
+    /// Moves the clocks to `time`, seconds since midnight. They step once a second.
+    pub fn set_time(&mut self, time: f64, loader: &Loader) {
+        let second = time.rem_euclid(86400.0) as u32;
+        if self.second.replace(second) == Some(second) {
+            return;
+        }
+        for (at, face) in &self.clocks {
+            let model = &mut self.models[*at].0;
+            match face {
+                Face::Digits(digits) => *model = Arc::new(loader.show(digits, second)),
+                Face::Hands(hands) => {
+                    let pose = self.hands.entry(*at).or_insert_with(|| model.rest_pose());
+                    for (animation, turn) in hands.iter().zip(turns(second)) {
+                        let Some(animation) = animation else { continue };
+                        apply(model, pose, animation, turn * animation.duration);
+                    }
+                    model.solve(pose);
+                }
             }
         }
     }
@@ -346,12 +595,32 @@ impl Crowd {
     pub fn poses(&self) -> Vec<Vec<Option<&NodePose>>> {
         self.moving
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(at, row)| {
+                let hands = self.hands.get(&at);
                 row.iter()
-                    .map(|moving| moving.as_ref().map(|moving| &moving.pose))
+                    .map(|moving| moving.as_ref().map(|moving| &moving.pose).or(hands))
                     .collect()
             })
             .collect()
+    }
+}
+
+/// How far round the hour, minute and second hands are, 0 to 1.
+fn turns(second: u32) -> [f32; 3] {
+    [43200, 3600, 60].map(|round| (second % round) as f32 / round as f32)
+}
+
+/// Puts a model's nodes where an animation has them at `time`.
+fn apply(model: &GpuModel, nodes: &mut NodePose, animation: &Animation, time: f32) {
+    for pose in animation.sample(time) {
+        model.pose_node(
+            nodes,
+            pose.node,
+            pose.translation.map(Vec3::from),
+            pose.rotation.map(glam::Quat::from_array),
+            Some(Vec3::splat(if pose.mirrored { -1.0 } else { 1.0 })),
+        );
     }
 }
 
@@ -404,6 +673,15 @@ impl<K: Eq + Hash, V: Clone> Shared<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hands_turn_with_the_time_of_day() {
+        // 15:30:45 is three and a half hours round a twelve hour face.
+        let [hours, minutes, seconds] = turns(15 * 3600 + 30 * 60 + 45);
+        assert!((hours * 12.0 - 3.5125).abs() < 1e-3);
+        assert!((minutes * 60.0 - 30.75).abs() < 1e-3);
+        assert!((seconds - 0.75).abs() < 1e-6);
+    }
 
     #[test]
     fn shared_values_are_made_once_and_dropped_when_unused() {

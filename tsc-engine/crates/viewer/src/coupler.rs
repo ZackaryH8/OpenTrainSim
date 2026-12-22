@@ -82,8 +82,8 @@ impl Couplers {
         renderer: &mut Renderer,
     ) -> Option<End> {
         let id = &end.blueprint;
-        let file = library.find_blueprint(&id.provider, &id.product, &id.path)?;
-        let coupling = std::fs::read(&file)
+        let coupling = library
+            .read_blueprint(&id.provider, &id.product, &id.path)?
             .ok()
             .and_then(|bytes| CouplingBlueprint::read(&bytes).ok())?;
         let joins = coupling

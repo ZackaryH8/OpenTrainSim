@@ -1,6 +1,6 @@
 //! A control panel in the browser: a small web server inside the viewer.
 //!
-//! The page polls `GET /state` for a JSON reading and sends levers as `POST /do?name=value`.
+//! The page polls `GET /state` for a JSON reading; it only shows, and controls nothing.
 //! Nothing but the standard library is involved, and it only listens on this machine.
 
 use std::io::{BufRead, BufReader, Write};
@@ -10,22 +10,9 @@ use std::thread;
 
 const PAGE: &str = include_str!("panel.html");
 
-/// Something the page asked for.
-#[derive(Debug, PartialEq)]
-pub enum Command {
-    Throttle(f32),
-    Reverser(f32),
-    Chase(bool),
-    /// Look from the driver's seat.
-    Cab(bool),
-    /// Move the camera to `[x, y, z, yaw degrees, pitch degrees]`; the height is above the ground.
-    Camera([f64; 5]),
-}
-
 #[derive(Default)]
 struct Shared {
     state: String,
-    commands: Vec<Command>,
 }
 
 pub struct Panel {
@@ -44,7 +31,6 @@ impl Panel {
         println!("control panel: http://localhost:{port}/");
         let shared = Arc::new(Mutex::new(Shared {
             state: "{}".to_owned(),
-            ..Default::default()
         }));
         let server = shared.clone();
         thread::spawn(move || {
@@ -56,11 +42,6 @@ impl Panel {
             }
         });
         Some(Self { shared })
-    }
-
-    /// What the page has asked for since last time.
-    pub fn take(&self) -> Vec<Command> {
-        std::mem::take(&mut lock(&self.shared).commands)
     }
 
     /// Replaces the reading the page sees.
@@ -86,21 +67,10 @@ fn serve(mut stream: TcpStream, shared: &Mutex<Shared>) -> std::io::Result<()> {
     }
     let mut parts = line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
     let (status, kind, body) = match (method, path) {
         ("GET", "/") => ("200 OK", "text/html; charset=utf-8", PAGE.to_owned()),
         ("GET", "/state") => ("200 OK", "application/json", lock(shared).state.clone()),
-        ("POST", "/do") => match command(query) {
-            Some(command) => {
-                lock(shared).commands.push(command);
-                ("200 OK", "text/plain", "ok".to_owned())
-            }
-            None => (
-                "400 Bad Request",
-                "text/plain",
-                "unknown command".to_owned(),
-            ),
-        },
         _ => ("404 Not Found", "text/plain", "not found".to_owned()),
     };
     write!(
@@ -108,54 +78,4 @@ fn serve(mut stream: TcpStream, shared: &Mutex<Shared>) -> std::io::Result<()> {
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
-}
-
-/// `throttle=0.5`, `reverser=-1`, `chase=1`, `cab=1` or `camera=x,y,z,yaw,pitch`.
-fn command(query: &str) -> Option<Command> {
-    let (name, value) = query.split_once('=')?;
-    let number = || value.parse::<f32>().ok().filter(|n| n.is_finite());
-    Some(match name {
-        "throttle" => Command::Throttle(number()?),
-        "reverser" => Command::Reverser(number()?),
-        "chase" => Command::Chase(value == "1"),
-        "cab" => Command::Cab(value == "1"),
-        "camera" => {
-            let numbers: Vec<f64> = value
-                .split(',')
-                .map(|n| n.parse().ok().filter(|n: &f64| n.is_finite()))
-                .collect::<Option<_>>()?;
-            Command::Camera(numbers.try_into().ok()?)
-        }
-        _ => return None,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_commands() {
-        assert_eq!(command("throttle=0.5"), Some(Command::Throttle(0.5)));
-        assert_eq!(command("reverser=-1"), Some(Command::Reverser(-1.0)));
-        assert_eq!(command("chase=1"), Some(Command::Chase(true)));
-        assert_eq!(
-            command("camera=1,2,3,90,-10"),
-            Some(Command::Camera([1.0, 2.0, 3.0, 90.0, -10.0]))
-        );
-    }
-
-    #[test]
-    fn rejects_nonsense() {
-        for query in [
-            "",
-            "throttle",
-            "throttle=fast",
-            "throttle=NaN",
-            "camera=1,2",
-            "x=1",
-        ] {
-            assert_eq!(command(query), None, "{query}");
-        }
-    }
 }

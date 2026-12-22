@@ -174,7 +174,7 @@ impl Audio {
                 .iter()
                 .filter_map(|bogie| {
                     let axles = axle_offsets(library, &bogie.blueprint);
-                    let place = behind + back * bogie.forward;
+                    let place = behind + back * (bogie.forward - blueprint.origin_behind_middle());
                     (!axles.is_empty()).then(|| Bogie {
                         car: index,
                         name: name.clone(),
@@ -198,13 +198,9 @@ impl Audio {
             return None;
         }
         if let Some(id) = occlusion
-            && let Some(file) = library.find_blueprint(&id.provider, &id.product, &id.path)
+            && let Some(bytes) = library.read_blueprint(&id.provider, &id.product, &id.path)
         {
-            system.set_cab_occlusion(
-                std::fs::read(file)
-                    .ok()
-                    .and_then(|bytes| Occlusion::read(&bytes)),
-            );
+            system.set_cab_occlusion(bytes.ok().and_then(|bytes| Occlusion::read(&bytes)));
         }
         let output = match Player::start(config.sample_rate) {
             Ok(mut player) => {
@@ -252,6 +248,13 @@ impl Audio {
 
     pub fn set_track(&mut self, under: Under) {
         self.under = under;
+    }
+
+    /// What ambient sounds depend on: the time of day in seconds, the season and the weather.
+    pub fn set_surroundings(&mut self, time: f64, season: i32, weather: i32) {
+        self.system.set_time_of_day(time);
+        self.system.set_season(season);
+        self.system.set_weather_type(weather);
     }
 
     /// Notes that the train ran for `seconds` and now goes at `speed`, metres per second.
@@ -569,8 +572,9 @@ fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Co
         .flat_map(|object| &object.children)
         .filter_map(|child| {
             let id = &child.blueprint;
-            let file = library.find_blueprint(&id.provider, &id.product, &id.path)?;
-            let bytes = std::fs::read(file).ok()?;
+            let bytes = library
+                .read_blueprint(&id.provider, &id.product, &id.path)?
+                .ok()?;
             let sound = world::read_sound_blueprint(&bytes).ok().flatten()?;
             let [.., x, y, z, _] = child.matrix;
             Some(Component {
@@ -586,10 +590,10 @@ fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Co
 
 /// Where a bogie's axles are, metres forwards of its middle.
 fn axle_offsets(library: &Library, id: &BlueprintId) -> Vec<f32> {
-    let Some(file) = library.find_blueprint(&id.provider, &id.product, &id.path) else {
+    let Some(bytes) = library.read_blueprint(&id.provider, &id.product, &id.path) else {
         return Vec::new();
     };
-    std::fs::read(file)
+    bytes
         .ok()
         .and_then(|bytes| BogieBlueprint::read(&bytes).ok())
         .map(|bogie| bogie.axles.iter().map(|axle| axle.offset).collect())

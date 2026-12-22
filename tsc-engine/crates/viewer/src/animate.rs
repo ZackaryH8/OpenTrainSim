@@ -25,6 +25,8 @@ pub struct Update {
     pub shown: Vec<(String, bool)>,
     /// What the cab's visibility objects show and hide.
     pub cab_shown: Vec<(String, bool)>,
+    /// Of the children with their own models.
+    pub parts: Vec<PartUpdate>,
     /// Wheel nodes and how far each has turned about its X axis, radians.
     pub spins: Vec<(String, f32)>,
 }
@@ -36,7 +38,17 @@ impl Update {
             && self.shown.is_empty()
             && self.cab_shown.is_empty()
             && self.spins.is_empty()
+            && self.parts.is_empty()
     }
+}
+
+/// What changed on one child's model.
+#[derive(Debug, Default, PartialEq)]
+pub struct PartUpdate {
+    /// The child's name in lower case.
+    pub name: String,
+    pub poses: Vec<NodePose>,
+    pub shown: Vec<(String, bool)>,
 }
 
 struct Exteriors {
@@ -65,6 +77,8 @@ pub struct Animator {
     cab: Vec<CabClip>,
     visibility: Vec<Visibility>,
     nodes: HashMap<String, bool>,
+    /// As `nodes`, for each child with its own model, by (child, node).
+    part_nodes: HashMap<(String, String), bool>,
     /// Wheel nodes with their radius in metres.
     wheels: Vec<(String, f32)>,
     references: Vec<world::ControlReference>,
@@ -136,6 +150,7 @@ impl Animator {
                 })
                 .collect(),
             nodes: HashMap::new(),
+            part_nodes: HashMap::new(),
             wheels,
             references: list.references.clone(),
             run: 0.0,
@@ -233,6 +248,24 @@ impl Animator {
                 update.shown.push((node.clone(), *shown));
             }
         }
+        for (name, part) in &mut object.parts {
+            let mut changed = PartUpdate {
+                name: name.clone(),
+                ..PartUpdate::default()
+            };
+            for (node, shown) in &part.nodes {
+                let key = (name.clone(), node.clone());
+                if self.part_nodes.get(&key) != Some(shown) {
+                    self.part_nodes.insert(key, *shown);
+                    changed.shown.push((node.clone(), *shown));
+                }
+            }
+            part.clips.advance(seconds);
+            changed.poses.extend(part.clips.apply());
+            if !changed.poses.is_empty() || !changed.shown.is_empty() {
+                update.parts.push(changed);
+            }
+        }
         object.clips.advance(seconds);
         update.poses.extend(object.clips.apply());
         update
@@ -278,6 +311,21 @@ pub fn apply_cab(model: &GpuModel, pose: &mut render::NodePose, update: &Update)
     move_to(model, pose, &update.cab_poses);
     show(model, pose, &update.cab_shown);
     show(model, pose, &update.shown);
+    model.solve(pose);
+}
+
+/// As [`apply`], for a child of the driven vehicle that is seen from the cab. The cab's
+/// visibility objects may name its nodes too.
+pub fn apply_part(model: &GpuModel, pose: &mut render::NodePose, name: &str, update: &Update) {
+    show(model, pose, &update.cab_shown);
+    for part in update
+        .parts
+        .iter()
+        .filter(|part| part.name.eq_ignore_ascii_case(name))
+    {
+        move_to(model, pose, &part.poses);
+        show(model, pose, &part.shown);
+    }
     model.solve(pose);
 }
 

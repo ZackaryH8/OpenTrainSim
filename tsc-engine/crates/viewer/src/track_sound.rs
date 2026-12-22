@@ -45,11 +45,9 @@ fn covering(spans: &[Span], at: f32) -> Option<&BlueprintId> {
 
 /// A blueprint's file, loose or in a pack's `.ap` archive.
 fn read_blueprint(library: &Library, id: &BlueprintId) -> Option<Vec<u8>> {
-    let stem = id.path.strip_suffix(".xml").unwrap_or(&id.path);
-    let path = format!("{}/{}/{stem}", id.provider, id.product);
-    ["bin", "xml"]
-        .iter()
-        .find_map(|ending| library.read(&format!("{path}.{ending}"))?.ok())
+    library
+        .read_blueprint(&id.provider, &id.product, &id.path)?
+        .ok()
 }
 
 impl TrackSounds {

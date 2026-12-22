@@ -28,6 +28,10 @@ pub struct Placed {
     pub flipped: bool,
     /// Metres between its couplers.
     pub length: f32,
+    /// Metres its model's origin lies behind the middle of that length, the way it faces.
+    pub origin: f32,
+    /// The running number a scenario gave it.
+    pub number: Option<String>,
 }
 
 /// An expanded train, front to back.
@@ -42,15 +46,9 @@ pub struct Train {
 pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
     let root = library.root();
     let mut choices = Vec::new();
-    for provider in folders(root) {
-        for product in folders(&provider) {
-            let Some(preload) = library.find(&relative(root, &product, "PreLoad")) else {
-                continue;
-            };
-            let Ok(files) = std::fs::read_dir(preload) else {
-                continue;
-            };
-            for file in files.flatten().map(|file| file.path()) {
+    for provider in folders(library, "") {
+        for product in folders(library, &relative(root, &provider, "")) {
+            for file in library.list(&relative(root, &product, "PreLoad")) {
                 if !file
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("bin"))
@@ -88,15 +86,9 @@ pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
     choices
 }
 
-fn folders(of: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<_> = std::fs::read_dir(of)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
-    found.sort();
+fn folders(library: &Library, of: &str) -> Vec<PathBuf> {
+    let mut found = library.list(of);
+    found.retain(|path| path.is_dir());
     found
 }
 
@@ -117,6 +109,30 @@ pub fn open(library: &Library, file: &Path) -> Result<Train> {
         return Err(format!("{} has no vehicles", file.display()).into());
     }
     let driver = consist.driving_engine.min(vehicles.len() - 1);
+    Ok(Train { vehicles, driver })
+}
+
+/// The vehicles of a train a scenario has placed.
+pub fn placed(library: &Library, consist: &world::Consist) -> Result<Train> {
+    let mut vehicles = Vec::new();
+    for vehicle in &consist.vehicles {
+        let id = vehicle
+            .entity
+            .blueprint
+            .as_ref()
+            .ok_or_else(|| format!("{} has no blueprint", vehicle.entity.name))?;
+        expand(library, id, vehicle.flipped, &mut vehicles, 0)?;
+        if let Some(placed) = vehicles.last_mut() {
+            placed.number = Some(vehicle.number.trim_end().to_owned());
+        }
+    }
+    if vehicles.is_empty() {
+        return Err("the train has no vehicles".into());
+    }
+    let driver = consist
+        .driven_vehicle()
+        .unwrap_or(0)
+        .min(vehicles.len() - 1);
     Ok(Train { vehicles, driver })
 }
 
@@ -174,6 +190,8 @@ fn expand(
                 model,
                 flipped,
                 length: (vehicle.front_pivot - vehicle.back_pivot).abs().max(1.0),
+                origin: vehicle.origin_behind_middle(),
+                number: None,
             });
             Ok(())
         }

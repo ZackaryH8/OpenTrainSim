@@ -1,0 +1,290 @@
+//! The driver's HUD in the interface's own style: one bar along the bottom and the line ahead
+//! above it. The game's own pictures are the other style, in [`crate::hud`].
+
+use render::Overlay;
+
+use crate::hud::{Lever, Mark, Mode, Situation};
+
+type Colour = [f32; 4];
+
+const PANEL: Colour = [0.055, 0.063, 0.072, 0.88];
+const TRACK: Colour = [0.21, 0.23, 0.25, 1.0];
+const TEXT: Colour = [0.93, 0.94, 0.95, 1.0];
+const DIM: Colour = [0.57, 0.60, 0.64, 1.0];
+const ACCENT: Colour = [0.961, 0.675, 0.118, 1.0];
+const BAD: Colour = [0.937, 0.325, 0.314, 1.0];
+
+/// Draws in layout units from a corner.
+struct Pen<'a> {
+    overlay: &'a mut Overlay,
+    scale: f32,
+    at: [f32; 2],
+}
+
+impl Pen<'_> {
+    fn card(&mut self, [x, y, w, h]: [f32; 4], colour: Colour) {
+        let s = self.scale;
+        let [left, top] = self.at;
+        self.overlay.round_rect(
+            left + x * s,
+            top + y * s,
+            w * s,
+            h * s,
+            (4.0 * s).min(h * s / 2.0),
+            colour,
+        );
+    }
+
+    fn text(&mut self, x: f32, y: f32, size: f32, colour: Colour, text: &str) {
+        let s = self.scale;
+        let [left, top] = self.at;
+        self.overlay
+            .text(left + x * s, top + y * s, size * s, colour, text);
+    }
+
+    fn bold(&mut self, x: f32, y: f32, size: f32, colour: Colour, text: &str) {
+        let s = self.scale;
+        let [left, top] = self.at;
+        self.overlay
+            .bold(left + x * s, top + y * s, size * s, colour, text);
+    }
+
+    /// Bold text with its middle at `x`.
+    fn middle(&mut self, x: f32, y: f32, size: f32, colour: Colour, text: &str) {
+        let half = self.overlay.bold_width(size * self.scale, text) / self.scale / 2.0;
+        self.bold(x - half, y, size, colour, text);
+    }
+}
+
+/// How far off something is, in the route's units.
+pub fn distance(metres: f32, metric: bool) -> String {
+    if metric {
+        if metres < 1000.0 {
+            format!("{:.0} m", (metres / 10.0).round() * 10.0)
+        } else {
+            format!("{:.1} km", metres / 1000.0)
+        }
+    } else if metres < 804.672 {
+        format!("{:.0} yd", (metres * 1.093_613 / 10.0).round() * 10.0)
+    } else {
+        format!("{:.1} mi", metres / 1609.344)
+    }
+}
+
+/// The speed in the route's unit, the unit, and whether it is over the limit.
+fn speed(situation: &Situation) -> (f64, &'static str, bool) {
+    let (factor, unit) = if situation.metric {
+        (3.6, "km/h")
+    } else {
+        (2.236_936, "mph")
+    };
+    let speed = situation.reading.speed.abs() * factor;
+    let over = situation
+        .track
+        .limit
+        .is_some_and(|limit| speed > f64::from(limit) + 0.5);
+    (speed, unit, over)
+}
+
+/// The first limit ahead and the first signal ahead, each with its distance.
+fn ahead(situation: &Situation) -> (Option<(f32, i32)>, Option<f32>) {
+    let marks = &situation.track.marks;
+    let limit = marks.iter().find_map(|&(at, mark)| match mark {
+        Mark::Limit(limit) => Some((at, limit)),
+        Mark::Signal => None,
+    });
+    let signal = marks
+        .iter()
+        .find_map(|&(at, mark)| (mark == Mark::Signal).then_some(at));
+    (limit, signal)
+}
+
+pub fn draw(
+    overlay: &mut Overlay,
+    size: (u32, u32),
+    scale: f32,
+    mode: Mode,
+    situation: &Situation,
+) {
+    let (width, height) = (size.0 as f32, size.1 as f32);
+    let full = mode == Mode::Full;
+    let wide = if full { 860.0 } else { 300.0 };
+    // A narrow window shrinks the bar rather than cutting it off.
+    let scale = scale.min(width / (wide + 24.0));
+    let left = if full {
+        ((width - wide * scale) / 2.0).floor()
+    } else {
+        12.0 * scale
+    };
+    let mut pen = Pen {
+        overlay,
+        scale,
+        at: [left, (height - 108.0 * scale).floor()],
+    };
+    pen.card([0.0, 0.0, wide, 96.0], PANEL);
+
+    let (value, unit, over) = speed(situation);
+    let colour = if over { BAD } else { TEXT };
+    pen.middle(66.0, 8.0, 52.0, colour, &format!("{value:.0}"));
+    pen.middle(66.0, 68.0, 14.0, DIM, unit);
+
+    // The limit, ringed in red as on a sign.
+    pen.card([132.0, 22.0, 52.0, 52.0], BAD);
+    pen.card([136.0, 26.0, 44.0, 44.0], TEXT);
+    let limit = situation
+        .track
+        .limit
+        .map_or_else(|| "-".to_owned(), |limit| limit.to_string());
+    pen.middle(158.0, 37.0, 21.0, PANEL, &limit);
+
+    let (next_limit, next_signal) = ahead(situation);
+    if !full {
+        if let Some((at, limit)) = next_limit {
+            pen.text(198.0, 26.0, 13.0, DIM, &format!("Limit {limit}"));
+            pen.bold(198.0, 46.0, 18.0, TEXT, &distance(at, situation.metric));
+        }
+        return;
+    }
+
+    let reading = &situation.reading;
+    lever(&mut pen, 204.0, "Power", reading.power);
+    lever(&mut pen, 260.0, "Brake", reading.brake);
+
+    pen.text(322.0, 10.0, 12.0, DIM, "Reverser");
+    let at = if reading.reverser > 0.0 {
+        0
+    } else if reading.reverser < 0.0 {
+        2
+    } else {
+        1
+    };
+    for (index, name) in ["F", "N", "R"].into_iter().enumerate() {
+        let x = 322.0 + index as f32 * 30.0;
+        let chosen = index == at;
+        pen.card([x, 30.0, 27.0, 30.0], if chosen { ACCENT } else { TRACK });
+        pen.middle(x + 13.5, 37.0, 15.0, if chosen { PANEL } else { DIM }, name);
+    }
+
+    let mut gauges = vec![
+        ("Brake pipe", format!("{:.1} bar", reading.pipe_bar)),
+        ("Cylinder", format!("{:.1} bar", reading.cylinder_bar)),
+    ];
+    if let Some(amps) = reading.amps {
+        gauges.push(("Current", format!("{amps:.0} A")));
+    }
+    if let Some(rpm) = reading.rpm {
+        gauges.push(("Engine", format!("{rpm:.0} rpm")));
+    }
+    for (index, (name, value)) in gauges.into_iter().enumerate() {
+        let y = 11.0 + index as f32 * 20.0;
+        pen.text(430.0, y, 13.0, DIM, name);
+        pen.bold(512.0, y, 14.0, TEXT, &value);
+    }
+
+    let metric = situation.metric;
+    let next = [
+        (
+            next_limit.map_or_else(|| "Next limit".to_owned(), |(_, l)| format!("Limit {l}")),
+            next_limit.map(|(at, _)| distance(at, metric)),
+        ),
+        (
+            "Signal".to_owned(),
+            next_signal.map(|at| distance(at, metric)),
+        ),
+        (
+            "Gradient".to_owned(),
+            Some(gradient(situation.track.gradient)),
+        ),
+    ];
+    for (index, (name, value)) in next.into_iter().enumerate() {
+        let y = 17.0 + index as f32 * 23.0;
+        pen.text(604.0, y, 13.0, DIM, &name);
+        pen.bold(690.0, y - 1.0, 15.0, TEXT, value.as_deref().unwrap_or("-"));
+    }
+
+    let clock = situation.clock.rem_euclid(86400.0) as u32;
+    let clock = format!(
+        "{:02}:{:02}:{:02}",
+        clock / 3600,
+        clock / 60 % 60,
+        clock % 60
+    );
+    pen.middle(812.0, 40.0, 17.0, TEXT, &clock);
+
+    line_ahead(&mut pen, wide, situation);
+}
+
+fn gradient(percent: f32) -> String {
+    if percent.abs() < 0.05 {
+        "Level".to_owned()
+    } else {
+        let way = if percent > 0.0 { "up" } else { "down" };
+        format!("{:.1}% {way}", percent.abs())
+    }
+}
+
+/// A lever as an upright bar, filled from zero towards where it stands.
+fn lever(pen: &mut Pen, x: f32, name: &str, lever: Option<Lever>) {
+    pen.text(x, 10.0, 12.0, DIM, name);
+    let (top, tall) = (28.0, 44.0);
+    pen.card([x + 8.0, top, 18.0, tall], TRACK);
+    let Some(lever) = lever else {
+        pen.middle(x + 17.0, 77.0, 13.0, DIM, "-");
+        return;
+    };
+    let range = (lever.max - lever.min).max(f32::EPSILON);
+    let place = |value: f32| top + tall * (1.0 - ((value - lever.min) / range).clamp(0.0, 1.0));
+    let (zero, now) = (place(0.0), place(lever.value));
+    if (zero - now).abs() > 0.5 {
+        let colour = if lever.value < 0.0 { BAD } else { ACCENT };
+        pen.card([x + 8.0, zero.min(now), 18.0, (zero - now).abs()], colour);
+    }
+    let percent = format!("{:.0}%", lever.percent());
+    pen.middle(x + 17.0, 77.0, 13.0, TEXT, &percent);
+}
+
+/// The signals and limit changes ahead, placed by distance along a strip above the bar.
+fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
+    let reach = situation.track.reach;
+    if reach <= 0.0 {
+        return;
+    }
+    pen.card([0.0, -40.0, wide, 34.0], PANEL);
+    let (start, length) = (16.0, wide - 90.0);
+    pen.card([start, -14.0, length, 2.0], TRACK);
+    pen.card([start - 6.0, -19.0, 6.0, 12.0], ACCENT);
+    for &(at, mark) in &situation.track.marks {
+        let x = start + length * (at / reach).clamp(0.0, 1.0);
+        match mark {
+            Mark::Signal => {
+                pen.card([x - 1.0, -30.0, 2.0, 18.0], DIM);
+                pen.card([x - 4.0, -35.0, 8.0, 8.0], TEXT);
+            }
+            Mark::Limit(limit) => {
+                pen.card([x - 0.5, -20.0, 1.0, 8.0], BAD);
+                pen.middle(x, -37.0, 13.0, ACCENT, &limit.to_string());
+            }
+        }
+    }
+    let end = distance(reach, situation.metric);
+    pen.text(wide - 60.0, -31.0, 13.0, DIM, &end);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_distances_in_the_routes_units() {
+        assert_eq!(distance(456.0, true), "460 m");
+        assert_eq!(distance(1500.0, true), "1.5 km");
+        assert_eq!(distance(100.0, false), "110 yd");
+        assert_eq!(distance(1609.344, false), "1.0 mi");
+    }
+
+    #[test]
+    fn writes_gradients() {
+        assert_eq!(gradient(0.01), "Level");
+        assert_eq!(gradient(-1.25), "1.2% down");
+    }
+}
