@@ -1,14 +1,12 @@
 //! Run every loose `.lua` script of an install through the host for a few seconds and group
-//! the errors. Signals get a signal object with three links, everything else a vehicle.
+//! the errors. Signal scripts are left out: the `signalling` crate runs them on a real route.
 //! Run: `cargo run -rp script --example run_scripts -- GAME/Assets GAME/Content`
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use controls::{ControlSet, Difficulty, Lever, Notches, Setting};
-use script::{
-    ObjectRef, ScenarioState, ScriptHost, ScriptKind, SignalLink, SignalObject, VehicleObject,
-};
+use script::{ObjectRef, ScenarioState, ScriptHost, ScriptKind, VehicleObject};
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -41,14 +39,17 @@ fn main() {
         let scenario = ScenarioState::new().into_ref();
         let dir = path.parent().unwrap().to_path_buf();
         let mut host = ScriptHost::new(scenario.clone(), move |p| std::fs::read(dir.join(p)).ok());
-        let (kind, owner): (ScriptKind, ObjectRef) = if src.contains("SendSignalMessage")
-            || src.contains("OnSignalMessage")
-            || src.contains("Set2DMapSignalState")
+        if [
+            "SendSignalMessage",
+            "OnSignalMessage",
+            "Set2DMapSignalState",
+        ]
+        .iter()
+        .any(|call| src.contains(call))
         {
-            let mut s = SignalObject::new("sig1");
-            s.links = vec![SignalLink::default(); 3];
-            (ScriptKind::Scenery, s.into_ref())
-        } else {
+            continue;
+        }
+        let owner: ObjectRef = {
             let lever = Lever {
                 difficulty: Difficulty::StopGo,
                 speed: 1.0,
@@ -75,12 +76,12 @@ fn main() {
             let mut v = VehicleObject::new(set);
             v.state.is_engine = true;
             v.state.total_mass = 80.0;
-            (ScriptKind::Engine, v.into_ref())
+            v.into_ref()
         };
         let kind = if src.contains("function Setup") {
             ScriptKind::EngineSim
         } else {
-            kind
+            ScriptKind::Engine
         };
         ran += 1;
         if host.load(&name, &bytes, kind, Some(owner.clone())).is_err() {

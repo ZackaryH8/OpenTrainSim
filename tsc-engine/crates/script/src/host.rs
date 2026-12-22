@@ -119,7 +119,9 @@ impl ScriptHost {
     }
 
     /// Load a script from source or compiled bytes: run its top level, then `Initialise`
-    /// (`Setup` first for an engine simulation). Errors are logged and the script stays.
+    /// (`Setup` first for an engine simulation). An error in the top level destroys the script: it
+    /// is logged, nothing runs and this returns `Err` (spec: script-lifecycle, rule 17). Errors in
+    /// `Initialise` and the callbacks are logged and the script stays.
     pub fn load(
         &mut self,
         name: &str,
@@ -166,7 +168,17 @@ impl ScriptHost {
         let sid = ScriptId(id);
         let top = self.scripts[id].lua.borrow_mut().call(func, vec![]);
         if let Err(e) = top {
-            self.log.borrow_mut().push(format!("{name}: {}", e.text()));
+            let message = format!("Error creating instance of script {name}");
+            let mut log = self.log.borrow_mut();
+            log.push(format!("{name}: {}", e.text()));
+            log.push(message.clone());
+            drop(log);
+            // The slot stays so that the ids keep their numbers; it has no functions left.
+            self.train.borrow_mut().remove(&self.scripts[id].lua);
+            self.events.retain(|(script, _)| *script != sid);
+            self.scripts[id].lua = Rc::new(RefCell::new(Lua::new()));
+            self.scripts[id].ctx.wants_update.set(false);
+            return Err(message);
         }
         train::deliver_late(&self.train, &self.log);
         if kind == ScriptKind::EngineSim {
@@ -500,8 +512,7 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
     let Some(owner) = &ctx.owner else {
         return Ok(vec![]);
     };
-    // Sent here, with the owner not borrowed: the receiver runs before this returns. A signal is
-    // in no consist, and its message goes out as an event.
+    // Sent here, with the owner not borrowed: the receiver runs before this returns.
     if func == "SendConsistMessage"
         && (child.is_empty() || child == "*")
         && let Some(train) = ctx.train.upgrade()

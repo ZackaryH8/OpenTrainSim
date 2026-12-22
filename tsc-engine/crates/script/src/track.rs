@@ -18,6 +18,46 @@ pub struct TrackProfile {
     pub end_behind: Option<f32>,
 }
 
+/// A signal showing warning or stop, for `GetNextRestrictiveSignal`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RestrictiveSignal {
+    /// Where it is, on the same measure as the [`TrackProfile`].
+    pub at: f32,
+    /// 1 warning, 2 stop.
+    pub state: i32,
+    /// The state for the 2D map pro, -1 if the signal gave none.
+    pub map_pro_state: i32,
+}
+
+/// The restrictive signals near a train, for each way along it.
+#[derive(Clone, Debug, Default)]
+pub struct SignalsNear {
+    pub forwards: Vec<RestrictiveSignal>,
+    pub backwards: Vec<RestrictiveSignal>,
+}
+
+impl SignalsNear {
+    /// The nearest between `min` and `max` metres from `from`, going `way` (1 forwards, -1
+    /// backwards), and how far it is.
+    pub fn next(
+        &self,
+        from: f32,
+        way: f32,
+        min: f32,
+        max: f32,
+    ) -> Option<(RestrictiveSignal, f32)> {
+        let list = if way > 0.0 {
+            &self.forwards
+        } else {
+            &self.backwards
+        };
+        list.iter()
+            .map(|&signal| (signal, (signal.at - from) * way))
+            .filter(|&(_, distance)| distance > min + SKIP && distance <= max)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
 /// What `GetNextSpeedLimit` found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NextLimit {

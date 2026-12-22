@@ -210,6 +210,32 @@ fn a_script_error_does_not_disable_the_script() {
 }
 
 #[test]
+fn a_top_level_error_destroys_the_script() {
+    let mut r = rig(&[]);
+    let src = "ran = 1 function Initialise() inited = 1 Call('BeginUpdate') end function Update(dt) updated = 1 end error('top') ";
+    let result = r.host.load(
+        "t.lua",
+        src.as_bytes(),
+        ScriptKind::Engine,
+        Some(obj(&vehicle())),
+    );
+    assert!(result.is_err());
+    for _ in 0..3 {
+        r.host.frame(0.016);
+    }
+    let log = r.host.take_log();
+    assert!(log.iter().any(|l| l.contains("top")));
+    assert!(
+        log.iter()
+            .any(|l| l == "Error creating instance of script t.lua")
+    );
+    // The slot is empty: nothing ran after the failing line.
+    let id = script::ScriptId(0);
+    assert!(r.host.global(id, "inited").to_num().is_none());
+    assert!(r.host.global(id, "updated").to_num().is_none());
+}
+
+#[test]
 fn paused_means_no_calls_at_all() {
     let mut r = rig(&[]);
     let v = vehicle();
@@ -725,4 +751,79 @@ fn calls_to_a_child_with_its_own_model_stay_on_it() {
     // A child without a model of its own is still handled with the vehicle.
     object.call("Other", "ActivateNode", &show);
     assert!(!object.nodes["lamp"]);
+}
+
+#[test]
+fn syscall_tries_named_objects_then_the_player_then_running_numbers() {
+    let mut r = rig(&[]);
+    let (named, player, numbered) = (vehicle(), vehicle(), vehicle());
+    named.borrow_mut().state.speed = 1.0;
+    player.borrow_mut().state.speed = 2.0;
+    numbered.borrow_mut().state.speed = 3.0;
+    {
+        let mut scenario = r.scenario.borrow_mut();
+        scenario.add_object("PlayerEngine", obj(&player));
+        scenario.add_object("Named", obj(&named));
+        scenario.add_number("PlayerEngine", obj(&numbered)); // loses to the player
+        scenario.add_number("Named", obj(&numbered)); // loses to the named object
+        scenario.add_number("43102", obj(&numbered));
+    }
+    let src = r#"
+function Initialise()
+    a = SysCall("Named:GetSpeed")
+    b = SysCall("PlayerEngine:GetSpeed")
+    c = SysCall("43102:GetSpeed")
+end
+"#;
+    let id = r
+        .host
+        .load(
+            "ScenarioScript.lua",
+            src.as_bytes(),
+            ScriptKind::Scenario,
+            None,
+        )
+        .unwrap();
+    assert_eq!(r.host.global(id, "a").to_num(), Some(1.0));
+    assert_eq!(r.host.global(id, "b").to_num(), Some(2.0));
+    assert_eq!(r.host.global(id, "c").to_num(), Some(3.0));
+}
+
+#[test]
+fn no_speed_limit_is_the_largest_float() {
+    let mut r = rig(&[]);
+    let v = vehicle();
+    r.scenario.borrow_mut().add_object("PlayerEngine", obj(&v));
+    let src = r#"
+function Initialise()
+    a = SysCall("PlayerEngine:GetCurrentSpeedLimit")
+    b, c = SysCall("PlayerEngine:GetCurrentSpeedLimit", 1)
+end
+"#;
+    let id = r
+        .host
+        .load(
+            "ScenarioScript.lua",
+            src.as_bytes(),
+            ScriptKind::Scenario,
+            None,
+        )
+        .unwrap();
+    for name in ["a", "b", "c"] {
+        assert_eq!(r.host.global(id, name).to_num(), Some(f32::MAX));
+    }
+    v.borrow_mut().state.track_speed_limit = Some(20.0);
+    v.borrow_mut().state.signal_speed_limit = Some(10.0);
+    let id = r
+        .host
+        .load(
+            "ScenarioScript.lua",
+            src.as_bytes(),
+            ScriptKind::Scenario,
+            None,
+        )
+        .unwrap();
+    assert_eq!(r.host.global(id, "a").to_num(), Some(10.0));
+    assert_eq!(r.host.global(id, "b").to_num(), Some(20.0));
+    assert_eq!(r.host.global(id, "c").to_num(), Some(10.0));
 }

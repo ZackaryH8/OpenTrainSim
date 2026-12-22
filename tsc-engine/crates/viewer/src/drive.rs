@@ -115,8 +115,6 @@ pub struct Drive {
     vehicle: Rc<RefCell<VehicleObject>>,
     /// Every vehicle's scripted half, front to back.
     fleet: Vec<Rc<RefCell<VehicleObject>>>,
-    /// The driven vehicle's consist-wide controls, as last copied to the others.
-    shared: HashMap<String, f32>,
     /// Which vehicle each script belongs to, for messages along the train.
     owners: HashMap<ScriptId, usize>,
     /// Which vehicles face the back of the train.
@@ -394,7 +392,6 @@ impl Drive {
             },
             vehicle,
             fleet,
-            shared: HashMap::new(),
             owners,
             flipped: vehicles.iter().map(|vehicle| vehicle.flipped).collect(),
             host,
@@ -438,7 +435,7 @@ impl Drive {
         for object in &self.fleet {
             let number = object.borrow().rv_number.clone();
             if !number.is_empty() {
-                scenario.add_object(&number, object.clone());
+                scenario.add_number(&number, object.clone());
             }
         }
         let player: script::ObjectRef = self.vehicle.clone();
@@ -942,11 +939,11 @@ impl Drive {
         }
     }
 
-    /// Copies each control marked `ApplyToConsist` that changed on the driven vehicle to the
-    /// other vehicles that have it. The trailing cars of a multiple unit work their engines, and
-    /// so their sounds, from these.
-    // ASSUMPTION(Q60): copied once a frame when it changes, without `OnControlValueChange`, and
-    // `Reverser` is turned round for a vehicle facing the other way from the driven one.
+    /// Copies each control marked `ApplyToConsist` on the driven vehicle to the other vehicles
+    /// that have it, every frame (`cConsist` `SetFromJumperCable`): the value, clamped to the
+    /// receiver's range. Targets are left alone, no `OnControlValueChange` is raised and nothing
+    /// is negated, not even `Reverser` (spec: consist.md). The trailing cars of a multiple unit
+    /// work their engines, and so their sounds, from these.
     fn apply_to_consist(&mut self) {
         let driven = self.vehicle.borrow();
         let controls = &driven.controls;
@@ -955,17 +952,11 @@ impl Drive {
                 continue;
             }
             let value = controls.value(name).unwrap_or(0.0);
-            if self.shared.get(name) == Some(&value) {
-                continue;
-            }
-            self.shared.insert(name.to_owned(), value);
             for (index, object) in self.fleet.iter().enumerate() {
                 if index == self.driver {
                     continue;
                 }
-                let turned = name == "Reverser" && self.flipped[index] != self.flipped[self.driver];
-                let value = if turned { -value } else { value };
-                object.borrow_mut().controls.set_value(name, value);
+                object.borrow_mut().controls.apply(name, value);
             }
         }
     }

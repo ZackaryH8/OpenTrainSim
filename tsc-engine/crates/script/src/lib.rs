@@ -10,7 +10,6 @@ mod args;
 mod host;
 mod object;
 mod scenario;
-mod signal;
 mod track;
 mod train;
 mod vehicle;
@@ -18,8 +17,7 @@ mod vehicle;
 pub use host::{Handled, MAX_DT, ScriptHost, ScriptId, ScriptKind};
 pub use object::{Callback, Event, Object, ObjectRef};
 pub use scenario::{Message, MessageKind, Scenario, ScenarioRef, ScenarioState, Weather};
-pub use signal::{SignalLink, SignalObject};
-pub use track::{NextLimit, TrackProfile};
+pub use track::{NextLimit, RestrictiveSignal, SignalsNear, TrackProfile};
 pub use vehicle::{ModelPart, VehicleObject, VehicleState};
 
 pub use lua::{LResult, Throw, Value};

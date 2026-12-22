@@ -80,7 +80,12 @@ pub struct ScenarioState {
     pub expert_mode: bool,
     /// `LockControls`: the player's keyboard and cab controls are out of use.
     pub controls_locked: bool,
+    /// The scenario's named objects, searched first by `SysCall`.
     pub objects: HashMap<String, ObjectRef>,
+    /// What `PlayerEngine` is, searched second.
+    pub player: Option<ObjectRef>,
+    /// The vehicles by running number, searched last.
+    pub numbers: HashMap<String, ObjectRef>,
     pub messages: Vec<Message>,
     pub complete: bool,
     pub failed: Option<String>,
@@ -114,6 +119,8 @@ impl Default for ScenarioState {
             expert_mode: true,
             controls_locked: false,
             objects: HashMap::new(),
+            player: None,
+            numbers: HashMap::new(),
             messages: Vec::new(),
             complete: false,
             failed: None,
@@ -144,9 +151,28 @@ impl ScenarioState {
         self.due.push(name.to_owned());
     }
 
-    /// Names the player's own engine and any other object `SysCall` can address.
+    /// Names an object of the scenario that `SysCall` can address. `PlayerEngine` is the player's
+    /// own engine, and sets it unless the scenario names an object so (`ResolveSysCallTarget`
+    /// tries named objects, then `PlayerEngine`, then running numbers).
     pub fn add_object(&mut self, name: &str, o: ObjectRef) {
-        self.objects.insert(name.to_string(), o);
+        if name == "PlayerEngine" {
+            self.player = Some(o);
+        } else {
+            self.objects.insert(name.to_string(), o);
+        }
+    }
+
+    /// Lets `SysCall` reach a vehicle by its running number.
+    pub fn add_number(&mut self, number: &str, o: ObjectRef) {
+        self.numbers.insert(number.to_string(), o);
+    }
+
+    fn resolve(&self, name: &str) -> Option<ObjectRef> {
+        self.objects
+            .get(name)
+            .cloned()
+            .or_else(|| self.player.clone().filter(|_| name == "PlayerEngine"))
+            .or_else(|| self.numbers.get(name).cloned())
     }
 
     fn manager(&mut self, m: &str, func: &str, a: &[Value]) -> Option<Vec<Value>> {
@@ -343,7 +369,7 @@ impl Scenario for ScenarioState {
         }
         // otherwise the path names an object of the scenario ("Obj" or "Obj:Child")
         let (obj, child) = path.split_once(':').unwrap_or((path, ""));
-        let o = self.objects.get(obj)?.clone();
+        let o = self.resolve(obj)?;
         let mut o = o.try_borrow_mut().ok()?;
         o.call(child, func, args)
     }

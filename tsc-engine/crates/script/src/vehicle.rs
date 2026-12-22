@@ -12,7 +12,7 @@ use lua::{LResult, Value};
 
 use crate::args::{b, flag, int, n, num, s, text};
 use crate::object::{Callback, Event, Object};
-use crate::track::{NextLimit, TrackProfile};
+use crate::track::{NextLimit, SignalsNear, TrackProfile};
 
 /// What the simulation tells a vehicle's scripts. Set it every frame.
 #[derive(Clone, Debug, Default)]
@@ -47,6 +47,8 @@ pub struct VehicleState {
     /// The line, shared by the vehicles of a train, and where this one is on it: the distances
     /// ([`TrackProfile`]) of its own front and rear.
     pub track: Option<Rc<TrackProfile>>,
+    /// The signals on the line that show warning or stop.
+    pub signals: Rc<SignalsNear>,
     pub front: f32,
     pub rear: f32,
 }
@@ -349,10 +351,11 @@ impl VehicleObject {
                 self.rv_number = text(a, 0)?;
                 vec![]
             }
-            // ASSUMPTION(Q18): the second result is the signal limit and only comes with component 1;
-            // without a limit a very large number stands for "no limit".
+            // The second result is the signal limit and only comes with component 1; with no limit
+            // every result stays at `f32::MAX` (spec: GetCurrentSpeedLimit). The combined value is
+            // the lowest of all the limits the vehicle is under.
             "GetCurrentSpeedLimit" => {
-                let none = 1.0e6;
+                let none = f32::MAX;
                 let (t, g) = (
                     st.track_speed_limit.unwrap_or(none),
                     st.signal_speed_limit.unwrap_or(none),
@@ -377,16 +380,20 @@ impl VehicleObject {
                 };
                 vec![n(kind), n(limit), n(distance)]
             }
-            // Signals have no aspects yet, so only the end of the track is found.
+            // Result, state, distance, 2D map pro state.
             "GetNextRestrictiveSignal" => {
-                let (way, _, max) = search_range(a);
+                let (way, min, max) = search_range(a);
                 let (from, way) = st.end_of_vehicle(way);
                 let end = st.track.as_ref().and_then(|track| track.end(from, way));
-                let (kind, distance) = match end {
-                    Some(end) if end < max => (0.0, end),
-                    _ => (-1.0, max),
+                let found = st.signals.next(from, way, min, max);
+                let (kind, state, distance, pro) = match (found, end) {
+                    (Some((signal, distance)), _) => {
+                        (1.0, signal.state, distance, signal.map_pro_state)
+                    }
+                    (None, Some(end)) if end < max => (0.0, -1, end, -1),
+                    _ => (-1.0, -1, max, -1),
                 };
-                vec![n(kind), n(-1.0), n(distance), n(-1.0)]
+                vec![n(kind), n(state as f32), n(distance), n(pro as f32)]
             }
             "SetPowerProportion" => {
                 self.power_proportion.insert(int(a, 0)?, num(a, 1)?);

@@ -10,6 +10,8 @@ struct Control {
     value: f32,
     /// Where a moving lever is heading.
     target: Option<f32>,
+    /// Nothing has moved or set it yet: the first update sends it to its default (Q14).
+    new: bool,
 }
 
 /// All the controls of one vehicle, by name.
@@ -27,17 +29,18 @@ pub struct ControlSet {
 }
 
 impl ControlSet {
-    /// Every control starts at its default, at rest.
-    ///
-    /// ASSUMPTION(Q14): the game starts each lever at 0 and runs it to the default in a new
-    /// scenario; here it simply starts at the default.
+    /// Every control starts at 0 (within its range) with no target. The first
+    /// [`update`](Self::update) or [`propose`](Self::propose) sets its target to the default and
+    /// the normal movement runs, unless something has set or moved the control before then
+    /// (`cControlContainer::UpdateControls`; spec: controls.md).
     pub fn new(settings: Vec<Setting>) -> Self {
         let controls = settings
             .into_iter()
             .map(|setting| Control {
-                value: setting.limit(setting.default),
+                value: setting.limit(0.0),
                 setting,
                 target: None,
+                new: true,
             })
             .collect();
         Self {
@@ -137,6 +140,7 @@ impl ControlSet {
         if let Some(c) = self.find_mut(name) {
             c.value = c.setting.limit(value);
             c.target = None;
+            c.new = false;
         }
     }
 
@@ -145,6 +149,7 @@ impl ControlSet {
     pub fn set_target(&mut self, name: &str, target: f32) {
         if let Some(c) = self.find_mut(name) {
             c.target = Some(target);
+            c.new = false;
         }
     }
 
@@ -152,6 +157,7 @@ impl ControlSet {
     pub fn stop(&mut self, name: &str) {
         if let Some(c) = self.find_mut(name) {
             c.target = None;
+            c.new = false;
         }
     }
 
@@ -159,6 +165,7 @@ impl ControlSet {
     /// otherwise the minimum.
     pub fn toggle(&mut self, name: &str) {
         if let Some(c) = self.find_mut(name) {
+            c.new = false;
             let minimum = c.setting.minimum;
             c.target = Some(if c.target.unwrap_or(c.value) == minimum {
                 c.setting.maximum
@@ -178,6 +185,7 @@ impl ControlSet {
         if c.setting.lever_for(level).is_none() {
             return false;
         }
+        c.new = false;
         c.target = Some(if towards > 0.0 {
             c.setting.maximum
         } else {
@@ -193,6 +201,7 @@ impl ControlSet {
         let Some(lever) = c.setting.lever_for(level) else {
             return;
         };
+        c.new = false;
         c.target = if lever.rest_in_notch
             && let Some(notch) = c.setting.nearest_notch(&lever.notches, c.value)
         {
@@ -204,8 +213,21 @@ impl ControlSet {
         };
     }
 
+    /// The first update: controls nobody has touched head for their default.
+    fn start_new(&mut self) {
+        for c in &mut self.controls {
+            if std::mem::take(&mut c.new) {
+                let default = c.setting.limit(c.setting.default);
+                if default != c.value && c.target.is_none() {
+                    c.target = Some(default);
+                }
+            }
+        }
+    }
+
     /// Moves every moving lever for `seconds` (rule 4). The step is capped at [`MAX_STEP`].
     pub fn update(&mut self, seconds: f64) {
+        self.start_new();
         let seconds = seconds.clamp(0.0, MAX_STEP) as f32;
         let level = self.level;
         for c in &mut self.controls {
@@ -228,6 +250,7 @@ impl ControlSet {
     /// would become, so a script can see it in `OnControlValueChange` and apply it itself
     /// (spec rules 6 and 7). The movement ends when the value reaches its goal, whoever applies it.
     pub fn propose(&mut self, seconds: f64) -> Vec<(String, f32)> {
+        self.start_new();
         let seconds = seconds.clamp(0.0, MAX_STEP) as f32;
         let level = self.level;
         let mut out = Vec::new();
@@ -269,6 +292,35 @@ mod tests {
         let mut setting = Setting::new(name, min, max, min);
         setting.identifiers = notches.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect();
         setting
+    }
+
+    #[test]
+    fn a_new_control_runs_in_to_its_default() {
+        let mut slow = Setting::new("Lamp", 0.0, 1.0, 1.0);
+        slow.levers.clear();
+        let mut set = ControlSet::new(vec![slow, Setting::new("Other", 0.0, 1.0, 0.5)]);
+        // Starts at 0 and nothing moves until the first update.
+        assert_eq!(set.value("Lamp"), Some(0.0));
+        assert!(!set.moving("Lamp"));
+        let proposed = set.propose(0.01);
+        assert!(proposed.iter().any(|(name, _)| name == "Lamp"));
+        // A control set before the first update is left alone.
+        let mut set = ControlSet::new(vec![Setting::new("Other", 0.0, 1.0, 0.5)]);
+        set.set_value("Other", 0.0);
+        set.update(1.0);
+        assert_eq!(set.value("Other"), Some(0.0));
+    }
+
+    #[test]
+    fn apply_clamps_and_leaves_the_movement_alone() {
+        let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 1.0, 0.0)]);
+        set.set_target("A", 1.0);
+        set.apply("A", 7.0);
+        assert_eq!(set.value("A"), Some(1.0));
+        assert!(set.moving("A"));
+        set.apply("A", -0.5);
+        assert_eq!(set.value("A"), Some(0.0));
+        assert_eq!(set.target("A"), Some(1.0));
     }
 
     #[test]
@@ -386,6 +438,7 @@ mod tests {
     #[test]
     fn a_notched_lever_settles_in_a_notch() {
         let mut set = ControlSet::new(vec![class_166()]);
+        set.set_value("ThrottleAndBrake", 0.25);
         set.hold("ThrottleAndBrake", 1.0);
         run(&mut set, 0.5); // 0.25 + 0.5 = 0.75 on the way up
         set.release("ThrottleAndBrake");
@@ -438,6 +491,8 @@ mod tests {
     #[test]
     fn values_are_limited_and_unknown_names_are_quiet() {
         let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 1.0, 5.0)]);
+        assert_eq!(set.value("A"), Some(0.0));
+        set.update(1.0);
         assert_eq!(set.value("A"), Some(1.0));
         set.set_value("A", -3.0);
         assert_eq!(set.value("A"), Some(0.0));

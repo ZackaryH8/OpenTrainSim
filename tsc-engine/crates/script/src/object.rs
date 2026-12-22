@@ -24,34 +24,12 @@ impl Callback {
 /// Something a script did that the rest of the simulation has to act on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// `SendConsistMessage(id, text, direction)`: deliver `OnConsistMessage` along the consist.
-    ConsistMessage {
-        id: i32,
-        text: String,
-        direction: i32,
-    },
-    /// `SendSignalMessage(message, parameter, direction, link, ...)`.
-    SignalMessage {
-        message: i32,
-        parameter: String,
-        direction: i32,
-        link: i32,
-    },
-    /// `SetSignalState`, `SetCrossingState`, `Set2DMapSignalState`, ... : the new state.
-    SignalState {
-        state: i32,
-    },
-    CrossingState {
-        state: i32,
-    },
     /// A script asked for a camera, a sound, a message ... Hosts may ignore what they lack.
-    Other {
-        what: String,
-        args: Vec<String>,
-    },
+    Other { what: String, args: Vec<String> },
 }
 
-/// What a script's `Call("Fn", ...)` reaches: a vehicle, a signal, a piece of scenery.
+/// What a script's `Call("Fn", ...)` reaches: a vehicle, a piece of scenery. Signals have their
+/// own crate.
 pub trait Object {
     /// Run `func` on `child` ("" for the object itself, "*" for any part, otherwise a part's
     /// name). `None` when nothing here implements it (the script then gets no result).
