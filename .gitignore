@@ -12,3 +12,8 @@ docs/ida-lumina-setup.md
 *.dll
 *.otst
 *.GeoPcDx
+
+# Fetched by tsc-engine/menu-ui/setup.sh
+/vendor/
+
+__pycache__/
