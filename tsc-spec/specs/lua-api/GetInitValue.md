@@ -1,6 +1,6 @@
 # GetInitValue
 
-Status: stub
+Status: draft
 Script types: engine sim (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,32 @@ Subsystem: (tbd)
 - Engine simulation sub-component (`cEngineSimSubComponent`; access: `Call("GetInitValue")`; IDB `cEngineSimSubComponent::Lua_GetInitValue`)
 
 ## Signature
-`GetInitValue(?) -> ?`
+`GetInitValue(name) -> value`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
+| name | string | initial value name, case-sensitive |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
+| 1 | number | - | the value |
 
 ## Behaviour
-(tbd)
+Reads a named initial value from the sub-component's blueprint. Same list as `Get("InitValue", name)`.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+Unknown name: returns nothing.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cEngineSimSubComponent::Lua_GetInitValue` 0x180bd43b0
+
 ## Open questions
-- Args and returns.
+- None.

@@ -1,0 +1,255 @@
+# Environment: time of day, lights, reflection
+
+Status: draft (lighting and weather; read in IDA 2026-12-21, not checked against a capture)
+Related Lua API: [GetTimeOfDay](lua-api/GetTimeOfDay.md); `SysCall` `WeatherController:SetCurrentWeatherEventChain`,
+`GetCurrentPrecipitationType`, `GetPrecipitationDensity`, `GetPrecipitationSpeed`
+Evidence: IDA; `Core_Summer.bin`, weather blueprints and `dev/Shaders` in the install.
+
+## Purpose
+The route's sky blueprint and the weather give the sun and moon, the colours of the lights and sky,
+and so the look of everything at a given time of day.
+
+## Inputs
+| Input | Units | Range | Source |
+|---|---|---|---|
+| Time of day `t` | s | 0–86400 | scenario start time, then the clock (× `TimeScaler`) |
+| Sky blueprint `cSkyInfoBP` | – | one per season | route's `Skies`; the game's are `Kuju/RailSimulatorCore/TimeOfDay/Core_<Season>.bin` |
+| Cloud darkening `c` | – | 0–1 | weather pattern, rule 14; always 0.5 with a SilverLining weather |
+| Weather | – | – | scenario's `WeatherBlueprint` and optional `WeatherExtensionBlueprint`; without a scenario, the route's `WeatherBlueprint` (rule 9) |
+| Ambient level, contrast level | – | default 10 | player profile (`AmbientLevel`, `ContrastLevel`) |
+
+## Sun and moon
+`SkyTimeInfo` has `InfoSun` and `InfoMoon`, each with `RiseTime`, `SetTime` and `AzimuthAngle` α
+(radians). Summer: sun 05:00–21:00, α = −1.0; moon 20:00–05:45, α = 0.5.
+
+1. Angle θ, with all time differences taken modulo 24 h: from rise to set
+   θ = π·(t − rise)/(set − rise); from set to rise θ = π + π·(t − set)/(rise − set).
+2. Unit vector towards the body (X east, Y up, Z north):
+   P = (cos θ, sin θ · cos α, sin θ · sin α).
+   It rises due east, sets due west, and with α < 0 passes to the south. It is highest halfway between
+   rise and set, at an elevation of 90° − |α|.
+3. The sun light travels along −P. While the body is below the horizon its light is flattened: it
+   comes horizontally from due east or due west, whichever side of the sky the body is on.
+
+## Colours at time t
+The blueprint has eight `cTODColour` entries (`BreakOfDawnTOD` … `MidnightTOD`), each with a `Time`.
+
+4. Take the latest entry whose time is not after `t` (cyclically) and the one after it. Every colour
+   and number is interpolated linearly between them by the time.
+5. Saturation and darkening factor `s = 0.6 + 0.4·(1 − c)`. Luminance `L = 0.30 R + 0.59 G + 0.11 B`.
+   `F` is the lightning flash colour (zero otherwise). `k_c = ContrastLevel/20 + 0.5` and
+   `k_a = AmbientLevel/10`, both 1 by default. Colours are stored values, no sRGB conversion.
+
+| Result | Formula |
+|---|---|
+| Sun light | clamp01(`SunLightColour` · s · k_c) |
+| Ambient | clamp01((`AmbientColour` · s + F) · k_a) |
+| Moon light | `MoonLightColour` · s |
+| Back fill lights | `BackFillColour` · s |
+| Up light | `UplightColour` · s |
+| Upper, lower sky and sun glare colour | s·(L + s·(C − L)) + F |
+| Cloud colour | `CloudColour`, alpha × (1 − mean of F) |
+
+`SkyGradientHeight` and `SunGlareAmount` go to the sky dome as they are. `FogColour` (with
+`FogStart`, `FogEnd`) goes to the weather controller.
+
+## Which lights reach a surface
+6. There are five directional lights:
+
+| Light | Travels along | Colour |
+|---|---|---|
+| Sun | rule 3 | sun light |
+| Sun back fill | the sun light's direction with X and Z negated | back fill |
+| Moon | rule 3, for the moon | moon light |
+| Moon back fill | the moon light's direction with X and Z negated | back fill |
+| Up light | (−P.x, P.y, −P.z), P = the sun's, or the moon's while the sun is down: from below, on the body's side | up light |
+
+7. With the graphics option "Deferred Mode" on, only **one** is used: the sun while it is above the
+   horizon, else the moon. A lit surface is colour · (ambient + light · max(0, N·L))
+   ([formats/shaders.md](formats/shaders.md)).
+8. With it off, all five are listed in this order, and the surface shaders take the first three: by
+   day the sun, its back fill and the up light; by night the moon, its back fill and the up light. A
+   shader's n-th `DIRECTION` and `LIGHTCOLOR` slot takes the n-th light of the list, and the colour
+   arrives as stored, unscaled. Object, loft and track shaders have three slots; the distant terrain
+   shaders have one (the near ground's was not traced). At a summer noon the back fill is about 0.93
+   against the sun's 0.98, so this path is much brighter than rule 7: an upward surface gets about
+   1.4 times its colour (arithmetic, not checked against the game).
+
+## Which weather runs
+9. The scenario's `WeatherBlueprint` is either a `cWeatherPatternBP` (the `RW_*` files, "legacy"
+   below) or a `cSilverLiningWeatherBlueprint` (`SL_*` and many add-on "3D" files).
+    Which file: when the time-of-day module starts with no scenario, `Weather/Default.xml` (and the sky
+    `TimeOfDay/Default.xml`) of the core set. Loading a route then applies the `WeatherBlueprint` of its
+    `RouteProperties.xml`, with no extension; an empty ID leaves the weather as it was. A scenario's
+    `WeatherBlueprint` and extension replace it (that the scenario is applied after the route is
+    inferred). Rules 10 onwards apply to whichever it is.
+10. SilverLining is off when the graphics hardware check fails or graphics option 56 is off. A
+    SilverLining weather is then replaced by a shipped legacy one, chosen by its `WeatherArchetype` and
+    by the hour at load (night: before 06:00 or from 17:00). All in `Kuju/RailSimulatorCore/Weather`:
+
+| Archetype | Day | Night |
+|---|---|---|
+| Clear | `RW_Clear` | `RW_Clear` |
+| Overcast | `RW_Overcast` | `RW_Night_Overcast` |
+| Rain | `RW_Overcast_HeavyRain` | `RW_Overcast_HeavyRain` |
+| Storm | `RW_Stormy_HeavyRain` | `RW_Stormy_HeavyRain` |
+| Cloudy | `RW_Cloudy` | `RW_Night_Cloudy` |
+| Foggy | `RW_Foggy` | `RW_Night_Foggy` |
+| CloudySnow | `RW_Foggy_Snow` | `RW_Overcast_Snow` |
+
+`-DisableSilverLining` on the command line stops the library being created.
+
+## Legacy weather pattern
+Fields of `cWeatherPatternBP`:
+
+| Field | Content |
+|---|---|
+| `WeatherTypeClear`, `…Overcast`, `…Rain`, `…Storm` | types 0–3: `WindDirection` (rad), `WindSpeed`, `PrecipitationType` (rain 0, sleet 1, hail 2, snow 3), `PrecipitationDensity` (0–1), `PrecipitationSpeed`, `FogOverride`, `FogColour`, `FogStart`, `FogEnd`, `BlendInTime` (**minutes**), `CloudType` |
+| `PrecipitationRain`, `…Sleet`, `…Hail`, `…Snow` | particle look (offsets, UVs, alpha, streak, texture) |
+| `CloudClear`, `…Overcast`, `…Rain`, `…Storm` | `WispyLayerAlpha`, `ThickCloudLayerAlpha`, `StormLayerAlpha`, `ColourDarkeningIntensity` |
+| `WeatherEvent` | list of `Type` (clear, overcast, rain, storm) and `Time` (**minutes** it lasts) |
+| `AudioControl` | sound proxy for wind, rain and so on |
+
+`LightningDensity` and `LightningFrequency` appear in the files but the class has no such fields.
+
+11. At load, `t0` = time of day, and the first event's type applies at once (no blend).
+12. `e` = minutes of time of day since `t0` (add 1440 if negative). The current event is the last one
+    whose start (the sum of the earlier `Time`s) is ≤ `e`. The list does not repeat: after the last
+    event's start it stays. So weather changes by itself during a scenario whenever the list has
+    different types in it.
+13. When the event changes, the "from" state is the previous event's full target (even if its blend had
+    not finished) and the target is the new type. Weight `w = clamp01((e − start) / BlendInTime)` of the
+    new type (0 minutes: 1).
+14. Blend of from and target by `w`: wind direction along the shorter arc; wind speed, precipitation
+    density and speed, the precipitation look, the four cloud numbers and fog linearly; precipitation
+    type and textures switch at `w` = 0.5. `c` is the blended `ColourDarkeningIntensity`.
+15. Fog of one side: its `FogColour`, `FogStart`, `FogEnd` if its `FogOverride` is true, else the sky
+    blueprint's fog at the current time of day (rule 4). The two sides are then blended linearly. The
+    colour's alpha is not used here. A lightning colour is added to the fog colour (no legacy field
+    drives it; taken as zero, inferred).
+
+## Drawing the fog
+The weather controller hands start, end and colour to `cGraphicsEngine::SetFog`, which stores the
+density 1 / (end − start). The shaders that fog do it by `1 − exp(−density · distance)`
+(`PostTrainVolumetricFog.fx`, `TrainGlass.fx`), towards the fog colour; neither uses the start.
+That the stored density is their `FOGDENSITY` is inferred. `SetFog` also fogs the sky, only when
+the end is under 1000 m: with v = clamp01((1000 − end)/1000), the amount is 2v³ + 3v² (limit taken
+as 1).
+
+## Weather event chains (`cWeatherPatternExtensionBlueprint`)
+The extension adds named chains that scripts start over the top of the legacy pattern. It has `Weather`
+entries (the type fields above, named), `CloudDescription` and `PrecipitationDescription` entries they
+use, and `TriggeredWeatherEventChain`s: name, `BlendOutTime` (min), `LoopMode` (`eRestart` 0,
+`eHoldEnd` 1, `eStop` 2), `TimedWeatherEvent`s (`WeatherType`, `Duration` min) and `LocationEvent`s
+(local effects: audio, initial and target longitude/latitude, `FollowTerrain`, `HeightOffset`,
+additive lighting and colour, `Delay`, `Duration`, `FadeInTime`, `FadeOutTime`).
+
+Field names (from the class's serialisation table, no file seen): each `Weather` has `Name`, the
+type fields above but `PrecipitationType` and `CloudType`, and `PrecipitationDescription` and
+`CloudDescription` (names); each timed event has `WeatherType` (a `Weather`'s name) and `Duration`.
+
+16. Nothing runs until `SetCurrentWeatherEventChain(name)`. An unknown name starts nothing (and stops
+    the running chain).
+17. `T` = sum of the timed durations. `L` = the larger of `T + BlendOutTime` and each location event's
+    `Delay + Duration`. `e` = minutes since the chain started.
+18. The current timed event is the last whose start is ≤ `e`. On a change its `Weather` blends from the
+    previous event's over the new one's `BlendInTime` (as rules 13–14). The first event applies at once.
+19. The chain has an overlay weight `v = fade_in · (1 − clamp01((e − T) / BlendOutTime))`:
+    - `fade_in = clamp01(e / first event's BlendInTime)` until the chain has restarted once, then 1.
+    - The fade-out term applies only to `eStop`; for `eRestart` and `eHoldEnd` it is 1.
+20. Past `L`: `eRestart` moves the start forward by `L`; `eHoldEnd` stays; `eStop` removes the chain once
+    the fade-out is done.
+21. Result = pattern weather (rule 14) blended towards the chain weather by `v`, including the fog of
+    rule 15. The precipitation type number stays the pattern's; density, speed and look are blended.
+22. Asking for another chain while one runs sets the running one to `eStop` with `T` = now (keeping an
+    earlier `T` if it was already stopping). The new one starts on the update after the old one is gone.
+23. With a SilverLining weather the chain is remembered but never runs.
+
+## SilverLining weather
+Fields: `WeatherType` list (`TypeName`, `WindDirection` in degrees, `WindSpeed`, wind altitude range,
+`CloudLayer`s, `CrepuscularEffect`), `WeatherTransition` list (`TypeName`, `Time`, `TransitionTime`),
+`WeatherArchetype`, `TerrainShadows`, `FogOverrideEnabled`, `FogColour`, `FogEnd`, time zone override
+(`GMTOffset`, `DSTOffset`), audio override, `NearClipAdjustment`.
+
+24. The first `WeatherType` applies at load. After `Time` **minutes** (strictly more; the latest one
+    passed wins) the named type takes over, blending over `TransitionTime` minutes: wind and crepuscular
+    effect linearly, the old cloud layers faded out and the new ones in. Every `SL_*` file in the core
+    set and the ECML South set has an empty transition list, so they do not change.
+25. Precipitation: for each cloud layer with a `PrecipitationType`, strength = min(1,
+    `PrecipitationRate`/30); the largest gives the density and type (rain → 0, dry or wet snow → 3,
+    sleet → 1). `GetPrecipitationSpeed` is 1.
+26. The library is given the route origin's latitude and longitude, the scenario date, the time of day
+    and a time zone: the blueprint's override (`GMTOffset`, plus `DSTOffset` on daylight-saving dates),
+    else the route's, else longitude·24/360 hours. Its clock is reset when more than 120 s from the game's.
+
+### SilverLining colours and lights
+The game asks the library (`data/SilverLining/` resources) and then treats the results as below. `s` =
+0.6 + 0.4·(1 − 0.5) = **0.8**, because `c` is fixed at 0.5.
+
+| Result | With SilverLining |
+|---|---|
+| Sun light | clamp01(library sun colour · s · k_c) |
+| Moon light | library moon colour · s (greyscale if the library's moon-grey flag is set) |
+| Ambient | clamp01((library ambient colour · s + F) · k_a) |
+| Sun and moon directions | away from the library's sun and moon positions (replace rules 1–3 for the lights) |
+| Back fill, up light, sky, sun glare, cloud colours | still from the sky blueprint (rules 4–5) |
+
+The sun, moon and ambient colours themselves come from the library's physical atmosphere model
+(spectral transmission for latitude, date, time, then tone mapping); it has not been specified.
+Only the weather controller reaches the library (through `cSilverLiningWeather`); legacy weather,
+the sky blueprint and the lights do not depend on it. The engine uses a stand-in (a departure, not
+the original): the sky blueprint's sun, moon and ambient colours and sun direction with `c` = 0.5.
+
+## Reflection cube map
+The game loads `dev/cubemap.dds` (128×128 DXT1, all six faces, mipmaps) once, as the texture
+`cubemap`. It is a fixed picture: it does not follow the time of day or weather, and the reflection is
+not scaled by the lights. That it fills the models' `dummy` slot is inferred (the binding was not
+traced).
+
+27. `cRouteBlueprint` has `SpringCubeTextureID`, `SummerCubeTextureID`, `AutumnCubeTextureID` and
+    `WinterCubeTextureID`. In `GameManagerVC64.dll` nothing reads them: only the class's own
+    construction, destruction and file loading touch them. A set one therefore does nothing; ignore them.
+    (Checked by searching the code for reads of the four fields; no unpacked installed route sets one.)
+
+## Timing
+Lights and sky colours are recomputed by the time-of-day update; the clock advances by frame time ×
+`TimeScaler` and wraps at 86400. Weather is updated each frame and measured in that clock's time.
+
+## IDA references
+| Rule | Function | Address | What is there |
+|---|---|---|---|
+| Clock | `cTimeOfDay::Update` | `0x18060c270` | time + dt × scaler (+0x14), wraps |
+| 1, 4–6 | `cTimeOfDay::UpdateLighting` | `0x18060d6f0` | angles, blend, factors, light directions and colours |
+| Inputs | `cTimeOfDay::LoadSkyBlueprint` | `0x18060ca60` | entries of 192 bytes from +0x58; rise/set/azimuth +0x20 (sun), +0x38 (moon) |
+| 2 | `cSkyBody::SetAngle` | `0x180d129e0` | rotation by azimuth then angle |
+| 3 | `cSkyDomeSingleton::GetBodyDirection` | `0x180d0f6d0` | 0 sun, 1 moon |
+| 7, 8 | `cLightManager::RebuildDirectionalLights` | `0x18095bf80` | which lights, in which order; light slots +0x80, 120 bytes each |
+| 8 | `cLightManager::vf29` (list entry n); shader parameters set by `0x180776650` | `0x18095c3f0` | entry n to slot n; colour from light +0x10, direction +0x4C |
+| 7 | `cGraphicsEngine::vf7` | `0x180903e80` | Deferred Mode (+0x259) from graphics option 46 and hardware support |
+| 7 | `cGraphicsEngine::IsDeferredMode` | `0x1808d1050` | flag at +0x259 |
+| 9 | `cRouteManager::vf20` (called by `cRouteManager::vf6_o8` on game event 4) | `0x180c5c720`, `0x180c5e7d0` | route properties' weather ID (+0x158) to the weather controller |
+| 9 | `cScenarioProperties::vf50`, `cTimeOfDay::vf4_o8` | `0x180cefab0`, `0x18060d3b0` | scenario's weather; the defaults |
+| 9, 10 | `cWeatherController::SetWeatherBlueprint` | `0x1809ab5a0` | SilverLining substitute, legacy load |
+| 10 | `cWeatherController::GetWeatherIDForType` | `0x1809af2b0` | the file table |
+| 10 | `cGraphicsEngine::IsSilverLiningEnabled` | `0x180909200` | hardware check and option 56 |
+| 11–13, 18–20 | `cWeatherController::Update` | `0x1809ad6e0` | event index, blend weights, chain start/loop/stop (chain: blend-out +8, loop mode +0xC, timed +0x18, location +0x30) |
+| 14, 15 | `cWeatherController::BlendWeatherType` | `0x1809af9d0` | type record: 56 bytes from blueprint +0xB8 |
+| 14 | `cWeatherController::GetColourDarkening` | `0x1809ab550` | `c` (SilverLining: `cSilverLiningWeather::GetColourDarkening` `0x180a2b970`) |
+| Fog | `cGraphicsEngine::SetFog` | `0x1809080a0` | start +0x110, end +0x114, density +0x118, sky amount +0x12C |
+| 16, 22 | `cWeatherController::SetWeatherEventChain` | `0x1809ac8e0` | |
+| 17 | `cWeatherController::SetExtensionBlueprint` | `0x1809ac130` | `T`, `L` |
+| 21 | `cWeatherController::BlendEventWeather`, `::ApplyEventOverlay` | `0x1809afff0`, `0x1809b0a90` | |
+| 23 | `cWeatherController::Update` | `0x1809ad6e0` | SilverLining takes the early branch |
+| 24 | `cSilverLiningWeather::UpdateTransitions`, `::SetWeatherType` | `0x180a2d250`, `0x180a2cd80` | |
+| 25 | `cSilverLiningWeather::SetWeatherType` | `0x180a2cd80` | type table at `0x181658260` |
+| 26 | `cSilverLiningWeather::SetUpTimeAndPlace`, `::Update` | `0x180a2c8e0`, `0x180a2ae00` | |
+| SL colours | `cTimeOfDay::UpdateLighting`; `cSilverLiningWeather::GetSunColour`, `GetMoonColour`, `GetAmbientColour` | `0x18060d6f0`; `0x180a2c700`, `0x180a2c830`, `0x180a2c5a0` | |
+| SL colours | `SilverLining::Atmosphere::GetSunColor`, `GetMoonColor`, `GetAmbientColor` | `0x18106e9e0`, `0x18106d750`, `0x18106c8a0` | library |
+| 27 | `cRouteBlueprint` | | fields +0x190, +0x198, +0x1A0, +0x1A8 |
+| Reflection | `cGraphicsEngine::vf7` | `0x180903e80` | loads `dev/cubemap.dds` |
+
+## Open questions
+- Capture or screenshot comparison of the whole chain.
+- The SilverLining atmosphere model (sun, moon, ambient colours) and its sky and cloud drawing.
+- Fog in SilverLining weather: where `FogOverrideEnabled`, `FogColour`, `FogEnd` are used.
+- Location events (local storms): how they move and draw. Where lightning colour is set.

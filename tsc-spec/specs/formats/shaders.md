@@ -28,7 +28,8 @@ implies a look, a set of textures and a vertex layout.
 From the shipped effect sources and the deferred lighting pass. All arithmetic is on stored colour values,
 with no sRGB conversion.
 
-- **Lit:** colour · (ambient + sun · max(0, N·L)).
+- **Lit:** colour · (ambient + sun · max(0, N·L)). Where the lights come from, and the two extra ones without
+  deferred lighting: [environment.md](../environment.md).
 - **Highlight:** power · max(0, N·H)^exponent · min(1, 16 · N·L) · sun, if the exponent is above 0.
   Power is `SPECULARPOWER`, exponent is `CUSTOMPARAM0`.
 - **Reflection:** strength · surroundings cube map in the mirrored direction.

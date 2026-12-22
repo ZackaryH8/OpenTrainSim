@@ -1,6 +1,6 @@
 # SetCrossingState
 
-Status: stub
+Status: draft
 Script types: level crossing (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,31 @@ Subsystem: (tbd)
 - Level crossing (`Network::cLevelCrossingComponent`; access: `Call("SetCrossingState")`; IDB `Network::cLevelCrossingComponent::Lua_SetCrossingState`)
 
 ## Signature
-`SetCrossingState(?) -> ?`
+`SetCrossingState(state) -> nothing`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
+| state | number | 0 to 4 |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Stores the state on the crossing (+80). State 0 also opens the road and state 2 closes it (each runs `SetRoadOpen` over the crossing's linked items). States 1, 3 and 4 only store the number.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+A value above 4 hits an assertion, then is stored.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Level crossing (S02 captures); no call traced.
 
+## IDA references
+- `Network::cLevelCrossingComponent::Lua_SetCrossingState` 0x180b05bf0
+
 ## Open questions
-- Args and returns.
+- Names of states 1, 3 and 4.

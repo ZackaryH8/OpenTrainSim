@@ -1,6 +1,6 @@
 # GetControlMode
 
-Status: stub
+Status: draft
 Script types: signal (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,31 @@ Subsystem: (tbd)
 - Signal (`Network::cSignalComponent`; access: `Call("GetControlMode")`; IDB `Network::cSignalComponent::Lua_GetControlMode`)
 
 ## Signature
-`GetControlMode(?) -> ?`
+`GetControlMode() -> mode`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
+| 1 | number | - | control mode from the signal's blueprint (+0x14) |
 
 ## Behaviour
-(tbd)
+The blueprint's control mode, a fixed property of the signal type.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+Returns nothing without a blueprint.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Signal (S02 captures); no call traced.
 
+## IDA references
+- `Network::cSignalComponent::Lua_GetControlMode` 0x180ae8680
+
 ## Open questions
-- Args and returns.
+- The meaning of each value.

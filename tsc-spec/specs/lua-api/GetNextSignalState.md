@@ -23,7 +23,7 @@ Subsystem: (tbd)
 | 1 | number? | - | state of the next signal, "Go" if none is found |
 
 ## Behaviour
-(tbd)
+*Static*: shares its search with [GetNextDistantState](GetNextDistantState.md) (`Network::cSignalComponent::ScriptGetNextSignalState`, 0x180ae6a80). Walks the track to each signal in turn, asks each one's script `GetSignalState()` (-1 = no opinion, keep walking), returns the first other answer, or 0 when nothing is found, the track ends or the walk loops. Only link-index-0 properties count. See [signalling.md](../signalling.md).
 
 ## Timing
 (tbd)

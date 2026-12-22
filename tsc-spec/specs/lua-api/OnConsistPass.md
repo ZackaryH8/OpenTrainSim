@@ -23,7 +23,7 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Positive distance = behind the link, negative = beyond it.
+Positive distance = behind the link, negative = beyond it. Seen in capture (2026-12-22): called every frame while within about 1320 m, also when standing; `prev*` equal the last call's current values. See [signalling.md](../signalling.md).
 
 ## Timing
 (tbd)

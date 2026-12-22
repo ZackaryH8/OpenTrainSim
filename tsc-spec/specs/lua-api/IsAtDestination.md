@@ -1,6 +1,6 @@
 # IsAtDestination
 
-Status: stub
+Status: draft
 Script types: scenario (traced); other scripts can reach it through `SysCall` too
 Direction: called by script
 Subsystem: (tbd)
@@ -9,31 +9,33 @@ Subsystem: (tbd)
 - ScenarioManager (`cScenarioManager`; access: `SysCall("ScenarioManager:IsAtDestination")`; IDB `cScenarioManager::Lua_IsAtDestination`)
 
 ## Signature
-`IsAtDestination(service, dest) -> ?`
+`IsAtDestination(service, destination) -> 0|1`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
-| service | ? | ? |
-| dest | ? | ? |
+| service | string | service name |
+| destination | string | destination name |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
-| 1 | ? | - | ? |
+| 1 | number | - | 1 if the service is at the destination, else 0 |
 
 ## Behaviour
-Only the argument names are usable.
+Finds the consist running `service` and asks its driver whether it is at `destination`.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+Empty or missing names, or an unknown service, give 0.
 
 ## Evidence
-Confidence: usage
-- http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/scenario-function-reference
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
+## IDA references
+- `cScenarioManager::Lua_IsAtDestination` 0x180ca3f70
+
 ## Open questions
-- The docs' description is a copy of TriggerDeferredEvent, so argument and return meanings are unknown.
+- How close counts as being at the destination.

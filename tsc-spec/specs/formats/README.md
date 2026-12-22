@@ -14,6 +14,7 @@ formats (`.bin`), and names lie (`.png` files that are JPEG).
 | First bytes | Format |
 |---|---|
 | `SERZ` | [SERZ](../serz.md) |
+| `2ULB` | [blueprint cache](blueprints-pak.md) |
 | `NSBFont` | [bitmap font](nsbfont.md) |
 | `PK` | [.ap archive](ap.md) |
 | 27, `Lua` | [compiled Lua](luac-out.md) |
@@ -27,6 +28,7 @@ formats (`.bin`), and names lie (`.png` files that are JPEG).
 | `.bin` | blueprints | SERZ | [bin-blueprint](bin-blueprint.md), [classes](blueprint-classes.md), [nested classes](bin-class-dictionary.md) | structure high, meanings low |
 | `.bin` | route tiles, networks | SERZ | [bin-route](bin-route.md) | high |
 | `.bin` | scenarios | SERZ | [bin-scenario](bin-scenario.md) | medium |
+| `.pak` | blueprint cache | own | [blueprints-pak](blueprints-pak.md) | high |
 | `.bin` | fonts | own | [nsbfont](nsbfont.md) | medium |
 | `.GeoPcDx` | models | SERZ | [geopcdx](geopcdx.md) | high |
 | `_.sbn` | pack blueprint with the key for scrambled models | RC4 | [pack-encryption](pack-encryption.md) | high |

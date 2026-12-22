@@ -1,6 +1,6 @@
 # GetTargetPos
 
-Status: stub
+Status: draft
 Script types: ? (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,33 @@ Subsystem: (tbd)
 - Camera (`cCameraUpdate`; access: `Call("GetTargetPos")`; IDB `cCameraUpdate::Lua_GetTargetPos`)
 
 ## Signature
-`GetTargetPos(?) -> ?`
+`GetTargetPos() -> x, y, z`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
+| 1 | number | m | target position X |
+| 2 | number | m | target position Y |
+| 3 | number | m | target position Z |
 
 ## Behaviour
-(tbd)
+Position of the entity the camera is looking at.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+Returns nothing when the camera has no target.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cCameraUpdate::Lua_GetTargetPos` 0x1809e6990
+
 ## Open questions
-- Args and returns.
+- Which coordinate frame (tile-local or world) the position is in.

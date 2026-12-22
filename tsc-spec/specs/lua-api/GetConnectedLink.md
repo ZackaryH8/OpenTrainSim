@@ -22,7 +22,7 @@ Subsystem: (tbd)
 | 1 | number | - | next connected link of the same signal, or -1 |
 
 ## Behaviour
--1 means no link, a converging junction set against the start link, or end of track. Slips and crossings can also give -1.
+-1 means no link, a converging junction set against the start link, or end of track. Slips and crossings can also give -1. Read in IDA: only `index` is read; the walk goes forward from that link and returns the link index of the first signal property found that belongs to the same signal ([signalling.md](../signalling.md)).
 
 ## Timing
 (tbd)

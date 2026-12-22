@@ -194,6 +194,14 @@ for the dispatcher/path code, not for vehicles.
   is sent with the new state. A pair of two branches is invalid (assert).
 - Slot 8/9 variants test whether two connections are linked: true only if exactly one is the toe.
 
+**Time to move over** (turnout and slip patterns, slot 27 adds `dt / seconds` to the blade value). `seconds` is the
+`TransitionTime` of an `iTrackRulesBlueprint::sPatternEntityDesc` of the track rules (`Network::getPatternEntityDesc`,
+0x180B4A550): `ManualJunctionEntity` or `AutomaticJunctionEntity`, presumably by the pattern's `Manual` (the test is a
+virtual call, slot 15). `oxfo_padd` rules give 1 for both. The `TransitionTime` stored with the pattern in `Tracks.bin`
+is 0 in every shipped route.
+
+**Player's keys.** `Drive Mode.xml` binds G to `SwitchJunctionAhead` and Shift+G to `SwitchJunctionBehind`.
+
 **Three-way** (`c3WayPattern`): connections 0 = toe, 1, 2, 3 = the three exits. State 0, 1, 2 → exit 1, 2, 3 from the toe. Entering from exit n goes
 on to the toe (flag 0) or only if the state is n-1 (flag 1).
 
@@ -226,7 +234,25 @@ and the blade at +96 to a sentinel, so a pattern with no saved state is 0 (main 
 at +8 (24 bytes each). So the file's order is the index the patterns use (toe first); `PatternNodeIndex` is only which node of a multi-node pattern this is.
 The 3-way assert strings list its ribbons as main in, main out, turn-out left, turn-out right (connections 0..3).
 
+**Scenario points**: a scenario's `InitialSave.bin` holds a state per junction, keyed by `Pos`, which is where the
+junction's node is on the track (all 699 on the ECML route within 1 cm). 5 to 20 per scenario differ from the route's.
+
 **Engine**: all of the above is implemented for flag 0. Fixed patterns (traverser, turntable, road corner/T/X) are not decoded, so the engine keeps the first other connection for them (assumption).
+
+## Speed limits and curvature (script queries)
+Evidence: static analysis in IDA (2026-12-21); nothing traced.
+
+1. The limit at a place is the `DefaultSpeedLimit` of the track rules blueprint laid there, unless a speed
+   limit stretch (`cTrackNetworkSpeedLimit`) covers it. Each has a primary value and a secondary one for
+   slower trains. A flag read from the consist picks which (guess: passenger or freight).
+2. Both are in the unit of the track rules (`SpeedUnitValue`): mph (x 0.44704 to m/s) or km/h (x 1/3.6).
+3. `GetNextSpeedLimit` searches from the vehicle's **own** front follower forwards, or from its rear
+   follower turned round backwards, starting `minDistance` further on, ribbon by ribbon as points are set.
+4. What counts first: a limit different from the one at the start (type 1); a speed sign within about
+   316 m of the track that faces the follower (type 2); a signal link's speed of route (type 3); the end of
+   the track (type 0, limit 0). Nothing within range: type -1, and the distance given is `maxDistance`.
+5. Curvature is that of the curve under the follower (0 on straights), negated when the follower runs
+   against the ribbon: positive is to the right of the way it faces.
 
 ## IDA references
 | Rule | Function | Address | What is there |
@@ -243,8 +269,18 @@ The 3-way assert strings list its ribbons as main in, main out, turn-out left, t
 | node | `cNetworkNode::AttachRibbon` | 0x180B26080 | Appends a connection, so file order is the index. |
 | 7 | `cLogicalPassingTrackFollower::RespectsPointState` | 0x180B2A840 | Follower slot 23 (the others return 0 from 0x180AA1920). |
 | 1 | slot 37 | 0x180B27830 | Empty hook (`nullsub`), called before and after a move. |
+| limits | `cRailVehicle::Lua_GetNextSpeedLimit` | 0x180c12950 | arguments, start follower |
+| limits | `cConsist::FindNextSpeedLimit` | 0x180c2bfd0 | the search; track rules limit at +120 / +124, unit at +192 |
+| limits | `cConsist::FindNextSpeedLimit_Stretch` | 0x180c3e290 | speed limit stretches |
+| limits | `cConsist::FindNextSpeedLimit_SignOrSignal` | 0x180c3e650 | signs and signal speeds |
+| limits | `cConsist::FindNextRestrictiveSignal` | 0x180c2b270 | next `Stopping` signal at state 1 or 2: [signalling.md](signalling.md) |
+| limits | `cRailVehicle::CloneFollower` | 0x180c0d7f0 | copy of a vehicle's follower for a search |
+| curve | `cRailVehicle::Lua_GetCurvature` | 0x180c11830 | curvature and its sign |
+| curve | `cRailVehicle::Lua_GetCurvatureAhead` | 0x180c11a50 | front or rear follower, moved |
 
 ## Engine notes
+- Rules 1-5 are in `tsc-engine` (`script/src/track.rs`, `viewer/src/track_ahead.rs`), without signs and signals
+  (types 2 and 3), with the primary limit only, and reading the line every 10 m the train moves.
 `world::TrackFollower::advance` implements rules 1, 3, 4 and 7 (flag 0) for turnouts, three-ways, slips and crossings (no triggers). Traversers, turntables and road patterns take the first other connection: an assumption until they are decoded (Q10).
 
 ## Open questions

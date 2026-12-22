@@ -20,7 +20,9 @@ Subsystem: (tbd)
 | 1 | number | m^-1 (as documented) | curve at the front of the consist |
 
 ## Behaviour
-(tbd)
+Curvature (1 / radius, so m^-1) of the curve under the vehicle's **own** front follower, not the consist's;
+0 on straights; positive to the right of the way the vehicle faces. An optional index argument picks the
+follower (0 front, the default).
 
 ## Timing
 (tbd)
@@ -29,10 +31,10 @@ Subsystem: (tbd)
 (tbd)
 
 ## Evidence
-Confidence: doc
+Confidence: doc; behaviour from static analysis (2026-12-21)
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Engine (adds to rail vehicle); Rail vehicle (all) (S02 captures); no call traced.
 
 ## Open questions
-- Docs call the value a radius but give its unit as metres^-1; confirm whether it is radius or curvature (1/R).
+- No call traced.

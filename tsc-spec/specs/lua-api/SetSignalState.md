@@ -1,6 +1,6 @@
 # SetSignalState
 
-Status: stub
+Status: draft
 Script types: signal (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,7 +9,7 @@ Subsystem: (tbd)
 - Signal (`Network::cSignalComponent`; access: `Call("SetSignalState")`; IDB `Network::cSignalComponent::Lua_SetSignalState`)
 
 ## Signature
-`SetSignalState(?) -> ?`
+`SetSignalState(...) -> nothing`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
@@ -18,18 +18,21 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Does nothing: the function returns at once without reading its arguments.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Signal (S02 captures); no call traced.
 
+## IDA references
+- `Network::cSignalComponent::Lua_SetSignalState` 0x180ae7660
+
 ## Open questions
-- Args and returns.
+- None.

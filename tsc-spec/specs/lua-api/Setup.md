@@ -1,6 +1,6 @@
 # Setup
 
-Status: stub
+Status: draft
 Script types: engine sim (inferred, unconfirmed)
 Direction: called by game (callback)
 Subsystem: (tbd)
@@ -9,7 +9,7 @@ Subsystem: (tbd)
 - engine simulation + sub-component
 
 ## Signature
-`Setup(?) -> ?`
+`Setup()`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
@@ -18,18 +18,22 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Called with no arguments, once, on the engine simulation script and on each sub-component script.
 
 ## Timing
-(tbd)
+While the engine simulation is being built.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: string looked up by GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cEngineSimComponent::setup` 0x180bcd7e0
+- `cEngineSimSubComponent::vf8` 0x180bd2fd0
+
 ## Open questions
-- Args and returns.
+- None.

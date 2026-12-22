@@ -92,6 +92,18 @@ From `luaapi-scenario-20261219` (one tutorial):
   `TestCondition` only when a condition check began.
 - `TestCondition` runs once per tick until it returns a value other than 0.
 
+**What raises `OnEvent`** (static): the player's instructions in `Scenario.bin` name a `SuccessEvent`. A
+`cTriggerInstruction` notes the time on its first update (`StartTime`, 0 meaning not yet) and completes once the
+time exceeds that by `SecondsDelay` (`cTriggerInstruction::vf32`, 0x1808cd800). Tutorials start with a run of
+these. Not checked: that only the current instruction of the list is updated (their delays read that way).
+
+**Stops**: a `cStopAtDestinations` target with `MinSpeed` above 0 is passed, not stopped at (tutorial "look out"
+points have 1, career speed checks 20 to 80); `Waypoint` targets are passed too. From the data only.
+
+**The player's train** is the consist whose driver has `PlayerDriver`. Its `DriverEngineIndex` counts the
+consist's engines, not its vehicles (agrees with the front-end driver list's `LocoBP` in all 25 installed
+scripted scenarios with a placed train). Its `FrontFollower` is at the front of `RailVehicles[0]`.
+
 ## Open questions
 - Restarting a scenario: the same as resuming? C contains only one reload, a resume.
 - What makes the game move a script to the end of the update list?

@@ -1,6 +1,6 @@
 # SubComponentUpdate
 
-Status: stub
+Status: draft
 Script types: engine sim (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,32 @@ Subsystem: (tbd)
 - Engine simulation (`cEngineSimComponent`; access: `Call("SubComponentUpdate")`; IDB `cEngineSimComponent::Lua_SubComponentUpdate`)
 
 ## Signature
-`SubComponentUpdate(?) -> ?`
+`SubComponentUpdate(component, value) -> nothing`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
+| component | string | sub-component name |
+| value | number | passed on unchanged |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Calls `SubComponentUpdate(value)` in the named sub-component's script, expecting no results.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+An unknown component name hits an assertion.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cEngineSimComponent::Lua_SubComponentUpdate` 0x180bd1880
+
 ## Open questions
-- Args and returns.
+- None.

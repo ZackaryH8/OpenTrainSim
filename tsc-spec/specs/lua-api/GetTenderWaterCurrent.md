@@ -1,6 +1,6 @@
 # GetTenderWaterCurrent
 
-Status: stub
+Status: draft
 Script types: engine (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,32 @@ Subsystem: (tbd)
 - Engine (adds to rail vehicle) (`cEngine`; access: `Call("GetTenderWaterCurrent")`; IDB `cEngine::Lua_GetTenderWaterCurrent`)
 
 ## Signature
-`GetTenderWaterCurrent(?) -> ?`
+`GetTenderWaterCurrent() -> level`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
+| 1 | number | tank units | water now |
 
 ## Behaviour
-(tbd)
+Tank number 5 (water) of a steam engine simulation. Returns nothing for a non-steam engine.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Engine (adds to rail vehicle) (S02 captures); no call traced.
 
+## IDA references
+- `cEngine::Lua_GetTenderWaterCurrent` 0x180bcc050
+- `cEngineSimSteam::GetWaterLevel` 0x180bedf40
+
 ## Open questions
-- Args and returns.
+- None.

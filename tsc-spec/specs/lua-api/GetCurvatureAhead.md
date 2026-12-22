@@ -21,7 +21,8 @@ Subsystem: (tbd)
 | 1 | number | m^-1 (as documented) | positive = curves right, negative = curves left, relative to vehicle facing |
 
 ## Behaviour
-(tbd)
+As [GetCurvature](GetCurvature.md). A displacement above 0 is measured from the vehicle's front follower;
+0 or below from its rear follower (negative goes further back). Points are taken as set.
 
 ## Timing
 (tbd)
@@ -30,10 +31,10 @@ Subsystem: (tbd)
 (tbd)
 
 ## Evidence
-Confidence: doc
+Confidence: doc; behaviour from static analysis (2026-12-21)
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Engine (adds to rail vehicle); Rail vehicle (all) (S02 captures); no call traced.
 
 ## Open questions
-- Docs call the value a radius but give its unit as metres^-1; confirm whether it is radius or curvature (1/R).
+- No call traced.

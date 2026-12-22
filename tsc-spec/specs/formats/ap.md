@@ -18,4 +18,5 @@ encryption. Folder entries are included. Separator is `/`.
 
 ## Open questions
 - Does a loose file override an archived one? Order between archives?
+- Archive entry times come from the ZIP DOS date (see [blueprints-pak.md](blueprints-pak.md)).
 - Are compressed entries accepted?

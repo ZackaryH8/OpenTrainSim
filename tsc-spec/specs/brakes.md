@@ -1,7 +1,7 @@
 # Brakes
 
-Status: draft (structure, blueprint fields, lever layer, all 23 handle states and the air brake step from IDA; checked
-against one capture for the first car, see "Checked"; the pipe along the train is not found, see "Not done")
+Status: draft (air, EP, dual, vacuum, dynamic, loco brake and the pipe along the train from IDA; the air brake
+checked against captures of the first car only, the rest against no capture)
 
 Everything here is *static* (IDA, `GameManagerVC64.dll`, image base `0x180000000`) unless it says traced.
 No capture exercises the engine-side brake state: the traces only show scripts writing `TrainBrakeControl`.
@@ -15,7 +15,8 @@ Scripts are part of the picture: the Class 166 engine simulation script turns `T
 | `cEngineSimBraking` | 0x181294520 | base of a vehicle's brake: cylinder, force, hand brake, fade / lock |
 | `cEngineSimAirBrake` | 0x181294b90 | air brake (triple valve / distributor); ctor 0x180bf7270 |
 | `cEngineSimBrakeControl` | 0x181294cd8 | the driver's brake valve ("handle"): lever → brake pipe pressure; ctor 0x180bf8330 |
-| `cEngineSimDualBraking`, `…EPBrake`, `…VacuumBrake`, `…SteamBrake`, `…DynamicBrake` | 0x181294d18 … | other kinds, not read |
+| `cEngineSimDualBraking`, `…EPBrake`, `…VacuumBrake`, `…DynamicBrake` | 0x181294d18 … | see their sections |
+| `cEngineSimSteamBrake` | | force from boiler pressure, not read (needs steam) |
 | `cBrakePowerSource` | 0x18129d988 | main reservoir; `0x180c4b4f0` draws air from it |
 
 `cEngineSimBrakingBase::createBrakeAssemblyFromBlueprint` (0x180be97f0) chooses the class from the blueprint's
@@ -86,7 +87,8 @@ Throttle (checked over 195 vehicle blueprints).
 
 ## Handle valve (`0x180bf86d0`, called from `0x180bec090` with `dt` and a pressure limit `lim`)
 
-`lim` is read from +0x0C of an object that `0x180bec090` holds at +0x48 (not identified). Every call starts with the
+`lim` is the main reservoir pressure (`cBrakePowerSource` +0x0C). The call returns the air it added to the pipe,
+which is what is drawn from the reservoir. Every call starts with the
 lever layer (above), so state and fraction `f` are fresh. Fields of the control: pipe pressure `P` +0x08, `f` +0x0C,
 state +0x10, lapped pressure `L` +0x14, a second lap pressure `X` +0x1C (states 19-21), `M` = `MaxUsablePressure`
 +0x24, the pressure of the last call +0x20 (out). From the brake blueprint: `up` = `MaxReleaseRate` (+80), `dn` =
@@ -123,9 +125,17 @@ once, state 17), `CR` `MinContinuousServiceReleaseRate`.
 After the switch: `X = P` unless the state is 19 or 20; the old pressure +0x20 is `P`. Static reading only: not
 checked against any capture (no capture drives the engine-side valve).
 
-## Main reservoir draw (0x180c4b4f0)
+## Main reservoir, compressor, exhauster
 
-`V = ReservoirVolume · 1728`; a draw `c` leaves `p' = (V·p - min(c · k, V·p)) / V`, `k` the object's 0x08 field.
+- **Draw** (`cBrakePowerSource::drawAir`, 0x180c4b4f0): `V = ReservoirVolume · 1728`; adding `c` psi to the pipe
+  leaves `p' = (V·p - min(c · k, V·p)) / V`, `k` the object's 0x08 field (500 fits the capture). Only for air
+  brakes (blueprint bool getter 0), so the vacuum release states are not limited by the reservoir.
+- **Compressor** (`cModernCompressorEjector::vf1`, 0x180c4d120): on when below `RestartPressure`, until at least
+  `CutOutPressure`; `p += PowerRating · dt / ReservoirVolume`, not clamped. `PowerRating` is the first compressor's.
+- **Exhauster**: each adds `PowerRating` (`SpeedUpPowerRating` while the brake lever is in state 10 or
+  `HighSpeedExhaustControl` > 0) to the vacuum brake's +0x2C up to `MaxSystemPressure`; the last one wins, they
+  are not summed. The valve's pipe then overwrites +0x2C at the end of `updateBrakeAssemblies`, so it has no
+  effect where there is a driver's valve.
 
 ## Air brake per-step update (`cEngineSimAirBrake::update`, 0x180bf7380)
 
@@ -164,32 +174,84 @@ rate 0x74. `g` is `PressureGainedFromOnePipePounds`, `r` the `TripleValveRatio`.
   valve with `lim` = the main reservoir pressure (`cBrakePowerSource` +0x0C, held at `this+0x48`) and draws
   from that reservoir.
 
-## The loco brake (`LocoBrakeAssembly`, read from IDA 2026-12-20)
+## The pipe along the train (`cConsist::distributeBrakePipe`, 0x180c330b0)
 
-- **Same object as the train brake.** `cRailVehicle::createBrakeAssembly` (0x180c0d930) takes the train blueprint
-  (blueprint +64, flag 1) or the loco blueprint (+72, flag 0) and calls `cRailVehicle::setBrakeAssembly`
-  (0x180c08bd0, vtable +296), which runs the one factory `createBrakeAssemblyFromBlueprint` for both and stores the result
-  in the vehicle at +128 (train) or +136 (loco). So a loco brake is a `cEngineSimAirBrake` (or vacuum / EP, by
-  `EquipmentType`) with its own `Control` (own `CabControlName`, own handle valve), its own distributor and its own
-  `MaxForcePercentOfVehicleWeight`; the force scale is that percent / 100 · the vehicle's mass (vehicle +352), as for the
-  train brake.
-- **One driver for both** (`updateBrakeAssemblies`, 0x180bec090, per vehicle; `getTrainBrakeAssembly` 0x180be9470 and
-  `getLocoBrakeAssembly` 0x180be94e0 fetch them through the vehicle's vtable +144 / +152). It runs each assembly's
-  handle valve and its reservoir draw, then sets the **loco brake's cylinder pressure**:
-  - `P_own` = the loco brake's own distributor pressure (`vf7`, its target cylinder pressure);
-  - when the loco brake has a control: `P_own = max(P_own, Pmax - pipe)` where `pipe` is the loco valve's pipe
-    pressure (+0x08) and `Pmax` its `MaxUsablePressure` (+0x24). The brake is applied by the loco valve *dropping*
-    its pipe. A blueprint test (`vf36`, blueprint vtable +40) turns this round to `P_own = max(P_own, pipe)`
-    (not identified); with no train brake control it is set from the valve alone, not as a max;
-  - the loco brake's cylinder is then `max(P_own, P_train)`, where `P_train` is the train brake's cylinder
-    pressure (+0x18) (scaled by the ratio of maxima in a vacuum-only case that cannot happen: both of its tests
-    read the same blueprint flag). So **the train brake applies the loco brake too**, and the independent loco valve
-    adds on top by `max`, never by sum.
-  - With no train brake the loco cylinder is not set here.
-- **Force**: `cEngineSimBraking::calcBrakeForce` (0x180bea860) runs per assembly and writes into the vehicle's
-  *train* slot or *loco* slot (two setters, +0x28 and +0x30 of the vehicle's engine-sim object at +88/+720).
-  How the physics adds the two slots was not found (Q39). The loco force is
-  `max(cyl_force · (1 - fade), handbrake · lock)` like the train's.
+Called from the consist update (0x180c1f070) when the consist is simulated. It takes the driven vehicle's pipe
+pressures, vacuum pipe, main reservoir pipes, facing and brake fraction (`cRailVehicle::getBrakePipes`), then
+steps each vehicle outward from the driven one: forward, then backward. Per vehicle
+(`cRailVehicle::stepBrake`): the values are written into its brake (`setBrakePipes`), its brake fraction is set,
+its brake updates, and the values passed on are read back from it if it has a train brake. So a change reaches
+the whole train in the same step: **there is no lag along the train**.
+
+- Set fraction (brake vtable +128): air: force = max · fraction, cylinder = max cylinder · fraction
+  (0x180bea720); vacuum: chamber = max · (1 - fraction) (0x180bfb9f0). The vehicle's own update then runs from
+  there.
+- A consist that is not simulated gets fraction 1 (`setBrakesUnsimulated`, 0x180c33570).
+
+## Loco brake (`LocoBrakeAssembly`)
+
+- **Same classes as the train brake.** `cRailVehicle::createBrakeAssembly` (0x180c0d930) takes the train blueprint
+  (+64) or the loco blueprint (+72); `setBrakeAssembly` (0x180c08bd0) stores it at vehicle +128 (train) or +136
+  (loco). Own `Control`, own handle valve, own `MaxForcePercentOfVehicleWeight`.
+- **Rule** (`updateBrakeAssemblies`, 0x180bec090). `P_own` = the loco brake's `vf7`: with `ProportionalBrake`,
+  `min(max cylinder · f, reservoir)`, else 0; `f` is the train pipe's drop, `clamp((M - P) / M, 0, 1)`
+  (0x180beb140). With a loco control: with a train control too, `P_own = max(P_own, M_loco - P_loco)` (a steam
+  brake takes the pipe pressure instead); without one, `P_own = M_loco - P_loco`. Then the loco cylinder is
+  `max(P_own, P_train)`. So the train brake applies the loco brake, and the loco valve never adds to it.
+- **Force**: the traction update (electric 0x180bfe620, diesel 0x180bff7b0 and their callers) hands
+  `applyBrake` the largest of the train brake force, the loco brake force and the dynamic brake force.
+- `cEngineSimComponent::applyBrake` (0x180bcf650) splits that equally over the bogies; the sum is unchanged.
+
+## Vacuum brake (`cEngineSimVacuumBrake`)
+
+Pressures are inches of mercury. The state is the chamber and the pipe.
+
+- Init (`vf27`): chamber = `MaxCylinderPressure`.
+- Update (0x180bfbc90): pipe above chamber (release): `m = min(2·pipe, dt·MaxReleaseRate, pipe - chamber,
+  max - chamber)`; chamber gains `m`, pipe loses `m/2`. Otherwise the chamber loses
+  `min(dt·MaxApplicationRate, chamber - pipe)`.
+- Force: if `PressureForMaxForce <= chamber`: `F_max · (max - chamber) / (max - PressureForMaxForce)`, else
+  `F_max`; the hand brake as for air. The brake fraction (0x180bfba50) is the same formula.
+
+## Dual and EP
+
+- The factory (0x180be97f0) makes `cTrainDualBrakeBlueprint` into `cEngineSimDualBraking` (ctor 0x180bfa5b0): a
+  vacuum child (+96) and an air child (+104), both with force = the air percent / 100 · mass. The driver's
+  control is the air child's.
+- Update (0x180bfa880): the pipes are copied to the children; the air child steps; the vacuum child's pipe is
+  set to `max_vac · (1 - air fraction)` (when air is used or vacuum has no control); the vacuum child steps; the
+  force is the air child's if air is used, else the vacuum child's. Air is used (+112) when the consist has no
+  vacuum-only vehicle (0x180bea4c0). The fraction set along the train acts on the outer object only.
+- EP and ECP make `cEngineSimEPBrake`, whose update is the air brake's (only the destructor differs).
+
+## Dynamic brake (`cEngineSimDynamicBrake`)
+
+Ctor 0x180bfae80, update 0x180bfaf30. Force = `MaxForce` (klbf) · 4.448222 kN. Control `DynamicBrake` under
+1e-5 zeroes a timer; else the timer runs, and after `DelayBeforeEngaging` seconds the force is
+`F_max · BrakeEffortVsSpeed(v in mph) · control`. The cut-in / cut-out speeds (`AutomaticCutInSpeed`,
+`MinimumUsableSpeed`) have no effect: their state starts at -1 and nothing moves it. `MaxResistorCurrent` is for
+the ammeter only. With several `DynamicBrakesSystem` entries the last wins. Example curve (BR 155): (2, 0),
+(3.5, 1), (35, 1), (75, 0.5), (90, 0).
+
+## Power, emergency, failures, gauges
+
+- **Power cut**: with `CylinderPressureForBrakeToCutPower` > 0, traction is 0 while the train or loco cylinder
+  is above it (0x180bfe620, 0x180bff7b0).
+- **Diesel**: with the loco brake on and the throttle changed or above 0, `DynamicBrake` is set to 0.
+- **Anti-slip**: with `AntiSlipBrakeCylinderPressure` > 0 and control `AntiSlip` > 0, both brakes'
+  `TargetCylinderPressure` (a floor) is that value, else 0 (0x180bfcda0).
+- **`EmergencyBrake`** > 0 (0x180bfcda0, `applyEmergencyBrake` 0x180bf8530): the train brake's control and
+  `CombinedThrottleBrake` go to the first of these notches they have, at position 1: `Emergency`, `Apply`,
+  `GraduatedSelfLapLimited`, `…Holding`, `…KeepPressure`, `GraduatedSelfLap`, `EPApply`, `Direct`,
+  `ContinuousService` (0x180bfa520).
+- **`EmergencyStopReset`** > 0: set back to 0, throttle zeroed (combined throttle or `Regulator`), brake control
+  set to 0.
+- **`SetBrakeFailureValue`** (0x180c123c0 → train brake `vf11` 0x180bea370): `BRAKE_FADE` and `BRAKE_LOCK`, any
+  case; the train brake only.
+- **Gauges** (`registerPressureGauge`, 0x180bef8d0): each is registered as `<name>PSI`, `<name>BAR` and
+  `<name>INCHES`, for `BrakePipePressure`, `AirBrakePipePressure`, `EqReservoirPressure`,
+  `TrainBrakeCylinderPressure`, `LocoBrakeCylinderPressure`, `MainReservoirPressure`,
+  `VacuumBrakePipePressure`, `VacuumBrakeChamberPressure`. The code that writes the values was not found.
 
 ## Checked
 
@@ -228,18 +290,17 @@ Blueprint example (Class 166, `TrainBrakeAssembly`): `cTrainAirBrakeDataBlueprin
 `Control` (`cBrakeControlBlueprint`), `Distributor`, `EmergencyBraking`, `AuxiliaryBraking`, `Handbrake`; the main
 reservoir is the sub-system's `AirSystem` (`cBrakeAirSystemBlueprint`).
 
-## Not done (what the engine needs next)
+## Stock data used
 
-- How the pipe pressure goes from the driver's valve along the other vehicles (`TrainAirPipePressure` on each car):
-  not found. No consist-level code casts to `cEngineSimBraking`; `0x180bec090` is per vehicle. The probe reads
-  the gauge controls (`TrainBrakeCylinderPressureBAR`, ...), and the game only writes those on the first car (the
-  other two read 0), so a capture needs a probe that reads `TrainAirPipePressure` per car through the engine
-  simulation's `Get` table (which call exposes it is not known yet).
-- Which call to `drawAir` makes the draw (found by measurement only, above), and the compressor's switching in the
-  code (also only measured).
-- `LocoBrakeAssembly`: construction and pressure rule are read (above); how its force joins the train brake's is Q39. EP / ECP, dual, vacuum, steam and dynamic brakes.
-- The hand-off of force to the axles per axle (`cEngineSimComponent::applyBrake`, 0x180bcf650): the engine uses
-  the sum of the vehicles' forces on the whole consist.
+Dynamic: Class 91. Dual with an air loco brake: Class 47 (Liverpool–Manchester). EP: BR 155 (`EquipmentType`
+`eAirTwinPipe` in an EP data blueprint). Vacuum: Class 101 trailer, whose `TrainBrakeAssembly` is in the vehicle
+blueprint and has an empty `Control`.
+
+## Open
+
+- No capture of any follower's pressures, of vacuum, dual, EP, dynamic or loco brakes.
+- The code writing the gauge controls; the units of a vacuum pressure in `PSI` / `BAR`.
+- `cEngineSimSteamBrake`.
 
 ## IDA references
 
@@ -252,5 +313,13 @@ reservoir is the sub-system's `AirSystem` (`cBrakeAirSystemBlueprint`).
 | air brake ctor / update | 0x180bf7270 / 0x180bf7380 | and the five steps named under the update section |
 | brake force (base) | 0x180bea860 | handbrake, fade, lock, `1 - failure` |
 | engine brake update (`updateBrakeAssemblies`) | 0x180bec090 | runs both assemblies' handle valves and draws; sets the loco cylinder |
+| `cConsist::distributeBrakePipe` / `drivenVehicleBrakePipes` | 0x180c330b0 / 0x180c56770 | pipe along the train |
+| `cRailVehicle::stepBrake` / `setBrakePipes` / `getBrakePipes` | 0x180c08d00 / 0x180c08ee0 / 0x180c08c50 | one vehicle of it |
+| `cBrakePowerSource::drawAir`, compressor | 0x180c4b4f0, 0x180c4d120 | main reservoir |
+| `createBrakeAssemblyFromBlueprint` | 0x180be97f0 | class per blueprint |
+| `cEngineSimDualBraking` ctor / update | 0x180bfa5b0 / 0x180bfa880 | dual |
+| `cEngineSimVacuumBrake::update` | 0x180bfbc90 | vacuum |
+| `cEngineSimDynamicBrake` ctor / update | 0x180bfae80 / 0x180bfaf30 | dynamic |
+| `cEngineSimDieselOrElectricBase::updateBrakeControls` | 0x180bfcda0 | emergency, reset, anti-slip |
 | `cRailVehicle::setBrakeAssembly` | 0x180c08bd0 | builds the train (+128) or loco (+136) brake |
 | `cEngineSimComponent::applyBrake` | 0x180bcf650 | force to the axles |

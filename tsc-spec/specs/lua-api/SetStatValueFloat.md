@@ -1,6 +1,6 @@
 # SetStatValueFloat
 
-Status: stub
+Status: draft
 Script types: scenario (traced); other scripts can reach it through `SysCall` too
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,32 @@ Subsystem: (tbd)
 - AchievementManager (`cAchievementManager`; access: `SysCall("AchievementManager:SetStatValueFloat")`; IDB `cAchievementManager::Lua_SetStatValueFloat`)
 
 ## Signature
-`SetStatValueFloat(?) -> ?`
+`SetStatValueFloat(value, name) -> nothing`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
+| value | number | number value |
+| name | string | Steam statistic name |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Writes the Steam statistic `name`, only when the current scenario qualifies (a flag on its database record) and the value differs from the stored one.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. Trace: offered by AchievementManager (S02 captures); no call traced.
 
+## IDA references
+- `cAchievementManager::Lua_SetStatValueFloat` 0x1805ceb10
+
 ## Open questions
-- Args and returns.
+- The argument order (value before name) is read from the code and not confirmed by a call.

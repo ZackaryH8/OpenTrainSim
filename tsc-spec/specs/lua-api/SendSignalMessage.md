@@ -25,7 +25,7 @@ Subsystem: (tbd)
 | 2 | boolean? | - | end of track reached |
 
 ## Behaviour
-Goes to the next or previous signal link, ignoring links of the same signal.
+Goes to the next or previous signal link. The SDK says links of the same signal are ignored; the game does **not** ignore them (IDA and capture). Delivered synchronously as `OnSignalMessage(message, argument, -direction, receivingLinkIndex)` (direction kept when `link < 0`); `message < 0` delivers nothing and only probes. Full rules: [signalling.md](../signalling.md) (read in IDA, `Lua_SendSignalMessage` 0x180AE61B0).
 
 ## Timing
 (tbd)

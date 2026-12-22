@@ -39,6 +39,10 @@ and what happens when it fails.
 8. **A script error does not disable the script.** An error raised in `Update` ended that call only. The next
    tick called `Update` again, and it was still being called 100 ticks later. The script stays in the update list.
 
+**Argument order in native functions** (*static*): every API function takes its values from the top of the Lua
+stack, the last argument first. So extra arguments are not ignored: they shift the others, and the ones read are the
+last ones passed. `Call` and `SysCall` remove only the function name before this.
+
 ## Timing
 The error test: error at 10.005 s, next `Update` at 10.022 s, one tick later.
 

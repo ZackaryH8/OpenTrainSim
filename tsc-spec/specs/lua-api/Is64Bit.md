@@ -1,6 +1,6 @@
 # Is64Bit
 
-Status: stub
+Status: draft
 Script types: all (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,31 @@ Subsystem: (tbd)
 - Global (every script) (`Global`; access: `global`; IDB `cScriptState::Lua_Is64Bit`)
 
 ## Signature
-`Is64Bit(?) -> ?`
+`Is64Bit() -> boolean`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
+| 1 | boolean | - | always true in the 64-bit game |
 
 ## Behaviour
-(tbd)
+Returns true.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cScriptState::Lua_Is64Bit` 0x180d0eb30
+
 ## Open questions
-- Args and returns.
+- None.

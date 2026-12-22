@@ -35,6 +35,10 @@ Cab and exterior models are separate targets and may share node names with diffe
 `cInteriorVisibilityObject`: node visible while `lower ≤ x ≤ upper`, x = value ("Value") or target ("Target").
 `cInteriorMultiRefLever`: output control = lerp(OutputAtMin, OutputAtMax, clamp ratio over MinimumValue..MaximumValue).
 
+Showing or hiding a node affects its own mesh only, not its children's: the game keeps one flag per node
+(`sub_1809F1050`, 1809F1050). Inferred (how the draw reads the flag is not traced) from the AP Class 365 cab, whose
+unlit DRA cap `DRAbutton` is a child of the lit `DRAon`, which is hidden while the DRA is off.
+
 ## Wheels
 Bogie blueprint (`cBogeyBlueprint`) `Axle {Radius, NodeId}`. Each frame the axle node is turned about its own
 X axis by `distance / Radius` (`cAxle::vf18` builds the rotation with `Matrix::RotationX`, applied to the node's

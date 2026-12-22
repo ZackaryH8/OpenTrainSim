@@ -1,6 +1,6 @@
 # OnSave
 
-Status: stub
+Status: draft
 Script types: engine/wagon? (inferred, unconfirmed)
 Direction: called by game (callback)
 Subsystem: (tbd)
@@ -9,7 +9,7 @@ Subsystem: (tbd)
 - consist
 
 ## Signature
-`OnSave(?) -> ?`
+`OnSave()`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
@@ -18,18 +18,21 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Called with no arguments in each vehicle's script that defines it, before the consist is written to a save.
 
 ## Timing
-(tbd)
+During saving.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: string looked up by GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cConsist::vf6 (serialise, pass 1)` 0x180c18800
+
 ## Open questions
-- Args and returns.
+- Order relative to the scenario script's save.

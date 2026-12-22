@@ -52,6 +52,18 @@ database has an entry for the consist, its `GroupName` replaces that. Groups als
 `FilterTags`, `Countries`, `ImagePath`/`InfoPath` artwork from the metadata, which a local install
 does not need. The 226 non-steam trains of the installed packs fall into 18 groups by `LocoName`.
 
+## Clocks
+`cDigitalClockBlueprint` and `cAnalogClockBlueprint` objects show the time of day. The engine
+drives them (no script); both act only when the whole second changes.
+
+- Digital (`cDigitalClockUpdate::vf3_o56`, 18060B510): sends `PrimaryText` = `"%02d%02d"` hours
+  (0-23, not wrapped to 12), minutes, and `SecondaryText` = `"%02d"` seconds to the model, which
+  draws them as `SetText` does (lua-api/SetText.md). The two named texture sets are in the
+  `UpdateComponent`, and their `TextureID`s are paths from `Assets`.
+- Analogue (`cAnalogClockUpdate::vf3_o56`, 18060AB40): sets the `AnimSet` animations by their
+  index to a fraction of their length: 0 = time over 12 hours, 1 = time over 1 hour, 2 = seconds
+  over 60. A hands object with two entries has no second hand.
+
 ## Open questions
 - Fallback when a language is empty (English? `Key`?).
 - Units of every physical field: to be covered by the subsystem specs.

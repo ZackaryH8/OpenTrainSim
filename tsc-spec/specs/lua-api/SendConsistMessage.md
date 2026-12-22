@@ -54,6 +54,7 @@ Static analysis (`cRailVehicle::Lua_SendConsistMessage`, 0x180c11d80; arguments 
   flipped sender swaps the two.
 - If the receiver's orientation differs from the sender's, the direction is turned (0 <-> 1) before the receiver
   is called, so the receiver hears it in its own terms and forwarding it on keeps it going the same way.
+- The neighbour's `OnConsistMessage` is called at once, before `SendConsistMessage` returns.
 - Returns 1 if there was a neighbour on that side, else 0 (nothing is sent). Pushed like `GetIsPlayer`'s result (a capture shows a number).
 
 ## Timing
@@ -84,4 +85,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by Engine (adds to rail vehicle); Rail vehicle (all); Signal (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- No call traced.

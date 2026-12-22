@@ -1,6 +1,6 @@
 # ApplyTorque
 
-Status: stub
+Status: draft
 Script types: engine sim (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,7 +9,7 @@ Subsystem: (tbd)
 - Engine simulation (`cEngineSimComponent`; access: `Call("ApplyTorque")`; IDB `cEngineSimComponent::Lua_ApplyTorque`)
 
 ## Signature
-`ApplyTorque(?) -> ?`
+`ApplyTorque(...) -> nothing`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
@@ -18,18 +18,21 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Does nothing: the function returns at once without reading its arguments.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cEngineSimComponent::Lua_ApplyTorque` 0x180bd1f70
+
 ## Open questions
-- Args and returns.
+- None.

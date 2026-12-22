@@ -20,25 +20,29 @@ Subsystem: (tbd)
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
-| 1 | number | - | -1 = nothing found, 0 = end of track, 1 = unsigned track limit, 2 = signed track limit, 3 = see open questions |
+| 1 | number | - | -1 = nothing found, 0 = end of track, 1 = unsigned track limit, 2 = signed track limit, 3 = signal speed of route |
 | 2 | number | m/s | limit |
 | 3 | number | m | distance to limit |
 
 ## Behaviour
-A result within 1 cm of minDistance is ignored. When iterating, if the distance repeats, add 1 cm to the next minDistance.
+Arguments default to 0, 0 and 10000; the range ends at the larger of the two distances. The search is
+in [track](../track.md), "Speed limits and curvature". A result within 1 cm of minDistance is ignored.
+When iterating, if the distance repeats, add 1 cm to the next minDistance.
 
 ## Timing
 (tbd)
 
 ## Edge cases
-(tbd)
+Type 3 is a signal link's speed (not the track's). End of track gives limit 0. Nothing found gives type -1 with
+distance maxDistance.
 
 ## Evidence
-Confidence: doc
+Confidence: doc; behaviour from static analysis (2026-12-21)
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 - community TypeScript typings for the RailWorks API (local copy; origin URL not recorded)
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Engine (adds to rail vehicle); Rail vehicle (all) (S02 captures); no call traced.
 
 ## Open questions
-- Type 3: the docs say "track speed limit", the community typings say signal limit.
+- No call traced.
+- Which of the primary and secondary limits a given consist gets.

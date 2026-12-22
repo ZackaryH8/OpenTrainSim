@@ -1,6 +1,6 @@
 # Get
 
-Status: stub
+Status: draft
 Script types: engine sim (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -10,25 +10,36 @@ Subsystem: (tbd)
 - Engine simulation sub-component (`cEngineSimSubComponent`; access: `Call("Get")`; IDB `cEngineSimSubComponent::Lua_Get`)
 
 ## Signature
-`Get(?) -> ?`
+`Get(component, name) -> value?`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
+| component | string | which part to ask |
+| name | string | which value |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
+| 1 | number | - | see below; often no value |
 
 ## Behaviour
-(tbd)
+Two versions, by the object called.
+
+- Engine simulation: calls the global function `Get<name>` in the script of the sub-component `component`, and returns its result as an integer. `EngineIO` as `component` returns nothing.
+- Sub-component, by `component`:
+  - `EngineIO`: nothing.
+  - `ConsistInformation`: `name` = `Length` gives the constant 500; other names nothing.
+  - `InitValue`: the initial value called `name` (compared without case); nothing if unknown.
+  - `EngineSim`: calls `Get<name>` in the engine simulation's own script, integer result.
+  - any other: calls `Get<name>` in the sibling sub-component of that name, integer result.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. No trace yet.
 
@@ -36,10 +47,13 @@ Name: registered in GameManagerVC64.dll. No trace yet.
 From the Class 166 engine script, in each of the three cars: `Get("TrainBrakeAssembly", "TrainAirPipePressure")` and
 its reverse, `("BrakeAssembly", ...)`, `("Brake", ...)`, `("", "TrainAirPipePressure")`, `("TrainBrakeAssembly",
 "CylinderPressure" / "MainResAirPipePressure" / "AuxResPressure")`: every call returned with status ok and no
-value. The engine side (`cEngineSimComponent::Lua_Get`, 0x180bd1ba0) takes two strings, treats a second string of
-`EngineIO` specially, builds a name from the two, finds a named child of the component and calls a function of that
-name on it; the working form is not known (stock scripts only use `Get("InitValue", ...)` and `Get("EngineSim",
-...)`, on the sub-component version).
+value. Read against the code (above): the first string is the component, so each of these looks for a sub-component of
+that name and calls its `Get<name>`; no value means there is no such component or function in the Class 166.
+Stock scripts only use `Get("InitValue", ...)` and `Get("EngineSim", ...)`, on the sub-component version.
+
+## IDA references
+- `cEngineSimComponent::Lua_Get` 0x180bd1ba0
+- `cEngineSimSubComponent::Lua_Get` 0x180bd3990
 
 ## Open questions
-- Args and returns.
+- None.

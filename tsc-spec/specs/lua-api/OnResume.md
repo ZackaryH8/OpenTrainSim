@@ -1,6 +1,6 @@
 # OnResume
 
-Status: stub
+Status: draft
 Script types: engine/wagon?, scenario (inferred, unconfirmed)
 Direction: called by game (callback)
 Subsystem: (tbd)
@@ -9,7 +9,7 @@ Subsystem: (tbd)
 - consist; scenario manager
 
 ## Signature
-`OnResume(?) -> ?`
+`OnResume()`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
@@ -18,18 +18,22 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Called with no arguments where defined: in each vehicle's script after its consist has been read from a save, and in the scenario script.
 
 ## Timing
-(tbd)
+After loading a save.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: string looked up by GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cConsist::vf6 (serialise, pass 0 while loading)` 0x180c18800
+- `cScenarioManager::vf86` 0x180c9d1d0
+
 ## Open questions
-- Args and returns.
+- Order relative to `Initialise` (see [script lifecycle](../script-lifecycle.md), rule 15), and what triggers the scenario call.

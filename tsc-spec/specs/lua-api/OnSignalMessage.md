@@ -22,7 +22,7 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Called synchronously by `SendSignalMessage` (direction negated), by the network manager (0, to every signal), track nodes (2), consists (1, 3, 4, 10, 11). Message numbers, senders and arguments: [signalling.md](../signalling.md) "Message numbers".
 
 ## Timing
 (tbd)

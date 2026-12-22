@@ -1,6 +1,6 @@
 # SetFailureValue
 
-Status: stub
+Status: draft
 Script types: engine sim (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -9,27 +9,33 @@ Subsystem: (tbd)
 - Engine simulation (`cEngineSimComponent`; access: `Call("SetFailureValue")`; IDB `cEngineSimComponent::Lua_SetFailureValue`)
 
 ## Signature
-`SetFailureValue(?) -> ?`
+`SetFailureValue(component, name, value) -> nothing`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
+| component | string | sub-component name, case-sensitive |
+| name | string | which failure; its meaning is up to the sub-component |
+| value | number | failure value |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Passes `name` and `value` to every sub-component whose name equals `component`.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+No match: nothing happens.
 
 ## Evidence
-No public documentation found.
+Confidence: static analysis (2026-12-21)
 
 Name: registered in GameManagerVC64.dll. No trace yet.
 
+## IDA references
+- `cEngineSimComponent::Lua_SetFailureValue` 0x180bd1fc0
+
 ## Open questions
-- Args and returns.
+- Which names each sub-component type accepts (its virtual +72).

@@ -1,6 +1,6 @@
 # Consist and followers
 
-Status: draft (bogie and body placement); stub for the rest
+Status: draft (bogie and body placement, vehicle numbering); stub for the rest
 Related Lua API: GetConsistLength, GetConsistType, SendConsistMessage (specs/lua-api/)
 Evidence: static analysis in IDA only (2026-12-20; bogie placement 2026-12-21). Nothing traced. Answers G05 in part: the question "one follower per what?" is
 answered for the data model, not for how the physics moves the vehicles.
@@ -35,6 +35,7 @@ network, because the engine has to choose between one follower per vehicle, per 
 5. `cConsist::UpdateCollisionFollowers` keeps a follower at each end of the consist for collision queries.
 6. A consist is first put on the track by `cScenarioManager::placeConsistAtSpawn` (0x180CA5A00) → `consist->AddToTrack(ribbon, point, direction, movement)`
    from the spawn point (the property `cSpawnPointProperty`).
+7. **Vehicle numbers** come from the `Name` fields in the vehicle's `NumberingList` CSV. The CSV container keeps a usage count per entry. A rail vehicle finds the smallest count, chooses randomly among entries tied at that count, assigns that entry's name as its RV number, then increments its count. This balances use across the list while randomizing which number is used next. An empty list has no number to assign.
 
 ## Placing bogies and bodies (E10)
 
@@ -118,6 +119,7 @@ network, because the engine has to choose between one follower per vehicle, per 
 | 4 | `cConsist::forceJunctionStates` | 0x180C31D60 | |
 | 5 | `cConsist::UpdateCollisionFollowers` | 0x180C2E780 | |
 | 6 | `cScenarioManager::placeConsistAtSpawn` | 0x180CA5A00 | |
+| 7 | `cRailVehicle::vf7_o8` | 0x180C058D0 | Loads/caches the NumberingList CSV container, chooses a random least-used row, assigns its `Name`, and increments that row's use count. |
 
 ## Engine notes
 The engine has no rigid-body physics, so build E10 on rule 9 (the game's own non-physics path): put a track follower at each

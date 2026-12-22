@@ -123,6 +123,13 @@ record), or a single byte 0–254 (a **repeat**, see Record table).
 - Some shipped files are damaged by a text-mode copy that turned every byte 10
   into 13, 10. See [formats/proxy.md](formats/proxy.md).
 
+## Writing
+- Remembering shapes exactly as the reader does (255 slots, oldest overwritten) and reusing
+  them gives the shipped bytes in 1,922 of 1,932 files of the test route; the rest differ
+  only because the game wrote a record in full where a repeat was possible (for example a
+  `cDeltaString` value `State` whose shape was still in the table, 4 to 8 records back). Both
+  forms read the same, so the cause was not pursued.
+
 ## Open questions
 - How does the game react to a truncated file or an unknown type?
 - What does it do when both XML and binary forms of a file are present?
