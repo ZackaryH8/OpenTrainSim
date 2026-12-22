@@ -1012,21 +1012,20 @@ impl SoundSystem {
                     } else {
                         p.ctl.get(&m.controller)
                     };
-                    // A controller that is missing leaves the volume as it is. (The game then
-                    // multiplies by whatever its register held; this is the same for any
-                    // content that defines its controllers.)
+                    // A controller that is missing multiplies by 1 for every kind of modifier.
                     let Some(value) = value else {
                         continue;
                     };
                     match m.kind {
-                        ModifierKind::LinearVolume => i.mod_volume *= value,
+                        // Each volume factor is held to 0..1 on its own, before the product.
+                        ModifierKind::LinearVolume => i.mod_volume *= value.clamp(0.0, 1.0),
                         ModifierKind::Volume | ModifierKind::Pitch => {
                             let Some(curve) = m.curve.and_then(|c| p.control.curves.get(c)) else {
                                 continue;
                             };
                             let y = curve.eval(value);
                             if m.kind == ModifierKind::Volume {
-                                i.mod_volume *= y;
+                                i.mod_volume *= y.clamp(0.0, 1.0);
                             } else {
                                 i.mod_pitch *= y;
                             }
@@ -1424,6 +1423,42 @@ mod tests {
             (g[0] - expect).abs() < 1e-3 && (g[1] - expect).abs() < 1e-3,
             "{g:?}"
         );
+    }
+
+    #[test]
+    fn each_volume_factor_is_held_to_its_range_before_the_product() {
+        let mut c = control();
+        c.curves[0].points = vec![(0.0, 0.0), (1.0, 4.0)];
+        c.chains[0].modifiers.push(Modifier {
+            kind: ModifierKind::LinearVolume,
+            controller: "Lin".into(),
+            global: false,
+            curve: None,
+        });
+        c.loops.push(Loop {
+            name: "l".into(),
+            play_state: PlayState::BOTH,
+            sound: Some(0),
+            chain: Some(0),
+            controller: "X".into(),
+            condition: Condition::ValueInRange,
+            start: 0.0,
+            end: 1.0,
+            gate_time: 0.0,
+            group: None,
+        });
+        let (mut s, id) = system(c);
+        s.set_controller_both(id, "X", 0.5);
+        // The curve gives 4, which counts as 1, not 4; and a linear 3 counts as 1 too.
+        s.set_controller_both(id, "Vol", 1.0);
+        s.set_controller_both(id, "Lin", 0.25);
+        s.update(0.01);
+        let quarter = s.instances[0].gain[0][0];
+        s.set_controller_both(id, "Lin", 3.0);
+        s.update(0.01);
+        let full = s.instances[0].gain[0][0];
+        assert!((quarter * 4.0 - full).abs() < 1e-3, "{quarter} {full}");
+        assert!(full <= 0.5 + 1e-3, "{full}");
     }
 
     #[test]

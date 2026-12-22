@@ -51,6 +51,8 @@ pub struct Under {
 /// A sound component of a vehicle. It has a proxy only while it runs.
 struct Component {
     name: String,
+    /// The child's name in the vehicle blueprint: what `SetParameter` is called on.
+    child: String,
     control: Arc<ProxyControl>,
     /// Where it sits on the vehicle: X right, Y up, Z forwards.
     offset: Vec3,
@@ -75,9 +77,9 @@ struct Car {
     /// Set when the vehicle is one of the three, and cleared when it stops being unless
     /// `keep_on`.
     switched_on: bool,
-    /// A vehicle with cab controls stays switched on.
-    // ASSUMPTION(Q59): "has cab controls" is taken to be "has controls". The game also stops the
-    // components of engines outside the player's train, which makes no difference here.
+    /// An engine (locomotive or powered unit) stays switched on: only the engine interface
+    /// keeps its sounds on. The game also stops the components of engines outside the player's
+    /// train, which makes no difference here.
     keep_on: bool,
     length: f32,
     /// Metres from the front of the train to its middle.
@@ -154,7 +156,7 @@ impl Audio {
             cars.push(Car {
                 components: components(library, vehicle.path, &mut controls),
                 switched_on: false,
-                keep_on: !blueprint.controls.is_empty(),
+                keep_on: blueprint.engine_simulation.is_some(),
                 length,
                 behind,
                 animations: blueprint
@@ -492,9 +494,8 @@ impl Audio {
                             .set_controller(proxy, &format!("AnimationTime_{name}"), time);
                     }
                 }
-                // ASSUMPTION(Q56): the child a script names is not matched to a sound component;
-                // every one of the vehicle gets the parameter.
-                for ((_, name), &value) in &object.sound_parameters {
+                // `SetParameter` is a call on one child: only that sound component's proxy gets it.
+                for (name, value) in parameters_for(&object.sound_parameters, &component.child) {
                     self.system.set_controller(proxy, name, value);
                 }
                 if self.speed.abs() > 0.01 {
@@ -629,12 +630,23 @@ fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Co
             Some(Component {
                 control: controls.load(&sound.proxy)?,
                 name: sound.proxy,
+                child: child.name.clone(),
                 offset: Vec3::new(x, y, z),
                 place: sound.place,
                 proxy: None,
             })
         })
         .collect()
+}
+
+/// What scripts set with `SetParameter` on the child called `child`, and on no other.
+fn parameters_for<'a>(
+    all: &'a std::collections::HashMap<(String, String), f32>,
+    child: &'a str,
+) -> impl Iterator<Item = (&'a str, f32)> {
+    all.iter()
+        .filter(move |((owner, _), _)| owner == child)
+        .map(|((_, name), &value)| (name.as_str(), value))
 }
 
 /// Where a bogie's axles are, metres forwards of its middle.
@@ -662,4 +674,22 @@ fn load_proxy(library: &Library, name: &str) -> Result<ProxyControl, String> {
         })
         .ok_or("no control file")?;
     ProxyControl::read(&bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::parameters_for;
+
+    #[test]
+    fn a_parameter_goes_only_to_the_child_it_was_set_on() {
+        let all = HashMap::from([
+            (("Horn".to_owned(), "Pitch".to_owned()), 0.5),
+            (("Bell".to_owned(), "Pitch".to_owned()), 0.9),
+        ]);
+        let horn: Vec<_> = parameters_for(&all, "Horn").collect();
+        assert_eq!(horn, [("Pitch", 0.5)]);
+        assert_eq!(parameters_for(&all, "Engine").count(), 0);
+    }
 }

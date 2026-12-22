@@ -3,7 +3,7 @@
 use std::f32::consts::{PI, TAU};
 
 use world::{
-    CLEAR, EventChain, Fog, LoopMode, OVERCAST, PRECIPITATION_RAIN, RAIN, STORM, SilverLiningType,
+    CLEAR, EventChain, Fog, LoopMode, PRECIPITATION_RAIN, STORM, SilverLiningType,
     SilverLiningWeather, WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType,
 };
 
@@ -148,13 +148,9 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
             progress(passed - change.time, change.duration),
         ),
     };
-    // ASSUMPTION(Q70): the sound's weather type follows the archetype like this.
-    let weather_type = match weather.archetype.trim_start_matches("eWeatherType") {
-        "Overcast" | "Foggy" | "CloudySnow" => OVERCAST,
-        "Rain" => RAIN,
-        "Storm" => STORM,
-        _ => CLEAR,
-    };
+    // The sound's `Weather_Type` comes from the legacy pattern's event list, which a SilverLining
+    // weather never runs: it stays clear, whatever the archetype (spec: environment, Q70).
+    let weather_type = CLEAR;
     let of = |kind: &SilverLiningType| Conditions {
         weather_type,
         precipitation_type: kind.precipitation_type,
@@ -309,7 +305,7 @@ fn overlay(
 
 #[cfg(test)]
 mod tests {
-    use world::WeatherEvent;
+    use world::{RAIN, WeatherEvent};
 
     use super::*;
 
@@ -427,6 +423,7 @@ mod tests {
         assert_eq!(weather.update(600.0, SKY).precipitation_density, 0.0);
         let half = weather.update(660.0, SKY);
         assert_eq!((half.precipitation_density, half.darkening), (0.5, 0.5));
-        assert_eq!((half.weather_type, half.fog), (RAIN, SKY));
+        // A rain archetype does not make the ambient sounds rain: `Weather_Type` stays 0.
+        assert_eq!((half.weather_type, half.fog), (CLEAR, SKY));
     }
 }
