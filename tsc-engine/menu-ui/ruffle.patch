@@ -1,0 +1,136 @@
+diff --git a/core/src/avm2/object/class_object.rs b/core/src/avm2/object/class_object.rs
+index a9ed61c7..e3b371a7 100644
+--- a/core/src/avm2/object/class_object.rs
++++ b/core/src/avm2/object/class_object.rs
+@@ -368,6 +368,12 @@ impl<'gc> ClassObject<'gc> {
+ 
+         class_init_fn.call(activation, self_value, FunctionArgs::empty())?;
+ 
++        // The game's menu movies only call the game under Scaleform, which sets this flag.
++        if c_class.name().local_name().to_string().trim_end_matches('$') == "Extensions" {
++            let flag = AvmString::new_utf8(activation.gc(), "isGFxPlayer");
++            let _ = self_value.set_public_property(flag, Value::Bool(true), activation);
++        }
++
+         Ok(())
+     }
+ 
+diff --git a/core/src/display_object/edit_text.rs b/core/src/display_object/edit_text.rs
+index e8c50cfc..4c3ed3dd 100644
+--- a/core/src/display_object/edit_text.rs
++++ b/core/src/display_object/edit_text.rs
+@@ -273,6 +273,10 @@ impl<'gc> EditText<'gc> {
+         let default_format = TextFormat::from_swf_tag(swf_tag.clone(), swf_movie, context);
+         let encoding = swf_movie.encoding();
+         let text = swf_tag.initial_text().unwrap_or_default().decode(encoding);
++        let text = match label(&WString::from_utf8(&text.to_utf8_lossy())) {
++            Some(label) => std::borrow::Cow::Owned(label),
++            None => text,
++        };
+ 
+         let mut text_spans = if swf_tag.is_html() {
+             FormatSpans::from_html(
+@@ -448,6 +452,8 @@ impl<'gc> EditText<'gc> {
+     }
+ 
+     pub fn set_text(self, text: &WStr, context: &mut UpdateContext<'gc>) {
++        let replaced = label(text);
++        let text = replaced.as_deref().unwrap_or(text);
+         let force_update = self.take_force_next_text_update();
+ 
+         if self.text() == text && !force_update {
+@@ -484,6 +490,8 @@ impl<'gc> EditText<'gc> {
+     }
+ 
+     pub fn set_html_text(self, text: &WStr, context: &mut UpdateContext<'gc>) {
++        let replaced = label(text);
++        let text = replaced.as_deref().unwrap_or(text);
+         let force_update = self.take_force_next_text_update();
+ 
+         if self.html_text() == text && !force_update {
+@@ -3691,3 +3699,23 @@ struct EditTextRenderState {
+     /// rendered outside of the text mask.
+     draw_caret_command: Option<RenderCommand>,
+ }
++
++/// The game's movies name their strings `$SOME_KEY`, which Scaleform has the game translate.
++/// Without the game's string tables, the key itself is shown as words.
++fn label(text: &WStr) -> Option<WString> {
++    let text = text.to_utf8_lossy();
++    let key = text.strip_prefix('$')?;
++    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ') {
++        return None;
++    }
++    let words: Vec<String> = key
++        .split(['_', ' '])
++        .filter(|word| !word.is_empty())
++        .map(|word| {
++            let mut chars = word.chars();
++            let first = chars.next().map(|c| c.to_ascii_uppercase()).into_iter();
++            first.chain(chars.map(|c| c.to_ascii_lowercase())).collect()
++        })
++        .collect();
++    Some(WString::from_utf8(&words.join(" ")))
++}
+diff --git a/core/src/external.rs b/core/src/external.rs
+index 071f1e73..1b17cbf0 100644
+--- a/core/src/external.rs
++++ b/core/src/external.rs
+@@ -9,6 +9,7 @@ use crate::avm2::object::{
+ };
+ use crate::avm2::{Avm2, FunctionArgs, Value as Avm2Value};
+ use crate::context::UpdateContext;
++use crate::display_object::TDisplayObject;
+ use crate::string::AvmString;
+ use gc_arena::Collect;
+ use std::borrow::Cow;
+@@ -277,6 +278,32 @@ pub enum Callback<'gc> {
+     },
+ }
+ 
++/// Calls a public method of the root object of an ActionScript 3 movie.
++pub(crate) fn invoke_root<'gc>(context: &mut UpdateContext<'gc>, name: &str, args: Vec<Value>) -> bool {
++    let Some(root) = context.stage.root_clip() else {
++        return false;
++    };
++    let root = root.object2_or_null();
++    let domain = context
++        .library
++        .library_for_movie(*context.root_swf)
++        .unwrap()
++        .avm2_domain();
++    let mut activation = Avm2Activation::from_domain(context, domain);
++    let args: Vec<Avm2Value> = args
++        .into_iter()
++        .map(|v| v.into_avm2(activation.context))
++        .collect();
++    let name = AvmString::new_utf8(activation.gc(), name);
++    match root.call_public_property(name, FunctionArgs::from_slice(&args), &mut activation) {
++        Ok(_) => true,
++        Err(err) => {
++            Avm2::uncaught_error(&mut activation, None, err, "Error in a call to the root");
++            false
++        }
++    }
++}
++
+ impl<'gc> Callback<'gc> {
+     pub fn call(
+         &self,
+diff --git a/core/src/player.rs b/core/src/player.rs
+index 2ff44500..66291035 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -2514,6 +2514,12 @@ impl Player {
+         })
+     }
+ 
++    pub fn invoke_root(&mut self, name: &str, args: Vec<ExternalValue>) -> bool {
++        self.mutate_with_update_context(|context| {
++            crate::external::invoke_root(context, name, args)
++        })
++    }
++
+     pub fn spoofed_url(&self) -> Option<&str> {
+         self.spoofed_url.as_deref()
+     }

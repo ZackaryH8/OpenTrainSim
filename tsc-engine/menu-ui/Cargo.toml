@@ -1,0 +1,25 @@
+[package]
+name = "menu-ui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license-file = "../../LICENSE.md"
+
+# Its own workspace: Ruffle needs a newer compiler and another graphics library than the engine.
+[workspace]
+
+[dependencies]
+assets = { path = "../crates/assets" }
+world = { path = "../crates/world" }
+ruffle_core = { path = "../../vendor/ruffle/core", features = ["default_font"] }
+ruffle_render_wgpu = { path = "../../vendor/ruffle/render/wgpu" }
+futures = "0.3"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+winit = "0.30"
+softbuffer = "0.4"
+
+# Ruffle trips its own debug checks on the game's movies.
+[profile.release]
+overflow-checks = false
+
