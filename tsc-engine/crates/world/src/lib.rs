@@ -13,24 +13,29 @@ mod error;
 mod follow;
 mod ground;
 mod input_mapper;
+mod junction;
 mod network;
 mod path;
 mod route;
 mod scenario;
+mod sky;
 #[cfg(test)]
 mod testing;
 mod tile;
+mod track_rules;
 mod types;
 mod vehicle;
 mod view;
+mod weather;
 
+mod lan;
 pub use animations::{
     AnimStyle, CabAnimation, ControlReference, ExteriorAnimation, NamedAnimation,
     VehicleAnimations, VisibilityObject,
 };
 pub use blueprint::{
-    Child, ObjectBlueprint, SectionBlueprint, SoundBlueprint, SoundPlace, TrackSoundBlueprint,
-    read_sound_blueprint,
+    Child, Clock, JunctionProperties, ObjectBlueprint, SectionBlueprint, SoundBlueprint,
+    SoundPlace, TrackSoundBlueprint, read_sound_blueprint,
 };
 pub use cab::{CabElement, Movement};
 pub use consist_blueprint::{ConsistBlueprint, ConsistEntry};
@@ -38,18 +43,24 @@ pub use error::Error;
 pub use follow::{TrackFollower, TrackGraph};
 pub use ground::{CellLayer, GroundCells, GroundStyle, GroundTexture, HeightGrid};
 pub use input_mapper::{Action, InputMapper, MapEntry, Modifiers};
+pub use junction::{Blade, CheckRail, Overlap, Switch, Timber, TimberRules, TrackLine, overlaps};
+pub use lan::read_strings;
 pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
 };
-pub use path::{CurvePoint, PathPoint, curvature_at, height_at, path_points, point_at};
+pub use path::{
+    CurvePoint, PathPoint, curvature_at, height_at, path_points, point_at, signed_curvature_at,
+};
 pub use route::{Layer, Route, RouteProperties};
 pub use scenario::{
     Consist, Date, Driver, Follower, Instruction, InstructionKind, JunctionSave, ListedTrain,
     NetworkChanges, SavedState, Scenario, ScenarioProperties, SpawnPoint, Target, Vehicle,
     VehicleKind, read_consists, read_junction_saves, read_network_changes,
 };
+pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours};
 pub use tile::{GroundLayer, GroundMix, Terrain, read_ground_mix, read_scenery, read_terrain};
+pub use track_rules::TrackRules;
 pub use types::{
     BlueprintId, BlueprintSet, Direction, Entity, Guid, LocalisedText, Placement, Position,
     TILE_SIZE,
@@ -57,8 +68,14 @@ pub use types::{
 pub use vehicle::{
     AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
     BrakeControlBlueprint, CabCamera, CouplingBlueprint, CouplingConnection, CouplingEnd,
-    CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint, Traction,
-    VehicleBlueprint, read_curve, read_numbering_list,
+    CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint, HeadOutCamera,
+    Traction, VehicleBlueprint, Viewpoint, read_curve, read_numbering_list,
+};
+pub use weather::{
+    CLEAR, EventChain, Fog, LoopMode, OVERCAST, PRECIPITATION_HAIL, PRECIPITATION_RAIN,
+    PRECIPITATION_SLEET, PRECIPITATION_SNOW, RAIN, STORM, SilverLiningTransition, SilverLiningType,
+    SilverLiningWeather, WeatherBlueprint, WeatherEvent, WeatherExtension, WeatherPattern,
+    WeatherType,
 };
 
 /// The game's folder: `RAILWORKS_DIR`, or where Steam puts it on Linux.

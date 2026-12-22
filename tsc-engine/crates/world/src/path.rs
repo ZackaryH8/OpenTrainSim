@@ -107,18 +107,27 @@ impl Curve {
 
 /// How sharp the bend is `at` metres along a ribbon made of `curves`, as 1 / radius.
 pub fn curvature_at(curves: &[Curve], at: f32) -> f32 {
+    signed_curvature_at(curves, at).abs()
+}
+
+/// As [`curvature_at`], positive where the line bends right going towards higher distances.
+pub fn signed_curvature_at(curves: &[Curve], at: f32) -> f32 {
     let mut start = 0.0;
     for curve in curves {
         if at <= start + curve.length {
             return match curve.shape {
                 CurveShape::Straight | CurveShape::Catenary { .. } => 0.0,
-                CurveShape::Arc { curvature, .. } => curvature.abs(),
+                CurveShape::Arc { curvature, sign } => curvature * sign,
                 CurveShape::Easement {
                     sharpness,
                     l0,
+                    curve_sign,
                     traversal_sign,
                     ..
-                } => (sharpness * (l0 + traversal_sign * (at - start).max(0.0))).abs(),
+                } => {
+                    let spiral = l0 + traversal_sign * (at - start).max(0.0);
+                    curve_sign * traversal_sign * sharpness * spiral
+                }
             };
         }
         start += curve.length;
@@ -201,6 +210,10 @@ pub fn height_at(heights: &[HeightPoint], at: f32) -> f32 {
     }
 }
 
+/// The longest step between two points of [`path_points`], so that what is built from them can be
+/// cut into pieces.
+const LONGEST: f32 = 32.0;
+
 /// Points along a ribbon from `from` to `to`, close enough together that straight lines between
 /// them stay within `tolerance` metres of the curves. Empty if no curve is in the range.
 pub fn path_points(
@@ -219,7 +232,9 @@ pub fn path_points(
         // A comparison with NaN is false, which leaves damaged curves out.
         if last - first > CLOSE {
             // A chord of length c across a circle of radius r is c² / 8r away from it.
-            let chord = (8.0 * tolerance / curve.sharpest()).sqrt().max(0.5);
+            let chord = (8.0 * tolerance / curve.sharpest())
+                .sqrt()
+                .clamp(0.5, LONGEST);
             let steps = ((last - first) / chord).ceil().max(1.0) as u32;
             let mut places: Vec<f32> = (0..=steps)
                 .map(|step| first + (last - first) * step as f32 / steps as f32)
@@ -418,5 +433,34 @@ mod tests {
         assert_near([second.position[0]], [1024.0 + 10.0 + 2.0], 1e-6);
         assert_eq!(point_at(&curves, &[], 99.0).unwrap().at, 15.0);
         assert!(point_at(&[], &[], 1.0).is_none());
+    }
+
+    /// The sign agrees with the way the drawn line turns, for every kind of easement.
+    #[test]
+    fn signed_curvature_follows_the_line() {
+        for curve_sign in [-1.0, 1.0] {
+            for traversal_sign in [-1.0, 1.0] {
+                let curve = Curve {
+                    length: 20.0,
+                    start: Default::default(),
+                    direction: [0.0, 1.0],
+                    shape: CurveShape::Easement {
+                        sharpness: 1e-4,
+                        offset: 0.0,
+                        l0: 40.0,
+                        curve_sign,
+                        traversal_sign,
+                        l0_offset: [0.0; 4],
+                        l0_tangent: [0.0; 2],
+                    },
+                };
+                let [x, z] = curve.at(10.0).direction;
+                let [x2, z2] = curve.at(10.5).direction;
+                // Right of [x, z] is [z, -x].
+                let turned = ((x2 - x) * z - (z2 - z) * x) / 0.5;
+                let said = signed_curvature_at(&[curve], 10.25);
+                assert!((turned - said).abs() < 2e-4, "{turned} against {said}");
+            }
+        }
     }
 }

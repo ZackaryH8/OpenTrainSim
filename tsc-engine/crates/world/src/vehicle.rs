@@ -16,8 +16,8 @@ pub struct VehicleBlueprint {
     pub rolling_friction: f32,
     /// The model to draw, as named in blueprints (see `Library::find_model`). Empty if none.
     pub geometry: String,
-    /// Metres from the middle of the vehicle to its couplers; the distance between them
-    /// is the vehicle's length.
+    /// Metres from the origin to the front and back ends of the vehicle; the distance
+    /// between them is its length. The origin need not be midway.
     pub front_pivot: f32,
     pub back_pivot: f32,
     /// Metres from the origin up to the middle of the collision box (`CollisionCentreY`).
@@ -37,6 +37,10 @@ pub struct VehicleBlueprint {
     pub cab_elements: Vec<CabElement>,
     /// The driver's cab camera file (`InteriorInterface`), for vehicles with a cab.
     pub cab_camera: Option<BlueprintId>,
+    /// The model of the passenger view and its camera file (`CarriageInteriorInterface`).
+    pub passenger_interior: String,
+    pub passenger_camera: Option<BlueprintId>,
+    pub head_out_camera: Option<BlueprintId>,
     /// The model of the cab seen from inside (`InteriorGeometryID`), as named in blueprints.
     /// Empty if there is none.
     pub cab_interior: String,
@@ -222,6 +226,44 @@ pub struct CabCamera {
     pub turn: [f32; 2],
     /// Vertical field of view limits, radians.
     pub fov: [f32; 2],
+    /// The second viewpoint, at the window (`HasWindowCamera`).
+    pub window: Option<Viewpoint>,
+}
+
+/// Somewhere a head can be, with the way it looks at first and its field of view limits.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Viewpoint {
+    pub offset: [f32; 3],
+    pub direction: [f32; 3],
+    pub fov: [f32; 2],
+}
+
+/// Where the driver leans out, in a head out camera file.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HeadOutCamera {
+    /// `PrimarySide` is `Left`.
+    pub primary_left: bool,
+    /// Metres from the middle of the vehicle, on each side.
+    pub left: [f32; 3],
+    pub right: [f32; 3],
+}
+
+impl HeadOutCamera {
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        read(bytes, |root| {
+            let camera = root.expect("cBlueprintLoader")?.object("Blueprint")?;
+            let update = camera.object("UpdateComponent")?;
+            let vector = |field: &'static str| -> Result<[f32; 3], Error> {
+                let vector = update.object(field)?;
+                Ok([vector.f32("X")?, vector.f32("Y")?, vector.f32("Z")?])
+            };
+            Ok(Self {
+                primary_left: update.find_text("PrimarySide") != Some("Right"),
+                left: vector("CameraLeftOffset")?,
+                right: vector("CameraRightOffset")?,
+            })
+        })
+    }
 }
 
 impl CabCamera {
@@ -234,29 +276,48 @@ impl CabCamera {
                 Ok([vector.f32("X")?, vector.f32("Y")?, vector.f32("Z")?])
             };
             // ASSUMPTION(Q67): no direction means straight ahead (the Class 180's cab camera).
-            let mut direction = vector("cameraDirection")?;
-            if direction == [0.0; 3] {
-                direction = [0.0, 0.0, 1.0];
-            }
+            let looking = |field: &'static str| -> Result<[f32; 3], Error> {
+                let direction = vector(field)?;
+                Ok(if direction == [0.0; 3] {
+                    [0.0, 0.0, 1.0]
+                } else {
+                    direction
+                })
+            };
+            let number = |field, otherwise| update.find_f32(field).unwrap_or(otherwise);
+            let fov = [number("MinFOV", 0.4), number("MaxFOV", 1.0)];
+            let window = if update.find_text("HasWindowCamera") == Some("eTrue") {
+                Some(Viewpoint {
+                    offset: vector("windowCameraOffset")?,
+                    direction: looking("windowCameraDirection")?,
+                    fov: [
+                        number("WindowMinFOV", fov[0]),
+                        number("WindowMaxFOV", fov[1]),
+                    ],
+                })
+            } else {
+                None
+            };
             Ok(Self {
                 offset: vector("cameraOffset")?,
-                direction,
+                direction: looking("cameraDirection")?,
                 turn: [
-                    update
-                        .find_f32("horizontalDirectionalFreedom")
-                        .unwrap_or(0.0),
-                    update.find_f32("verticalDirectionalFreedom").unwrap_or(0.0),
+                    number("horizontalDirectionalFreedom", 0.0),
+                    number("verticalDirectionalFreedom", 0.0),
                 ],
-                fov: [
-                    update.find_f32("MinFOV").unwrap_or(0.4),
-                    update.find_f32("MaxFOV").unwrap_or(1.0),
-                ],
+                fov,
+                window,
             })
         })
     }
 }
 
 impl VehicleBlueprint {
+    /// Metres the origin lies behind the point midway between the two ends.
+    pub fn origin_behind_middle(&self) -> f32 {
+        (self.front_pivot + self.back_pivot) / 2.0
+    }
+
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
         read(bytes, |root| {
             let vehicle = root.expect("cBlueprintLoader")?.object("Blueprint")?;
@@ -311,6 +372,17 @@ impl VehicleBlueprint {
                     .find("ControlContainerComponent")
                     .and_then(|container| container.find("InteriorInterface"))
                     .and_then(|interior| BlueprintId::find(interior, "InteriorCamera")),
+                passenger_interior: vehicle
+                    .find("ControlContainerComponent")
+                    .and_then(|container| container.find("CarriageInteriorInterface"))
+                    .and_then(|interior| interior.find_text("InteriorGeometryID"))
+                    .unwrap_or_default()
+                    .to_owned(),
+                passenger_camera: vehicle
+                    .find("ControlContainerComponent")
+                    .and_then(|container| container.find("CarriageInteriorInterface"))
+                    .and_then(|interior| BlueprintId::find(interior, "InteriorCamera")),
+                head_out_camera: BlueprintId::find(body, "HeadOutCameraBlueprint"),
                 cab_occlusion: vehicle
                     .find("ControlContainerComponent")
                     .and_then(|container| container.find("InteriorInterface"))

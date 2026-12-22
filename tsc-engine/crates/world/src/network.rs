@@ -60,6 +60,8 @@ pub struct Junction {
     pub state: String,
     /// Thrown by hand instead of by the signaller.
     pub manual: bool,
+    /// Seconds the blades take to move over.
+    pub transition_time: f32,
     /// The parts that are drawn.
     pub entities: Vec<Entity>,
 }
@@ -105,6 +107,8 @@ pub enum PropertyKind {
         entity: Entity,
         /// Which link of a signal this is. All links share one entity.
         link: Option<i32>,
+        /// The name a marker is known by, such as `Stevenage Platform 2`.
+        label: Option<String>,
     },
     /// Not understood yet. Holds the class in the file.
     Other(String),
@@ -257,6 +261,7 @@ fn read_junction(pattern: View) -> Result<Junction, Error> {
         kind: short_class(pattern).to_owned(),
         state: pattern.find_text("State").unwrap_or_default().to_owned(),
         manual: pattern.flag("Manual"),
+        transition_time: pattern.find_f32("TransitionTime").unwrap_or(0.0),
         entities: pattern
             .objects("REntity")
             .map(Entity::read)
@@ -306,6 +311,11 @@ pub(crate) fn read_property(property: View) -> Result<Property, Error> {
                     .to_owned(),
                 entity: Entity::read(entity)?,
                 link: property.find_i32("Index"),
+                label: entity
+                    .objects("Component")
+                    .find(|component| component.class().ends_with("cTrackMarkerComponent"))
+                    .and_then(|marker| marker.find_text("DisplayName"))
+                    .map(str::to_owned),
             },
             None => PropertyKind::Other(class.to_owned()),
         },
@@ -440,6 +450,7 @@ mod tests {
                 class,
                 entity,
                 link,
+                ..
             } = &property.kind
             else {
                 panic!()

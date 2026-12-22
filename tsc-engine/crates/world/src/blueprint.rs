@@ -12,12 +12,29 @@ pub struct ObjectBlueprint {
     /// The animation the object plays all the time (the first of its `AnimSet`), relative to
     /// `Assets` with no ending.
     pub animation: Option<String>,
+    /// The `AnimSet` entries that scripts move by name: (`AnimationID`, the animation's path).
+    pub named_animations: Vec<(String, String)>,
+    /// Set if the object shows the time of day.
+    pub clock: Option<Clock>,
+    /// The model is only seen from inside (`ViewType` `InternalView`).
+    pub internal_view: bool,
     pub children: Vec<Child>,
+}
+
+/// How an object shows the time of day.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Clock {
+    /// The hour, minute and (if there is one) second hands' animations, in that order.
+    Analog(Vec<String>),
+    /// Digits drawn from the named texture sets.
+    Digital,
 }
 
 /// An object attached to another.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Child {
+    /// The name scripts use to address this object with calls such as `SetText`.
+    pub name: String,
     pub blueprint: BlueprintId,
     /// From the child to its parent. Row vectors with the translation last, which is the same
     /// memory order as column vectors stored by column.
@@ -34,18 +51,41 @@ impl ObjectBlueprint {
                 .find_map(|part| part.find_text("GeometryID"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned);
-            let animation = parts()
+            let mut animations = parts()
                 .flat_map(|part| part.objects("AnimSet"))
-                .find_map(|auto| auto.find_text("AnimationName"))
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned);
+                .filter_map(|auto| auto.find_text("AnimationName"));
+            let clock = match object.class() {
+                "cAnalogClockBlueprint" => Some(Clock::Analog(
+                    animations.by_ref().map(str::to_owned).collect(),
+                )),
+                "cDigitalClockBlueprint" => Some(Clock::Digital),
+                _ => None,
+            };
+            // A clock's animations are set from the time, not played.
+            let animation = animations.find(|name| !name.is_empty()).map(str::to_owned);
+            let internal_view =
+                parts().any(|part| part.find_text("ViewType") == Some("InternalView"));
+            let named_animations = parts()
+                .flat_map(|part| part.objects("AnimSet"))
+                .filter_map(|animation| {
+                    let id = animation.find_text("AnimationID")?;
+                    let path = animation.find_text("AnimationName")?;
+                    (!id.is_empty() && !path.is_empty()).then(|| (id.to_owned(), path.to_owned()))
+                })
+                .collect();
             let children = parts()
                 .filter(|part| part.class() == "cEntityContainerBlueprint")
                 .flat_map(|container| container.objects("Children"))
                 .filter_map(|child| {
                     Some(Child {
+                        name: child.find_text("ChildName").unwrap_or_default().to_owned(),
                         blueprint: BlueprintId::find(child, "BlueprintID")?,
-                        matrix: child.find_floats("Matrix")?,
+                        // RailWorks omits the matrix values when a child stands at its parent's
+                        // origin. Those children still need to be loaded (notably `ExtNumbers`).
+                        matrix: child.find_floats("Matrix").unwrap_or([
+                            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+                            0.0, 1.0,
+                        ]),
                     })
                 })
                 .collect();
@@ -53,20 +93,28 @@ impl ObjectBlueprint {
                 class: object.class().to_owned(),
                 geometry,
                 animation,
+                named_animations,
+                clock,
+                internal_view,
                 children,
             })
         })
     }
 
-    /// Whether the object only shows in the editor.
+    /// Whether the object only shows in the editor. The model of a sound, light or particle
+    /// emitter is the marker the editor shows for it.
     pub fn is_editor_only(&self) -> bool {
         matches!(
             self.class.as_str(),
             "cAssetBlockBlueprint"
                 | "cCollisionVolumeBlueprint"
+                | "cEmitterBlueprint"
                 | "cOcclusionVolumeBlueprint"
                 | "cPlatformGateBlueprint"
+                | "cPointLightBlueprint"
                 | "cPortalBlueprint"
+                | "cSoundBlueprint"
+                | "cSpotLightBlueprint"
                 | "cTrackMarkerBlueprint"
         )
     }
@@ -81,6 +129,44 @@ pub struct SectionBlueprint {
     pub editor_only: bool,
     /// The track sound blueprint where the ribbon names none (`DefaultBedRumbleSound`).
     pub default_rumble: Option<BlueprintId>,
+    /// The cross-section used in junctions: ballast without sleepers, and one rail.
+    pub junction_section: Option<String>,
+    /// `JunctionProperties`, on track.
+    pub junction: Option<JunctionProperties>,
+}
+
+/// How a track section's junctions are built.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JunctionProperties {
+    pub rail_width: f32,
+    /// Metres between timbers.
+    pub sleeper_pitch: f32,
+    /// How far a timber reaches past an outer rail.
+    pub sleeper_overhang: f32,
+    /// Half the width of a timber.
+    pub sleeper_width: f32,
+    pub sleeper_max_length: f32,
+    /// A texture name with its folder, as in a cross-section.
+    pub sleeper_texture: String,
+    /// The part of the texture that is one timber: along it, then across it.
+    pub sleeper_u: [f32; 2],
+    pub sleeper_v: [f32; 2],
+}
+
+impl JunctionProperties {
+    fn read(element: View) -> Option<Self> {
+        let number = |name| element.find_f32(name);
+        Some(Self {
+            rail_width: number("RailWidth")?,
+            sleeper_pitch: number("SleeperPitch")?,
+            sleeper_overhang: number("SleeperGaugeExt")?,
+            sleeper_width: number("SleeperWidth")?,
+            sleeper_max_length: number("SleeperMaxLength")?,
+            sleeper_texture: element.find_text("SleeperTextureID")?.to_owned(),
+            sleeper_u: [number("SleeperMinU")?, number("SleeperMaxU")?],
+            sleeper_v: [number("SleeperMinV")?, number("SleeperMaxV")?],
+        })
+    }
 }
 
 impl SectionBlueprint {
@@ -101,6 +187,13 @@ impl SectionBlueprint {
                     .map(str::to_owned),
                 editor_only: render.find_text("EditorOnly") == Some("eTrue"),
                 default_rumble,
+                junction_section: render
+                    .find_text("CrossSectionCapID")
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+                junction: object
+                    .find("JunctionProperties")
+                    .and_then(JunctionProperties::read),
             })
         })
     }

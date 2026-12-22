@@ -1,0 +1,218 @@
+//! The sun, the moon and the colours of the lights (rules 1–7).
+//!
+//! The game lights as it does in its deferred mode, with one light. Without it, it adds a back
+//! fill and a light from below (rule 8), which are not worked out here.
+
+use std::f32::consts::PI;
+
+use world::{Fog, Rgb, SkyBlueprint, SkyBody, SkyColours};
+
+use crate::{DAY, mix, mix3};
+
+/// The player profile's light settings.
+#[derive(Debug, Clone, Copy)]
+pub struct Levels {
+    pub ambient: f32,
+    pub contrast: f32,
+}
+
+impl Default for Levels {
+    fn default() -> Self {
+        Self {
+            ambient: 10.0,
+            contrast: 10.0,
+        }
+    }
+}
+
+/// A light that comes from one direction everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Light {
+    /// Unit vector towards where it comes from: X east, Y up, Z north.
+    pub towards: [f32; 3],
+    pub colour: Rgb,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Lighting {
+    /// The sun by day, the moon by night (rule 7).
+    pub main: Light,
+    pub ambient: Rgb,
+    /// The sky at the horizon and overhead.
+    pub lower_sky: Rgb,
+    pub upper_sky: Rgb,
+}
+
+/// The sky blueprint's colours at `time`, seconds since midnight (rule 4).
+pub fn colours_at(sky: &SkyBlueprint, time: f32) -> SkyColours {
+    let entries = &sky.colours;
+    let Some(last) = entries.len().checked_sub(1) else {
+        return SkyColours::default();
+    };
+    let time = time.rem_euclid(DAY);
+    let at = entries
+        .iter()
+        .rposition(|entry| entry.time <= time)
+        .unwrap_or(last);
+    let (from, to) = (entries[at], entries[(at + 1) % entries.len()]);
+    let span = (to.time - from.time).rem_euclid(DAY);
+    let weight = if span > 0.0 {
+        ((time - from.time).rem_euclid(DAY) / span).min(1.0)
+    } else {
+        0.0
+    };
+    let colour = |a, b| mix3(a, b, weight);
+    SkyColours {
+        time,
+        upper_sky: colour(from.upper_sky, to.upper_sky),
+        lower_sky: colour(from.lower_sky, to.lower_sky),
+        sun_light: colour(from.sun_light, to.sun_light),
+        moon_light: colour(from.moon_light, to.moon_light),
+        back_fill: colour(from.back_fill, to.back_fill),
+        up_light: colour(from.up_light, to.up_light),
+        ambient: colour(from.ambient, to.ambient),
+        fog: colour(from.fog, to.fog),
+        fog_start: mix(from.fog_start, to.fog_start, weight),
+        fog_end: mix(from.fog_end, to.fog_end, weight),
+    }
+}
+
+/// The fog of the sky blueprint at `time`.
+pub fn sky_fog(sky: &SkyBlueprint, time: f32) -> Fog {
+    let colours = colours_at(sky, time);
+    Fog {
+        colour: colours.fog,
+        start: colours.fog_start,
+        end: colours.fog_end,
+    }
+}
+
+/// Where a body is, as a unit vector towards it (rules 1 and 2).
+fn position(body: &SkyBody, time: f32) -> [f32; 3] {
+    let since = |from: f32, to: f32| (to - from).rem_euclid(DAY);
+    let up = since(body.rise, body.set);
+    let after_rise = since(body.rise, time);
+    let angle = if after_rise < up {
+        PI * after_rise / up
+    } else {
+        PI + PI * since(body.set, time) / since(body.set, body.rise).max(1.0)
+    };
+    let (sine, cosine) = angle.sin_cos();
+    [cosine, sine * body.azimuth.cos(), sine * body.azimuth.sin()]
+}
+
+/// The direction its light comes from: level from the east or west while it is down (rule 3).
+fn source([x, y, z]: [f32; 3]) -> [f32; 3] {
+    if y < 0.0 {
+        [1.0_f32.copysign(x), 0.0, 0.0]
+    } else {
+        [x, y, z]
+    }
+}
+
+/// The lights at `time`. `darkening` is the clouds' `c`, 0 to 1.
+pub fn light(sky: &SkyBlueprint, time: f32, darkening: f32, levels: Levels) -> Lighting {
+    let colours = colours_at(sky, time);
+    // Rule 5.
+    let strength = 0.6 + 0.4 * (1.0 - darkening.clamp(0.0, 1.0));
+    let contrast = levels.contrast / 20.0 + 0.5;
+    let level = levels.ambient / 10.0;
+    let scaled = |colour: Rgb, by: f32| colour.map(|part| part * by);
+    let clamped = |colour: Rgb, by: f32| colour.map(|part| (part * by).clamp(0.0, 1.0));
+    let dimmed = |colour: Rgb| {
+        let luminance = 0.30 * colour[0] + 0.59 * colour[1] + 0.11 * colour[2];
+        colour.map(|part| strength * (luminance + strength * (part - luminance)))
+    };
+
+    let sun = position(&sky.sun, time);
+    let (body, colour) = if sun[1] >= 0.0 {
+        (sun, clamped(colours.sun_light, strength * contrast))
+    } else {
+        (
+            position(&sky.moon, time),
+            scaled(colours.moon_light, strength),
+        )
+    };
+    Lighting {
+        main: Light {
+            towards: source(body),
+            colour,
+        },
+        ambient: clamped(colours.ambient, strength * level),
+        lower_sky: dimmed(colours.lower_sky),
+        upper_sky: dimmed(colours.upper_sky),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: f32 = 3600.0;
+
+    fn entry(hour: f32, value: f32) -> SkyColours {
+        SkyColours {
+            time: hour * HOUR,
+            sun_light: [value; 3],
+            moon_light: [value; 3],
+            ambient: [value; 3],
+            ..Default::default()
+        }
+    }
+
+    fn summer() -> SkyBlueprint {
+        SkyBlueprint {
+            sun: SkyBody {
+                rise: 5.0 * HOUR,
+                set: 21.0 * HOUR,
+                azimuth: -1.0,
+            },
+            moon: SkyBody {
+                rise: 20.0 * HOUR,
+                set: 5.75 * HOUR,
+                azimuth: 0.5,
+            },
+            colours: vec![entry(6.0, 0.2), entry(12.0, 0.8)],
+        }
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5)
+    }
+
+    #[test]
+    fn the_sun_rises_east_passes_south_and_sets_west() {
+        let sun = summer().sun;
+        assert!(close(position(&sun, 5.0 * HOUR), [1.0, 0.0, 0.0]));
+        let noon = position(&sun, 13.0 * HOUR);
+        assert!(close(noon, [0.0, 1.0_f32.cos(), -1.0_f32.sin()]));
+        assert!(position(&sun, 21.0 * HOUR - 1.0)[0] < -0.999);
+        assert!(position(&sun, 1.0 * HOUR)[1] < 0.0);
+    }
+
+    #[test]
+    fn colours_go_round_midnight() {
+        let sky = summer();
+        assert_eq!(colours_at(&sky, 9.0 * HOUR).ambient, [0.5; 3]);
+        // Half way through the 18 hours from noon back to six.
+        assert_eq!(colours_at(&sky, 21.0 * HOUR).ambient, [0.5; 3]);
+    }
+
+    #[test]
+    fn darkening_takes_up_to_two_fifths() {
+        let lit = light(&summer(), 12.0 * HOUR, 1.0, Levels::default());
+        assert!(close(lit.main.colour, [0.48; 3]));
+        assert!(close(lit.ambient, [0.48; 3]));
+    }
+
+    #[test]
+    fn the_moon_takes_over_at_night() {
+        let lit = light(&summer(), 0.0, 0.0, Levels::default());
+        assert!(close(lit.main.towards, position(&summer().moon, 0.0)));
+    }
+
+    #[test]
+    fn a_body_below_the_horizon_shines_level() {
+        assert_eq!(source([-0.5, -0.5, 0.5]), [-1.0, 0.0, 0.0]);
+    }
+}

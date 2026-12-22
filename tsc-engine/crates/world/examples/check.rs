@@ -215,8 +215,8 @@ fn check_scenario(scenario: &Scenario, lengths: &HashMap<Guid, f32>, report: &mu
             report.count("instructions", driver.instructions.len());
         }
         if consist
-            .driver_vehicle
-            .is_some_and(|index| index >= consist.vehicles.len())
+            .driver_engine
+            .is_some_and(|_| consist.driven_vehicle().is_none())
         {
             report.count("drivers in no vehicle", 1);
         }

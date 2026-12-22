@@ -8,5 +8,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+assets = { version = "0.1.0", path = "../assets" }
 controls = { version = "0.1.0", path = "../controls" }
 serz = { version = "0.1.0", path = "../serz" }

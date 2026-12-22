@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{End, Guid, Network};
+use crate::{Curve, End, Guid, JunctionSave, Network, SavedState, point_at};
 
 /// Which ribbon comes next at each end of each ribbon.
 #[derive(Debug, Clone, Default)]
@@ -156,6 +156,107 @@ impl TrackGraph {
         }
     }
 
+    /// Sets the points as a scenario saved them, found by the place of their node. Returns how
+    /// many junctions were set. `network` and `curves` are the route's, which `self` is of.
+    pub fn apply_saves(
+        &mut self,
+        network: &Network,
+        curves: &HashMap<Guid, Vec<Curve>>,
+        saves: &[JunctionSave],
+    ) -> usize {
+        // Nodes and saves name the same point, to well within a metre.
+        let key = |x: f64, z: f64| [x.round() as i64, z.round() as i64];
+        let mut nodes = HashMap::new();
+        for node in &network.nodes {
+            let Some(((junction, _), connection)) = node.junction.zip(node.connections.first())
+            else {
+                continue;
+            };
+            let at = match connection.end {
+                End::Start => Some(0.0),
+                End::Finish => self.length(connection.ribbon),
+            };
+            let point = at.and_then(|at| point_at(curves.get(&connection.ribbon)?, &[], at));
+            if let Some(point) = point {
+                nodes.insert(key(point.position[0], point.position[2]), junction);
+            }
+        }
+        let mut set = 0;
+        for save in saves {
+            let SavedState::Points { state, .. } = &save.state else {
+                continue;
+            };
+            let [x, z] = key(save.position[0].into(), save.position[2].into());
+            // Either side of a rounding boundary.
+            let near = [0, -1, 1];
+            let found = near
+                .iter()
+                .flat_map(|dx| near.iter().map(move |dz| [x + dx, z + dz]))
+                .find_map(|at| nodes.get(&at).copied());
+            if let Some(junction) = found
+                && let Some(kind) = network.junctions.get(junction).map(|j| j.kind.as_str())
+                && self.set_state(junction, initial_state(kind, state))
+            {
+                set += 1;
+            }
+        }
+        set
+    }
+
+    /// The ribbons from `back` to the one `front` is on, going back from `front` no further
+    /// than `distance` metres, whichever way the points are set. Just the ribbon of `front`
+    /// if there is no way. A train standing there goes over these.
+    pub fn way_behind(&self, front: TrackFollower, back: Guid, distance: f32) -> Vec<Guid> {
+        let end = if front.forward {
+            End::Start
+        } else {
+            End::Finish
+        };
+        let behind = match (end, self.length(front.ribbon)) {
+            (End::Start, _) => front.at,
+            (End::Finish, length) => length.unwrap_or(0.0) - front.at,
+        };
+        let mut way = vec![front.ribbon];
+        if !self.search(end, distance - behind, back, &mut way) {
+            way.truncate(1);
+        }
+        way.reverse();
+        way
+    }
+
+    /// Carries `way` on past `end` of its last ribbon until it reaches `back`.
+    fn search(&self, end: End, left: f32, back: Guid, way: &mut Vec<Guid>) -> bool {
+        let Some(&ribbon) = way.last() else {
+            return false;
+        };
+        if ribbon == back {
+            return true;
+        }
+        if left <= 0.0 {
+            return false;
+        }
+        let next = match self.joins.get(&(ribbon, end)) {
+            Some(Join::Fixed(joins)) => joins,
+            Some(Join::Points { exits, .. }) => exits,
+            None => return false,
+        };
+        for &(next, entered) in next {
+            let Some(length) = self.length(next) else {
+                continue;
+            };
+            let out = match entered {
+                End::Start => End::Finish,
+                End::Finish => End::Start,
+            };
+            way.push(next);
+            if self.search(out, left - length, back, way) {
+                return true;
+            }
+            way.pop();
+        }
+        false
+    }
+
     /// Whether more than two ribbons meet at this end.
     pub fn branches_at(&self, ribbon: Guid, end: End) -> bool {
         self.branching.contains(&(ribbon, end))
@@ -183,6 +284,71 @@ impl TrackGraph {
             }
             _ => false,
         }
+    }
+
+    /// Every toe of a set of points: the junction, the toe, and the exit for each state.
+    pub fn points(&self) -> impl Iterator<Item = (usize, (Guid, End), &[(Guid, End)])> {
+        self.joins.iter().filter_map(|(&toe, join)| match join {
+            Join::Points { junction, exits } => Some((*junction, toe, exits.as_slice())),
+            Join::Fixed(_) => None,
+        })
+    }
+
+    /// The way the points at `toe` are set to lead.
+    pub fn exit(&self, toe: (Guid, End)) -> Option<(Guid, End)> {
+        match self.joins.get(&toe)? {
+            Join::Points { junction, exits } => {
+                exits.get(usize::from(self.state(*junction)?)).copied()
+            }
+            Join::Fixed(_) => None,
+        }
+    }
+
+    /// The first points met going on from `from` within `distance` metres, from either side: the
+    /// junction, and the ribbon reached just before them.
+    pub fn next_points(&self, from: TrackFollower, distance: f32) -> Option<(usize, Guid)> {
+        let mut ribbon = from.ribbon;
+        let mut end = if from.forward {
+            End::Finish
+        } else {
+            End::Start
+        };
+        let mut gone = match end {
+            End::Finish => self.length(ribbon)? - from.at,
+            End::Start => from.at,
+        };
+        while gone <= distance {
+            // Facing them.
+            if let Some(Join::Points { junction, .. }) = self.joins.get(&(ribbon, end)) {
+                return Some((*junction, ribbon));
+            }
+            let (next, entered) = self.next(ribbon, end).or_else(|| {
+                // Trailing into points set against: they can still be thrown.
+                match self.joins.get(&(ribbon, end))? {
+                    Join::Fixed(joins) => joins.first().copied(),
+                    Join::Points { .. } => None,
+                }
+            })?;
+            if let Some(Join::Points { junction, exits }) = self.joins.get(&(next, entered))
+                && exits.contains(&(ribbon, end))
+            {
+                return Some((*junction, ribbon));
+            }
+            ribbon = next;
+            end = match entered {
+                End::Start => End::Finish,
+                End::Finish => End::Start,
+            };
+            gone += self.length(ribbon)?.max(0.01);
+        }
+        None
+    }
+
+    /// Moves the points of a junction on to their next state. Returns it.
+    pub fn throw(&mut self, junction: usize) -> Option<u8> {
+        let count = *self.state_counts.get(junction)?;
+        let state = self.state(junction)?.checked_add(1)?.checked_rem(count)?;
+        self.set_state(junction, state).then_some(state)
     }
 
     /// Sets the turnout or three-way so that the toe leads to the branch starting with
@@ -392,9 +558,27 @@ mod tests {
                 kind: "cTurnoutPattern".into(),
                 state: state.into(),
                 manual: false,
+                transition_time: 0.0,
                 entities: vec![],
             }],
         })
+    }
+
+    #[test]
+    fn the_next_points_are_found_from_both_sides() {
+        let mut graph = three_way("straightOnState");
+        // Facing from the toe, and trailing from the branch that is set against.
+        assert_eq!(
+            graph.next_points(at(1, 4.0, true), 100.0),
+            Some((0, Guid([1, 0])))
+        );
+        assert_eq!(
+            graph.next_points(at(3, 4.0, false), 100.0),
+            Some((0, Guid([3, 0])))
+        );
+        assert_eq!(graph.next_points(at(1, 4.0, true), 5.0), None);
+        assert_eq!(graph.next_points(at(1, 4.0, false), 100.0), None);
+        assert_eq!([graph.throw(0), graph.throw(0)], [Some(1), Some(0)]);
     }
 
     #[test]
@@ -461,6 +645,7 @@ mod tests {
                 kind: kind.into(),
                 state: state.into(),
                 manual: false,
+                transition_time: 0.0,
                 entities: vec![],
             }],
         })

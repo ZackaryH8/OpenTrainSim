@@ -32,6 +32,17 @@ impl Scenario {
     }
 }
 
+impl Scenario {
+    /// The player's train, if the scenario has placed one on the track.
+    pub fn player(&self) -> Option<&Consist> {
+        self.consists.iter().find(|consist| {
+            consist.driver.as_ref().is_some_and(|driver| driver.player)
+                && !consist.vehicles.is_empty()
+                && consist.front.is_some_and(|front| !front.ribbon.is_null())
+        })
+    }
+}
+
 /// What `ScenarioProperties.xml` says.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ScenarioProperties {
@@ -49,6 +60,8 @@ pub struct ScenarioProperties {
     /// Such as `SEASON_SUMMER`.
     pub season: String,
     pub weather: Option<BlueprintId>,
+    /// The event chains scripts can start.
+    pub weather_extension: Option<BlueprintId>,
     pub rating: i32,
     pub trains: Vec<ListedTrain>,
     /// The products whose files the scenario uses.
@@ -94,6 +107,7 @@ impl ScenarioProperties {
                 },
                 season: word("Season"),
                 weather: BlueprintId::find(root, "WeatherBlueprint"),
+                weather_extension: BlueprintId::find(root, "WeatherExtensionBlueprint"),
                 rating: root.find_i32("Rating").unwrap_or_default(),
                 trains: root
                     .objects("FrontEndDriverList")
@@ -119,10 +133,22 @@ pub struct Consist {
     pub rear: Option<Follower>,
     pub driver: Option<Driver>,
     pub direction: Direction,
-    /// Index into `vehicles`.
-    pub driver_vehicle: Option<usize>,
+    /// Which of the engines in `vehicles` is driven, from 0: see
+    /// [`driven_vehicle`](Self::driven_vehicle).
+    pub driver_engine: Option<usize>,
     /// The portal the train comes out of, or empty.
     pub portal: String,
+}
+
+impl Consist {
+    /// Index into `vehicles` of the one the driver is in.
+    pub fn driven_vehicle(&self) -> Option<usize> {
+        let engines = self.vehicles.iter().enumerate();
+        engines
+            .filter(|(_, vehicle)| vehicle.kind == VehicleKind::Engine)
+            .nth(self.driver_engine?)
+            .map(|(index, _)| index)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -291,7 +317,7 @@ pub fn read_consists(bytes: &[u8]) -> Result<Vec<Consist>, Error> {
             driver: consist.find("Driver").map(read_driver).transpose()?,
             direction: Direction::read(consist, "CurrentDirection")?,
             // -1 when there is no driver.
-            driver_vehicle: consist
+            driver_engine: consist
                 .find_i32("DriverEngineIndex")
                 .and_then(|index| index.try_into().ok()),
             portal: consist
@@ -587,7 +613,8 @@ mod tests {
         let consists = read_consists(xml.as_bytes()).unwrap();
         let [consist] = &consists[..] else { panic!() };
         assert_eq!(consist.driver, None);
-        assert_eq!(consist.driver_vehicle, None);
+        assert_eq!(consist.driver_engine, None);
+        assert_eq!(consist.driven_vehicle(), None);
         assert_eq!(consist.direction, Direction::Either);
         let vehicle = &consist.vehicles[0];
         assert_eq!(
@@ -608,6 +635,29 @@ mod tests {
                 direction: Direction::Backwards,
             }
         );
+    }
+
+    #[test]
+    fn the_driver_counts_engines() {
+        let vehicle = |kind| {
+            let class = if kind == "cEngine" {
+                "cEngine"
+            } else {
+                "cWagon"
+            };
+            entity(&format!(
+                r#"<{class}><UniqueNumber>1</UniqueNumber><TotalMass d:type="sFloat32">1</TotalMass>
+                <Speed d:type="sFloat32">0</Speed></{class}>"#
+            ))
+        };
+        let xml = consist(&format!(
+            r#"<RailVehicles>{}{}{}</RailVehicles><DriverEngineIndex d:type="sInt32">1</DriverEngineIndex>"#,
+            vehicle("cEngine"),
+            vehicle("cWagon"),
+            vehicle("cEngine"),
+        ));
+        let consists = read_consists(xml.as_bytes()).unwrap();
+        assert_eq!(consists[0].driven_vehicle(), Some(2));
     }
 
     #[test]

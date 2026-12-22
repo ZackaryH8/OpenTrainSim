@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::types::BlueprintSet;
@@ -109,6 +108,10 @@ impl Route {
         Ok(Self { folder, properties })
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// The tiles of a layer, in order. Empty if the route does not have the layer.
     pub fn tiles(&self, layer: Layer) -> Result<Vec<[i32; 2]>, Error> {
         tiles_in(&self.folder.join(layer.folder()))
@@ -161,7 +164,7 @@ impl Route {
         let folder = self.folder.join("Scenarios");
         let mut found: Vec<_> = entries(&folder)?
             .into_iter()
-            .filter(|path| path.is_dir())
+            .filter(|path| path.extension().is_none())
             .collect();
         found.sort();
         Ok(found)
@@ -197,7 +200,7 @@ pub(crate) fn load<T>(
     // The game does the same for `InitialSave`, the only file seen in both forms.
     for ending in ["bin", "xml"] {
         let path = folder.join(format!("{name}.{ending}"));
-        match fs::read(&path) {
+        match assets::read_file(&path) {
             Ok(bytes) => return parse(&bytes).map(Some).map_err(|e| e.in_file(&path)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(Error::from(error).in_file(&path)),
@@ -206,18 +209,9 @@ pub(crate) fn load<T>(
     Ok(None)
 }
 
-/// What is in a folder. Nothing if it does not exist.
+/// What is in a folder, loose or in an archive. Nothing if it does not exist.
 fn entries(folder: &Path) -> Result<Vec<PathBuf>, Error> {
-    let read = || {
-        fs::read_dir(folder)?
-            .map(|entry| Ok::<_, std::io::Error>(entry?.path()))
-            .collect()
-    };
-    match read() {
-        Ok(paths) => Ok(paths),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(Error::from(error).in_file(folder)),
-    }
+    assets::list_folder(folder).map_err(|error| Error::from(error).in_file(folder))
 }
 
 fn tiles_in(folder: &Path) -> Result<Vec<[i32; 2]>, Error> {

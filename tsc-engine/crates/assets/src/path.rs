@@ -8,33 +8,52 @@ use crate::library::split_texture;
 /// brackets is not part of the file name.
 pub fn resolve_texture(model_dir: &Path, name: &str) -> Option<PathBuf> {
     let (folder, file) = split_texture(name);
-    let mut path = model_dir.to_path_buf();
-    for part in folder.split(['\\', '/']).filter(|part| !part.is_empty()) {
-        match part {
-            "." => {}
-            ".." => {
-                if !path.pop() {
-                    return None;
-                }
-            }
-            _ => path = find_ignoring_case(&path, part)?,
-        }
-    }
-    find_ignoring_case(&path, &format!("{file}.TgPcDx"))
+    find_ignoring_case(model_dir, &format!("{folder}/{file}.TgPcDx"))
 }
 
-/// The entry of `dir` called `name`, ignoring case. An exact match wins.
-pub fn find_ignoring_case(dir: &Path, name: &str) -> Option<PathBuf> {
-    let exact = dir.join(name);
+/// The file at `path` under `dir`, ignoring the case of `path`, with `\` or `/` between folders.
+/// An exact match wins. Folders that differ only in case are one folder, as they are on Windows.
+pub fn find_ignoring_case(dir: &Path, path: &str) -> Option<PathBuf> {
+    let parts: Vec<_> = path
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    let mut base = dir.to_path_buf();
+    let mut rest = parts.as_slice();
+    while let Some(("..", after)) = rest.split_first().map(|(first, after)| (*first, after)) {
+        if !base.pop() {
+            return None;
+        }
+        rest = after;
+    }
+    let exact = rest.iter().fold(base.clone(), |path, part| path.join(part));
     if exact.exists() {
         return Some(exact);
     }
-    let wanted = name.to_lowercase();
-    dir.read_dir()
-        .ok()?
-        .flatten()
-        .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)
-        .map(|entry| entry.path())
+    let mut found = vec![base];
+    for part in rest {
+        if *part == ".." {
+            found.retain_mut(PathBuf::pop);
+            continue;
+        }
+        let wanted = part.to_lowercase();
+        found = found
+            .iter()
+            .flat_map(|folder| {
+                let mut matching: Vec<_> = folder
+                    .read_dir()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)
+                    .map(|entry| entry.path())
+                    .collect();
+                matching.sort();
+                matching
+            })
+            .collect();
+    }
+    found.into_iter().next()
 }
 
 #[cfg(test)]
@@ -52,7 +71,13 @@ mod tests {
         std::fs::write(&shared, "").unwrap();
         std::fs::write(&beside, "").unwrap();
 
+        // A twin of `Textures` holding another file.
+        std::fs::create_dir_all(root.join("Train/textures")).unwrap();
+        let twin = root.join("Train/textures/other_twin.TgPcDx");
+        std::fs::write(&twin, "").unwrap();
+
         let find = |name| resolve_texture(&model_dir, name);
+        let in_twin = find(r"..\TEXTURES\other_twin");
         let found = [
             find(r"..\textures\[00]main"),
             find("[08]plain"),
@@ -62,5 +87,6 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(found, [Some(shared), Some(beside.clone()), Some(beside)]);
         assert_eq!(missing, [None, None]);
+        assert_eq!(in_twin, Some(twin));
     }
 }

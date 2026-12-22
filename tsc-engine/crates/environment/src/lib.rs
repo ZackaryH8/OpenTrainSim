@@ -1,0 +1,20 @@
+//! What the sky and the weather are like at a time of day.
+//!
+//! Spec: `tsc-spec/specs/environment.md`; rule numbers below are from there.
+
+mod lighting;
+mod weather;
+
+pub use lighting::{Levels, Light, Lighting, colours_at, light, sky_fog};
+pub use weather::{Conditions, WeatherController};
+
+/// Seconds in a day.
+const DAY: f32 = 86400.0;
+
+fn mix(from: f32, to: f32, weight: f32) -> f32 {
+    from + (to - from) * weight
+}
+
+fn mix3(from: [f32; 3], to: [f32; 3], weight: f32) -> [f32; 3] {
+    std::array::from_fn(|i| mix(from[i], to[i], weight))
+}

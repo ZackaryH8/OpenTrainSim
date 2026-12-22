@@ -1,22 +1,26 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::Archive;
+use crate::{Archive, Pak};
 
 /// The game's `Assets` folder. Finds files whatever the case of their names, and remembers what
 /// is in each folder, so files added later may not be found.
+///
+/// Folders whose names differ only in case, such as `textures` and `Textures`, are one folder, as
+/// they are on Windows. If both hold a file, the one first in name order wins.
 pub struct Library {
     root: PathBuf,
     folders: Mutex<HashMap<PathBuf, Arc<Folder>>>,
     keys: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
     archives: Mutex<HashMap<PathBuf, Arc<Vec<Archive>>>>,
+    paks: Mutex<HashMap<String, Option<Arc<Pak>>>>,
 }
 
-/// Names in a folder by their lowercase form.
-type Folder = HashMap<String, OsString>;
+/// Names in a folder by their lowercase form, each list in name order.
+type Folder = HashMap<String, Vec<OsString>>;
 
 impl Library {
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -25,6 +29,7 @@ impl Library {
             folders: Mutex::default(),
             keys: Mutex::default(),
             archives: Mutex::default(),
+            paks: Mutex::default(),
         }
     }
 
@@ -35,12 +40,68 @@ impl Library {
 
     /// The file with a path relative to `Assets`, with `\` or `/` between folders.
     pub fn find(&self, path: &str) -> Option<PathBuf> {
-        let mut found = self.root.clone();
+        let mut found = vec![self.root.clone()];
         for part in parts(path)? {
-            let name = self.folder(&found).get(&part.to_lowercase())?.clone();
-            found.push(name);
+            found = self.matching(&found, part);
         }
-        Some(found)
+        found.into_iter().next().or_else(|| self.find_packed(path))
+    }
+
+    /// Where a file that is only in an `.ap` archive would be if it were loose, to read with
+    /// [`read_file`](crate::read_file). `None` if no archive on its way holds it.
+    fn find_packed(&self, path: &str) -> Option<PathBuf> {
+        let parts = parts(path)?;
+        let mut found = vec![self.root.clone()];
+        let mut visited = Vec::new();
+        for (index, part) in parts.iter().enumerate() {
+            let next = self.matching(&found, part);
+            visited.push((found, index));
+            found = next;
+            if found.is_empty() {
+                break;
+            }
+        }
+        visited.iter().rev().find_map(|(folders, index)| {
+            let rest = parts[*index..].join("/");
+            folders.iter().find_map(|folder| {
+                let held = self.archives(folder).iter().any(|a| a.contains(&rest));
+                held.then(|| folder.join(&rest))
+            })
+        })
+    }
+
+    /// What is in the folder with a path relative to `Assets`, in the order of lowercase names.
+    pub fn list(&self, path: &str) -> Vec<PathBuf> {
+        let Some(parts) = parts(path) else {
+            return Vec::new();
+        };
+        let mut folders = vec![self.root.clone()];
+        for part in parts {
+            folders = self.matching(&folders, part);
+        }
+        let mut found = BTreeMap::new();
+        for folder in &folders {
+            for (lower, names) in self.folder(folder).iter() {
+                if let Some(name) = names.first() {
+                    found
+                        .entry(lower.clone())
+                        .or_insert_with(|| folder.join(name));
+                }
+            }
+        }
+        found.into_values().collect()
+    }
+
+    /// Everything called `name`, ignoring case, in any of the folders.
+    fn matching(&self, folders: &[PathBuf], name: &str) -> Vec<PathBuf> {
+        let lower = name.to_lowercase();
+        let mut found = Vec::new();
+        for folder in folders {
+            if let Some(names) = self.folder(folder).get(&lower) {
+                found.extend(names.iter().map(|name| folder.join(name)));
+            }
+        }
+        found
     }
 
     /// The content of a file with a path relative to `Assets`, from the loose file if there is
@@ -48,21 +109,24 @@ impl Library {
     // ASSUMPTION(Q09): loose files win; archives in one folder are tried in name order.
     pub fn read(&self, path: &str) -> Option<io::Result<Vec<u8>>> {
         let parts = parts(path)?;
-        let mut found = self.root.clone();
+        let mut found = vec![self.root.clone()];
         let mut visited = Vec::new();
         for (index, part) in parts.iter().enumerate() {
-            visited.push((found.clone(), index));
-            let Some(name) = self.folder(&found).get(&part.to_lowercase()).cloned() else {
-                return visited.iter().rev().find_map(|(folder, index)| {
+            let next = self.matching(&found, part);
+            visited.push((found, index));
+            if next.is_empty() {
+                return visited.iter().rev().find_map(|(folders, index)| {
                     let rest = parts[*index..].join("/");
-                    self.archives(folder)
-                        .iter()
-                        .find_map(|archive| archive.read(&rest))
+                    folders.iter().find_map(|folder| {
+                        self.archives(folder)
+                            .iter()
+                            .find_map(|archive| archive.read(&rest))
+                    })
                 });
-            };
-            found.push(name);
+            }
+            found = next;
         }
-        Some(std::fs::read(found))
+        found.first().map(std::fs::read)
     }
 
     /// The archives in a folder, in name order. Ones that are damaged are left out.
@@ -71,11 +135,11 @@ impl Library {
         if let Some(found) = lock().get(folder) {
             return found.clone();
         }
-        let mut names: Vec<_> = self
-            .folder(folder)
+        let listing = self.folder(folder);
+        let mut names: Vec<_> = listing
             .iter()
             .filter(|(lower, _)| lower.ends_with(".ap"))
-            .map(|(lower, name)| (lower.clone(), name.clone()))
+            .flat_map(|(lower, names)| names.iter().map(move |name| (lower, name)))
             .collect();
         names.sort();
         let list: Vec<Archive> = names
@@ -87,13 +151,56 @@ impl Library {
         list
     }
 
-    /// The file of a blueprint. Its path is usually written with the ending `.xml`, whatever the
-    /// file is.
+    /// The loose file of a blueprint. Its path is usually written with the ending `.xml`, whatever
+    /// the file is. To read one, use [`read_blueprint`](Self::read_blueprint).
     pub fn find_blueprint(&self, provider: &str, product: &str, path: &str) -> Option<PathBuf> {
         let stem = strip_ending(path, ".xml").or(strip_ending(path, ".bin"));
         let path = format!("{provider}/{product}/{}", stem.unwrap_or(path));
         self.find(&format!("{path}.bin"))
             .or_else(|| self.find(&format!("{path}.xml")))
+    }
+
+    /// The content of a blueprint: its `.bin`, from the product's `Blueprints.pak`, a loose file
+    /// or an `.ap` archive, else a `.xml`. `None` if it is not installed.
+    ///
+    /// The cache is used only for a blueprint whose loose file was written at the time the cache
+    /// records, so the answer is always what the file itself holds.
+    pub fn read_blueprint(
+        &self,
+        provider: &str,
+        product: &str,
+        path: &str,
+    ) -> Option<io::Result<Vec<u8>>> {
+        let stem = strip_ending(path, ".xml").or(strip_ending(path, ".bin"));
+        let stem = parts(stem.unwrap_or(path))?.join("/");
+        let full = format!("{provider}/{product}/{stem}");
+        if let Some(file) = self.find(&format!("{full}.bin")) {
+            let cached = self.pak(provider, product).and_then(|pak| {
+                let entry = pak.get(&format!("{stem}.bin"))?;
+                let written = std::fs::metadata(&file).ok()?.modified().ok()?;
+                (crate::file_time(written) == Some(entry.time)).then(|| entry.data.to_vec())
+            });
+            return Some(cached.map_or_else(|| std::fs::read(file), Ok));
+        }
+        // ASSUMPTION(Q09): a blueprint that is only in an archive is read from there, which gives
+        // the same bytes as a current cache.
+        self.read(&format!("{full}.bin"))
+            .or_else(|| self.read(&format!("{full}.xml")))
+    }
+
+    /// A product's blueprint cache, if it has one that can be read.
+    fn pak(&self, provider: &str, product: &str) -> Option<Arc<Pak>> {
+        let id = format!("{provider}/{product}").to_lowercase();
+        let lock = || self.paks.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pak) = lock().get(&id) {
+            return pak.clone();
+        }
+        let pak = self
+            .find(&format!("{id}/Blueprints.pak"))
+            .and_then(|path| Pak::parse(std::fs::read(path).ok()?).ok())
+            .map(Arc::new);
+        lock().insert(id, pak.clone());
+        pak
     }
 
     /// The `EncryptionKey` of an add-on pack, from the `_.sbn` (or plain `_.bin`) in its folder.
@@ -111,8 +218,8 @@ impl Library {
 
     fn read_pack_key(&self, folder: &str) -> Option<Vec<u8>> {
         let blueprint = match self.find(&format!("{folder}/_.sbn")) {
-            Some(path) => crate::decrypt_sbn(&std::fs::read(path).ok()?, "_.sbn"),
-            None => std::fs::read(self.find(&format!("{folder}/_.bin"))?).ok()?,
+            Some(path) => crate::decrypt_sbn(&crate::read_file(&path).ok()?, "_.sbn"),
+            None => crate::read_file(&self.find(&format!("{folder}/_.bin"))?).ok()?,
         };
         crate::read_pack_key(&blueprint).ok()
     }
@@ -163,11 +270,13 @@ impl Library {
         if let Some(folder) = lock().get(path) {
             return folder.clone();
         }
-        let names = path.read_dir().into_iter().flatten().flatten();
-        let folder: Folder = names
-            .map(|entry| entry.file_name())
-            .map(|name| (name.to_string_lossy().to_lowercase(), name))
-            .collect();
+        let mut folder = Folder::new();
+        for entry in path.read_dir().into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let lower = name.to_string_lossy().to_lowercase();
+            folder.entry(lower).or_default().push(name);
+        }
+        folder.values_mut().for_each(|names| names.sort());
         let folder = Arc::new(folder);
         lock().insert(path.to_owned(), folder.clone());
         folder
@@ -230,6 +339,59 @@ mod tests {
     }
 
     #[test]
+    fn uses_the_cache_only_while_it_matches_the_file() {
+        let root = std::env::temp_dir().join(format!("assets-library-pak-{}", std::process::id()));
+        let folder = root.join("RSC/Line");
+        std::fs::create_dir_all(&folder).unwrap();
+        let written = |name: &str| {
+            std::fs::write(folder.join(name), b"file").unwrap();
+            let time = std::fs::metadata(folder.join(name))
+                .unwrap()
+                .modified()
+                .unwrap();
+            crate::file_time(time).unwrap()
+        };
+        let (same, other) = (written("same.bin"), written("changed.bin") - 1);
+        // The contents differ from the files' to show which was read.
+        let pak = crate::pak::tests::make_pak(&[
+            ("same.bin", b"cache", same),
+            ("changed.bin", b"cache", other),
+            ("gone.bin", b"cache", same),
+        ]);
+        std::fs::write(folder.join("Blueprints.pak"), pak).unwrap();
+
+        let library = Library::new(&root);
+        let read = |path| library.read_blueprint("rsc", "line", path);
+        let answers = [read("Same.xml"), read("changed.xml"), read("gone.xml")];
+        std::fs::remove_dir_all(&root).unwrap();
+        let [same, changed, gone] = answers.map(|answer| answer.map(Result::unwrap));
+        assert_eq!(same.as_deref(), Some(b"cache".as_slice()));
+        assert_eq!(changed.as_deref(), Some(b"file".as_slice()));
+        assert_eq!(gone, None);
+    }
+
+    #[test]
+    fn merges_folders_that_differ_only_in_case() {
+        let root =
+            std::env::temp_dir().join(format!("assets-library-twins-{}", std::process::id()));
+        let (upper, lower) = (root.join("RSC/Line/Glows"), root.join("RSC/Line/glows"));
+        std::fs::create_dir_all(&upper).unwrap();
+        std::fs::create_dir_all(&lower).unwrap();
+        // Nothing to merge where the file system ignores case.
+        std::fs::write(upper.join("red.TgPcDx"), "red").unwrap();
+        std::fs::write(lower.join("green.TgPcDx"), "green").unwrap();
+
+        let library = Library::new(&root);
+        let red = library.find("rsc/line/glows/RED.tgpcdx");
+        let green = library.read("RSC/Line/Glows/green.TgPcDx");
+        let listed = library.list("RSC/Line/Glows").len();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(red.is_some());
+        assert_eq!(green.unwrap().unwrap(), b"green");
+        assert_eq!(listed, 2);
+    }
+
+    #[test]
     fn reads_from_archives_beside_loose_files() {
         let root = std::env::temp_dir().join(format!("assets-library-ap-{}", std::process::id()));
         let folder = root.join("RSC/Line");
@@ -248,6 +410,26 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(packed.unwrap().unwrap(), b"packed");
         assert_eq!(loose.unwrap().unwrap(), b"loose");
+        assert!(missing.is_none());
+    }
+
+    #[test]
+    fn finds_files_that_are_only_in_archives() {
+        let root =
+            std::env::temp_dir().join(format!("assets-library-packed-{}", std::process::id()));
+        let folder = root.join("RSC/Line");
+        std::fs::create_dir_all(folder.join("Scenery")).unwrap();
+        let zip = crate::archive::tests::make_zip(&[("Scenery/Hut.GeoPcDx", b"packed")]);
+        std::fs::write(folder.join("LineAssets.ap"), zip).unwrap();
+
+        let library = Library::new(&root);
+        let model = library.find_model(r"RSC\Line\Scenery\[00]hut");
+        let read = model
+            .as_ref()
+            .map(|(path, _)| crate::read_file(path).unwrap());
+        let missing = library.find_model(r"RSC\Line\Scenery\nothing");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(read.unwrap(), b"packed");
         assert!(missing.is_none());
     }
 }

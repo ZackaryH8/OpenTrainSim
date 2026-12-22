@@ -1,0 +1,379 @@
+//! Weather blueprints (spec: `tsc-spec/specs/environment.md`).
+
+use crate::Error;
+use crate::sky::{Rgb, read_colour};
+use crate::view::{View, read};
+
+/// `Weather_Type` numbers.
+pub const CLEAR: usize = 0;
+pub const OVERCAST: usize = 1;
+pub const RAIN: usize = 2;
+pub const STORM: usize = 3;
+
+/// Precipitation type numbers, as `GetCurrentPrecipitationType` gives them.
+pub const PRECIPITATION_RAIN: i32 = 0;
+pub const PRECIPITATION_SLEET: i32 = 1;
+pub const PRECIPITATION_HAIL: i32 = 2;
+pub const PRECIPITATION_SNOW: i32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Fog {
+    pub colour: Rgb,
+    /// Metres.
+    pub start: f32,
+    pub end: f32,
+}
+
+/// One state of the weather.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WeatherType {
+    /// Radians.
+    pub wind_direction: f32,
+    pub wind_speed: f32,
+    pub precipitation_type: i32,
+    pub precipitation_density: f32,
+    pub precipitation_speed: f32,
+    /// `None` to keep the sky's fog.
+    pub fog: Option<Fog>,
+    /// How long it takes to come in, in minutes.
+    pub blend_in: f32,
+    /// How much the clouds darken the light, 0 to 1.
+    pub darkening: f32,
+}
+
+/// One entry of the weather's timetable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WeatherEvent {
+    /// [`CLEAR`] to [`STORM`].
+    pub weather: usize,
+    pub minutes: f32,
+}
+
+/// `cWeatherPatternBP`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WeatherPattern {
+    /// Clear, overcast, rain and storm.
+    pub types: [WeatherType; 4],
+    pub events: Vec<WeatherEvent>,
+}
+
+/// One weather of a SilverLining blueprint.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SilverLiningType {
+    pub name: String,
+    /// Radians (the file has degrees).
+    pub wind_direction: f32,
+    pub wind_speed: f32,
+    /// Of the cloud layer that lets most fall; 0 if none does.
+    pub precipitation_density: f32,
+    pub precipitation_type: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SilverLiningTransition {
+    pub name: String,
+    /// Minutes after the start.
+    pub time: f32,
+    pub duration: f32,
+}
+
+/// `cSilverLiningWeatherBlueprint`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SilverLiningWeather {
+    pub types: Vec<SilverLiningType>,
+    pub transitions: Vec<SilverLiningTransition>,
+    /// Such as `eWeatherTypeRain`.
+    pub archetype: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum WeatherBlueprint {
+    Pattern(WeatherPattern),
+    SilverLining(SilverLiningWeather),
+}
+
+impl Default for WeatherBlueprint {
+    fn default() -> Self {
+        Self::Pattern(WeatherPattern::default())
+    }
+}
+
+/// What a chain does when it has run out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LoopMode {
+    #[default]
+    Restart,
+    HoldEnd,
+    Stop,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EventChain {
+    pub name: String,
+    /// Minutes.
+    pub blend_out: f32,
+    pub loop_mode: LoopMode,
+    /// The names of the weathers and how many minutes each lasts.
+    pub events: Vec<(String, f32)>,
+    /// When the last local event is over, in minutes from the start.
+    pub locations_end: f32,
+}
+
+/// `cWeatherPatternExtensionBlueprint`: the chains scripts can start.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WeatherExtension {
+    /// By name. Their precipitation type is not used.
+    pub weathers: Vec<(String, WeatherType)>,
+    pub chains: Vec<EventChain>,
+}
+
+impl WeatherBlueprint {
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        read(bytes, |root| {
+            let weather = root.expect("cBlueprintLoader")?.object("Blueprint")?;
+            match weather.class() {
+                "cWeatherPatternBP" => Ok(Self::Pattern(read_pattern(weather)?)),
+                "cSilverLiningWeatherBlueprint" => Ok(Self::SilverLining(read_silver(weather))),
+                other => Err(Error::WrongRoot(other.to_owned())),
+            }
+        })
+    }
+}
+
+fn is_true(object: View, field: &str) -> bool {
+    object.find_text(field) == Some("eTrue") || object.flag(field)
+}
+
+/// The number at the end of a name such as `eWeatherTypeRain`.
+fn type_number(name: &str) -> usize {
+    ["Clear", "Overcast", "Rain", "Storm"]
+        .iter()
+        .position(|kind| name.ends_with(kind))
+        .unwrap_or(CLEAR)
+}
+
+fn read_type(object: View) -> Result<WeatherType, Error> {
+    let number = |field| object.find_f32(field).unwrap_or_default();
+    let fog = is_true(object, "FogOverride")
+        .then(|| {
+            Ok::<_, Error>(Fog {
+                colour: read_colour(object, "FogColour")?,
+                start: object.f32("FogStart")?,
+                end: object.f32("FogEnd")?,
+            })
+        })
+        .transpose()?;
+    let precipitation_type = match object.find_text("PrecipitationType") {
+        Some("ePrecipitationSleet") => PRECIPITATION_SLEET,
+        Some("ePrecipitationHail") => PRECIPITATION_HAIL,
+        Some("ePrecipitationSnow") => PRECIPITATION_SNOW,
+        _ => PRECIPITATION_RAIN,
+    };
+    Ok(WeatherType {
+        wind_direction: number("WindDirection"),
+        wind_speed: number("WindSpeed"),
+        precipitation_type,
+        precipitation_density: number("PrecipitationDensity"),
+        precipitation_speed: number("PrecipitationSpeed"),
+        fog,
+        blend_in: number("BlendInTime"),
+        darkening: 0.0,
+    })
+}
+
+/// The darkening of a `cCloudDescription`, which may be in a field of an entry.
+fn read_darkening(cloud: View) -> Option<f32> {
+    cloud.find_f32("ColourDarkeningIntensity").or_else(|| {
+        cloud
+            .find("CloudDescription")?
+            .find_f32("ColourDarkeningIntensity")
+    })
+}
+
+fn read_pattern(pattern: View) -> Result<WeatherPattern, Error> {
+    let mut types = [WeatherType::default(); 4];
+    let fields = [
+        ("WeatherTypeClear", "CloudClear"),
+        ("WeatherTypeOvercast", "CloudOvercast"),
+        ("WeatherTypeRain", "CloudRain"),
+        ("WeatherTypeStorm", "CloudStorm"),
+    ];
+    for (kind, (weather, cloud)) in types.iter_mut().zip(fields) {
+        *kind = read_type(pattern.object(weather)?)?;
+        kind.darkening = pattern.find(cloud).and_then(read_darkening).unwrap_or(0.0);
+    }
+    let events = pattern
+        .objects("WeatherEvent")
+        .map(|event| WeatherEvent {
+            weather: type_number(event.find_text("Type").unwrap_or_default()),
+            minutes: event.find_f32("Time").unwrap_or_default(),
+        })
+        .collect();
+    Ok(WeatherPattern { types, events })
+}
+
+fn read_silver(weather: View) -> SilverLiningWeather {
+    let text = |object: View, field| object.find_text(field).unwrap_or_default().to_owned();
+    let types = weather
+        .objects("WeatherType")
+        .map(|kind| {
+            let mut read = SilverLiningType {
+                name: text(kind, "TypeName"),
+                wind_direction: kind
+                    .find_f32("WindDirection")
+                    .unwrap_or_default()
+                    .to_radians(),
+                wind_speed: kind.find_f32("WindSpeed").unwrap_or_default(),
+                ..Default::default()
+            };
+            for layer in kind.objects("CloudLayer") {
+                let number = match layer.find_text("PrecipitationType") {
+                    Some("eRain") => PRECIPITATION_RAIN,
+                    Some("eDrySnow" | "eWetSnow") => PRECIPITATION_SNOW,
+                    Some("eSleet") => PRECIPITATION_SLEET,
+                    _ => continue,
+                };
+                let rate = layer.find_f32("PrecipitationRate").unwrap_or_default();
+                let strength = (rate / 30.0).clamp(0.0, 1.0);
+                if strength > read.precipitation_density {
+                    read.precipitation_density = strength;
+                    read.precipitation_type = number;
+                }
+            }
+            read
+        })
+        .collect();
+    let transitions = weather
+        .objects("WeatherTransition")
+        .map(|change| SilverLiningTransition {
+            name: text(change, "TypeName"),
+            time: change.find_f32("Time").unwrap_or_default(),
+            duration: change.find_f32("TransitionTime").unwrap_or_default(),
+        })
+        .collect();
+    SilverLiningWeather {
+        types,
+        transitions,
+        archetype: text(weather, "WeatherArchetype"),
+    }
+}
+
+impl WeatherExtension {
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        read(bytes, |root| {
+            let extension = root.expect("cBlueprintLoader")?.object("Blueprint")?;
+            let text = |object: View, field| object.find_text(field).unwrap_or_default().to_owned();
+            let clouds: Vec<(String, f32)> = extension
+                .objects("CloudDescription")
+                .filter_map(|cloud| Some((text(cloud, "Name"), read_darkening(cloud)?)))
+                .collect();
+            let weathers = extension
+                .objects("Weather")
+                .map(|weather| {
+                    let mut kind = read_type(weather)?;
+                    let cloud = weather.find_text("CloudDescription");
+                    kind.darkening = clouds
+                        .iter()
+                        .find(|(name, _)| Some(name.as_str()) == cloud)
+                        .map_or(0.0, |(_, darkening)| *darkening);
+                    Ok((text(weather, "Name"), kind))
+                })
+                .collect::<Result<_, Error>>()?;
+            let chains = extension
+                .objects("TriggeredWeatherEventChain")
+                .map(|chain| {
+                    let number = |object: View, field| object.find_f32(field).unwrap_or_default();
+                    EventChain {
+                        name: text(chain, "Name"),
+                        blend_out: number(chain, "BlendOutTime"),
+                        loop_mode: match chain.find_text("LoopMode") {
+                            Some("eHoldEnd") => LoopMode::HoldEnd,
+                            Some("eStop") => LoopMode::Stop,
+                            _ => LoopMode::Restart,
+                        },
+                        events: chain
+                            .objects("TimedWeatherEvent")
+                            .map(|event| (text(event, "WeatherType"), number(event, "Duration")))
+                            .collect(),
+                        locations_end: chain
+                            .objects("LocationEvent")
+                            .map(|event| number(event, "Delay") + number(event, "Duration"))
+                            .fold(0.0, f32::max),
+                    }
+                })
+                .collect();
+            Ok(Self { weathers, chains })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blueprint(object: &str) -> String {
+        format!(
+            "<cBlueprintLoader xmlns:d=\"http://www.kuju.com/TnT/2003/Delta\"><Blueprint>{object}</Blueprint></cBlueprintLoader>"
+        )
+    }
+
+    #[test]
+    fn reads_a_pattern() {
+        let kind = |name: &str, fog: &str| {
+            format!(
+                "<{name}><cWeatherType><PrecipitationType>ePrecipitationSnow</PrecipitationType>\
+                 <FogOverride>{fog}</FogOverride><FogColour><cHcColour><Red d:type=\"sFloat32\">1</Red>\
+                 <Green d:type=\"sFloat32\">0</Green><Blue d:type=\"sFloat32\">0</Blue></cHcColour></FogColour><FogStart d:type=\"sFloat32\">2</FogStart>\
+                 <FogEnd d:type=\"sFloat32\">3</FogEnd><BlendInTime d:type=\"sFloat32\">4</BlendInTime></cWeatherType></{name}>"
+            )
+        };
+        let text = blueprint(&format!(
+            "<cWeatherPatternBP>{}{}{}{}<CloudRain><cCloudDescription>\
+             <ColourDarkeningIntensity d:type=\"sFloat32\">0.5</ColourDarkeningIntensity></cCloudDescription>\
+             </CloudRain><WeatherEvent><cWeatherEvent><Type>eWeatherTypeRain</Type><Time d:type=\"sFloat32\">5</Time>\
+             </cWeatherEvent></WeatherEvent></cWeatherPatternBP>",
+            kind("WeatherTypeClear", "eFalse"),
+            kind("WeatherTypeOvercast", "eTrue"),
+            kind("WeatherTypeRain", "eTrue"),
+            kind("WeatherTypeStorm", "eFalse"),
+        ));
+        let Ok(WeatherBlueprint::Pattern(pattern)) = WeatherBlueprint::read(text.as_bytes()) else {
+            panic!("not a pattern");
+        };
+        assert_eq!(pattern.types[CLEAR].fog, None);
+        assert_eq!(pattern.types[RAIN].fog.map(|fog| fog.end), Some(3.0));
+        assert_eq!(pattern.types[RAIN].darkening, 0.5);
+        assert_eq!(pattern.types[RAIN].precipitation_type, PRECIPITATION_SNOW);
+        assert_eq!(
+            pattern.events,
+            [WeatherEvent {
+                weather: RAIN,
+                minutes: 5.0
+            }]
+        );
+    }
+
+    #[test]
+    fn takes_the_strongest_cloud_layer() {
+        let layer = |kind: &str, rate: f32| {
+            format!(
+                "<cSLCloudLayer><PrecipitationType>{kind}</PrecipitationType>\
+                 <PrecipitationRate d:type=\"sFloat32\">{rate}</PrecipitationRate></cSLCloudLayer>"
+            )
+        };
+        let text = blueprint(&format!(
+            "<cSilverLiningWeatherBlueprint><WeatherType><cSilverLiningWeatherType>\
+             <CloudLayer>{}{}{}</CloudLayer></cSilverLiningWeatherType></WeatherType>\
+             <WeatherArchetype>eWeatherTypeRain</WeatherArchetype></cSilverLiningWeatherBlueprint>",
+            layer("eRain", 6.0),
+            layer("eDrySnow", 45.0),
+            layer("eNone", 90.0),
+        ));
+        let Ok(WeatherBlueprint::SilverLining(weather)) = WeatherBlueprint::read(text.as_bytes())
+        else {
+            panic!("not SilverLining");
+        };
+        assert_eq!(weather.types[0].precipitation_density, 1.0);
+        assert_eq!(weather.types[0].precipitation_type, PRECIPITATION_SNOW);
+    }
+}

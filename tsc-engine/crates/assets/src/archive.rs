@@ -14,8 +14,10 @@ pub struct Archive {
     entries: HashMap<String, Entry>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Entry {
+    /// The name as the archive writes it, with `/` between folders.
+    name: String,
     /// Where the entry's local header starts.
     header: u64,
     size: u64,
@@ -109,6 +111,7 @@ impl Archive {
             entries.insert(
                 key(&name),
                 Entry {
+                    name: name.replace('\\', "/").trim_matches('/').to_owned(),
                     header: header.into(),
                     size: plain.into(),
                 },
@@ -141,13 +144,28 @@ impl Archive {
         self.entries.keys().map(String::as_str)
     }
 
+    /// What is directly in a folder of the archive (`""` for the top), as the archive writes
+    /// the names. A folder is listed once for every file below it.
+    pub fn children<'a>(&'a self, folder: &str) -> impl Iterator<Item = &'a str> {
+        let mut prefix = key(folder);
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        self.entries.iter().filter_map(move |(lower, entry)| {
+            let rest = lower.strip_prefix(&prefix)?;
+            let skip = lower[..prefix.len()].matches('/').count();
+            let name = entry.name.split('/').nth(skip)?;
+            (!rest.is_empty()).then_some(name)
+        })
+    }
+
     /// The content of a file, or `None` if it is not in the archive.
     pub fn read(&self, name: &str) -> Option<io::Result<Vec<u8>>> {
-        let entry = *self.entries.get(&key(name))?;
+        let entry = self.entries.get(&key(name))?;
         Some(self.read_entry(entry))
     }
 
-    fn read_entry(&self, entry: Entry) -> io::Result<Vec<u8>> {
+    fn read_entry(&self, entry: &Entry) -> io::Result<Vec<u8>> {
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(entry.header))?;
         let mut header = [0; 30];
