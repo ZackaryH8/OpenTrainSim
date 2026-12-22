@@ -8,8 +8,8 @@
 - Cameras (camera-input.md): joystick cycle, cinematic / derailment / untethered, extra cab viewpoints, head sway, scenery lift of the outside camera, `SwitchToNextFrontCab`, script `ActivateCamera`; passenger view sound
 - Animation: coupling animations, flipped-car wheel direction, look at animated scenery and cab clips
 - Trains: coupling, `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
-- Diesel: start-up, field diverts, gearbox / converter (Q31)
-- Controls: linked levers (rule 12), run-in to defaults
+- Diesel: start-up, field diverts; the geared model (Class 166) has assumed shift thresholds and gear units, and the flat unit power ignores the RPM curve (Q17, Q31)
+- Controls: linked levers (rule 12)
 - Rendering: characters in rest pose, no rain on cab glass
 - Models: single-file `viewer/src/loader.rs` doesn't use pack keys; `cross_section::tests::details_follow_each_other` fails
 - Lua VM: no stack traces or variable names in errors (coroutine limits: Q22)
