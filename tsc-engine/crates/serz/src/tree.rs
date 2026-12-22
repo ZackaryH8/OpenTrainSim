@@ -90,6 +90,39 @@ pub enum ValueType {
 }
 
 impl ValueType {
+    pub(crate) const ALL: [Self; 12] = [
+        Self::Bool,
+        Self::I8,
+        Self::U8,
+        Self::I16,
+        Self::U16,
+        Self::I32,
+        Self::U32,
+        Self::I64,
+        Self::U64,
+        Self::F32,
+        Self::F64,
+        Self::String,
+    ];
+
+    /// The type name used in files, such as `sFloat32`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bool => "bool",
+            Self::I8 => "sInt8",
+            Self::U8 => "sUInt8",
+            Self::I16 => "sInt16",
+            Self::U16 => "sUInt16",
+            Self::I32 => "sInt32",
+            Self::U32 => "sUInt32",
+            Self::I64 => "sInt64",
+            Self::U64 => "sUInt64",
+            Self::F32 => "sFloat32",
+            Self::F64 => "sFloat64",
+            Self::String => "cDeltaString",
+        }
+    }
+
     /// Looks up the type name used in files, such as `sFloat32`.
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
