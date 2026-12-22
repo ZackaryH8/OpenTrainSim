@@ -145,6 +145,15 @@ impl<'a> View<'a> {
             .collect()
     }
 
+    /// The arrays of `N` numbers in a list of them.
+    pub fn float_arrays<const N: usize>(self, field: &str) -> Vec<[f32; N]> {
+        lookup::list(self.element, field)
+            .into_iter()
+            .flat_map(|list| &list.children)
+            .filter_map(lookup::floats)
+            .collect()
+    }
+
     pub fn text_list(self, field: &str) -> Vec<String> {
         lookup::list(self.element, field)
             .into_iter()

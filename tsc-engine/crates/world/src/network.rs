@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::signal::SignalData;
 use crate::view::{View, read, read_records};
 use crate::{BlueprintId, Entity, Error, Guid, Position};
 
@@ -109,6 +110,11 @@ pub enum PropertyKind {
         link: Option<i32>,
         /// The name a marker is known by, such as `Stevenage Platform 2`.
         label: Option<String>,
+        /// Whether `_direction` is `forwards`: a link applies to trains going towards the
+        /// ribbon's finish.
+        forward: bool,
+        /// Set on signals.
+        signal: Option<Box<SignalData>>,
     },
     /// Not understood yet. Holds the class in the file.
     Other(String),
@@ -316,6 +322,11 @@ pub(crate) fn read_property(property: View) -> Result<Property, Error> {
                     .find(|component| component.class().ends_with("cTrackMarkerComponent"))
                     .and_then(|marker| marker.find_text("DisplayName"))
                     .map(str::to_owned),
+                forward: property
+                    .find("_direction")
+                    .and_then(|direction| direction.find_text("_dir"))
+                    != Some("backwards"),
+                signal: crate::signal::read_data(entity).map(Box::new),
             },
             None => PropertyKind::Other(class.to_owned()),
         },

@@ -33,7 +33,8 @@ use crate::loader::{Result, Text, open_model};
 use crate::place;
 use crate::points::{Blade, Points};
 use crate::popup::{Next, Popups, Words};
-use crate::scenery::{Crowd, Loader, Object, without_copies};
+use crate::scenery::{Crowd, Loader, Object, SceneSound, without_copies};
+use crate::signals::{self, Signals};
 use crate::surroundings::Surroundings;
 use crate::timetable::{Observation, Outcome, Timetable};
 use crate::track::{self, Junctions, Piece};
@@ -54,7 +55,7 @@ enum Job {
 
 enum Done {
     Ground(Option<GroundTileData>),
-    Scenery(Vec<Object>, Vec<Blade>),
+    Scenery(Vec<Object>, Vec<Blade>, Vec<SceneSound>),
 }
 
 /// The scenario started: what a train of it needs.
@@ -143,6 +144,15 @@ fn move_front(front: &mut TrackFollower, graph: &TrackGraph, trail: &[Guid], dis
 type Shapes = HashMap<Guid, (Vec<Curve>, Vec<HeightPoint>)>;
 
 /// One vehicle of a train.
+/// Where `stand` put a car, and what that says about its bogies.
+struct Stood {
+    place: Placement,
+    /// How far each bogie is turned.
+    yaws: Vec<f32>,
+    frames: Vec<Option<place::Frame>>,
+    slopes: Vec<f32>,
+}
+
 struct TrainCar {
     /// Index into `Train::models`; `None` if the pack has no model for it.
     model: Option<usize>,
@@ -167,6 +177,10 @@ struct TrainCar {
     /// Path needed to rebuild the vehicle's own procedural text.
     model_path: Option<std::path::PathBuf>,
     gear: RunningGear,
+    /// Each bogie's last pose, kept for a bogie that has fewer than two axles.
+    frames: Vec<Option<place::Frame>>,
+    /// The slope under each bogie, rise per metre in the direction the train runs.
+    slopes: Vec<f32>,
     /// Where it stands, from the last time the train was put on the track.
     place: Option<Placement>,
     views: Views,
@@ -203,7 +217,8 @@ fn read_views(library: &Library, path: &Path) -> Views {
         // Without the inside of the vehicle there is nothing to sit in.
         passenger: file(&blueprint.passenger_camera)
             .filter(|_| interior.is_some())
-            .and_then(|bytes| CabCamera::read(&bytes).ok()),
+            .and_then(|bytes| CabCamera::read(&bytes).ok())
+            .map(|camera| camera.shifted(blueprint.collision_centre_x)),
         interior,
         head_out: file(&blueprint.head_out_camera)
             .and_then(|bytes| HeadOutCamera::read(&bytes).ok()),
@@ -318,6 +333,8 @@ struct Train {
     cab_parts: Vec<CabPart>,
     /// The passenger interiors looked from so far, by their file.
     interiors: HashMap<std::path::PathBuf, Option<GpuModel>>,
+    /// The route's signals, started once the train stands on it.
+    signals: Option<Signals>,
 }
 
 type Properties = HashMap<Guid, Vec<Property>>;
@@ -351,12 +368,22 @@ fn read_rules(properties: &Properties, library: &Library) -> Rules {
     rules
 }
 
+/// The signals as the track network has them, and each junction's own time to move.
+type SignalSetups = (signalling::Setups, Vec<f32>);
+
 /// The track as the train needs it.
 fn read_track(
     route: &Route,
     library: &Arc<Library>,
     saves: &[JunctionSave],
-) -> Result<(TrackGraph, Shapes, Properties, Rules, TrackSounds)> {
+) -> Result<(
+    TrackGraph,
+    Shapes,
+    Properties,
+    Rules,
+    TrackSounds,
+    SignalSetups,
+)> {
     let network = route.track()?;
     let mut graph = TrackGraph::new(&network);
     let sounds = TrackSounds::new(library, &network);
@@ -365,6 +392,12 @@ fn read_track(
         curves.extend(route.track_curves(tile)?);
     }
     graph.apply_saves(&network, &curves, saves);
+    let mut signals = signalling::read_setups(&network, library, |_, _| None);
+    let motors = network
+        .junctions
+        .iter()
+        .map(|j| j.transition_time)
+        .collect();
     let shapes = network
         .ribbons
         .iter()
@@ -379,7 +412,16 @@ fn read_track(
         .map(|ribbon| (ribbon.id, ribbon.properties))
         .collect();
     let rules = read_rules(&properties, library);
-    Ok((graph, shapes, properties, rules, sounds))
+    let metric = route_metric(route);
+    let links = signals.signals.iter_mut().flat_map(|s| &mut s.links);
+    for link in links {
+        let limit = link
+            .place
+            .and_then(|place| limit_at(&properties, &rules, &place));
+        link.track_speed =
+            limit.map(|limit| limit as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 });
+    }
+    Ok((graph, shapes, properties, rules, sounds, (signals, motors)))
 }
 
 impl Train {
@@ -495,7 +537,8 @@ impl Train {
         renderer: &mut Renderer,
     ) -> Result<Self> {
         let (model, _) = open_model(path, &args.hidden, renderer)?;
-        let (graph, shapes, properties, rules, track_sounds) = read_track(route, library, &[])?;
+        let (graph, shapes, properties, rules, track_sounds, signals) =
+            read_track(route, library, &[])?;
         let (ribbon, _) = start_ribbon(route)?;
         let drive = args
             .loco
@@ -524,6 +567,8 @@ impl Train {
                 root_text: None,
                 model_path: Some(path.to_owned()),
                 gear: RunningGear::default(),
+                frames: Vec::new(),
+                slopes: Vec::new(),
                 place: None,
                 views: args
                     .loco
@@ -556,8 +601,10 @@ impl Train {
                 .unwrap_or_default(),
             drive,
             interiors: HashMap::new(),
+            signals: None,
         };
         train.place_cars();
+        train.start_signals(signals, library);
         Ok(train)
     }
 
@@ -571,7 +618,8 @@ impl Train {
         saves: &[JunctionSave],
         throttle: f32,
     ) -> Result<Self> {
-        let (graph, shapes, properties, rules, track_sounds) = read_track(route, library, saves)?;
+        let (graph, shapes, properties, rules, track_sounds, signals) =
+            read_track(route, library, saves)?;
         let mut models: Vec<GpuModel> = Vec::new();
         let mut loaded: HashMap<&Path, usize> = HashMap::new();
         let mut cars = Vec::new();
@@ -619,6 +667,8 @@ impl Train {
                 root_text: None,
                 model_path: vehicle.model.clone(),
                 gear: RunningGear::read(library, &vehicle.blueprint),
+                frames: Vec::new(),
+                slopes: Vec::new(),
                 place: None,
                 views: read_views(library, &vehicle.blueprint),
             });
@@ -686,9 +736,71 @@ impl Train {
                 .unwrap_or_default(),
             drive: Some(drive),
             interiors: HashMap::new(),
+            signals: None,
         };
         train.place_cars();
+        train.start_signals(signals, library);
         Ok(train)
+    }
+
+    /// Metres and metres per second, as the signals are told of the train.
+    fn size_and_speed(&self) -> (f32, f32) {
+        match &self.drive {
+            Some(drive) => (drive.length(), drive.gauges().speed as f32),
+            None => (
+                self.cars.iter().map(|car| car.length).sum(),
+                self.speed as f32,
+            ),
+        }
+    }
+
+    fn start_signals(&mut self, (setups, motors): SignalSetups, library: &Arc<Library>) {
+        let (length, speed) = self.size_and_speed();
+        let train = signals::train_at(self.follower, length, &self.trail, speed);
+        if let Some(drive) = &mut self.drive {
+            let sounds = setups.sounds.iter().map(|sound| (sound, None));
+            drive.place_sounds(library, None, sounds);
+        }
+        self.signals = Some(Signals::start(
+            setups,
+            self.graph.clone(),
+            motors,
+            library,
+            self.drive.as_ref().map(|drive| drive.scenario() as _),
+            &train,
+        ));
+    }
+
+    fn run_signals(&mut self, seconds: f64) {
+        let (length, speed) = self.size_and_speed();
+        let stretch = self
+            .line
+            .as_ref()
+            .map(|&(_, since)| (since - length, since));
+        if let Some(signals) = &mut self.signals {
+            let train = signals::train_at(self.follower, length, &self.trail, speed);
+            signals.frame(seconds, &train, self.drive.as_mut(), stretch);
+            if let Some(drive) = &mut self.drive {
+                signals.sound_parameters(|object, child, name, value| {
+                    drive.set_parameter(object, child, name, value);
+                });
+            }
+        }
+    }
+
+    /// Asks to pass the signal ahead at danger. Returns what to tell the player.
+    fn request_pass(&mut self) -> Option<String> {
+        let mut lead = self.follower;
+        if self.drive.as_ref().is_some_and(Drive::driver_turned) {
+            let length = self.length();
+            lead.advance_preferring(&self.graph, -length, |id| self.trail.contains(&id));
+            lead.turn_round();
+        }
+        let answer = match self.signals.as_mut()?.request_pass(lead)? {
+            true => "permission to pass the signal at danger asked for",
+            false => "the signal ahead is not at danger",
+        };
+        Some(answer.to_owned())
     }
 
     fn throw_points(&mut self, behind: bool) -> Option<String> {
@@ -703,7 +815,10 @@ impl Train {
             place.turn_round();
         }
         let (junction, before) = self.graph.next_points(place, REACH)?;
-        self.graph.throw(junction)?;
+        let state = self.graph.throw(junction)?;
+        if let Some(signals) = &mut self.signals {
+            signals.set_points(junction, state);
+        }
         // Behind the train, the way back is now the way the points are set.
         if !towards_front && let Some(index) = self.trail.iter().position(|&id| id == before) {
             self.trail.drain(..index);
@@ -721,12 +836,24 @@ impl Train {
                 self.trail.remove(0);
             }
         }
+        self.run_signals(seconds);
         self.move_nodes();
         self.place_cars();
     }
 
     fn advance_front(&mut self, seconds: f64) {
         let slope = self.slope();
+        let bogie_slopes: Vec<Vec<f32>> = self
+            .cars
+            .iter()
+            .map(|car| {
+                if car.slopes.is_empty() {
+                    vec![slope]
+                } else {
+                    car.slopes.clone()
+                }
+            })
+            .collect();
         let positions: Vec<_> = self
             .cars
             .iter()
@@ -750,6 +877,7 @@ impl Train {
             for (index, position, axes) in positions {
                 drive.set_place(index, position, axes);
             }
+            drive.set_bogie_slopes(bogie_slopes);
             let moved = drive.advance(seconds, slope);
             if let Some((_, since)) = &mut self.line {
                 *since += moved as f32;
@@ -979,6 +1107,7 @@ impl Train {
             }
             behind += SAMPLE;
         }
+        let aspect = |object| self.signals.as_ref().and_then(|s| s.aspect(object));
         let marks = marks_ahead(
             &self.graph,
             &self.properties,
@@ -986,6 +1115,7 @@ impl Train {
             lead,
             self.limit_at(&lead),
             reach,
+            aspect,
         );
         let gradient = self.slope() * if backwards { -100.0 } else { 100.0 };
         let mut middle = self.follower;
@@ -1032,14 +1162,16 @@ impl Train {
 
     /// Where a car stands and how far each of its bogies is turned: on its axles, or for one
     /// without bogies, on the track under its middle.
-    fn stand(&self, car: &TrainCar) -> Option<(Placement, Vec<f32>)> {
+    fn stand(&self, car: &TrainCar) -> Option<Stood> {
         let ahead = if car.flipped { -1.0 } else { 1.0 };
         let bogies: Option<Vec<_>> = car
             .gear
             .bogies
             .iter()
-            .map(|bogie| {
-                let frame = place::bogie(bogie, |offset| {
+            .enumerate()
+            .map(|(index, bogie)| {
+                let previous = car.frames.get(index).copied().flatten();
+                let frame = place::bogie(bogie, previous, |offset| {
                     let behind = car.origin - ahead * (bogie.pivot + offset);
                     let (position, tangent) = self.on_track(behind, car.flipped)?;
                     // The route's cant is not read yet.
@@ -1055,11 +1187,36 @@ impl Train {
         if let Some(bogies) = bogies.filter(|bogies| !bogies.is_empty()) {
             let body = place::body(&bogies)?;
             let yaws = bogies.iter().map(|(_, frame)| place::yaw(frame, &body));
-            return Some((body, yaws.collect()));
+            let slopes = bogies
+                .iter()
+                .map(|(bogie, frame)| self.bogie_slope(car, bogie, frame))
+                .collect();
+            return Some(Stood {
+                place: body,
+                yaws: yaws.collect(),
+                frames: bogies.iter().map(|(_, frame)| Some(*frame)).collect(),
+                slopes,
+            });
         }
         let (position, forward) = self.on_track(car.origin, car.flipped)?;
         let axes = Mat3::from_cols(Vec3::new(forward.z, 0.0, -forward.x), Vec3::Y, forward);
-        Some((Placement { position, axes }, Vec::new()))
+        Some(Stood {
+            place: Placement { position, axes },
+            yaws: Vec::new(),
+            frames: Vec::new(),
+            slopes: Vec::new(),
+        })
+    }
+
+    /// The rise per metre between a bogie's first two axles, in the direction the train runs:
+    /// 0 for a bogie with fewer than two (spec: Gradient). The pose already runs along them.
+    fn bogie_slope(&self, car: &TrainCar, bogie: &place::Bogie, frame: &place::Frame) -> f32 {
+        let _ = self;
+        if bogie.axles.len() < 2 {
+            return 0.0;
+        }
+        let rise = frame.axes.z_axis.y;
+        if car.flipped { -rise } else { rise }
     }
 
     /// Works out where every car stands, and turns the bogies of their models. A car that
@@ -1067,8 +1224,18 @@ impl Train {
     fn place_cars(&mut self) {
         let stands: Vec<_> = self.cars.iter().map(|car| self.stand(car)).collect();
         for (car, stand) in self.cars.iter_mut().zip(stands) {
-            let Some((place, yaws)) = stand else { continue };
+            let Some(Stood {
+                place,
+                yaws,
+                frames,
+                slopes,
+            }) = stand
+            else {
+                continue;
+            };
             car.place = Some(place);
+            car.frames = frames;
+            car.slopes = slopes;
             let Some(model) = car.model.and_then(|index| self.models.get(index)) else {
                 continue;
             };
@@ -1294,6 +1461,7 @@ fn marks_ahead(
     from: TrackFollower,
     mut limit: Option<i32>,
     reach: f32,
+    aspect: impl Fn(Guid) -> Option<i32>,
 ) -> Vec<(f32, hud::Mark)> {
     let mut marks = Vec::new();
     let mut place = from;
@@ -1331,10 +1499,16 @@ fn marks_ahead(
         };
         let mut covered = travelled;
         for (ribbon, a, b, forward) in stretches {
-            // ASSUMPTION(Q62): a signal is shown once, where its first link is, whichever way
-            // it faces.
+            // Each signal that applies this way, where its head (link 0) is.
             for property in properties.get(&ribbon).into_iter().flatten() {
-                let PropertyKind::Item { class, link, .. } = &property.kind else {
+                let PropertyKind::Item {
+                    class,
+                    entity,
+                    link,
+                    forward: applies,
+                    ..
+                } = &property.kind
+                else {
                     continue;
                 };
                 let passed = if forward {
@@ -1342,8 +1516,9 @@ fn marks_ahead(
                 } else {
                     b <= property.from && property.from < a
                 };
-                if class == "Signal" && *link == Some(0) && passed {
-                    marks.push((covered + (property.from - a).abs(), hud::Mark::Signal));
+                if class == "Signal" && *link == Some(0) && *applies == forward && passed {
+                    let mark = hud::Mark::Signal(aspect(entity.id));
+                    marks.push((covered + (property.from - a).abs(), mark));
                 }
             }
             covered += (b - a).abs();
@@ -1570,8 +1745,8 @@ impl RouteView {
             Workers::new(move |job| match job {
                 Job::Ground(tile) => Done::Ground(source.ground(tile)),
                 Job::Scenery(tile) => {
-                    let (objects, blades) = source.scenery(tile);
-                    Done::Scenery(objects, blades)
+                    let (objects, blades, sounds) = source.scenery(tile);
+                    Done::Scenery(objects, blades, sounds)
                 }
             })
         };
@@ -1861,6 +2036,8 @@ impl RouteView {
     ) -> Result<()> {
         self.task = None;
         self.popups.clear();
+        // The scenery is gathered again, so that the new signals can dress theirs.
+        self.chosen_at = None;
         let saves = self
             .scenario
             .as_ref()
@@ -1900,6 +2077,11 @@ impl RouteView {
         self.train.as_mut()?.throw_points(behind)
     }
 
+    /// Asks to pass the next signal at danger. Returns what to tell the player.
+    pub fn request_pass(&mut self) -> Option<String> {
+        self.train.as_mut()?.request_pass()
+    }
+
     /// The height of the ground.
     pub fn height(&self, position: DVec3) -> Option<f64> {
         self.source.height(position)
@@ -1919,6 +2101,9 @@ impl RouteView {
         self.crowd.set_time(time, &self.source.loader);
         if let Some(train) = &mut self.train {
             train.advance(seconds);
+            if let Some(signals) = &mut train.signals {
+                signals.dress_changed(&mut self.crowd);
+            }
             for blade in self.blades.values_mut().flatten() {
                 blade.advance(&train.graph, seconds as f32);
             }
@@ -2024,7 +2209,8 @@ impl RouteView {
                     let uploaded = data.map(|data| self.ground.tile(renderer, tile, &data));
                     self.ground_tiles.insert(tile, uploaded);
                 }
-                Done::Scenery(objects, mut blades) => {
+                Done::Scenery(objects, mut blades, sounds) => {
+                    self.place_sounds(tile, &sounds);
                     for blade in &mut blades {
                         renderer.prepare(&blade.model);
                         // The train's track knows how the points are set now.
@@ -2039,7 +2225,16 @@ impl RouteView {
             }
         }
         if scenery_changed {
-            self.crowd = Crowd::new(self.scenery_tiles.values().flatten(), self.clock as f32);
+            let none = HashMap::new();
+            let signals = self.train.as_mut().and_then(|train| train.signals.as_mut());
+            self.crowd = Crowd::new(
+                self.scenery_tiles.values().flatten(),
+                self.clock as f32,
+                signals.as_ref().map_or(&none, |signals| signals.objects()),
+            );
+            if let Some(signals) = signals {
+                signals.dress_all(&mut self.crowd);
+            }
             self.crowd
                 .set_time(self.midnight_offset + self.clock, &self.source.loader);
             for (model, _) in &self.crowd.models {
@@ -2057,6 +2252,9 @@ impl RouteView {
         self.ground_tiles.retain(|&tile, _| near(tile, 2.0));
         self.scenery_tiles.retain(|&tile, _| near(tile, 2.0));
         self.blades.retain(|&tile, _| near(tile, 2.0));
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.keep_sound_tiles(|tile| near(tile, 2.0));
+        }
         self.source.forget(|tile| near(tile, 3.0));
 
         let steps = reach.ceil() as i32 + 1;
@@ -2078,6 +2276,29 @@ impl RouteView {
             Job::Scenery(tile) => distance_squared(tile, here),
         });
         self.workers.want(wanted.into_iter());
+    }
+
+    /// Gives the driven train's sound those of a scenery tile.
+    fn place_sounds(&mut self, tile: Tile, sounds: &[SceneSound]) {
+        let clock = self.clock as f32;
+        let Some(train) = &mut self.train else { return };
+        let signals = train.signals.as_ref();
+        let Some(drive) = &mut train.drive else {
+            return;
+        };
+        let sounds = sounds
+            .iter()
+            // What signalling runs was placed with its script's names.
+            .filter(|found| !signals.is_some_and(|s| s.is_crossing(found.sound.object)))
+            .map(|found| {
+                let mut cycle = found.cycle.clone();
+                if let Some(cycle) = &mut cycle {
+                    // As far on as what is drawn.
+                    cycle.time = (cycle.time + clock) % cycle.length;
+                }
+                (&found.sound, cycle)
+            });
+        drive.place_sounds(&self.library, Some(tile), sounds);
     }
 
     /// Whether a tile can be seen from anywhere on `here`, with `spare` tiles more.
@@ -2267,21 +2488,22 @@ impl Source {
         })
     }
 
-    fn scenery(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>) {
+    fn scenery(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>, Vec<SceneSound>) {
         let placed = self.route.scenery(tile);
         let placed = placed
             .inspect_err(|error| eprintln!("{error}"))
             .unwrap_or_default();
         let trackside = self.trackside.get_or_init(|| self.read_trackside());
         let trackside = trackside.get(&tile).into_iter().flatten();
-        let mut objects: Vec<_> = placed
-            .iter()
-            .chain(trackside)
-            .filter_map(|entity| self.loader.object(entity))
-            .collect();
+        let mut objects = Vec::new();
+        let mut sounds = Vec::new();
+        for entity in placed.iter().chain(trackside) {
+            objects.extend(self.loader.object(entity));
+            sounds.extend(self.loader.sounds(entity));
+        }
         let (track, blades) = self.track(tile);
         objects.extend(track);
-        (objects, blades)
+        (objects, blades, sounds)
     }
 
     /// The track, roads and lofts whose curves are in the tile.

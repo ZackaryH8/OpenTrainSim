@@ -22,6 +22,10 @@ pub struct VehicleBlueprint {
     pub back_pivot: f32,
     /// Metres from the origin up to the middle of the collision box (`CollisionCentreY`).
     pub collision_centre: f32,
+    /// Metres the middle of the collision box lies ahead of the origin (`CollisionCentreX`). The
+    /// game adds it to the Z of cab and passenger camera positions (IDA:
+    /// `cCabCameraUpdate` 0x180984700 adds `cRailVehicle::GetCollisionCentre`'s X).
+    pub collision_centre_x: f32,
     /// The collision box across and along, metres.
     pub collision_width: f32,
     pub collision_length: f32,
@@ -267,6 +271,15 @@ impl HeadOutCamera {
 }
 
 impl CabCamera {
+    /// The camera moved `by` metres forwards, for every viewpoint.
+    pub fn shifted(mut self, by: f32) -> Self {
+        self.offset[2] += by;
+        if let Some(window) = &mut self.window {
+            window.offset[2] += by;
+        }
+        self
+    }
+
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
         read(bytes, |root| {
             let camera = root.expect("cBlueprintLoader")?.object("Blueprint")?;
@@ -334,6 +347,7 @@ impl VehicleBlueprint {
                 front_pivot: body.find_f32("FrontPivotX").unwrap_or(0.0),
                 back_pivot: body.find_f32("BackPivotX").unwrap_or(0.0),
                 collision_centre: body.find_f32("CollisionCentreY").unwrap_or(0.0),
+                collision_centre_x: body.find_f32("CollisionCentreX").unwrap_or(0.0),
                 collision_width: body.find_f32("CollisionWidth").unwrap_or(0.0),
                 collision_length: body.find_f32("CollisionLength").unwrap_or(0.0),
                 numbering_list: body
@@ -543,8 +557,31 @@ pub enum Traction {
         /// `TractiveEffortVThrottle`; empty if the file has none.
         force_by_throttle: String,
     },
+    /// A geared or hydraulic diesel, such as the Class 166 (spec: Traction: diesel-geared).
+    Geared {
+        max_force: f32,
+        max_continuous_force: f32,
+        max_speed: f32,
+        has_thyristor_control: bool,
+        time_to_max_force: f32,
+        /// `TractiveEffortVThrottle`; empty if the file has none.
+        force_by_throttle: String,
+        /// `TractiveEffortVsGearProportion`; empty if the file has none.
+        gear_proportion: String,
+        units: Vec<GearedUnit>,
+    },
     /// Steam and the rest: the class in the file.
     Other(String),
+}
+
+/// One power unit of a geared engine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GearedUnit {
+    pub idle_rpm: f32,
+    pub max_rpm: f32,
+    pub rpm_change_per_second: f32,
+    /// Each gear's `MaxSpeed` and `MaximumTractiveEffort`.
+    pub gears: Vec<(f32, f32)>,
 }
 
 impl Default for Traction {
@@ -672,14 +709,49 @@ impl EngineSimBlueprint {
                         .text("CsvFile")?
                         .to_owned(),
                 }
-            } else if matches!(
-                system.class(),
-                "EngineSimulation::cDieselElectricSubSystemBlueprint"
-                    | "EngineSimulation::cDieselHydraulicSubSystemBlueprint"
-            ) {
-                // ASSUMPTION(Q31): the hydraulic sub-system has the same force limits, curves and
-                // power units as the electric transmission; its gearbox and torque converter
-                // (`TractiveEffortVsGearProportion`, gears) are not modelled.
+            } else if system.class() == "EngineSimulation::cDieselHydraulicSubSystemBlueprint" {
+                let curve = |field: &'static str| {
+                    system
+                        .find(field)
+                        .and_then(|container| container.find_text("CsvFile"))
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                Traction::Geared {
+                    max_force: system.f32("MaxForce")?,
+                    max_continuous_force: system.find_f32("MaxContinuousForce").unwrap_or(0.0),
+                    max_speed: system.f32("MaxSpeed")?,
+                    has_thyristor_control: system.flag("HasThyristorControl"),
+                    time_to_max_force: system.find_f32("TimeToGetToMaxForce").unwrap_or(0.0),
+                    force_by_throttle: curve("TractiveEffortVThrottle"),
+                    gear_proportion: curve("TractiveEffortVsGearProportion"),
+                    units: system
+                        .objects("PowerUnit")
+                        .map(|unit| GearedUnit {
+                            idle_rpm: unit.find_f32("IdleRpm").unwrap_or(0.0),
+                            max_rpm: unit.find_f32("MaxRpm").unwrap_or(0.0),
+                            rpm_change_per_second: unit
+                                .find_f32("MaxRpmChangePerSecond")
+                                .unwrap_or(0.0),
+                            gears: unit
+                                .find("GearBox")
+                                .map(|gearbox| {
+                                    gearbox
+                                        .objects("Gear")
+                                        .map(|gear| {
+                                            (
+                                                gear.find_f32("MaxSpeed").unwrap_or(0.0),
+                                                gear.find_f32("MaximumTractiveEffort")
+                                                    .unwrap_or(0.0),
+                                            )
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                        })
+                        .collect(),
+                }
+            } else if system.class() == "EngineSimulation::cDieselElectricSubSystemBlueprint" {
                 let units: f32 = system
                     .objects("PowerUnit")
                     .filter_map(|unit| unit.find_f32("MaxPowerAtRail"))

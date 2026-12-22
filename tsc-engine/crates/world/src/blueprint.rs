@@ -47,7 +47,10 @@ impl ObjectBlueprint {
             let object = root.expect("cBlueprintLoader")?.object("Blueprint")?;
             // The fields that hold these parts have different names in some classes.
             let parts = || object.direct_objects().flat_map(View::direct_objects);
+            // A level crossing's own model is the editor's marker; its children are what shows.
+            let marker = object.class() == "cLevelCrossingBlueprint";
             let geometry = parts()
+                .filter(|_| !marker)
                 .find_map(|part| part.find_text("GeometryID"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned);

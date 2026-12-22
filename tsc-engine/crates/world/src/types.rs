@@ -156,6 +156,33 @@ pub struct Entity {
     /// Replaces the textures of `blueprint`.
     pub reskin: Option<BlueprintId>,
     pub placement: Option<Placement>,
+    /// The route's own adjustment of each of the blueprint's children, in their order, in the
+    /// child's frame (`StaticChildrenMatrix`). Stored by column, as the blueprint's are. Empty
+    /// where the route moved nothing.
+    pub child_matrices: Vec<[f32; 16]>,
+}
+
+/// The adjustments of an object's children, or nothing if none of them does anything.
+fn child_matrices(view: View) -> Vec<[f32; 16]> {
+    const IDENTITY: [f32; 16] = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let matrices: Vec<[f32; 16]> = view
+        .objects("Component")
+        .find(|component| component.class() == "cEntityContainer")
+        .map(|container| container.float_arrays("StaticChildrenMatrix"))
+        .unwrap_or_default();
+    let same = |matrix: &[f32; 16]| {
+        matrix
+            .iter()
+            .zip(IDENTITY)
+            .all(|(a, b)| (a - b).abs() < 1e-5)
+    };
+    if matrices.iter().all(same) {
+        Vec::new()
+    } else {
+        matrices
+    }
 }
 
 impl Entity {
@@ -170,6 +197,7 @@ impl Entity {
                 .find(|component| component.class() == "cPosOri")
                 .map(Placement::from_component)
                 .transpose()?,
+            child_matrices: child_matrices(view),
         })
     }
 }
@@ -252,6 +280,26 @@ mod tests {
         let guid = Guid([0x7788_5566_1122_3344, 0x00ff_eedd_ccbb_aa99]);
         assert_eq!(guid.to_string(), "11223344-5566-7788-99aa-bbccddeeff00");
         assert!(Guid::default().is_null());
+    }
+
+    #[test]
+    fn a_placed_object_may_move_its_children() {
+        let matrices = |x: f32| {
+            format!(
+                r#"<cEntityContainer><StaticChildrenMatrix>
+                <e d:numElements="16" d:elementType="sFloat32">1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</e>
+                <e d:numElements="16" d:elementType="sFloat32">1 0 0 0 0 1 0 0 0 0 1 0 {x} 0 0 1</e>
+                </StaticChildrenMatrix></cEntityContainer>"#
+            )
+        };
+        let read = |components: &str| {
+            let xml = crate::testing::records(&crate::testing::entity(components));
+            let mut entities = crate::view::read_records(xml.as_bytes(), Entity::read).unwrap();
+            entities.remove(0).child_matrices
+        };
+        let moved = read(&matrices(2.5));
+        assert_eq!((moved.len(), moved[1][12]), (2, 2.5));
+        assert!(read(&matrices(0.0)).is_empty());
     }
 
     #[test]

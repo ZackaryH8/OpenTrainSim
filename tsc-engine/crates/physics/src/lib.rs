@@ -18,7 +18,8 @@ pub use brake_gear::{
     Valve,
 };
 pub use consist::{
-    Car, Consist, Controls, DEFAULT_BRAKE, Diesel, Electric, EmergencyEvent, Engine, Resistance,
+    Car, Consist, Controls, DEFAULT_BRAKE, Diesel, Electric, EmergencyEvent, Engine, Gear,
+    GearUnit, Geared, Resistance,
 };
 pub use curve::Curve;
 pub use dynamic_brake::DynamicBrake;

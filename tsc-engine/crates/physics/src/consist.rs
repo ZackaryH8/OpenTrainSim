@@ -4,6 +4,8 @@ use crate::{BAR_PER_PSI, BrakeGear, Curve, DynamicBrake, Pipes, STEP};
 const NEWTONS_PER_POUND_FORCE: f32 = 4.448_221_6;
 /// The game turns m/s into the mph of its curves with this, not 2.23694.
 const MPH_FACTOR: f32 = 2.25;
+/// Metres per second to miles per hour, as the gear curve uses it.
+const MPH_SCALE: f32 = 2.2369;
 const GRAVITY: f32 = 9.81;
 /// Slopes gentler than this (1 in 150) count as level.
 const LEVEL_SLOPE: f32 = 1.0 / 150.0;
@@ -52,11 +54,179 @@ pub struct Diesel {
     pub force_by_throttle: Curve,
 }
 
+/// One gear of a geared power unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gear {
+    /// Top speed, mph.
+    pub top_speed: f32,
+    /// Tractive effort, kN.
+    pub effort: f32,
+}
+
+/// A power unit with a gearbox (`cDieselGearedPowerUnitBlueprint`) and its state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GearUnit {
+    pub idle_rpm: f32,
+    pub max_rpm: f32,
+    /// `MaxRpmChangePerSecond`.
+    pub rpm_rate: f32,
+    pub gears: Vec<Gear>,
+    rpm: f32,
+    /// 0 is neutral, then 1 for the first of `gears`.
+    gear: usize,
+}
+
+impl GearUnit {
+    pub fn new(idle_rpm: f32, max_rpm: f32, rpm_rate: f32, gears: Vec<Gear>) -> Self {
+        Self {
+            idle_rpm,
+            max_rpm,
+            rpm_rate,
+            gears,
+            rpm: idle_rpm,
+            gear: 0,
+        }
+    }
+
+    pub fn gear(&self) -> usize {
+        self.gear
+    }
+
+    pub fn rpm(&self) -> f32 {
+        self.rpm
+    }
+
+    fn top(&self, gear: usize) -> f32 {
+        gear.checked_sub(1)
+            .and_then(|index| self.gears.get(index))
+            .map_or(0.0, |gear| gear.top_speed)
+    }
+
+    /// Picks the gear and moves the RPM (spec: Traction: diesel-geared).
+    fn update(&mut self, dt: f32, speed: f32, throttle: f32, driving: bool) {
+        let wheel = MPH_FACTOR * speed;
+        // ASSUMPTION(Q31): the auto-shift thresholds are the ones in the spec: up when `2.25|v|`
+        // reaches the gear's top speed, down below the previous gear's; with no throttle one gear
+        // down per update. From neutral it takes the lowest gear that is not out of range.
+        if throttle > 0.0 {
+            let mut gear = self.gear.max(1);
+            while gear < self.gears.len() && wheel >= self.top(gear) {
+                gear += 1;
+            }
+            while gear > 1 && wheel < self.top(gear - 1) {
+                gear -= 1;
+            }
+            self.gear = gear.min(self.gears.len());
+        } else {
+            self.gear = self.gear.saturating_sub(1);
+        }
+        let target = if self.gear > 0 && !driving {
+            let top = self.top(self.gear);
+            if top > 0.0 {
+                (wheel / top * self.max_rpm).clamp(self.idle_rpm, self.max_rpm)
+            } else {
+                self.idle_rpm
+            }
+        } else {
+            self.idle_rpm + throttle * (self.max_rpm - self.idle_rpm)
+        };
+        let step = self.rpm_rate * dt;
+        self.rpm += (target - self.rpm).clamp(-step, step);
+        self.rpm = self.rpm.max(self.idle_rpm);
+    }
+
+    /// The unit's force, kN (spec: Traction: diesel-geared, rule 3).
+    fn force(&self, speed: f32, driving: bool, proportion: &Curve) -> f32 {
+        let Some(gear) = self.gear.checked_sub(1).and_then(|i| self.gears.get(i)) else {
+            return 0.0;
+        };
+        if !driving || self.max_rpm <= 0.0 || MPH_FACTOR * speed >= gear.top_speed {
+            return 0.0;
+        }
+        let share = if proportion.is_empty() {
+            1.0
+        } else {
+            let low = self.top(self.gear - 1);
+            let span = gear.top_speed - low;
+            if span > 0.0 {
+                proportion.at((MPH_SCALE * speed - low) / span)
+            } else {
+                1.0
+            }
+        };
+        self.rpm / self.max_rpm * share * gear.effort
+    }
+}
+
+/// A geared or hydraulic diesel's traction settings (spec: Traction: diesel-geared).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Geared {
+    /// `MaxForce`, in thousands of pounds-force.
+    pub max_force: f32,
+    /// `MaxContinuousForce`, the same; 0 for none.
+    pub max_continuous_force: f32,
+    /// `MaxSpeed`, mph.
+    pub max_speed: f32,
+    pub thyristor: bool,
+    pub time_to_max_force: f32,
+    /// `TractiveEffortVThrottle`: kN against percent throttle. Empty for none.
+    pub force_by_throttle: Curve,
+    /// `TractiveEffortVsGearProportion`. Empty for none.
+    pub gear_proportion: Curve,
+    pub units: Vec<GearUnit>,
+    /// The sum of the units' force at the last update, kN, before the ramp.
+    force: f32,
+}
+
+impl Geared {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        max_force: f32,
+        max_continuous_force: f32,
+        max_speed: f32,
+        thyristor: bool,
+        time_to_max_force: f32,
+        force_by_throttle: Curve,
+        gear_proportion: Curve,
+        units: Vec<GearUnit>,
+    ) -> Self {
+        Self {
+            max_force,
+            max_continuous_force,
+            max_speed,
+            thyristor,
+            time_to_max_force,
+            force_by_throttle,
+            gear_proportion,
+            units,
+            force: 0.0,
+        }
+    }
+
+    fn update(&mut self, dt: f32, speed: f32, throttle: f32, driving: bool) {
+        let mut total = 0.0;
+        for unit in &mut self.units {
+            unit.update(dt, speed, throttle, driving);
+            total += unit.force(speed, driving, &self.gear_proportion);
+        }
+        let mut limit = NEWTONS_PER_POUND_FORCE * self.max_force;
+        if self.max_continuous_force > 0.0 {
+            limit = limit.min(NEWTONS_PER_POUND_FORCE * self.max_continuous_force);
+        }
+        total = total.min(limit);
+        if !self.thyristor && !self.force_by_throttle.is_empty() {
+            total = total.min(self.force_by_throttle.at(100.0 * throttle));
+        }
+        self.force = total.max(0.0);
+    }
+}
+
 /// The engine of a powered vehicle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Engine {
     Electric(Electric),
     Diesel(Diesel),
+    Geared(Geared),
 }
 
 impl Engine {
@@ -64,6 +234,7 @@ impl Engine {
         match self {
             Self::Electric(engine) => engine.max_force,
             Self::Diesel(engine) => engine.max_force,
+            Self::Geared(engine) => engine.max_force,
         }
     }
 
@@ -71,6 +242,16 @@ impl Engine {
         match self {
             Self::Electric(engine) => engine.max_speed,
             Self::Diesel(engine) => engine.max_speed,
+            Self::Geared(engine) => engine.max_speed,
+        }
+    }
+
+    /// `MaxForce` and `TimeToGetToMaxForce` for engines whose force builds up.
+    fn ramp(&self) -> Option<(f32, f32)> {
+        match self {
+            Self::Electric(_) => None,
+            Self::Diesel(engine) => Some((engine.max_force, engine.time_to_max_force)),
+            Self::Geared(engine) => Some((engine.max_force, engine.time_to_max_force)),
         }
     }
 }
@@ -121,8 +302,11 @@ impl Car {
             Some(Engine::Electric(engine)) => {
                 throttle * engine.force_by_speed.at(MPH_FACTOR * speed)
             }
+            Some(Engine::Geared(engine)) => engine.force,
             Some(Engine::Diesel(engine)) => {
                 let by_speed = engine.force_by_speed.at(MPH_FACTOR * speed);
+                // ASSUMPTION(Q17): the unit power is the flat `MaxPowerAtRail` sum; the game's
+                // `0.7457*MaxPower*1.25*(1.4x-0.6x^2)` of the RPM fraction `x` needs the idle RPM.
                 let by_power = if speed > 0.0 {
                     engine.power / speed
                 } else {
@@ -130,9 +314,8 @@ impl Car {
                 };
                 let mut force = by_speed.min(by_power);
                 if engine.thyristor {
-                    // ASSUMPTION(Q17): with thyristor control the force follows the throttle
-                    // in proportion; the spec only gives the `MaxForce` limit.
-                    force = (throttle * force).min(NEWTONS_PER_POUND_FORCE * engine.max_force);
+                    // The throttle scales the `MaxForce` limit, not the curve.
+                    force = force.min(throttle * NEWTONS_PER_POUND_FORCE * engine.max_force);
                 } else if !engine.force_by_throttle.is_empty() {
                     force = force.min(engine.force_by_throttle.at(100.0 * throttle));
                 } else {
@@ -263,24 +446,41 @@ impl Consist {
 
     /// Runs `seconds` in fixed steps and returns how far the train went, metres, negative
     /// backwards. `slope` is the rise per metre along the track in the direction the first car
-    /// faces (positive uphill) and is taken as constant over this time.
+    /// faces (positive uphill), the same under every bogie, and is taken as constant over this time.
     pub fn advance(&mut self, seconds: f64, controls: Controls, slope: f32) -> f64 {
+        let force = self.uniform_gradient_force(slope);
+        self.run(seconds, controls, force)
+    }
+
+    /// Like `advance`, but each car's bogies have their own slope: `slopes[car][bogie]`, rise per
+    /// metre in the direction the train runs (spec: Gradient, rule 2). A car missing from
+    /// `slopes`, or with an empty list, feels none.
+    pub fn advance_by_bogie(
+        &mut self,
+        seconds: f64,
+        controls: Controls,
+        slopes: &[Vec<f32>],
+    ) -> f64 {
+        let force = self.bogie_gradient_force(slopes);
+        self.run(seconds, controls, force)
+    }
+
+    fn run(&mut self, seconds: f64, controls: Controls, gradient: f64) -> f64 {
         self.spare += seconds.max(0.0);
         let mut moved = 0.0;
         while self.spare >= STEP {
             self.spare -= STEP;
-            moved += self.step(controls, slope);
+            moved += self.step(controls, gradient);
         }
         moved
     }
 
-    fn step(&mut self, controls: Controls, slope: f32) -> f64 {
+    fn step(&mut self, controls: Controls, gradient: f64) -> f64 {
         let mass = f64::from(self.mass());
         if mass <= 0.0 {
             return 0.0;
         }
         let drive = self.drive_force(controls);
-        let gradient = self.gradient_force(slope);
         let push = drive + gradient;
         let (rolling, drag) = self.resistance();
         let speed = self.speed;
@@ -520,6 +720,16 @@ impl Consist {
             0.0
         } * facing;
         let throttle = controls.throttle.clamp(0.0, 1.0);
+        for car in &mut self.cars {
+            if let Some(Engine::Geared(engine)) = &mut car.engine {
+                engine.update(
+                    STEP as f32,
+                    self.speed.abs() as f32,
+                    throttle,
+                    direction != 0.0,
+                );
+            }
+        }
         let mut total = 0.0;
         let mut first = true;
         self.built.resize(self.cars.len(), 0.0);
@@ -533,11 +743,11 @@ impl Consist {
                     .any(|gear| gear.cylinder() > limit)
             });
             let mut wanted = car.pull(self.speed, throttle);
-            if let Engine::Diesel(diesel) = engine {
+            if let Some((max_force, time)) = engine.ramp() {
                 // Rising force builds up no faster than `MaxForce` per `TimeToGetToMaxForce`.
                 let built = &mut self.built[index];
-                let rise = NEWTONS_PER_POUND_FORCE * diesel.max_force * STEP as f32
-                    / diesel.time_to_max_force.max(f32::EPSILON);
+                let rise =
+                    NEWTONS_PER_POUND_FORCE * max_force * STEP as f32 / time.max(f32::EPSILON);
                 *built = if wanted > *built {
                     wanted.min(*built + rise)
                 } else {
@@ -569,12 +779,26 @@ impl Consist {
     }
 
     /// Pull of gravity along the track, kN (spec: Gradient).
-    fn gradient_force(&self, slope: f32) -> f64 {
+    fn uniform_gradient_force(&self, slope: f32) -> f64 {
         if slope.is_nan() || slope.abs() < LEVEL_SLOPE {
             return 0.0;
         }
         let blueprint: f32 = self.cars.iter().map(Car::blueprint_mass).sum();
         f64::from(-slope * blueprint * GRAVITY)
+    }
+
+    /// Each bogie carries its share of the blueprint mass and has its own 1 in 150 limit.
+    fn bogie_gradient_force(&self, slopes: &[Vec<f32>]) -> f64 {
+        let mut total = 0.0;
+        for (car, slopes) in self.cars.iter().zip(slopes) {
+            let share = car.blueprint_mass() / slopes.len().max(1) as f32;
+            for &slope in slopes {
+                if !slope.is_nan() && slope.abs() >= LEVEL_SLOPE {
+                    total += f64::from(-slope * share * GRAVITY);
+                }
+            }
+        }
+        total
     }
 
     /// The rolling force and the drag per speed squared, summed over the cars, kN.
@@ -671,7 +895,8 @@ mod tests {
     }
 
     fn acceleration(mut train: Consist, controls: Controls, slope: f32) -> f64 {
-        train.step(controls, slope);
+        let gradient = train.uniform_gradient_force(slope);
+        train.step(controls, gradient);
         train.acceleration
     }
 
@@ -719,6 +944,24 @@ mod tests {
         );
         train.step(COAST, 0.0);
         assert_eq!(train.effort(), 0.0);
+    }
+
+    #[test]
+    fn each_bogie_feels_its_own_slope() {
+        let train = class_375();
+        let cars = train.cars.len();
+        let steep = 1.0 / 93.0;
+        // Two bogies per car, one on a steep slope and one on a gentle one: half the pull.
+        let mixed = vec![vec![-steep, 0.001]; cars];
+        let all = vec![vec![-steep, -steep]; cars];
+        let half = train.bogie_gradient_force(&mixed);
+        let full = train.bogie_gradient_force(&all);
+        assert!(full > 0.0);
+        assert!((half - full / 2.0).abs() < 1e-3 * full, "{half} {full}");
+        // All bogies on the same slope give the uniform force.
+        let uniform = train.uniform_gradient_force(-steep);
+        assert!((full - uniform).abs() < 1e-3 * full, "{full} {uniform}");
+        assert_eq!(train.bogie_gradient_force(&[]), 0.0);
     }
 
     #[test]
@@ -934,6 +1177,92 @@ mod tests {
         // Falling is not slowed.
         train.step(COAST, 0.0);
         assert_eq!(train.effort(), 0.0);
+    }
+
+    #[test]
+    fn thyristor_throttle_scales_the_max_force_limit_not_the_curve() {
+        let diesel = diesel(true, false);
+        let mut slow = diesel.clone();
+        slow.max_force = 5.0; // half of 22.2 kN is 11.1 kN, below the curve's 30 kN.
+        let train = loco(slow);
+        let car = &train.cars[0];
+        let want = 0.5 * NEWTONS_PER_POUND_FORCE * 5.0;
+        assert!((car.pull(0.0, 0.5) - want).abs() < 1e-4);
+        // With a large `MaxForce` the curve is the limit, whatever the throttle: not 0.5 * 30.
+        let big = loco(diesel);
+        assert_eq!(big.cars[0].pull(0.0, 0.5), 30.0);
+    }
+
+    fn geared() -> Geared {
+        let gears = vec![
+            Gear {
+                top_speed: 20.0,
+                effort: 50.0,
+            },
+            Gear {
+                top_speed: 40.0,
+                effort: 40.0,
+            },
+        ];
+        Geared::new(
+            55.0,
+            0.0,
+            100.0,
+            true,
+            0.1,
+            Curve::new(vec![]),
+            Curve::new(vec![]),
+            vec![GearUnit::new(500.0, 1800.0, 2000.0, gears)],
+        )
+    }
+
+    fn engine_force(train: &Consist) -> f32 {
+        match &train.cars[0].engine {
+            Some(Engine::Geared(engine)) => engine.force,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_geared_engine_shifts_and_pulls_by_rpm() {
+        let mut train = Consist::new(vec![car(80.0, Some(Engine::Geared(geared())), false)]);
+        // Standing: first gear, RPM up to the maximum, the gear's full effort.
+        for _ in 0..120 {
+            train.speed = 0.0;
+            train.step(FULL, 0.0);
+        }
+        assert!(
+            (engine_force(&train) - 50.0).abs() < 1e-3,
+            "{}",
+            engine_force(&train)
+        );
+        // 10 m/s is 22.5 on the gear scale: past the first gear's 20, so second gear.
+        for _ in 0..120 {
+            train.speed = 10.0;
+            train.step(FULL, 0.0);
+        }
+        assert!(
+            (engine_force(&train) - 40.0).abs() < 1e-3,
+            "{}",
+            engine_force(&train)
+        );
+        // `TractiveForceVSpeed` is not read: the force beyond the top gear's speed is 0.
+        for _ in 0..120 {
+            train.speed = 20.0;
+            train.step(FULL, 0.0);
+        }
+        assert_eq!(engine_force(&train), 0.0);
+        // Neutral reverser: no force.
+        let mut neutral = Consist::new(vec![car(80.0, Some(Engine::Geared(geared())), false)]);
+        let idle = Controls {
+            throttle: 1.0,
+            reverser: 0.0,
+            ..COAST
+        };
+        for _ in 0..120 {
+            neutral.step(idle, 0.0);
+        }
+        assert_eq!(engine_force(&neutral), 0.0);
     }
 
     #[test]

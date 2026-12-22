@@ -9,6 +9,7 @@ mod animations;
 mod blueprint;
 mod cab;
 mod consist_blueprint;
+mod crossing;
 mod error;
 mod follow;
 mod ground;
@@ -18,6 +19,7 @@ mod network;
 mod path;
 mod route;
 mod scenario;
+mod signal;
 mod sky;
 #[cfg(test)]
 mod testing;
@@ -39,6 +41,7 @@ pub use blueprint::{
 };
 pub use cab::{CabElement, Movement};
 pub use consist_blueprint::{ConsistBlueprint, ConsistEntry};
+pub use crossing::CrossingBlueprint;
 pub use error::Error;
 pub use follow::{TrackFollower, TrackGraph};
 pub use ground::{CellLayer, GroundCells, GroundStyle, GroundTexture, HeightGrid};
@@ -58,6 +61,7 @@ pub use scenario::{
     NetworkChanges, SavedState, Scenario, ScenarioProperties, SpawnPoint, Target, Vehicle,
     VehicleKind, read_consists, read_junction_saves, read_network_changes,
 };
+pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours};
 pub use tile::{GroundLayer, GroundMix, Terrain, read_ground_mix, read_scenery, read_terrain};
 pub use track_rules::TrackRules;

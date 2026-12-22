@@ -45,12 +45,21 @@ fn frame(forward: Vec3, roll: f32) -> Option<Mat3> {
 }
 
 /// A bogie's pose from its first and last axle. `axle` answers for an offset along the
-/// vehicle from the bogie's middle. A bogie with one axle follows the track under it.
-pub fn bogie(bogie: &Bogie, axle: impl Fn(f32) -> Option<Axle>) -> Option<Frame> {
+/// vehicle from the bogie's middle. A bogie with fewer than two axles keeps its `previous` pose;
+/// the first time, it follows the track under its axle.
+pub fn bogie(
+    bogie: &Bogie,
+    previous: Option<Frame>,
+    axle: impl Fn(f32) -> Option<Axle>,
+) -> Option<Frame> {
+    if bogie.axles.len() < 2
+        && let Some(frame) = previous
+    {
+        return Some(frame);
+    }
     let (&front_offset, &rear_offset) = (bogie.axles.first()?, bogie.axles.last()?);
     let front = axle(front_offset)?;
     let rear = axle(rear_offset)?;
-    // ASSUMPTION(Q64): the game leaves a bogie with fewer than two axles where it was.
     let forward = if bogie.axles.len() < 2 {
         rear.tangent.try_normalize()?
     } else {
@@ -128,11 +137,28 @@ mod tests {
     fn place(bogies: &[Bogie], radius: f64) -> (Vec<Frame>, Placement) {
         let frames: Vec<_> = bogies
             .iter()
-            .map(|b| bogie(b, |o| Some(on_curve(radius, f64::from(b.pivot + o)))).expect("a bogie"))
+            .map(|b| {
+                bogie(b, None, |o| Some(on_curve(radius, f64::from(b.pivot + o)))).expect("a bogie")
+            })
             .collect();
         let pairs: Vec<_> = bogies.iter().zip(frames.iter().copied()).collect();
         let body = body(&pairs).expect("a body");
         (frames, body)
+    }
+
+    #[test]
+    fn a_bogie_with_one_axle_keeps_its_previous_pose() {
+        let mut single = rig(0.0, 0.0);
+        single.axles = vec![0.0];
+        let before = Frame {
+            centre: DVec3::new(1.0, 2.0, 3.0),
+            axes: Mat3::IDENTITY,
+        };
+        let kept = bogie(&single, Some(before), |o| Some(on_curve(1e9, f64::from(o))));
+        assert_eq!(kept, Some(before));
+        // The first time it follows the track under its axle.
+        let first = bogie(&single, None, |o| Some(on_curve(1e9, f64::from(o)))).unwrap();
+        assert!(first.axes.z_axis.z > 0.99);
     }
 
     #[test]

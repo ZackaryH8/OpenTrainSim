@@ -12,13 +12,14 @@ use controls::ControlSet;
 use glam::Mat3;
 use physics::{Car, Consist, Controls, Curve, Diesel, Electric, Engine, Resistance};
 use script::{
-    Callback, Message, ScenarioState, ScriptHost, ScriptId, ScriptKind, TrackProfile, Value,
-    VehicleObject,
+    Callback, Message, RestrictiveSignal, ScenarioState, ScriptHost, ScriptId, ScriptKind,
+    SignalsNear, TrackProfile, Value, VehicleObject,
 };
+use signalling::{PlacedSound, Restrictive};
 use winit::keyboard::KeyCode;
 use world::{
-    Action, CabCamera, EngineSimBlueprint, InputMapper, Modifiers, Traction, VehicleBlueprint,
-    read_curve,
+    Action, CabCamera, EngineSimBlueprint, Guid, InputMapper, Modifiers, Traction,
+    VehicleBlueprint, read_curve,
 };
 
 use crate::animate::{Animator, Update};
@@ -26,6 +27,7 @@ use crate::audio::{Audio, AudioVehicle, Under};
 use crate::cab_input::CabInput;
 use crate::hud::{Lever, Reading};
 use crate::loader::Result;
+use crate::placed_sound::Cycle;
 
 const DOORS: [&str; 2] = ["DoorsOpenCloseRight", "DoorsOpenCloseLeft"];
 
@@ -149,6 +151,8 @@ pub struct Drive {
     audio: Option<Audio>,
     /// Each vehicle's right, up and forward in the world.
     axes: Vec<Mat3>,
+    /// The slope under each bogie of each vehicle, if the route knows them.
+    bogie_slopes: Option<Vec<Vec<f32>>>,
     /// Which vehicle is driven.
     driver: usize,
     /// The power asked for at the last step, for cancelling the dynamic brake.
@@ -215,12 +219,20 @@ impl Drive {
             bytes
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| CabCamera::read(&bytes).map_err(|e| e.to_string()))
+                .map(|camera| camera.shifted(blueprint.collision_centre_x))
                 .map_err(|error| eprintln!("{}: {error}", id.path))
                 .ok()
         });
         let cab_model = library
             .find_model(&blueprint.cab_interior)
             .map(|(path, _)| path);
+        println!(
+            "cab: {} at {:?}",
+            cab_model
+                .as_ref()
+                .map_or("no model".into(), |p| p.display().to_string()),
+            cab.map(|cab| cab.offset),
+        );
         let mut controls = ControlSet::new(blueprint.controls.clone());
         controls.set_level(LEVEL);
         let (power, brake) = if controls.exists("ThrottleAndBrake") {
@@ -400,6 +412,7 @@ impl Drive {
             audio,
             scenario,
             axes: vec![Mat3::IDENTITY; count],
+            bogie_slopes: None,
             driver,
             cab_input,
             last_throttle: 0.0,
@@ -471,7 +484,7 @@ impl Drive {
         })
     }
 
-    fn controls(&self) -> Ref<'_, ControlSet> {
+    pub fn controls(&self) -> Ref<'_, ControlSet> {
         Ref::map(self.vehicle.borrow(), |vehicle| &vehicle.controls)
     }
 
@@ -568,6 +581,12 @@ impl Drive {
         self.controls_mut().set_value(name, value);
     }
 
+    /// The slope under each bogie of each vehicle, rise per metre in the direction the train
+    /// runs. Without it every bogie has the `advance` slope.
+    pub fn set_bogie_slopes(&mut self, slopes: Vec<Vec<f32>>) {
+        self.bogie_slopes = Some(slopes);
+    }
+
     /// Updates a vehicle's world position, for script calls such as `getNearPosition` and for
     /// its sounds, and which way its axes point.
     pub fn set_place(&mut self, vehicle: usize, position: [f32; 3], axes: Mat3) {
@@ -645,7 +664,10 @@ impl Drive {
         self.apply_to_consist();
         self.apply_brake_failures();
         let levers = Controls::read(&self.controls());
-        let moved = self.consist.advance(seconds, levers, slope);
+        let moved = match &self.bogie_slopes {
+            Some(slopes) => self.consist.advance_by_bogie(seconds, levers, slopes),
+            None => self.consist.advance(seconds, levers, slope),
+        };
         self.show_brake_gauges();
         self.animate(seconds as f32, moved);
         if let Some(audio) = &mut self.audio {
@@ -678,10 +700,95 @@ impl Drive {
         self.audio.as_ref().map_or(&[], Audio::bogie_places)
     }
 
+    /// Sounds by the line, heard with the train's: those of a scenery `tile`, or with `None`
+    /// those of the objects scripts run.
+    pub fn place_sounds<'a>(
+        &mut self,
+        library: &Library,
+        tile: Option<[i32; 2]>,
+        sounds: impl Iterator<Item = (&'a PlacedSound, Option<Cycle>)>,
+    ) {
+        if let Some(audio) = &mut self.audio {
+            audio.place(library, tile, sounds);
+        }
+    }
+
+    /// Drops the sounds of the scenery tiles that are not ones to `keep`.
+    pub fn keep_sound_tiles(&mut self, keep: impl Fn([i32; 2]) -> bool) {
+        if let Some(audio) = &mut self.audio {
+            audio.keep_tiles(keep);
+        }
+    }
+
+    pub fn set_parameter(&mut self, object: Guid, child: &str, name: &str, value: f32) {
+        if let Some(audio) = &mut self.audio {
+            audio.set_parameter(object, child, name, value);
+        }
+    }
+
     /// What the track under the train is like, for its sounds.
     pub fn set_track(&mut self, under: Under) {
         if let Some(audio) = &mut self.audio {
             audio.set_track(under);
+        }
+    }
+
+    /// What the scripts' scenario and global calls see, for the signal scripts to share.
+    pub fn scenario(&self) -> Rc<RefCell<ScenarioState>> {
+        self.scenario.clone()
+    }
+
+    /// The signals on the line that show warning or stop: how far each is ahead of the front
+    /// of the train, or behind its rear. `train` as for [`set_line`](Self::set_line).
+    pub fn set_signals(
+        &mut self,
+        ahead: &[Restrictive],
+        behind: &[Restrictive],
+        (back, front): (f32, f32),
+    ) {
+        let at = |signal: &Restrictive, at: f32| RestrictiveSignal {
+            at,
+            state: signal.state,
+            map_pro_state: signal.map_pro_state,
+        };
+        let near = Rc::new(SignalsNear {
+            forwards: ahead.iter().map(|s| at(s, front + s.distance)).collect(),
+            backwards: behind.iter().map(|s| at(s, back - s.distance)).collect(),
+        });
+        for object in &self.fleet {
+            object.borrow_mut().state.signals = near.clone();
+        }
+    }
+
+    /// A signal's `SendConsistMessage`. The game reads the number: 15 is for the scripts'
+    /// `OnCustomSignalMessage`, 11 the built-in AWS; the others are its own safety systems
+    /// (spec: `signalling.md`).
+    pub fn signal_message(&mut self, message: i32, argument: &str) {
+        match message {
+            15 => {
+                let heard = Callback::new("OnCustomSignalMessage", vec![Value::str(argument)]);
+                for object in &self.fleet {
+                    if object.borrow().state.is_engine {
+                        let object: script::ObjectRef = object.clone();
+                        self.host.deliver_to_object(&object, &heard);
+                    }
+                }
+                self.show_log();
+            }
+            // ASSUMPTION(Q86): AWS only sets the controls a cab's own AWS shows.
+            11 => {
+                let mut controls = self.controls_mut();
+                let count = if argument == "clear" {
+                    "AWSClearCount"
+                } else {
+                    "AWSWarnCount"
+                };
+                controls.set_value("AWSReset", 1.0);
+                if let Some(value) = controls.value(count) {
+                    controls.set_value(count, value + 1.0);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1137,7 +1244,7 @@ fn find_mapper(library: &Library, blueprint: &Path, names: &[String; 3]) -> Opti
 
 /// A mapper named by the blueprint but kept elsewhere in the same pack, such as `Class365/AP/InputMappers`
 /// for a livery in `Class365/NSE_AP`. ASSUMPTION: the game finds mappers by name across the pack
-/// (IDA: `iInputMapper::FindInputMapper`); only the pack of the vehicle is searched here.
+/// (IDA: `iInputMapper::FindInputMapper`); the vehicle's pack is searched first, then the others of its provider.
 fn find_mapper_in_pack(library: &Library, blueprint: &Path, name: &str) -> Option<PathBuf> {
     fn search(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
         let mut inside = Vec::new();
@@ -1166,8 +1273,17 @@ fn find_mapper_in_pack(library: &Library, blueprint: &Path, name: &str) -> Optio
     }
     let inside = blueprint.strip_prefix(library.root()).ok()?;
     let mut parts = inside.components();
-    let pack = library.root().join(parts.next()?).join(parts.next()?);
-    search(&pack, name, 6)
+    let provider = library.root().join(parts.next()?);
+    let pack = provider.join(parts.next()?);
+    // A pack may name a mapper of another by the same provider (the Class 465 pack's Class 365s
+    // use `365_AP` of the ECMLS pack).
+    search(&pack, name, 6).or_else(|| {
+        std::fs::read_dir(&provider)
+            .ok()?
+            .flatten()
+            .filter(|other| other.path() != pack && other.path().is_dir())
+            .find_map(|other| search(&other.path(), name, 6))
+    })
 }
 
 /// A key as the mapper files write it.
@@ -1449,6 +1565,43 @@ fn open_car(library: &Library, path: &Path) -> Result<(Car, VehicleBlueprint, Op
                     force_by_throttle: curve(&force_by_throttle)?,
                 }));
             }
+            Traction::Geared {
+                max_force,
+                max_continuous_force,
+                max_speed,
+                has_thyristor_control,
+                time_to_max_force,
+                force_by_throttle,
+                gear_proportion,
+                units,
+            } => {
+                let units = units
+                    .into_iter()
+                    .map(|unit| {
+                        let gears = unit
+                            .gears
+                            .into_iter()
+                            .map(|(top_speed, effort)| physics::Gear { top_speed, effort })
+                            .collect();
+                        physics::GearUnit::new(
+                            unit.idle_rpm,
+                            unit.max_rpm,
+                            unit.rpm_change_per_second,
+                            gears,
+                        )
+                    })
+                    .collect();
+                car.engine = Some(Engine::Geared(physics::Geared::new(
+                    max_force,
+                    max_continuous_force,
+                    max_speed,
+                    has_thyristor_control,
+                    time_to_max_force,
+                    curve(&force_by_throttle)?,
+                    curve(&gear_proportion)?,
+                    units,
+                )));
+            }
             Traction::Other(class) => {
                 eprintln!("{class} is not done yet: this vehicle has no power");
             }
@@ -1458,7 +1611,7 @@ fn open_car(library: &Library, path: &Path) -> Result<(Car, VehicleBlueprint, Op
 }
 
 /// A script's path, which starts at the game's folder, as a path in `Assets`.
-fn in_assets(path: &str) -> String {
+pub(crate) fn in_assets(path: &str) -> String {
     let path = path.replace('\\', "/");
     match path.split_once('/') {
         Some((root, rest)) if root.eq_ignore_ascii_case("Assets") => rest.to_string(),
