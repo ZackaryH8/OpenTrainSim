@@ -109,7 +109,33 @@ const LOG_LIMIT: usize = 200;
 /// The distances of each vehicle's front and rear on a [`TrackProfile`].
 pub type Places = Vec<(f32, f32)>;
 
+/// Seconds the driver has to acknowledge an AWS warning.
+const AWS_TIME: f32 = 3.7;
+
+/// Where the built-in AWS is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Aws {
+    Idle,
+    /// Seconds left to acknowledge.
+    Warning(f32),
+    /// Time ran out: the emergency brake stays on until reset.
+    Braking,
+}
+
+impl Aws {
+    /// One frame: a reset ends it; else the time runs down and, out, the brake stays on.
+    fn step(self, seconds: f32, reset: bool) -> Self {
+        match self {
+            Self::Idle => Self::Idle,
+            _ if reset => Self::Idle,
+            Self::Warning(left) if left - seconds > 0.0 => Self::Warning(left - seconds),
+            Self::Warning(_) | Self::Braking => Self::Braking,
+        }
+    }
+}
+
 pub struct Drive {
+    aws: Aws,
     consist: Consist,
     /// The driven vehicle: its levers, and what its scripts see and set.
     vehicle: Rc<RefCell<VehicleObject>>,
@@ -410,6 +436,7 @@ impl Drive {
             scenario,
             axes: vec![Mat3::IDENTITY; count],
             bogie_slopes: None,
+            aws: Aws::Idle,
             driver,
             cab_input,
             last_throttle: 0.0,
@@ -657,6 +684,7 @@ impl Drive {
             // that only a script turns into power (`ThrottleAndBrake`) gives none without one.
             self.controls_mut().update(seconds);
         }
+        self.update_aws(seconds);
         self.work_brake_controls();
         self.apply_to_consist();
         self.apply_brake_failures();
@@ -772,18 +800,30 @@ impl Drive {
                 }
                 self.show_log();
             }
-            // ASSUMPTION(Q86): AWS only sets the controls a cab's own AWS shows.
+            // The built-in AWS (`cEngine::vf10`): nothing without an `AWSReset` control. A warning
+            // starts a 3.7 s timer that the driver stops with `AWSReset`.
+            // ASSUMPTION(Q86): the game's global mode, which has to be 2 for this and for TPWS,
+            // is taken as true; its meaning is not known.
             11 => {
                 let mut controls = self.controls_mut();
-                let count = if argument == "clear" {
-                    "AWSClearCount"
-                } else {
-                    "AWSWarnCount"
-                };
-                controls.set_value("AWSReset", 1.0);
-                if let Some(value) = controls.value(count) {
-                    controls.set_value(count, value + 1.0);
+                if !controls.exists("AWSReset") {
+                    return;
                 }
+                controls.set_value("AWS", 0.0);
+                controls.set_value("AWSReset", 0.0);
+                if argument == "clear" {
+                    if let Some(value) = controls.value("AWSClearCount") {
+                        controls.set_value("AWSClearCount", value + 1.0);
+                    }
+                } else {
+                    controls.set_value("AWSWarnCount", 1.0);
+                    drop(controls);
+                    self.aws = Aws::Warning(AWS_TIME);
+                }
+            }
+            // TPWS (`cEngine::vf11`): these two arguments brake in emergency.
+            12 if matches!(argument, "blocked" | "overspeed2") => {
+                self.controls_mut().set_value("EmergencyBrake", 1.0);
             }
             _ => {}
         }
@@ -879,6 +919,26 @@ impl Drive {
                 cylinder,
                 Units::Inches,
             );
+        }
+    }
+
+    /// The AWS timer (`cEngine::UpdateAWSTimer`): the driver's `AWSReset` clears the warning,
+    /// otherwise when `AWS_TIME` has run out the `EmergencyBrake` is held on until it does.
+    fn update_aws(&mut self, seconds: f64) {
+        if self.aws == Aws::Idle {
+            return;
+        }
+        let reset = self.controls().value("AWSReset").is_some_and(|v| v > 0.0);
+        self.aws = self.aws.step(seconds as f32, reset);
+        let mut controls = self.controls_mut();
+        match self.aws {
+            Aws::Idle if reset => {
+                for name in ["AWS", "AWSReset", "AWSWarnCount"] {
+                    controls.set_value(name, 0.0);
+                }
+            }
+            Aws::Braking => controls.set_value("EmergencyBrake", 1.0),
+            _ => {}
         }
     }
 
@@ -1470,6 +1530,12 @@ fn open_car(library: &Library, path: &Path) -> Result<(Car, VehicleBlueprint, Op
         brake: physics::DEFAULT_BRAKE,
         brake_gear: None,
         loco_gear: None,
+        // A loco brake lever nobody drives sits at its default.
+        loco_lever: vehicle
+            .controls
+            .iter()
+            .find(|setting| setting.name == "EngineBrakeControl")
+            .map(|setting| controls::read_brake_lever(setting, setting.limit(setting.default))),
         dynamic_brake: None,
         power_cut: None,
         anti_slip_pressure: 0.0,
@@ -1613,6 +1679,22 @@ pub(crate) fn in_assets(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use world::VehicleBlueprint;
+
+    #[test]
+    fn the_aws_warning_brakes_after_3_7_seconds_unless_reset() {
+        let mut aws = super::Aws::Warning(super::AWS_TIME);
+        for _ in 0..36 {
+            aws = aws.step(0.1, false);
+        }
+        assert!(matches!(aws, super::Aws::Warning(_)));
+        aws = aws.step(0.2, false);
+        assert_eq!(aws, super::Aws::Braking);
+        // The brake stays on until the driver resets.
+        assert_eq!(aws.step(1.0, false), super::Aws::Braking);
+        assert_eq!(aws.step(0.016, true), super::Aws::Idle);
+        let early = super::Aws::Warning(2.0);
+        assert_eq!(early.step(0.016, true), super::Aws::Idle);
+    }
 
     use super::*;
     use crate::fleet;

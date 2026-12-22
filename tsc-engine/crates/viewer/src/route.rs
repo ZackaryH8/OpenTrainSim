@@ -426,6 +426,7 @@ fn read_track(
         let limit = link
             .place
             .and_then(|place| limit_at(&properties, &rules, &place, false));
+        link.track_raw = limit;
         link.track_speed =
             limit.map(|limit| limit as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 });
     }

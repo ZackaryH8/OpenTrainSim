@@ -1,4 +1,4 @@
-//! Content archives (`.ap`): ZIP files whose entries are stored without compression.
+//! Content archives (`.ap`): ZIP files whose entries are stored, or deflated (the game reads both).
 //! Spec: ../tsc-spec/specs/formats/ap.md
 
 use std::collections::HashMap;
@@ -20,7 +20,11 @@ struct Entry {
     name: String,
     /// Where the entry's local header starts.
     header: u64,
+    /// The size of the file.
     size: u64,
+    /// The size in the archive, which is the same unless the entry is deflated.
+    stored: u64,
+    deflated: bool,
 }
 
 const END_SIGNATURE: u32 = 0x0605_4b50;
@@ -104,8 +108,10 @@ impl Archive {
             if name.ends_with('/') {
                 continue;
             }
-            // ASSUMPTION(Q09): compressed entries do not occur; they are skipped, not decoded.
-            if method != 0 || compressed != plain {
+            // Stored and deflated entries are read, as the game's minizip does; other methods
+            // are skipped.
+            let deflated = method == 8;
+            if !deflated && (method != 0 || compressed != plain) {
                 continue;
             }
             entries.insert(
@@ -114,6 +120,8 @@ impl Archive {
                     name: name.replace('\\', "/").trim_matches('/').to_owned(),
                     header: header.into(),
                     size: plain.into(),
+                    stored: compressed.into(),
+                    deflated,
                 },
             );
         }
@@ -177,9 +185,17 @@ impl Archive {
             + u64::from(u16_at(&header, 28).unwrap_or(0));
         file.seek_relative(skip as i64)?;
         let mut data = Vec::new();
-        file.take(entry.size).read_to_end(&mut data)?;
-        if data.len() as u64 != entry.size {
+        file.take(entry.stored).read_to_end(&mut data)?;
+        if data.len() as u64 != entry.stored {
             return Err(bad("entry is cut short"));
+        }
+        if entry.deflated {
+            let limit = usize::try_from(entry.size).map_err(|_| bad("entry is too large"))?;
+            data = miniz_oxide::inflate::decompress_to_vec_with_limit(&data, limit)
+                .map_err(|_| bad("entry does not inflate"))?;
+            if data.len() as u64 != entry.size {
+                return Err(bad("entry inflates to the wrong size"));
+            }
         }
         Ok(data)
     }
@@ -191,12 +207,25 @@ pub(crate) mod tests {
 
     /// A ZIP file with stored entries, written by hand.
     pub(crate) fn make_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        make_zip_with(files, false)
+    }
+
+    /// The same, with the entries deflated if `deflate`.
+    pub(crate) fn make_zip_with(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
         let (mut out, mut directory) = (Vec::new(), Vec::new());
-        for (name, data) in files {
+        for (name, plain) in files {
+            let packed = if deflate {
+                miniz_oxide::deflate::compress_to_vec(plain, 6)
+            } else {
+                plain.to_vec()
+            };
+            let (data, method) = (&packed[..], if deflate { 8 } else { 0 });
             let header = out.len() as u32;
-            let mut local = vec![0x50, 0x4b, 3, 4, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            let mut local = vec![
+                0x50, 0x4b, 3, 4, 10, 0, 0, 0, method, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ];
             local.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            local.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            local.extend_from_slice(&(plain.len() as u32).to_le_bytes());
             local.extend_from_slice(&(name.len() as u16).to_le_bytes());
             local.extend_from_slice(&[0, 0]);
             out.extend_from_slice(&local);
@@ -204,10 +233,10 @@ pub(crate) mod tests {
             out.extend_from_slice(data);
 
             let mut central = vec![
-                0x50, 0x4b, 1, 2, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0x50, 0x4b, 1, 2, 20, 0, 10, 0, 0, 0, method, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             ];
             central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(plain.len() as u32).to_le_bytes());
             central.extend_from_slice(&(name.len() as u16).to_le_bytes());
             central.extend_from_slice(&[0; 12]);
             central.extend_from_slice(&header.to_le_bytes());
@@ -245,6 +274,24 @@ pub(crate) mod tests {
         assert!(empty.is_empty());
         assert!(none.is_none());
         assert!(!folder);
+    }
+
+    #[test]
+    fn inflates_compressed_entries() {
+        let path = std::env::temp_dir().join(format!("assets-deflated-{}.ap", std::process::id()));
+        let text = b"hello hello hello hello hello hello hello hello".repeat(20);
+        std::fs::write(
+            &path,
+            make_zip_with(&[("a.txt", &text), ("empty.bin", b"")], true),
+        )
+        .unwrap();
+        let archive = Archive::open(&path).unwrap();
+        let read = archive.read("A.TXT").unwrap().unwrap();
+        let empty = archive.read("empty.bin").unwrap().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(archive.len(), 2);
+        assert_eq!(read, text);
+        assert!(empty.is_empty());
     }
 
     #[test]

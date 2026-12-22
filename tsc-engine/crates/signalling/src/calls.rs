@@ -268,8 +268,12 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
         "GetTrackSpeedLimit" => return vec![number(track_speed())],
         "GetLinkSpeedLimit" => {
             let limit = if int(args, 0) == 0 {
-                // ASSUMPTION(Q83): link 0 has no record; the track's limit there is given.
-                track_speed()
+                // Link 0 has no record: the track's limit there, raw in the rules' unit.
+                setup
+                    .links
+                    .first()
+                    .and_then(|link| link.track_raw)
+                    .map_or(-1.0, |raw| raw as f32)
             } else {
                 // ASSUMPTION(Q84): the record's number is passed on as it is.
                 record

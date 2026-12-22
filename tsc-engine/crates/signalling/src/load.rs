@@ -116,6 +116,7 @@ pub fn read_setups(
                     place: Some(place),
                     record: world::LinkData::default(),
                     track_speed: track_speed(ribbon.id, property.from),
+                    track_raw: None,
                 },
             ));
         }

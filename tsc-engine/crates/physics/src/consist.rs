@@ -273,6 +273,9 @@ pub struct Car {
     pub brake_gear: Option<BrakeGear>,
     /// The locomotive's own brake (`LocoBrakeAssembly`).
     pub loco_gear: Option<BrakeGear>,
+    /// Where this vehicle's own `EngineBrakeControl` lever sits when nobody drives it: its
+    /// default. Every loco with a loco brake works its own valve from it (spec: brakes).
+    pub loco_lever: Option<controls::BrakeLever>,
     pub dynamic_brake: Option<DynamicBrake>,
     /// `CylinderPressureForBrakeToCutPower`, psi: no traction with more in a cylinder.
     pub power_cut: Option<f32>,
@@ -622,10 +625,14 @@ impl Consist {
                 lever * car.brake * mass
             };
             if let Some(mut loco) = car.loco_gear.take() {
-                let is_lead = Some(index) == lead;
-                // ASSUMPTION(Q69): only the driven vehicle's loco valve is worked; the others'
-                // stay released.
-                if is_lead && let Some(handle) = controls.loco_lever {
+                // Every loco with a loco brake works its own valve; only the driven vehicle's
+                // lever is moved by the driver.
+                let handle = if Some(index) == lead {
+                    controls.loco_lever
+                } else {
+                    car.loco_lever
+                };
+                if let Some(handle) = handle {
                     let valve = car.brake_gear.as_mut().and_then(|g| g.valve.as_mut());
                     loco.work_valve(dt, handle, valve);
                 }
@@ -850,6 +857,7 @@ mod tests {
             brake: DEFAULT_BRAKE,
             brake_gear: None,
             loco_gear: None,
+            loco_lever: None,
             dynamic_brake: None,
             power_cut: None,
             anti_slip_pressure: 0.0,
@@ -1527,6 +1535,22 @@ mod tests {
         train.cars[0].loco_gear = None;
         let train_only = train.brake_force(direct(0.72));
         assert!((both - train_only).abs() < 1.0, "{both} {train_only}");
+    }
+
+    #[test]
+    fn a_second_loco_works_its_own_valve_from_its_default_lever() {
+        let mut train = loco_and_coach();
+        let mut second = train.cars[0].clone();
+        second.loco_lever = Some(controls::BrakeLever {
+            state: 9,
+            fraction: 0.0,
+        });
+        train.cars.insert(1, second);
+        train.cars[0].loco_lever = None;
+        // The driven vehicle's lever is at rest; the second one's default is a full application.
+        train.advance(8.0, direct(0.0), 0.0);
+        assert!(train.loco_cylinder(1) > 10.0, "{}", train.loco_cylinder(1));
+        assert!(train.loco_cylinder(0) < 0.01);
     }
 
     #[test]

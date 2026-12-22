@@ -106,7 +106,8 @@ impl Library {
 
     /// The content of a file with a path relative to `Assets`, from the loose file if there is
     /// one, else from the `.ap` archives in the folders on its way. `None` if it is nowhere.
-    // ASSUMPTION(Q09): loose files win; archives in one folder are tried in name order.
+    /// Loose files win; of the archives in one folder the later one in name order wins, as in
+    /// the game's name map (spec: formats/ap.md).
     pub fn read(&self, path: &str) -> Option<io::Result<Vec<u8>>> {
         let parts = parts(path)?;
         let mut found = vec![self.root.clone()];
@@ -120,6 +121,7 @@ impl Library {
                     folders.iter().find_map(|folder| {
                         self.archives(folder)
                             .iter()
+                            .rev()
                             .find_map(|archive| archive.read(&rest))
                     })
                 });
@@ -186,8 +188,8 @@ impl Library {
             });
             return Some(cached.map_or_else(|| std::fs::read(file), Ok));
         }
-        // ASSUMPTION(Q09): a blueprint that is only in an archive is read from there, which gives
-        // the same bytes as a current cache.
+        // A blueprint that is only in an archive is read from there, which gives the same bytes
+        // as a current cache.
         self.read(&format!("{full}.bin"))
             .or_else(|| self.read(&format!("{full}.xml")))
     }
@@ -415,6 +417,24 @@ mod tests {
         assert_eq!(packed.unwrap().unwrap(), b"packed");
         assert_eq!(loose.unwrap().unwrap(), b"loose");
         assert!(missing.is_none());
+    }
+
+    #[test]
+    fn the_later_archive_of_a_folder_wins() {
+        let root =
+            std::env::temp_dir().join(format!("assets-library-later-{}", std::process::id()));
+        let folder = root.join("RSC/Line");
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = crate::archive::tests::make_zip(&[("x.bin", b"first"), ("only1.bin", b"1")]);
+        let second = crate::archive::tests::make_zip_with(&[("x.bin", b"second")], true);
+        std::fs::write(folder.join("A.ap"), first).unwrap();
+        std::fs::write(folder.join("B.ap"), second).unwrap();
+        let library = Library::new(&root);
+        let shared = library.read("RSC/Line/x.bin");
+        let single = library.read("RSC/Line/only1.bin");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(shared.unwrap().unwrap(), b"second");
+        assert_eq!(single.unwrap().unwrap(), b"1");
     }
 
     #[test]

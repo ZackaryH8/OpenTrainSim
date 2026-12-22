@@ -313,3 +313,29 @@ fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
     let told = signals.look(1, |look| look.sounds.get(&key).copied());
     assert_eq!(told, Some(Some(1.0)));
 }
+
+#[test]
+fn link_0_speed_limit_is_the_raw_unit_and_out_of_range_is_minus_one() {
+    let mut signals = started();
+    {
+        let mut data = signals.shared.data.borrow_mut();
+        let link = &mut data.signals[0].setup.links[0];
+        link.track_raw = Some(60);
+        link.track_speed = Some(60.0 * 0.447_04);
+        data.signals[1].setup.links[0].track_raw = None;
+    }
+    tell(
+        &mut signals,
+        0,
+        "raw = Call('GetLinkSpeedLimit', 0)\n\
+         metres = Call('GetTrackSpeedLimit', 0)\n\
+         outside = Call('GetLinkSpeedLimit', 7)\n\
+         negative = Call('GetLinkSpeedLimit', -1)",
+    );
+    assert_eq!(signals.global(0, "raw").to_display(), "60");
+    assert_eq!(signals.global(0, "metres").to_display(), "26.822399139404");
+    assert_eq!(signals.global(0, "outside").to_display(), "-1");
+    assert_eq!(signals.global(0, "negative").to_display(), "-1");
+    tell(&mut signals, 1, "none = Call('GetLinkSpeedLimit', 0)");
+    assert_eq!(signals.global(1, "none").to_display(), "-1");
+}

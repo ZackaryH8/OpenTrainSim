@@ -193,6 +193,19 @@ impl ApplicationHandler for App<'_> {
                     view.rig.wheel(units);
                 }
             }
+            // A release can be missed (a key let go in another window, or by the compositor), so
+            // the modifiers the system reports win over the keys seen.
+            WindowEvent::ModifiersChanged(modifiers) => {
+                let state = modifiers.state();
+                if !state.shift_key() {
+                    view.keys.remove(&KeyCode::ShiftLeft);
+                    view.keys.remove(&KeyCode::ShiftRight);
+                }
+                if !state.control_key() {
+                    view.keys.remove(&KeyCode::ControlLeft);
+                    view.keys.remove(&KeyCode::ControlRight);
+                }
+            }
             // Releases are not reported to a window without focus.
             WindowEvent::Focused(false) => {
                 view.drop_keys();

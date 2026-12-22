@@ -11,6 +11,10 @@ use super::{BASE_FOV, Held, Lens, Scene, smooth};
 /// terrain goes from `MinSpeedAltitude` to `MaxSpeedAltitude`.
 const SPEED: [f32; 2] = [10.0, 100.0];
 const SPEED_HEIGHT: [f32; 2] = [10.0, 100.0];
+/// The top speed of each velocity part, as a multiple of `V`.
+const EXTRA: [f32; 2] = [1.0, 7.0];
+/// Half the acceleration of a part, per metre per second of its top speed.
+const ACCELERATION: f32 = 5.0;
 /// Metres above the terrain it is held between.
 const HEIGHT: [f64; 2] = [1.0, 750.0];
 /// Metres from the nearer end of the train, along the ground.
@@ -25,8 +29,9 @@ pub struct Free {
     shown_yaw: f32,
     shown_pitch: f32,
     pub lens: Lens,
-    /// Metres per second in the camera's axes: right, up, forwards.
-    velocity: Vec3,
+    /// Metres per second in the camera's axes (right, up, forwards), of the two parts that
+    /// Shift adds together: the first reaches `V`, the second a further `7·V`.
+    velocity: [Vec3; 2],
 }
 
 impl Free {
@@ -64,24 +69,29 @@ impl Free {
         let share = ((above as f32 - SPEED_HEIGHT[0]) / (SPEED_HEIGHT[1] - SPEED_HEIGHT[0]))
             .clamp(0.0, 1.0);
         let base = SPEED[0] + (SPEED[1] - SPEED[0]) * share;
-        let (top, change) = if held.fast {
-            (8.0 * base, 200.0 * base)
-        } else {
-            (base, 10.0 * base)
-        };
         let lift = Held::axis(held.up, held.down);
         let wanted = Vec3::new(
             Held::axis(held.right, held.left),
             if held.ctrl { lift } else { 0.0 },
             if held.ctrl { 0.0 } else { lift },
-        ) * top;
-        let step = Vec3::splat(change * seconds);
-        self.velocity += (wanted - self.velocity).clamp(-step, step);
+        );
+        for (part, scale) in self.velocity.iter_mut().zip(EXTRA) {
+            for axis in 0..3 {
+                part[axis] = accelerate(part[axis], wanted[axis], base * scale, scale, seconds);
+            }
+        }
+        // Shift takes the second part in or out at once, with no ramp.
+        let velocity = self.velocity[0]
+            + if held.fast {
+                self.velocity[1]
+            } else {
+                Vec3::ZERO
+            };
 
         let looking = camera(self.position, self);
-        let moved = looking.right() * self.velocity.x
-            + looking.up() * self.velocity.y
-            + looking.forward() * self.velocity.z;
+        let moved = looking.right() * velocity.x
+            + looking.up() * velocity.y
+            + looking.forward() * velocity.z;
         self.position += (moved * seconds).as_dvec3();
 
         if let Some(scene) = scene {
@@ -95,6 +105,21 @@ impl Free {
         }
         camera(self.position, self)
     }
+}
+
+/// One axis of `cEditCameraUpdate::Accelerate`: speeds up or brakes at `2·ACCELERATION` times
+/// the larger of `top` and the present speed (scaled), and never passes zero when braking.
+fn accelerate(speed: f32, wanted: f32, top: f32, scale: f32, seconds: f32) -> f32 {
+    let rate = 2.0 * ACCELERATION * top.max(scale * speed.abs());
+    let next = if wanted != 0.0 {
+        speed + wanted.signum() * rate * seconds
+    } else if speed != 0.0 {
+        let braked = speed - speed.signum() * rate * seconds;
+        if braked * speed < 0.0 { 0.0 } else { braked }
+    } else {
+        0.0
+    };
+    next.clamp(-top, top)
 }
 
 /// `position`, drawn in to within reach of the nearer end of the train.
@@ -150,6 +175,21 @@ mod tests {
         held.fast = true;
         let mut fast = at(DVec3::new(0.0, 2.0, 0.0));
         assert!((fast.update(1.0, held, None).position.z - 80.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn letting_go_of_shift_drops_to_normal_speed_at_once() {
+        let mut held = Held {
+            up: true,
+            fast: true,
+            ..Held::default()
+        };
+        let mut camera = at(DVec3::new(0.0, 2.0, 0.0));
+        camera.update(1.0, held, None);
+        held.fast = false;
+        let before = camera.position.z;
+        let after = camera.update(0.1, held, None).position.z;
+        assert!((after - before - 1.0).abs() < 1e-4);
     }
 
     #[test]

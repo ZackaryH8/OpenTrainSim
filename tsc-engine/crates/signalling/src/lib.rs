@@ -64,6 +64,9 @@ pub struct Link {
     pub record: world::LinkData,
     /// The track's speed limit where the link is, m/s.
     pub track_speed: Option<f32>,
+    /// The same limit as the route stores it, in the track rules' unit (mph or km/h): what
+    /// `GetLinkSpeedLimit(0)` gives, unconverted.
+    pub track_raw: Option<i32>,
 }
 
 /// A signal a train may have to slow or stop for.
