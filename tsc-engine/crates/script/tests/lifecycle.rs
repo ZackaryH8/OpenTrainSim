@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use controls::{ControlSet, Difficulty, Lever, Notches, Setting};
 use script::{
-    Callback, Event, ObjectRef, ScenarioState, ScriptHost, ScriptKind, Value, VehicleObject,
+    ObjectRef, ScenarioState, ScriptHost, ScriptKind, TrackProfile, Value, VehicleObject,
 };
 
 fn lever(speed: f32) -> Lever {
@@ -388,36 +388,46 @@ fn child_objects_keep_their_state() {
     assert!(!v.nodes["door"]);
 }
 
+/// The receiver runs before `SendConsistMessage` returns, hears the direction as it faces, and
+/// an answer to the busy sender waits until it has finished (spec: SendConsistMessage).
 #[test]
-fn consist_messages_become_events() {
+fn consist_messages_arrive_inside_the_call() {
     let mut r = rig(&[]);
-    let src = "function Initialise() Call('SendConsistMessage', 1001, 'hello', 0) end";
-    let id = r
+    let (front, back) = (vehicle(), vehicle());
+    // the second vehicle is turned round
+    r.host
+        .set_consist([(obj(&front), false), (obj(&back), true)]);
+    let receiver = "function OnConsistMessage(m, t, d) heard = d \
+                    Call('BeginUpdate') sent = Call('SendConsistMessage', 2, t, d == 0 and 1 or 0) end";
+    let b = r
         .host
         .load(
-            "e.lua",
-            src.as_bytes(),
+            "b",
+            receiver.as_bytes(),
             ScriptKind::Engine,
-            Some(obj(&vehicle())),
+            Some(obj(&back)),
         )
         .unwrap();
-    let ev = r.host.take_events();
-    assert_eq!(
-        ev,
-        vec![(
-            id,
-            Event::ConsistMessage {
-                id: 1001,
-                text: "hello".into(),
-                direction: 0
-            }
-        )]
-    );
-    let seen = r.host.deliver_to_owner_of(
-        id,
-        &Callback::new("OnConsistMessage", vec![Value::Num(1.0)]),
-    );
-    assert!(!seen, "no OnConsistMessage defined");
+    let sender = "function OnConsistMessage(m) answer = m end \
+                  function Initialise() ahead = Call('SendConsistMessage', 1, 'x', 0) \
+                  behind = Call('SendConsistMessage', 1, 'x', 1) during = answer end";
+    let a = r
+        .host
+        .load(
+            "a",
+            sender.as_bytes(),
+            ScriptKind::Engine,
+            Some(obj(&front)),
+        )
+        .unwrap();
+    let number = |id, name| r.host.global(id, name).to_num();
+    assert_eq!(number(a, "ahead"), Some(0.0), "nothing in front");
+    assert_eq!(number(a, "behind"), Some(1.0));
+    // sent backwards, to a vehicle facing the other way: it came from behind it, as it faces
+    assert_eq!(number(b, "heard"), Some(0.0));
+    assert_eq!(number(b, "sent"), Some(1.0));
+    assert!(r.host.global(a, "during").is_nil());
+    assert_eq!(number(a, "answer"), Some(2.0));
 }
 
 #[test]
@@ -595,7 +605,8 @@ fn script_component_calls_on_a_vehicle() {
                sent = Call('SendConsistMessage', 1001, 'x', 0) start = Call('*:GetSimulationTime', 0) end \
                function Update() elapsed = Call('*:GetSimulationTime', 0) - start end";
     let v = vehicle();
-    v.borrow_mut().neighbours = [false, true];
+    r.host
+        .set_consist([(obj(&v), false), (obj(&vehicle()), false)]);
     let id = r
         .host
         .load("e.lua", src.as_bytes(), ScriptKind::Engine, Some(obj(&v)))
@@ -612,4 +623,106 @@ fn script_component_calls_on_a_vehicle() {
     r.host.invoke(id, "Update", vec![]);
     let elapsed = r.host.global(id, "elapsed").to_num().unwrap();
     assert!((elapsed - 1.0).abs() < 0.001, "{elapsed}");
+}
+
+#[test]
+fn track_queries_answer_from_each_end_of_the_vehicle() {
+    let script = r#"
+function Ask()
+    kind, limit, distance = Call("GetNextSpeedLimit")
+    backKind, backLimit, backDistance = Call("GetNextSpeedLimit", 1)
+    signal, state, away = Call("GetNextRestrictiveSignal", 0, 0, 2000)
+    bend = Call("GetCurvature")
+    ahead = Call("GetCurvatureAhead", 100)
+end
+"#;
+    let mut r = rig(&[]);
+    let v = vehicle();
+    let id = r
+        .host
+        .load(
+            "engine.lua",
+            script.as_bytes(),
+            ScriptKind::Engine,
+            Some(obj(&v)),
+        )
+        .unwrap();
+    {
+        // A 20 m vehicle at the front of the train, turned round.
+        let state = &mut v.borrow_mut().state;
+        state.front = -20.0;
+        state.rear = 0.0;
+        state.track = Some(Rc::new(TrackProfile {
+            limits: vec![(-1000.0, Some(20.0)), (300.0, Some(30.0))],
+            curvatures: vec![(-120.0, 0.001), (-20.0, 0.002), (0.0, 0.003)],
+            end_ahead: Some(1500.0),
+            end_behind: None,
+        }));
+    }
+    r.host.invoke(id, "Ask", vec![]);
+    let get = |name| r.host.global(id, name).to_num().unwrap();
+    // Its front looks back along the train, where nothing changes.
+    assert_eq!(get("kind"), -1.0);
+    assert_eq!(get("distance"), 10_000.0);
+    // Its rear looks the way the train goes.
+    assert_eq!([get("backKind"), get("backLimit")], [1.0, 30.0]);
+    assert_eq!(get("backDistance"), 300.0);
+    assert_eq!([get("signal"), get("away")], [-1.0, 2000.0]);
+    // Facing backwards, a bend to the right is one to the left.
+    assert_eq!(get("bend"), -0.002);
+    assert_eq!(get("ahead"), -0.001);
+}
+
+#[test]
+fn a_waiting_event_is_not_scheduled_again() {
+    let script = r#"
+function Ask()
+    first = SysCall("ScenarioManager:TriggerDeferredEvent", "go", 5)
+    second = SysCall("ScenarioManager:TriggerDeferredEvent", "go", 1)
+    ended = SysCall("ScenarioManager:EndConditionCheck", "never")
+end
+"#;
+    let mut r = rig(&[]);
+    let id = r
+        .host
+        .load(
+            "scenario.lua",
+            script.as_bytes(),
+            ScriptKind::Scenario,
+            None,
+        )
+        .unwrap();
+    r.host.invoke(id, "Ask", vec![]);
+    let get = |name| r.host.global(id, name).to_num().unwrap();
+    assert_eq!([get("first"), get("second"), get("ended")], [1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn only_a_child_that_exists_has_a_position() {
+    let v = vehicle();
+    v.borrow_mut().child_names = Some(["extnumbers-new".to_owned()].into());
+    let answers = |child: &str| {
+        let result = obj(&v).borrow_mut().call(child, "getNearPosition", &[]);
+        result.and_then(Result::ok).map_or(0, |values| values.len())
+    };
+    assert_eq!(answers("ExtNumbers-new"), 3);
+    assert_eq!(answers("ExtNumbers"), 0);
+    assert_eq!(answers("*"), 3);
+}
+
+#[test]
+fn calls_to_a_child_with_its_own_model_stay_on_it() {
+    use script::Object;
+    let vehicle = vehicle();
+    let mut object = vehicle.borrow_mut();
+    object
+        .parts
+        .insert("cabchild".into(), script::ModelPart::default());
+    let show = [Value::str("lamp"), Value::Num(0.0)];
+    object.call("CabChild", "ActivateNode", &show);
+    assert!(object.nodes.is_empty());
+    assert!(!object.parts["cabchild"].nodes["lamp"]);
+    // A child without a model of its own is still handled with the vehicle.
+    object.call("Other", "ActivateNode", &show);
+    assert!(!object.nodes["lamp"]);
 }

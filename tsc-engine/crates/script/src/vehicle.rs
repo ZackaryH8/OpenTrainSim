@@ -12,6 +12,7 @@ use lua::{LResult, Value};
 
 use crate::args::{b, flag, int, n, num, s, text};
 use crate::object::{Callback, Event, Object};
+use crate::track::{NextLimit, TrackProfile};
 
 /// What the simulation tells a vehicle's scripts. Set it every frame.
 #[derive(Clone, Debug, Default)]
@@ -24,7 +25,6 @@ pub struct VehicleState {
     pub tractive_effort: f32,
     /// Percent; negative when the consist's front points uphill (spec: GetGradient).
     pub gradient: f32,
-    pub curvature: f32,
     /// Blueprint units (tonnes).
     pub total_mass: f32,
     pub consist_mass: f32,
@@ -44,10 +44,50 @@ pub struct VehicleState {
     pub tender_water_capacity: f32,
     pub tender_water: f32,
     pub firebox_mass: f32,
-    /// Result of `GetNextSpeedLimit` / `GetNextRestrictiveSignal`, from the track model:
-    /// `(kind, value, distance)` and `(kind, state, distance, map state)`; `None` = nothing found.
-    pub next_speed_limit: Option<(f32, f32, f32)>,
-    pub next_signal: Option<(f32, f32, f32, f32)>,
+    /// The line, shared by the vehicles of a train, and where this one is on it: the distances
+    /// ([`TrackProfile`]) of its own front and rear.
+    pub track: Option<Rc<TrackProfile>>,
+    pub front: f32,
+    pub rear: f32,
+}
+
+impl VehicleState {
+    /// +1 if the vehicle faces the way the profile's distances grow.
+    fn facing(&self) -> f32 {
+        if self.front >= self.rear { 1.0 } else { -1.0 }
+    }
+
+    /// Where a search starts and which way it goes: from the front forwards, or from the rear
+    /// backwards (`backwards` true), in the vehicle's own terms.
+    fn end_of_vehicle(&self, backwards: bool) -> (f32, f32) {
+        if backwards {
+            (self.rear, -self.facing())
+        } else {
+            (self.front, self.facing())
+        }
+    }
+
+    /// The bend at a place on the profile, positive to the vehicle's right.
+    fn bend(&self, at: f32) -> f32 {
+        self.track
+            .as_ref()
+            .map_or(0.0, |track| track.curvature_at(at) * self.facing())
+    }
+
+    /// `GetCurvatureAhead`'s place: in front of the front, or, from 0 down, behind the rear.
+    fn displaced(&self, ahead: f32) -> f32 {
+        let from = if ahead > 0.0 { self.front } else { self.rear };
+        from + self.facing() * ahead
+    }
+}
+
+/// The optional arguments of the `GetNext...` searches: direction (0 forwards), nearest and
+/// furthest distance.
+fn search_range(a: &[Value]) -> (bool, f32, f32) {
+    let backwards = num(a, 0).is_some_and(|way| way != 0.0);
+    let min = num(a, 1).unwrap_or(0.0);
+    let max = num(a, 2).map_or(10_000.0, |max| max.max(min));
+    (backwards, min, max)
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +132,16 @@ impl Default for Light {
     }
 }
 
+/// A child with a model of its own, such as a `CabChild`: what a script does to
+/// `Call("CabChild:...")` stays on it.
+#[derive(Default)]
+pub struct ModelPart {
+    /// Node visibility set by `ActivateNode`.
+    pub nodes: HashMap<String, bool>,
+    /// Its blueprint's animations.
+    pub clips: animation::Clips,
+}
+
 pub struct VehicleObject {
     pub controls: ControlSet,
     pub state: VehicleState,
@@ -100,11 +150,14 @@ pub struct VehicleObject {
     all_locked: bool,
     /// Node visibility set by `ActivateNode` (absent = never set).
     pub nodes: HashMap<String, bool>,
-    /// `SetText` per node.
-    pub texts: HashMap<String, String>,
+    /// `SetText` per child model and texture set (0 = primary, 1 = secondary).
+    pub texts: HashMap<(String, i32), String>,
     /// The animations of the vehicle's model, which scripts move (`AddTime`, `SetTime`, `Reset`
     /// and, on scenario objects, `PlayAnim` and the rest).
     pub clips: animation::Clips,
+    /// The children that have their own nodes and animations, by name in lower case. Whoever
+    /// draws them adds them before the scripts start.
+    pub parts: HashMap<String, ModelPart>,
     pub emitters: HashMap<String, Emitter>,
     pub lights: HashMap<String, Light>,
     pub wiper_pairs: i32,
@@ -114,10 +167,10 @@ pub struct VehicleObject {
     /// `SetPowerProportion(index, value)`.
     pub power_proportion: HashMap<i32, f32>,
     pub rv_number: String,
+    /// The names of the blueprint's children, in lower case. `None` if not known, and then
+    /// every name is taken to exist.
+    pub child_names: Option<HashSet<String>>,
     pub position: [f32; 3],
-    /// Whether there is a vehicle in front of and behind this one, as it faces (for
-    /// `SendConsistMessage`'s result). Set by whoever holds the consist.
-    pub neighbours: [bool; 2],
     /// Controls a script has given a value other than 0 (`SetControlValue` /
     /// `SetControlTargetValue`), so the host can tell which levers a script drives.
     pub driven_by_script: HashSet<String>,
@@ -136,6 +189,7 @@ impl VehicleObject {
             nodes: HashMap::new(),
             texts: HashMap::new(),
             clips: animation::Clips::default(),
+            parts: HashMap::new(),
             emitters: HashMap::new(),
             lights: HashMap::new(),
             wiper_pairs: 0,
@@ -143,8 +197,8 @@ impl VehicleObject {
             failures: HashMap::new(),
             power_proportion: HashMap::new(),
             rv_number: String::new(),
+            child_names: None,
             position: [0.0; 3],
-            neighbours: [true; 2],
             driven_by_script: HashSet::new(),
             sound_parameters: HashMap::new(),
             events: Vec::new(),
@@ -269,8 +323,8 @@ impl VehicleObject {
                 0.0
             })],
             "GetGradient" => vec![n(st.gradient)],
-            "GetCurvature" => vec![n(st.curvature)],
-            "GetCurvatureAhead" => vec![n(st.curvature)],
+            "GetCurvature" => vec![n(st.bend(st.front))],
+            "GetCurvatureAhead" => vec![n(st.bend(st.displaced(num(a, 0).unwrap_or(0.0))))],
             "GetTotalMass" => vec![n(st.total_mass)],
             "GetConsistTotalMass" => vec![n(st.consist_mass)],
             "GetConsistLength" => vec![n(st.consist_length)],
@@ -309,23 +363,30 @@ impl VehicleObject {
                     vec![n(t.min(g))]
                 }
             }
-            "GetNextSpeedLimit" => match st.next_speed_limit {
-                Some((k, v, d)) => vec![n(k), n(v), n(d)],
-                None => vec![n(-1.0)],
-            },
-            "GetNextRestrictiveSignal" => match st.next_signal {
-                Some((k, state, d, map)) => vec![n(k), n(state), n(d), n(map)],
-                None => vec![n(-1.0)],
-            },
-            "SendConsistMessage" => {
-                self.events.push(Event::ConsistMessage {
-                    id: int(a, 0)?,
-                    text: text(a, 1).unwrap_or_default(),
-                    direction: int(a, 2).unwrap_or(0),
+            "GetNextSpeedLimit" => {
+                let (way, min, max) = search_range(a);
+                let (from, way) = st.end_of_vehicle(way);
+                let found = st.track.as_ref().map_or(NextLimit::Nothing, |track| {
+                    track.next_limit(from, way, min, max)
                 });
-                // 1 or 0, pushed as GetIsPlayer does (a capture shows the number 1): is there a vehicle on that side.
-                let side = usize::from(int(a, 2).unwrap_or(0) != 0);
-                vec![b(self.neighbours[side])]
+                // Type, limit, distance. Signs and signals are not searched for yet.
+                let (kind, limit, distance) = match found {
+                    NextLimit::Change { limit, distance } => (1.0, limit, distance),
+                    NextLimit::End { distance } => (0.0, 0.0, distance),
+                    NextLimit::Nothing => (-1.0, 0.0, max),
+                };
+                vec![n(kind), n(limit), n(distance)]
+            }
+            // Signals have no aspects yet, so only the end of the track is found.
+            "GetNextRestrictiveSignal" => {
+                let (way, _, max) = search_range(a);
+                let (from, way) = st.end_of_vehicle(way);
+                let end = st.track.as_ref().and_then(|track| track.end(from, way));
+                let (kind, distance) = match end {
+                    Some(end) if end < max => (0.0, end),
+                    _ => (-1.0, max),
+                };
+                vec![n(kind), n(-1.0), n(distance), n(-1.0)]
             }
             "SetPowerProportion" => {
                 self.power_proportion.insert(int(a, 0)?, num(a, 1)?);
@@ -349,48 +410,52 @@ impl VehicleObject {
         })
     }
 
-    fn call_model(&mut self, func: &str, a: &[Value]) -> Option<Vec<Value>> {
+    fn call_model(&mut self, child: &str, func: &str, a: &[Value]) -> Option<Vec<Value>> {
+        let (nodes, clips) = match self.parts.get_mut(&child.to_ascii_lowercase()) {
+            Some(part) => (&mut part.nodes, &mut part.clips),
+            None => (&mut self.nodes, &mut self.clips),
+        };
         Some(match func {
             "ActivateNode" => {
-                self.nodes.insert(text(a, 0)?, flag(a, 1));
+                nodes.insert(text(a, 0)?, flag(a, 1));
                 vec![]
             }
             "SetText" => {
                 // SetText(text, set): `set` is the node's index; one text per call, kept by index
                 let t = text(a, 0)?;
-                self.texts.insert(int(a, 1).unwrap_or(0).to_string(), t);
+                self.texts
+                    .insert((child.to_owned(), int(a, 1).unwrap_or(0)), t);
                 vec![]
             }
             // The result is what did not fit: past the end positive, before the start negative.
             "AddTime" | "AddAnimTime" => {
-                let left_over = self.clips.add_time(&text(a, 0)?, num(a, 1)?);
+                let left_over = clips.add_time(&text(a, 0)?, num(a, 1)?);
                 vec![n(left_over.unwrap_or(0.0))]
             }
             "SetTime" => {
-                let left_over = self.clips.set_time(&text(a, 0)?, num(a, 1)?);
+                let left_over = clips.set_time(&text(a, 0)?, num(a, 1)?);
                 vec![n(left_over.unwrap_or(0.0))]
             }
             "SetAnimTime" => {
                 // Held between 0 and the length, with nothing returned.
                 let (name, time) = (text(a, 0)?, num(a, 1)?);
-                self.clips.set_time(&name, time);
+                clips.set_time(&name, time);
                 vec![]
             }
             "Reset" | "ResetAnim" => {
-                self.clips.reset(&text(a, 0)?);
+                clips.reset(&text(a, 0)?);
                 vec![]
             }
             "PlayAnim" => {
-                self.clips
-                    .play(&text(a, 0)?, flag(a, 1), num(a, 2).unwrap_or(1.0));
+                clips.play(&text(a, 0)?, flag(a, 1), num(a, 2).unwrap_or(1.0));
                 vec![]
             }
             "StopAnim" => {
-                self.clips.stop(&text(a, 0)?);
+                clips.stop(&text(a, 0)?);
                 vec![]
             }
-            "GetAnimTime" => vec![n(self.clips.time(&text(a, 0)?).unwrap_or(0.0))],
-            "GetAnimLength" => vec![n(self.clips.length(&text(a, 0)?).unwrap_or(0.0))],
+            "GetAnimTime" => vec![n(clips.time(&text(a, 0)?).unwrap_or(0.0))],
+            "GetAnimLength" => vec![n(clips.length(&text(a, 0)?).unwrap_or(0.0))],
             _ => return None,
         })
     }
@@ -400,7 +465,17 @@ impl VehicleObject {
             // Some scripts query a named cab node for its position. Until model-node transforms
             // are wired into scripts, use the vehicle's current position; the 156 uses only the
             // height delta to determine the gradient direction (Q30).
-            "getNearPosition" => self.position.iter().copied().map(n).collect(),
+            // Scripts test whether a child exists by whether it answers this.
+            "getNearPosition" => {
+                let known = child == "*"
+                    || (self.child_names.as_ref())
+                        .is_none_or(|names| names.contains(&child.to_ascii_lowercase()));
+                if known {
+                    self.position.iter().copied().map(n).collect()
+                } else {
+                    vec![]
+                }
+            }
             "SetEmitterActive" => {
                 let v = flag(a, 0);
                 Self::children(&mut self.emitters, child)
@@ -498,7 +573,7 @@ impl Object for VehicleObject {
         let r = if child.is_empty() {
             self.call_control(func, args)
                 .or_else(|| self.call_vehicle(func, args))
-                .or_else(|| self.call_model(func, args))
+                .or_else(|| self.call_model(child, func, args))
         } else {
             self.call_child(child, func, args)
                 .or_else(|| {
@@ -509,7 +584,7 @@ impl Object for VehicleObject {
                         None
                     }
                 })
-                .or_else(|| self.call_model(func, args))
+                .or_else(|| self.call_model(child, func, args))
         };
         r.map(Ok)
     }

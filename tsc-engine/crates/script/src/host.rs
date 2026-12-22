@@ -2,13 +2,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use lua::{Lua, Value};
 
-use crate::args::{flag, text};
+use crate::args::{b, flag, int, text};
 use crate::object::{Callback, Event, ObjectRef};
 use crate::scenario::ScenarioRef;
+use crate::train::{self, Train};
 
 /// Longest time step a script is told about, seconds (spec: lifecycle rule 7).
 pub const MAX_DT: f64 = 1.0 / 15.0;
@@ -48,12 +49,13 @@ struct Ctx {
     debug_display: Cell<bool>,
     log: Rc<RefCell<Vec<String>>>,
     name: String,
+    train: Weak<RefCell<Train>>,
 }
 
 struct Script {
     name: String,
     kind: ScriptKind,
-    lua: Lua,
+    lua: Rc<RefCell<Lua>>,
     ctx: Rc<Ctx>,
     in_list: bool,
 }
@@ -72,6 +74,7 @@ pub struct ScriptHost {
     events: Vec<(ScriptId, Event)>,
     reported: Vec<*const u8>,
     next_address: usize,
+    train: Rc<RefCell<Train>>,
 }
 
 fn owner_key(o: &ObjectRef) -> *const u8 {
@@ -95,7 +98,17 @@ impl ScriptHost {
             events: Vec::new(),
             reported: Vec::new(),
             next_address: 0x1000,
+            train: Rc::default(),
         }
+    }
+
+    /// The vehicles of the train, front to back, and whether each faces backwards. Messages
+    /// along the train (`SendConsistMessage`) need it; give it before loading the scripts.
+    pub fn set_consist(&mut self, vehicles: impl IntoIterator<Item = (ObjectRef, bool)>) {
+        self.train.borrow_mut().cars = vehicles
+            .into_iter()
+            .map(|(o, flipped)| (owner_key(&o), flipped))
+            .collect();
     }
 
     // ----- loading --------------------------------------------------------------------
@@ -122,6 +135,7 @@ impl ScriptHost {
             debug_display: Cell::new(false),
             log: self.log.clone(),
             name: name.to_string(),
+            train: Rc::downgrade(&self.train),
         });
         let mut lua = Lua::new();
         install(&mut lua, &ctx, &self.reader, self.next_address);
@@ -136,6 +150,12 @@ impl ScriptHost {
             .load(bytes, &format!("@{name}"))
             .inspect_err(|e| self.log.borrow_mut().push(format!("{name}: {e}")))?;
         let id = self.scripts.len();
+        let lua = Rc::new(RefCell::new(lua));
+        if kind != ScriptKind::EngineSim
+            && let Some(o) = &ctx.owner
+        {
+            self.train.borrow_mut().add(owner_key(o), name, lua.clone());
+        }
         self.scripts.push(Script {
             name: name.to_string(),
             kind,
@@ -144,9 +164,11 @@ impl ScriptHost {
             in_list: false,
         });
         let sid = ScriptId(id);
-        if let Err(e) = self.scripts[id].lua.call(func, vec![]) {
+        let top = self.scripts[id].lua.borrow_mut().call(func, vec![]);
+        if let Err(e) = top {
             self.log.borrow_mut().push(format!("{name}: {}", e.text()));
         }
+        train::deliver_late(&self.train, &self.log);
         if kind == ScriptKind::EngineSim {
             self.invoke(sid, "Setup", vec![]);
         }
@@ -209,7 +231,7 @@ impl ScriptHost {
 
     /// Read a global of a script (tests, tools).
     pub fn global(&self, id: ScriptId, name: &str) -> Value {
-        self.scripts[id.0].lua.get_global(name)
+        self.scripts[id.0].lua.borrow().get_global(name)
     }
 
     // ----- calling into scripts -------------------------------------------------------
@@ -226,12 +248,15 @@ impl ScriptHost {
         func: &str,
         args: Vec<Value>,
     ) -> (Handled, Vec<Value>) {
-        let s = &mut self.scripts[id.0];
-        let f = s.lua.get_global(func);
-        if !matches!(f, Value::Func(_) | Value::Native(_)) {
-            return (Handled::NotDefined, vec![]);
-        }
-        let r = s.lua.call(f, args);
+        let s = &self.scripts[id.0];
+        let r = {
+            let mut lua = s.lua.borrow_mut();
+            let f = lua.get_global(func);
+            if !matches!(f, Value::Func(_) | Value::Native(_)) {
+                return (Handled::NotDefined, vec![]);
+            }
+            lua.call(f, args)
+        };
         let (h, vals) = match r {
             Ok(v) => (Handled::Ok, v),
             Err(e) => {
@@ -241,16 +266,20 @@ impl ScriptHost {
                 (Handled::Failed, vec![])
             }
         };
+        train::deliver_late(&self.train, &self.log);
         self.after_call(id.0);
         (h, vals)
     }
 
     fn after_call(&mut self, idx: usize) {
-        let s = &mut self.scripts[idx];
-        if s.ctx.wants_update.get() && !s.in_list {
-            s.in_list = true;
-            self.list.push(idx);
+        // any script may have run, through a message
+        for (i, s) in self.scripts.iter_mut().enumerate() {
+            if s.ctx.wants_update.get() && !s.in_list {
+                s.in_list = true;
+                self.list.push(i);
+            }
         }
+        let s = &mut self.scripts[idx];
         if let Some(o) = s.ctx.owner.clone() {
             for ev in o.borrow_mut().drain_events() {
                 self.events.push((ScriptId(idx), ev));
@@ -387,6 +416,7 @@ impl ScriptHost {
     /// The caller loads the scripts again; this forgets the old ones.
     pub fn clear(&mut self) {
         self.scripts.clear();
+        self.train.borrow_mut().clear_scripts();
         self.list.clear();
         self.reported.clear();
         self.events.clear();
@@ -470,6 +500,31 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
     let Some(owner) = &ctx.owner else {
         return Ok(vec![]);
     };
+    // Sent here, with the owner not borrowed: the receiver runs before this returns. A signal is
+    // in no consist, and its message goes out as an event.
+    if func == "SendConsistMessage"
+        && (child.is_empty() || child == "*")
+        && let Some(train) = ctx.train.upgrade()
+        && train
+            .borrow()
+            .cars
+            .iter()
+            .any(|&(v, _)| v == owner_key(owner))
+    {
+        let Some(id) = int(&a, 1) else {
+            return Ok(vec![]);
+        };
+        let sent = train::send(
+            &train,
+            &ctx.log,
+            owner_key(owner),
+            id,
+            &text(&a, 2).unwrap_or_default(),
+            int(&a, 3).unwrap_or(0),
+        );
+        // 1 or 0, as `GetIsPlayer` pushes (a capture shows the number 1).
+        return Ok(vec![b(sent)]);
+    }
     let Ok(mut o) = owner.try_borrow_mut() else {
         return Ok(vec![]);
     };

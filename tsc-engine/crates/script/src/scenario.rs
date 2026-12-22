@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use lua::{LResult, Value};
 
-use crate::args::{b, flag, n, num, s, text};
+use crate::args::{b, n, num, s, text};
 use crate::object::ObjectRef;
 
 pub type ScenarioRef = Rc<RefCell<dyn Scenario>>;
@@ -38,9 +38,28 @@ pub enum MessageKind {
 #[derive(Clone, Debug)]
 pub struct Message {
     pub kind: MessageKind,
+    /// Text, or the key of one in the language tables; so is `text`.
+    pub title: String,
     pub text: String,
     /// Seconds on screen; 0 until dismissed.
     pub seconds: f32,
+    /// The game waits while it is shown.
+    pub pause: bool,
+    /// Raised when it is dismissed.
+    pub event: Option<String>,
+}
+
+impl Message {
+    fn ending(title: &str, text: Option<String>) -> Self {
+        Self {
+            kind: MessageKind::Info,
+            title: title.to_owned(),
+            text: text.unwrap_or_default(),
+            seconds: 0.0,
+            pause: true,
+            event: None,
+        }
+    }
 }
 
 struct Deferred {
@@ -81,7 +100,8 @@ pub struct Weather {
     pub precipitation_type: i32,
     pub density: f32,
     pub speed: f32,
-    pub event_chain: String,
+    /// The chain a script has asked for and the weather has not yet been told of.
+    pub chain_request: Option<String>,
 }
 
 impl Default for ScenarioState {
@@ -119,6 +139,11 @@ impl ScenarioState {
         Rc::new(RefCell::new(self))
     }
 
+    /// Has the script's `OnEvent(name)` called at the next frame.
+    pub fn raise(&mut self, name: &str) {
+        self.due.push(name.to_owned());
+    }
+
     /// Names the player's own engine and any other object `SysCall` can address.
     pub fn add_object(&mut self, name: &str, o: ObjectRef) {
         self.objects.insert(name.to_string(), o);
@@ -137,36 +162,56 @@ impl ScenarioState {
                 "ScenarioManager" | "",
                 "ShowMessage" | "ShowInfoMessageExt" | "ShowAlertMessageExt",
             ) => {
-                let kind = if func == "ShowAlertMessageExt" {
-                    MessageKind::Alert
-                } else {
-                    MessageKind::Info
-                };
-                let text = text(a, 1).or_else(|| text(a, 0)).unwrap_or_default();
+                let alert = func == "ShowAlertMessageExt"
+                    || func == "ShowMessage" && num(a, 2) == Some(1.0);
                 self.messages.push(Message {
-                    kind,
-                    text,
-                    seconds: num(a, 2).unwrap_or(0.0),
+                    kind: if alert {
+                        MessageKind::Alert
+                    } else {
+                        MessageKind::Info
+                    },
+                    title: text(a, 0).unwrap_or_default(),
+                    text: text(a, 1).unwrap_or_default(),
+                    seconds: if func == "ShowMessage" {
+                        0.0
+                    } else {
+                        num(a, 2).unwrap_or(0.0)
+                    },
+                    pause: func == "ShowInfoMessageExt"
+                        && a.get(5).is_some_and(|v| {
+                            !matches!(v, Value::Nil | Value::Bool(false)) && num(a, 5) != Some(0.0)
+                        }),
+                    event: (func == "ShowAlertMessageExt")
+                        .then(|| text(a, 3))
+                        .flatten()
+                        .filter(|event| !event.is_empty()),
                 });
                 Some(vec![])
             }
             ("ScenarioManager" | "", "TriggerScenarioComplete") => {
                 self.complete = true;
+                self.messages
+                    .push(Message::ending("Scenario complete", text(a, 0)));
                 Some(vec![])
             }
             ("ScenarioManager" | "", "TriggerScenarioFailure") => {
                 self.failed = Some(text(a, 0).unwrap_or_default());
+                self.messages
+                    .push(Message::ending("Scenario failed", text(a, 0)));
                 Some(vec![])
             }
+            // False, and nothing changes, while the event is already waiting (public docs).
             ("ScenarioManager" | "", "TriggerDeferredEvent") => {
                 let name = text(a, 0)?;
-                let delay = f64::from(num(a, 1).unwrap_or(0.0));
-                self.deferred.retain(|d| d.name != name);
-                self.deferred.push(Deferred {
-                    name,
-                    due: self.simulation_time + delay,
-                });
-                one(b(true))
+                let new = self.deferred.iter().all(|d| d.name != name);
+                if new {
+                    let delay = f64::from(num(a, 1).unwrap_or(0.0));
+                    self.deferred.push(Deferred {
+                        name,
+                        due: self.simulation_time + delay,
+                    });
+                }
+                one(b(new))
             }
             ("ScenarioManager" | "", "CancelDeferredEvent") => {
                 let name = text(a, 0)?;
@@ -176,16 +221,18 @@ impl ScenarioState {
             }
             ("ScenarioManager" | "", "BeginConditionCheck") => {
                 let c = text(a, 0)?;
-                if !self.conditions.contains(&c) {
+                let new = !self.conditions.contains(&c);
+                if new {
                     self.conditions.push(c.clone());
+                    self.condition_status.insert(c, 0);
                 }
-                self.condition_status.insert(c, 0);
-                one(b(true))
+                one(b(new))
             }
             ("ScenarioManager" | "", "EndConditionCheck") => {
                 let c = text(a, 0)?;
+                let before = self.conditions.len();
                 self.conditions.retain(|x| *x != c);
-                one(b(true))
+                one(b(self.conditions.len() != before))
             }
             ("ScenarioManager" | "", "GetConditionStatus") => {
                 let c = text(a, 0)?;
@@ -241,7 +288,7 @@ impl ScenarioState {
             ("WeatherController" | "", "GetPrecipitationDensity") => one(n(self.weather.density)),
             ("WeatherController" | "", "GetPrecipitationSpeed") => one(n(self.weather.speed)),
             ("WeatherController" | "", "SetCurrentWeatherEventChain") => {
-                self.weather.event_chain = text(a, 0).unwrap_or_default();
+                self.weather.chain_request = Some(text(a, 0).unwrap_or_default());
                 Some(vec![])
             }
             // ----- CameraManager, WindowsManager -----
@@ -331,9 +378,4 @@ impl Scenario for ScenarioState {
             self.conditions.retain(|c| c != name);
         }
     }
-}
-
-#[allow(dead_code)]
-fn _unused(a: &[Value]) -> bool {
-    flag(a, 0)
 }
