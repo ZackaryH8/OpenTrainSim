@@ -24,6 +24,8 @@ pub struct Line<'a> {
     pub rules: &'a HashMap<BlueprintId, TrackRules>,
     /// The route's unit, for track without rules.
     pub metric: bool,
+    /// The driver is on freight (`ServiceClass` 4 to 7): the secondary limits apply.
+    pub secondary: bool,
 }
 
 impl Line<'_> {
@@ -38,12 +40,17 @@ impl Line<'_> {
             PropertyKind::TrackRule(Some(id)) => self.rules.get(id),
             _ => None,
         });
-        // ASSUMPTION(Q72): the primary limit, whatever the train.
         let laid = covering().find_map(|property| match property.kind {
-            PropertyKind::SpeedLimit { primary, .. } if primary > 0 => Some(primary),
+            PropertyKind::SpeedLimit { primary, secondary } => {
+                Some(crate::route::pick(primary, secondary, self.secondary)).filter(|&v| v > 0)
+            }
             _ => None,
         });
-        let value = laid.or_else(|| rules.map(|rules| rules.primary).filter(|&v| v > 0))?;
+        let value = laid.or_else(|| {
+            rules
+                .map(|rules| crate::route::pick(rules.primary, rules.secondary, self.secondary))
+                .filter(|&v| v > 0)
+        })?;
         let metric = rules.map_or(self.metric, |rules| rules.metric);
         Some(value as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 })
     }

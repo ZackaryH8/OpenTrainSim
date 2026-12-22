@@ -161,15 +161,16 @@ impl Default for Coupling {
 /// `DistanceSide`, `NearDistanceTop` and `FarDistanceTop` of `CouplingCamera001`.
 const SIDE: f32 = 2.0;
 const HEIGHT: [f32; 2] = [5.0, 25.0];
-// ASSUMPTION(Q76): a coupling is this far above the vehicle's origin, metres.
-const COUPLING_UP: f64 = 1.0;
-
 impl Coupling {
     pub fn pressed(&mut self, arrow: Arrow, ctrl: bool, vehicles: usize) {
         if ctrl {
+            // Left and Right jump to the ends of the train; Up and Down step along it.
+            // ASSUMPTION(Q76): Up steps towards the front; the game's sign is not settled.
             self.at = match arrow {
-                Arrow::Left | Arrow::Up => self.at.saturating_sub(1),
-                Arrow::Right | Arrow::Down => (self.at + 1).min(vehicles),
+                Arrow::Left => 0,
+                Arrow::Right => vehicles,
+                Arrow::Up => self.at.saturating_sub(1),
+                Arrow::Down => (self.at + 1).min(vehicles),
             };
             return;
         }
@@ -231,10 +232,12 @@ fn coupling(scene: &Scene, at: usize) -> Option<(DVec3, Vec3)> {
     } else {
         along
     };
-    let end = if at > index { -0.5 } else { 0.5 };
-    let point = vehicle.place.position
-        + (forward * vehicle.length * end).as_dvec3()
-        + DVec3::Y * COUPLING_UP;
+    // The end towards the front of the train, or for the rear coupling the one away from it. Of
+    // the vehicle's own ends the front one is on `along`.
+    let faces_front = along.dot(forward) > 0.0;
+    let own_front = faces_front != (at > index);
+    let [x, y] = vehicle.ends[if own_front { 0 } else { 1 }];
+    let point = vehicle.place.position + (along * x).as_dvec3() + DVec3::Y * f64::from(y.max(0.0));
     Some((
         point,
         Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z),
@@ -325,6 +328,30 @@ mod tests {
             assert!((point.z - z).abs() < 1e-4, "{at}: {point}");
             assert!(forward.z > 0.99, "{forward}");
         }
+    }
+
+    #[test]
+    fn the_coupling_point_comes_from_the_pivots() {
+        let mut one = vehicle(0.0, Mat3::IDENTITY);
+        one.ends = [[11.0, 0.9], [-9.0, -0.3]];
+        let train = [one];
+        let scene = scene(&train);
+        let (front, _) = coupling(&scene, 0).unwrap();
+        assert!((front.z - 11.0).abs() < 1e-5 && (front.y - 0.9).abs() < 1e-5);
+        // A negative height is floored at 0.
+        let (rear, _) = coupling(&scene, 1).unwrap();
+        assert!((rear.z + 9.0).abs() < 1e-5 && rear.y == 0.0);
+    }
+
+    #[test]
+    fn control_left_and_right_jump_to_the_ends() {
+        let mut camera = Coupling::default();
+        camera.pressed(Arrow::Right, true, 5);
+        assert_eq!(camera.at, 5);
+        camera.pressed(Arrow::Up, true, 5);
+        assert_eq!(camera.at, 4);
+        camera.pressed(Arrow::Left, true, 5);
+        assert_eq!(camera.at, 0);
     }
 
     #[test]

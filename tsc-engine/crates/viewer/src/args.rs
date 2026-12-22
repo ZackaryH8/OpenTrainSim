@@ -32,6 +32,8 @@ usage: viewer [options]                    choose a route and train in the windo
   --clock HH:MM              with --consist or --scenario: the time of day to start at, not the scenario's
   --view NAME                the camera to start with: cab, front, headout, rear, trackside,
                              passenger, coupling, yard or free. A driven train starts in the cab
+  --keys KEY@START+HOLD,...  with --screenshot: press these keys (A, Shift+W, Ctrl+D, Space...) START seconds
+                             in and hold them HOLD seconds (0.2); --time is how long it runs
   --throttle 0..1            the throttle to start with when driving (0)
   --time SECONDS             start animated textures this far in
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
@@ -48,7 +50,8 @@ turn, and with Control tilt and change vehicle; head out: Left / Right change si
 look forwards / back; passenger: as the cab, Control with Left / Right walks; coupling: Left /
 Right / Up pick the side, Down zooms away, Control steps along the train; overhead: height; free:
 fly, with Control Up / Down rise and sink.
-G switches the next points ahead of the train, Shift+G the next behind it.
+G switches the next points ahead of the train, Shift+G the next behind it. Tab asks to pass the
+signal ahead at danger.
 Driving: the keys of the train's own input mapper, such as A / D for the throttle and brake and
 W / S for the reverser. In the cab, point at a lever or switch to see its name, click a button or
 switch, and drag a lever with the left button.
@@ -67,6 +70,8 @@ pub struct Args {
     pub poses: Vec<(PathBuf, f32)>,
     /// Controls to set on the driven vehicle at the start.
     pub set: Vec<(String, f32)>,
+    /// Keys to press while a screenshot's time runs: (key, modifiers, start, hold) in seconds.
+    pub keys: Vec<ScriptedKey>,
     pub time: f64,
     pub train: Option<PathBuf>,
     /// Metres per second.
@@ -97,13 +102,77 @@ pub struct Args {
     pub distance_given: bool,
 }
 
+/// A key pressed at a set time of a screenshot run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptedKey {
+    pub key: winit::keyboard::KeyCode,
+    pub modifiers: world::Modifiers,
+    pub start: f64,
+    pub hold: f64,
+}
+
+fn parse_key(text: &str) -> Result<ScriptedKey, String> {
+    use winit::keyboard::KeyCode;
+    let (keys, timing) = text.split_once('@').unwrap_or((text, "0"));
+    let (start, hold) = timing.split_once('+').unwrap_or((timing, "0.2"));
+    let mut modifiers = world::Modifiers::default();
+    let mut name = keys;
+    while let Some((modifier, rest)) = name.split_once('+') {
+        match modifier.to_lowercase().as_str() {
+            "shift" => modifiers.shift = true,
+            "ctrl" | "control" => modifiers.control = true,
+            _ => return Err(format!("--keys: unknown modifier {modifier:?}")),
+        }
+        name = rest;
+    }
+    let letter = |c: char| {
+        use KeyCode::*;
+        [
+            KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN,
+            KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+        ][(c.to_ascii_uppercase() as u8 - b'A') as usize]
+    };
+    let key = match name {
+        n if n.len() == 1 && n.as_bytes()[0].is_ascii_alphabetic() => {
+            letter(n.chars().next().unwrap())
+        }
+        "Space" => KeyCode::Space,
+        "Enter" => KeyCode::Enter,
+        "Tab" => KeyCode::Tab,
+        "Period" => KeyCode::Period,
+        "Comma" => KeyCode::Comma,
+        "Slash" => KeyCode::Slash,
+        "Quote" => KeyCode::Quote,
+        "Semicolon" => KeyCode::Semicolon,
+        "BracketLeft" => KeyCode::BracketLeft,
+        "BracketRight" => KeyCode::BracketRight,
+        "0" => KeyCode::Digit0,
+        "1" => KeyCode::Digit1,
+        "2" => KeyCode::Digit2,
+        "3" => KeyCode::Digit3,
+        "4" => KeyCode::Digit4,
+        "5" => KeyCode::Digit5,
+        "6" => KeyCode::Digit6,
+        "7" => KeyCode::Digit7,
+        "8" => KeyCode::Digit8,
+        "9" => KeyCode::Digit9,
+        other => return Err(format!("--keys: unknown key {other:?}")),
+    };
+    Ok(ScriptedKey {
+        key,
+        modifiers,
+        start: parse_number("--keys", start)?,
+        hold: parse_number("--keys", hold)?,
+    })
+}
+
 /// Vertical field of view in radians.
 pub const FOV: f32 = BASE_FOV;
 
 /// `None` if the user asked for help.
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
-    let (mut poses, mut set) = (Vec::new(), Vec::new());
+    let (mut poses, mut set, mut keys) = (Vec::new(), Vec::new(), Vec::new());
     let (mut panel, mut view, mut hud) = (8787, None, Mode::Full);
     let (mut time, mut distance) = (0.0, 4000.0);
     let (mut train, mut speed, mut loco, mut throttle) = (None, 20.0, None, 0.0);
@@ -122,6 +191,11 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                     .split_once('=')
                     .ok_or_else(|| format!("--set needs CONTROL=VALUE, not {text:?}"))?;
                 set.push((name.to_owned(), parse_number("--set", number)? as f32));
+            }
+            "--keys" => {
+                for text in value()?.split(',') {
+                    keys.push(parse_key(text)?);
+                }
             }
             "--anim" => {
                 let text = value()?;
@@ -212,6 +286,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         hidden,
         poses,
         set,
+        keys,
         time,
         train,
         speed,

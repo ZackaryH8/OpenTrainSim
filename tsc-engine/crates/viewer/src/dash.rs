@@ -91,11 +91,11 @@ fn ahead(situation: &Situation) -> (Option<(f32, i32)>, Option<f32>) {
     let marks = &situation.track.marks;
     let limit = marks.iter().find_map(|&(at, mark)| match mark {
         Mark::Limit(limit) => Some((at, limit)),
-        Mark::Signal => None,
+        Mark::Signal(_) => None,
     });
     let signal = marks
         .iter()
-        .find_map(|&(at, mark)| (mark == Mark::Signal).then_some(at));
+        .find_map(|&(at, mark)| matches!(mark, Mark::Signal(_)).then_some(at));
     (limit, signal)
 }
 
@@ -256,9 +256,15 @@ fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
     for &(at, mark) in &situation.track.marks {
         let x = start + length * (at / reach).clamp(0.0, 1.0);
         match mark {
-            Mark::Signal => {
+            Mark::Signal(aspect) => {
+                let lamp = match aspect {
+                    Some(0) => [0.1, 0.9, 0.2, 1.0],
+                    Some(1) => [1.0, 0.8, 0.0, 1.0],
+                    Some(2) => [1.0, 0.15, 0.1, 1.0],
+                    _ => TEXT,
+                };
                 pen.card([x - 1.0, -30.0, 2.0, 18.0], DIM);
-                pen.card([x - 4.0, -35.0, 8.0, 8.0], TEXT);
+                pen.card([x - 4.0, -35.0, 8.0, 8.0], lamp);
             }
             Mark::Limit(limit) => {
                 pen.card([x - 0.5, -20.0, 1.0, 8.0], BAD);

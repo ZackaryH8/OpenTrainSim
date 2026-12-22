@@ -87,7 +87,8 @@ pub struct Blob {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mark {
-    Signal,
+    /// With its aspect: 0 clear, 1 warning, 2 stop.
+    Signal(Option<i32>),
     /// The limit from here on, in the route's unit.
     Limit(i32),
 }
@@ -480,10 +481,19 @@ impl Hud {
             let away = format!("{away:.2}");
             page.rect([at, y + 12.0, 1.0, line - y - 12.0], [1.0, 1.0, 1.0, 0.3]);
             match mark {
-                Mark::Signal => {
-                    // Signalling is not simulated, so no aspect is shown.
+                Mark::Signal(aspect) => {
+                    // Three lamps, red at the bottom as on a post, the aspect's one lit.
+                    let lit = match aspect {
+                        Some(0) => Some((0, [0.1, 0.9, 0.2, 1.0])),
+                        Some(1) => Some((1, YELLOW)),
+                        Some(2) => Some((2, [1.0, 0.15, 0.1, 1.0])),
+                        _ => None,
+                    };
                     for dot in 0..3 {
-                        page.rect([at - 2.0, y + 13.0 + dot as f32 * 5.0, 5.0, 4.0], DIM);
+                        let colour = lit
+                            .filter(|&(lamp, _)| lamp == dot)
+                            .map_or(DIM, |(_, colour)| colour);
+                        page.rect([at - 2.0, y + 13.0 + dot as f32 * 5.0, 5.0, 4.0], colour);
                     }
                     if at >= free[0] {
                         page.text(at + 6.0, y + 13.0, 11.0, WHITE, &away);

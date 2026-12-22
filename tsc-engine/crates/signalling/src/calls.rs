@@ -1,0 +1,395 @@
+//! What a signal script can ask and do (`Call`, `SysCall`, `Print`), and delivering to it.
+//! Arguments are read leniently, as the game reads them.
+
+use std::rc::Rc;
+
+use lua::{LResult, Lua, Throw, Value};
+
+use crate::{LinkId, Shared, run};
+
+/// Runs `OnSignalMessage` of the signal that has link `to`, before returning.
+pub(crate) fn deliver(
+    lua: &mut Lua,
+    shared: &Shared,
+    to: LinkId,
+    message: i32,
+    argument: &str,
+    direction: i32,
+) {
+    let args = vec![
+        number(message as f32),
+        Value::str(argument),
+        number(direction as f32),
+        number(to.link as f32),
+    ];
+    run(lua, shared, to.signal, "OnSignalMessage", args);
+}
+
+/// The number the signal's script answers `function` with. `None` if it has no answer, which
+/// includes -1.
+pub(crate) fn answer(lua: &mut Lua, shared: &Shared, signal: usize, function: &str) -> Option<i32> {
+    let values = run(lua, shared, signal, function, Vec::new())?;
+    let value = values.first()?.to_num()? as i32;
+    (value != -1).then_some(value)
+}
+
+pub(crate) fn install(lua: &mut Lua, shared: &Rc<Shared>) {
+    let own = shared.clone();
+    lua.register("Call", move |lua, args| call(lua, &own, &args));
+    let own = shared.clone();
+    lua.register("SysCall", move |_, args| sys_call(&own, &args));
+    let own = shared.clone();
+    lua.register("Print", move |_, args| {
+        let text: Vec<_> = args.iter().map(Value::to_display).collect();
+        print(&own, &text.join(" "));
+        Ok(vec![])
+    });
+    lua.register("Is64Bit", |_, _| Ok(vec![Value::Bool(true)]));
+    let own = shared.clone();
+    lua.out = Box::new(move |text| print(&own, text));
+}
+
+fn print(shared: &Shared, text: &str) {
+    let mut data = shared.data.borrow_mut();
+    let name = data
+        .signals
+        .get(shared.current.get())
+        .map_or(String::new(), |signal| signal.setup.name());
+    data.log.push(format!("{name}: {text}"));
+}
+
+fn number(value: f32) -> Value {
+    Value::Num(value)
+}
+
+fn num(args: &[Value], at: usize) -> Option<f32> {
+    args.get(at).and_then(Value::to_num)
+}
+
+fn int(args: &[Value], at: usize) -> i32 {
+    num(args, at).map_or(0, |value| value as i32)
+}
+
+fn text(args: &[Value], at: usize) -> String {
+    match args.get(at) {
+        Some(value @ (Value::Str(_) | Value::Num(_))) => value.to_display(),
+        _ => String::new(),
+    }
+}
+
+/// Flags are written as 0 and 1 as often as false and true.
+fn flag(args: &[Value], at: usize) -> bool {
+    match args.get(at) {
+        Some(Value::Num(value)) => *value != 0.0,
+        Some(value) => value.truthy(),
+        None => false,
+    }
+}
+
+fn sys_call(shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
+    let Some(target) = args.first().map(Value::to_display) else {
+        return Err(Throw::msg("bad argument #1 to 'SysCall' (string expected)"));
+    };
+    let (path, function) = target.rsplit_once(':').unwrap_or(("", &target));
+    let Ok(mut scenario) = shared.scenario.try_borrow_mut() else {
+        return Ok(vec![]);
+    };
+    scenario
+        .syscall(path, function, &args[1..])
+        .unwrap_or(Ok(vec![]))
+}
+
+fn call(lua: &mut Lua, shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
+    let Some(target) = args.first().map(Value::to_display) else {
+        return Err(Throw::msg("bad argument #1 to 'Call' (string expected)"));
+    };
+    let (child, function) = target.rsplit_once(':').unwrap_or(("", &target));
+    let args = &args[1..];
+    let me = shared.current.get();
+    if me >= shared.data.borrow().signals.len() {
+        return Ok(vec![]);
+    }
+    Ok(match function {
+        "SendSignalMessage" => send(lua, shared, me, args),
+        "GetNextSignalState" => {
+            vec![number(next_state(lua, shared, me, args, "GetSignalState"))]
+        }
+        "GetNextDistantState" => {
+            vec![number(next_state(lua, shared, me, args, "GetDistantState"))]
+        }
+        "GetConnectedLink" => vec![number(connected_link(shared, me, int(args, 2)))],
+        "GetSimulationTime" | "IsExpertMode" => {
+            let Ok(mut scenario) = shared.scenario.try_borrow_mut() else {
+                return Ok(vec![]);
+            };
+            return scenario.syscall("", function, &[]).unwrap_or(Ok(vec![]));
+        }
+        "SendConsistMessage" => {
+            let mut data = shared.data.borrow_mut();
+            // Only while the signal is handling a train is there one to send to.
+            if data.handled.is_some() {
+                data.outputs.push(crate::Output::Consist {
+                    message: int(args, 0),
+                    argument: text(args, 1),
+                });
+            }
+            Vec::new()
+        }
+        _ => own(shared, me, child, function, args),
+    })
+}
+
+/// `SendSignalMessage(message, argument, direction, link, index)`: whether a signal link was
+/// found, and whether the track ran out. The receiver has run when this returns.
+fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> Vec<Value> {
+    let (message, argument) = (int(args, 0), text(args, 1));
+    let (direction, link, index) = (int(args, 2), int(args, 3), int(args, 4));
+    let (found, ran_out) = {
+        let data = shared.data.borrow();
+        let id = usize::try_from(index)
+            .ok()
+            .map(|link| LinkId { signal: me, link });
+        let ahead = direction > 0;
+        let walk = id.and_then(|id| {
+            let place = data.signals[me].setup.links.get(id.link)?.place?;
+            data.links.walk_from(id, place, ahead)
+        });
+        match walk {
+            Some(mut walk) => {
+                let found = std::iter::from_fn(|| walk.next(&data.links, &data.graph))
+                    // Whether it faces as the sending link does, against what was asked.
+                    .find(|found| (found.same_way == ahead) == (link == 1));
+                (found.map(|found| found.id), walk.ran_out())
+            }
+            None => (None, false),
+        }
+    };
+    if let Some(to) = found
+        && message >= 0
+    {
+        // The receiver sees it come from the other side, unless it faces the other way.
+        let heard = if link < 0 { direction } else { -direction };
+        deliver(lua, shared, to, message, &argument, heard);
+    }
+    vec![Value::Bool(found.is_some()), Value::Bool(ran_out)]
+}
+
+/// `GetNextSignalState(argument, direction, link, index)`: asks the heads (link 0) of the
+/// signals on from one of this signal's links until one has an answer; 0 if none has.
+fn next_state(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value], function: &str) -> f32 {
+    let (direction, link, index) = (int(args, 1), int(args, 2), int(args, 3));
+    let ahead = direction > 0;
+    let walk = {
+        let data = shared.data.borrow();
+        usize::try_from(index).ok().and_then(|index| {
+            let place = data.signals[me].setup.links.get(index)?.place?;
+            let id = LinkId {
+                signal: me,
+                link: index,
+            };
+            data.links.walk_from(id, place, ahead)
+        })
+    };
+    let Some(mut walk) = walk else {
+        return 0.0;
+    };
+    // Its own links are passed over, and then those of each signal asked.
+    let mut asked = vec![me];
+    loop {
+        let found = {
+            let data = shared.data.borrow();
+            std::iter::from_fn(|| walk.next(&data.links, &data.graph)).find(|found| {
+                found.id.link == 0
+                    && (found.same_way == ahead) == (link != 0)
+                    && found.id.signal != me
+            })
+        };
+        let Some(found) = found else {
+            return 0.0;
+        };
+        // Back where it has been: a loop.
+        if asked.contains(&found.id.signal) {
+            return 0.0;
+        }
+        asked.push(found.id.signal);
+        if let Some(state) = answer(lua, shared, found.id.signal, function) {
+            return state as f32;
+        }
+    }
+}
+
+/// `GetConnectedLink(argument, direction, index)`: the link of this signal that the track
+/// leads to from link `index` as the points are set, or -1.
+fn connected_link(shared: &Shared, me: usize, index: i32) -> f32 {
+    let data = shared.data.borrow();
+    let found = usize::try_from(index).ok().and_then(|index| {
+        let place = data.signals[me].setup.links.get(index)?.place?;
+        let id = LinkId {
+            signal: me,
+            link: index,
+        };
+        let mut walk = data.links.walk_from(id, place, true)?;
+        std::iter::from_fn(|| walk.next(&data.links, &data.graph))
+            .find(|found| found.same_way && found.id.signal == me)
+    });
+    found.map_or(-1.0, |found| found.id.link as f32)
+}
+
+/// The calls that only concern the signal itself.
+fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) -> Vec<Value> {
+    let mut data = shared.data.borrow_mut();
+    let handled = data.handled;
+    let data = &mut *data;
+    let signal = &mut data.signals[me];
+    let child = child.to_lowercase();
+    let setup = &signal.setup;
+    // Links past the first have a record in the route.
+    let record = usize::try_from(int(args, 0))
+        .ok()
+        .filter(|&index| index > 0)
+        .and_then(|index| setup.links.get(index))
+        .map(|link| &link.record);
+    let track_speed = || {
+        let link = usize::try_from(int(args, 0))
+            .ok()
+            .and_then(|index| setup.links.get(index));
+        link.and_then(|link| link.track_speed).unwrap_or(-1.0)
+    };
+    match function {
+        "BeginUpdate" => signal.wants_update = true,
+        "EndUpdate" => signal.wants_update = false,
+        "GetId" => return vec![Value::str(&setup.id)],
+        "GetClientData" => return vec![Value::str(&setup.client_data)],
+        "GetLinkCount" => return vec![number(setup.links.len() as f32)],
+        "GetControlMode" => return vec![number(setup.control_mode as f32)],
+        "GetCurrentControlMode" => return vec![number(signal.control_mode as f32)],
+        "GetJunctionType" => return vec![number(setup.junction_type as f32)],
+        "GetAspectLimitingSpeed" => return vec![number(setup.aspect_limiting_speed)],
+        "GetTrackSpeedLimit" => return vec![number(track_speed())],
+        "GetLinkSpeedLimit" => {
+            let limit = if int(args, 0) == 0 {
+                // ASSUMPTION(Q83): link 0 has no record; the track's limit there is given.
+                track_speed()
+            } else {
+                // ASSUMPTION(Q84): the record's number is passed on as it is.
+                record
+                    .filter(|record| record.speed_limit != 0)
+                    .map_or(-1.0, |record| record.speed_limit as f32)
+            };
+            return vec![number(limit)];
+        }
+        "GetLinkFeatherChar" => {
+            let letter = record.and_then(|record| record.indicator.bytes().next());
+            return vec![number(f32::from(letter.unwrap_or(0)))];
+        }
+        "GetLinkApproachControl" => {
+            let control = record.map_or(0, |record| record.approach_control);
+            return vec![number(control as f32)];
+        }
+        "GetLinkLimitedToYellow" => {
+            let limited = record.is_some_and(|record| record.limit_to_yellow);
+            return vec![Value::Bool(limited)];
+        }
+        "GetConsistSpeed" => return vec![number(handled.map_or(0.0, f32::abs))],
+        // ASSUMPTION(Q85): the codes for kinds of train are not decoded.
+        "GetConsistType" => return vec![number(0.0)],
+        "SetSignalState" => signal.state = int(args, 0),
+        "Set2DMapSignalState" => signal.map_state = int(args, 0),
+        "Set2DMapProSignalState" => signal.map_pro_state = int(args, 0),
+        "SetCrossingState" => signal.crossing_state = int(args, 0),
+        "ActivateNode" => {
+            let node = text(args, 0).to_lowercase();
+            let shown = flag(args, 1);
+            let nodes = &mut signal.look.nodes;
+            if node == "all" {
+                nodes.retain(|(of, _), _| *of != child);
+            }
+            if nodes.insert((child, node), shown) != Some(shown) {
+                data.changed.insert(me);
+            }
+        }
+        // IDA `cSoundComponent::Lua_SetParameter` 0x180d1d5e0: a plain set of the controller.
+        "SetParameter" => {
+            if let Some(value) = num(args, 1) {
+                signal.look.sounds.insert((child, text(args, 0)), value);
+            }
+        }
+        "SetText" => {
+            let written = text(args, 0);
+            let key = (child, int(args, 1));
+            if signal.look.texts.get(&key) != Some(&written) {
+                signal.look.texts.insert(key, written);
+                data.changed.insert(me);
+            }
+        }
+        _ => {
+            let (values, moved) = animate(&mut signal.look, &child, function, args);
+            if moved {
+                data.changed.insert(me);
+            }
+            return values;
+        }
+    }
+    Vec::new()
+}
+
+/// The animation calls, on one part or on all (`*`). Returns what the script gets and
+/// whether any node moved.
+fn animate(
+    look: &mut crate::Look,
+    child: &str,
+    function: &str,
+    args: &[Value],
+) -> (Vec<Value>, bool) {
+    let name = text(args, 0);
+    let mut values = Vec::new();
+    let mut moved = false;
+    for (part, clips) in &mut look.clips {
+        if child != "*" && part != child {
+            continue;
+        }
+        if !clips.contains(&name) {
+            continue;
+        }
+        let value = match function {
+            "AddTime" | "AddAnimTime" => Some(
+                clips
+                    .add_time(&name, num(args, 1).unwrap_or(0.0))
+                    .unwrap_or(0.0),
+            ),
+            "SetTime" => Some(
+                clips
+                    .set_time(&name, num(args, 1).unwrap_or(0.0))
+                    .unwrap_or(0.0),
+            ),
+            "SetAnimTime" => {
+                clips.set_time(&name, num(args, 1).unwrap_or(0.0));
+                None
+            }
+            "Reset" | "ResetAnim" => {
+                clips.reset(&name);
+                None
+            }
+            "PlayAnim" => {
+                clips.play(&name, flag(args, 1), num(args, 2).unwrap_or(1.0));
+                None
+            }
+            "StopAnim" => {
+                clips.stop(&name);
+                None
+            }
+            "GetAnimTime" => clips.time(&name),
+            "GetAnimLength" => clips.length(&name),
+            _ => return (values, moved),
+        };
+        if values.is_empty() {
+            values.extend(value.map(number));
+        }
+        for pose in clips.apply() {
+            look.moved
+                .insert((part.clone(), pose.node.to_lowercase()), pose);
+            moved = true;
+        }
+    }
+    (values, moved)
+}

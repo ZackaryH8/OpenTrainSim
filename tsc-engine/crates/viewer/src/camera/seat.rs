@@ -169,6 +169,10 @@ mod tests {
             ..Held::default()
         };
         let camera = Seat::default().update(2.0, held, &scene, cab).unwrap();
-        assert!((camera.fov - 0.4).abs() < 1e-5, "{}", camera.fov);
+        assert!(
+            (camera.fov - 0.4 * crate::camera::BASE_FOV).abs() < 1e-5,
+            "{}",
+            camera.fov
+        );
     }
 }

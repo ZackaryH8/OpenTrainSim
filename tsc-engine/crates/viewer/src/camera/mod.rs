@@ -19,8 +19,9 @@ use head_out::HeadOut;
 use outside::{Coupling, Trackside, Yard};
 use seat::Seat;
 
-// ASSUMPTION(Q75): the game's base field of view is not read. Vertical, radians.
-pub const BASE_FOV: f32 = 1.0;
+/// The game's base horizontal field of view, 75 degrees in radians (spec: camera-input, lens
+/// zoom). The lens factor scales it.
+pub const BASE_FOV: f32 = 75.0 * std::f32::consts::PI / 180.0;
 
 /// Radians of mouse look for each mouse unit, without and with Shift.
 const LOOK: [f32; 2] = [0.004, 0.016];
@@ -74,6 +75,9 @@ pub struct Vehicle {
     /// The collision box, metres.
     pub width: f32,
     pub length: f32,
+    /// The front and the back end, each as metres along the vehicle from its origin and metres up
+    /// (`FrontPivotX/Y`, `BackPivotX/Y`): where the coupling camera looks.
+    pub ends: [[f32; 2]; 2],
     pub cab: Option<CabCamera>,
     pub passenger: Option<CabCamera>,
     pub head_out: Option<HeadOutCamera>,
@@ -414,6 +418,7 @@ pub(crate) mod test {
             centre: 2.0,
             width: 2.8,
             length: 20.0,
+            ends: [[10.0, 0.0], [-10.0, 0.0]],
             cab: None,
             passenger: None,
             head_out: None,

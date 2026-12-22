@@ -9,7 +9,8 @@ pub struct Camera {
     pub yaw: f32,
     /// Radians, positive upwards.
     pub pitch: f32,
-    /// Vertical field of view in radians.
+    /// Horizontal field of view in radians (the game builds its projection from the horizontal
+    /// angle, spec: camera-input).
     pub fov: f32,
 }
 
@@ -35,15 +36,16 @@ impl Camera {
     /// wide as it is high: 0 to 1 from the left and from the bottom.
     pub fn ray(&self, u: f32, v: f32, aspect: f32) -> Vec3 {
         let half = (self.fov / 2.0).tan();
-        let across = (2.0 * u - 1.0) * half * aspect;
-        let up = (2.0 * v - 1.0) * half;
+        let across = (2.0 * u - 1.0) * half;
+        let up = (2.0 * v - 1.0) * half / aspect;
         (self.forward() + self.right() * across + self.up() * up).normalize()
     }
 
     /// From positions relative to the camera to clip space. Depth is 1 at the near plane
     /// and 0 at infinity, which keeps it precise at long range.
     pub(crate) fn view_projection(&self, aspect: f32) -> Mat4 {
-        perspective_infinite_reverse(self.fov, aspect, Self::NEAR)
+        let vertical = 2.0 * ((self.fov / 2.0).tan() / aspect).atan();
+        perspective_infinite_reverse(vertical, aspect, Self::NEAR)
             * look_to_mat4(Vec3::ZERO, self.forward(), Vec3::Y)
     }
 }
@@ -100,6 +102,25 @@ mod tests {
         let depth = |z| matrix.project_point3(Vec3::new(0.0, 0.0, z)).z;
         assert!((depth(Camera::NEAR) - 1.0).abs() < 1e-6);
         assert!(depth(1.0) > depth(1000.0) && depth(1000.0) > 0.0);
+    }
+
+    #[test]
+    fn the_field_of_view_is_the_horizontal_one() {
+        // 75 degrees across: the edge of a 16:9 picture is 37.5 degrees to the side, and about
+        // 47 degrees from the top to the bottom.
+        let mut camera = camera(0.0, 0.0);
+        camera.fov = 75.0_f32.to_radians();
+        let aspect = 16.0 / 9.0;
+        let left = camera.ray(0.0, 0.5, aspect);
+        let angle = left.dot(camera.forward()).acos().to_degrees();
+        assert!((angle - 37.5).abs() < 1e-3, "{angle}");
+        let top = camera.ray(0.5, 1.0, aspect);
+        let vertical = 2.0 * top.dot(camera.forward()).acos().to_degrees();
+        assert!((vertical - 46.8).abs() < 0.3, "{vertical}");
+        let edge = camera
+            .view_projection(aspect)
+            .project_point3(camera.forward() + camera.right() * (37.5_f32.to_radians().tan()));
+        assert!((edge.x - 1.0).abs() < 1e-4, "{edge}");
     }
 
     #[test]

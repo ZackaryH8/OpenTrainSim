@@ -524,6 +524,11 @@ impl GpuModel {
         found
     }
 
+    /// Shows or hides every node of `pose`.
+    pub fn show_all(&self, pose: &mut NodePose, visible: bool) {
+        pose.visible.fill(visible);
+    }
+
     /// Works out where each node of `pose` is after the changes.
     pub fn solve(&self, pose: &mut NodePose) {
         for index in 0..self.nodes.len() {

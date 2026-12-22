@@ -20,6 +20,10 @@ pub struct VehicleBlueprint {
     /// between them is its length. The origin need not be midway.
     pub front_pivot: f32,
     pub back_pivot: f32,
+    /// Metres up from the origin to the front and back ends (`FrontPivotY`, `BackPivotY`): the
+    /// height of the coupling camera's point.
+    pub front_pivot_y: f32,
+    pub back_pivot_y: f32,
     /// Metres from the origin up to the middle of the collision box (`CollisionCentreY`).
     pub collision_centre: f32,
     /// Metres the middle of the collision box lies ahead of the origin (`CollisionCentreX`). The
@@ -346,6 +350,8 @@ impl VehicleBlueprint {
                     .to_owned(),
                 front_pivot: body.find_f32("FrontPivotX").unwrap_or(0.0),
                 back_pivot: body.find_f32("BackPivotX").unwrap_or(0.0),
+                front_pivot_y: body.find_f32("FrontPivotY").unwrap_or(0.0),
+                back_pivot_y: body.find_f32("BackPivotY").unwrap_or(0.0),
                 collision_centre: body.find_f32("CollisionCentreY").unwrap_or(0.0),
                 collision_centre_x: body.find_f32("CollisionCentreX").unwrap_or(0.0),
                 collision_width: body.find_f32("CollisionWidth").unwrap_or(0.0),

@@ -254,6 +254,8 @@ struct RunningGear {
     bogies: Vec<place::Bogie>,
     /// The collision box: metres up to its middle, across and along.
     collision: [f32; 3],
+    /// The front and back end of the vehicle: metres along it and up from its origin.
+    ends: [[f32; 2]; 2],
 }
 
 impl RunningGear {
@@ -293,6 +295,10 @@ impl RunningGear {
                 vehicle.collision_width,
                 vehicle.collision_length,
             ],
+            ends: [
+                [vehicle.front_pivot, vehicle.front_pivot_y],
+                [vehicle.back_pivot, vehicle.back_pivot_y],
+            ],
         }
     }
 }
@@ -319,6 +325,8 @@ struct Train {
     rules: Rules,
     /// The route shows kilometres.
     metric: bool,
+    /// The driver's `ServiceClass` is freight (4 to 7): the secondary speed limits apply.
+    secondary: bool,
     /// The line read for the scripts, and the metres moved since.
     line: Option<(Rc<TrackProfile>, f32)>,
     /// Which track sounds are where, for the driven train.
@@ -417,7 +425,7 @@ fn read_track(
     for link in links {
         let limit = link
             .place
-            .and_then(|place| limit_at(&properties, &rules, &place));
+            .and_then(|place| limit_at(&properties, &rules, &place, false));
         link.track_speed =
             limit.map(|limit| limit as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 });
     }
@@ -582,6 +590,7 @@ impl Train {
             properties,
             rules,
             metric: route_metric(route),
+            secondary: false,
             line: None,
             track_sounds,
             trail: vec![ribbon],
@@ -721,6 +730,7 @@ impl Train {
             properties,
             rules,
             metric: route_metric(route),
+            secondary: false,
             line: None,
             track_sounds,
             trail,
@@ -955,6 +965,7 @@ impl Train {
                 properties: &self.properties,
                 rules: &self.rules,
                 metric: self.metric,
+                secondary: self.secondary,
             };
             let shapes = &self.shapes;
             let profile = line.profile(self.follower, length, &self.trail, |ribbon, at| {
@@ -1095,8 +1106,8 @@ impl Train {
         let reach = (reading_speed.abs() as f32 * 90.0)
             .max(length * 3.0)
             .clamp(800.0, 5000.0);
-        // ASSUMPTION(Q61): the limit is the lowest anywhere under the train, so that a higher
-        // one counts once the rear is past it.
+        // The lowest limit anywhere under the train, so that a higher one counts once the rear
+        // is past it (spec: track, rule 2a).
         let mut limit: Option<i32> = None;
         let mut behind = 0.0;
         while behind <= length {
@@ -1114,6 +1125,7 @@ impl Train {
             &self.rules,
             lead,
             self.limit_at(&lead),
+            self.secondary,
             reach,
             aspect,
         );
@@ -1136,7 +1148,7 @@ impl Train {
     }
 
     fn limit_at(&self, place: &TrackFollower) -> Option<i32> {
-        limit_at(&self.properties, &self.rules, place)
+        limit_at(&self.properties, &self.rules, place, self.secondary)
     }
 
     /// The track `behind` metres behind the front of the train: the point, and the way a car
@@ -1263,6 +1275,7 @@ impl Train {
                 centre,
                 width,
                 length,
+                ends: car.gear.ends,
                 cab: driven.and_then(Drive::cab),
                 passenger: car.views.passenger,
                 head_out: car.views.head_out,
@@ -1283,6 +1296,7 @@ impl Train {
             .map(|(index, car)| {
                 vehicle(index, car).unwrap_or(camera::Vehicle {
                     length: 0.0,
+                    ends: [[0.0; 2]; 2],
                     cab: None,
                     passenger: None,
                     head_out: None,
@@ -1388,22 +1402,41 @@ impl Train {
 /// Metres between the places looked at along the line.
 const SAMPLE: f32 = 10.0;
 
+/// The primary or the secondary value of a limit; the primary one where there is no secondary.
+pub(crate) fn pick(primary: i32, secondary: i32, slow: bool) -> i32 {
+    if slow && secondary > 0 {
+        secondary
+    } else {
+        primary
+    }
+}
+
 /// The speed limit at `place` in the route's unit: one laid on the track, or else the default
-/// of its track rules.
-fn limit_at(properties: &Properties, rules: &Rules, place: &TrackFollower) -> Option<i32> {
+/// of its track rules. `secondary` picks the value for freight (`ServiceClass` 4 to 7), falling
+/// back to the primary one where there is no secondary.
+fn limit_at(
+    properties: &Properties,
+    rules: &Rules,
+    place: &TrackFollower,
+    secondary: bool,
+) -> Option<i32> {
     let covering = || {
         let properties = properties.get(&place.ribbon).into_iter().flatten();
         properties.filter(|p| p.from <= place.at && place.at <= p.to)
     };
     let laid = covering().find_map(|property| match property.kind {
-        PropertyKind::SpeedLimit { primary, .. } if primary > 0 => Some(primary),
+        PropertyKind::SpeedLimit {
+            primary,
+            secondary: slow,
+        } => Some(pick(primary, slow, secondary)).filter(|&v| v > 0),
         _ => None,
     });
     laid.or_else(|| {
         covering().find_map(|property| match &property.kind {
-            PropertyKind::TrackRule(Some(id)) => {
-                rules.get(id).map(|rules| rules.primary).filter(|&v| v > 0)
-            }
+            PropertyKind::TrackRule(Some(id)) => rules
+                .get(id)
+                .map(|rules| pick(rules.primary, rules.secondary, secondary))
+                .filter(|&v| v > 0),
             _ => None,
         })
     })
@@ -1454,12 +1487,14 @@ fn walk(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn marks_ahead(
     graph: &TrackGraph,
     properties: &Properties,
     rules: &Rules,
     from: TrackFollower,
     mut limit: Option<i32>,
+    secondary: bool,
     reach: f32,
     aspect: impl Fn(Guid) -> Option<i32>,
 ) -> Vec<(f32, hud::Mark)> {
@@ -1524,7 +1559,7 @@ fn marks_ahead(
             covered += (b - a).abs();
         }
         travelled += SAMPLE;
-        let here = limit_at(properties, rules, &place);
+        let here = limit_at(properties, rules, &place, secondary);
         if here.is_some() && here != limit {
             marks.extend(here.map(|here| (travelled, hud::Mark::Limit(here))));
             limit = here;
@@ -2051,6 +2086,16 @@ impl RouteView {
             saves,
             throttle,
         )?);
+        // Freight drivers (`ServiceClass` 4 to 7) are held to the secondary limits.
+        if let Some(train) = &mut self.train {
+            train.secondary = match stand {
+                Stand::Placed(consist) => consist
+                    .driver
+                    .as_ref()
+                    .is_some_and(|driver| (4..=7).contains(&driver.service_class)),
+                Stand::Spawn(_) => false,
+            };
+        }
         // Told the time and weather first, so that the scenario script sees them as it starts.
         self.tell_train(0.0);
         if let Some(scenario) = &self.scenario
@@ -2772,4 +2817,37 @@ fn distance_squared(a: Tile, b: Tile) -> i64 {
 
 fn is_within(tile: Tile, here: Tile, tiles: f64) -> bool {
     distance_squared(tile, here) as f64 <= tiles * tiles
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use world::{Guid, Property, PropertyKind, TrackFollower};
+
+    use super::*;
+
+    #[test]
+    fn freight_gets_the_secondary_limit() {
+        let ribbon = Guid([1, 2]);
+        let properties: Properties = HashMap::from([(
+            ribbon,
+            vec![Property {
+                from: 0.0,
+                to: 100.0,
+                kind: PropertyKind::SpeedLimit {
+                    primary: 60,
+                    secondary: 45,
+                },
+            }],
+        )]);
+        let rules = Rules::new();
+        let place = TrackFollower {
+            ribbon,
+            at: 50.0,
+            forward: true,
+        };
+        assert_eq!(limit_at(&properties, &rules, &place, false), Some(60));
+        assert_eq!(limit_at(&properties, &rules, &place, true), Some(45));
+        // With no secondary value the primary one holds.
+        assert_eq!(pick(60, 0, true), 60);
+    }
 }

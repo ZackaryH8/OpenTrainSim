@@ -791,7 +791,7 @@ impl Drive {
 
     /// The line as it is now. `places` are the front and rear of each vehicle on it, and
     /// `train` the stretch the whole train covers, whose lowest limit is the current one.
-    // ASSUMPTION(Q61): the lowest limit anywhere under the train.
+    // The lowest limit anywhere under the train (spec: track, rule 2a).
     pub fn set_line(&mut self, profile: Rc<TrackProfile>, places: Places, train: (f32, f32)) {
         let (back, front) = train;
         let under = profile

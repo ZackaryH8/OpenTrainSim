@@ -22,7 +22,7 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     let (mut content, mut camera) = Content::load(args, &mut renderer)?;
     let mut rig = start_rig(args, camera);
     // `--time` runs the train too.
-    content.advance(args.time);
+    run_for(args, &mut content);
     // A camera given on the command line stays exactly there.
     if args.camera.is_none() || args.view.is_some() {
         camera = content.camera(&mut rig, args.time, Default::default());
@@ -158,4 +158,48 @@ fn read_back(
     device.poll(wgpu::PollType::wait_indefinitely())?;
     receiver.recv()??;
     Ok(buffer.get_mapped_range(..)?.to_vec())
+}
+
+/// Runs the train for `--time`, pressing the `--keys` as it goes.
+fn run_for(args: &Args, content: &mut Content) {
+    if args.keys.is_empty() {
+        content.advance(args.time);
+        return;
+    }
+    const STEP: f64 = 1.0 / 30.0;
+    let steps = (args.time / STEP).ceil() as usize;
+    let mut down = vec![0u8; args.keys.len()];
+    for step in 0..steps {
+        let now = step as f64 * STEP;
+        if let Some(drive) = content.drive_mut() {
+            for (key, down) in args.keys.iter().zip(&mut down) {
+                if *down == 0 && now >= key.start {
+                    *down = 1;
+                    drive.key(key.key, key.modifiers);
+                } else if *down == 1 && now >= key.start + key.hold {
+                    *down = 2;
+                    drive.key_up(key.key);
+                }
+            }
+        }
+        content.advance(STEP);
+        if step % 15 == 14
+            && let Some(names) = std::env::var_os("WATCH")
+            && let Some(drive) = content.drive_mut()
+        {
+            let controls = drive.controls();
+            let line: Vec<_> = names
+                .to_string_lossy()
+                .split(',')
+                .map(|name| {
+                    format!(
+                        "{name}={:?}->{:?}",
+                        controls.value(name),
+                        controls.target(name)
+                    )
+                })
+                .collect();
+            println!("{:.1}s {}", (step + 1) as f64 * STEP, line.join("  "));
+        }
+    }
 }

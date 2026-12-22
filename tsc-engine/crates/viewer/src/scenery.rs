@@ -5,15 +5,21 @@ use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use crate::placed_sound::Cycle;
 use assets::{Animation, Library, Model, Outline};
 use glam::{Mat3, Mat4, Vec3};
 use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Uploader};
-use world::{BlueprintId, Clock, Entity, JunctionProperties, ObjectBlueprint, SectionBlueprint};
+use signalling::PlacedSound;
+use world::{
+    BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, SectionBlueprint,
+    SoundPlace,
+};
 
 use crate::loader::{Result, set_text};
 use crate::route::named_texture_set;
 
 /// A model in an object.
+#[derive(Clone)]
 pub struct Part {
     model: Arc<GpuModel>,
     /// Its surfaces, for what can be seen past it.
@@ -23,6 +29,10 @@ pub struct Part {
     animation: Option<Arc<Animation>>,
     /// Set if the model shows the time.
     clock: Option<Face>,
+    /// The name of the object's child it is, or is part of, in lower case; "" for its own.
+    child: Arc<str>,
+    /// Which child of the object that is, and where the blueprint puts it.
+    mount: Option<(usize, Mat4)>,
 }
 
 /// What of a clock follows the time.
@@ -144,10 +154,69 @@ type Solid = (Arc<GpuModel>, Arc<PickMesh>);
 /// What to draw for a blueprint.
 type Parts = Arc<Vec<Part>>;
 
+/// The parts with each child moved as this one object has it, within the child's own frame.
+// ASSUMPTION(Q88): the order of the two matrices is read from the data, not from the loader.
+fn adjusted(parts: Parts, matrices: &[[f32; 16]]) -> Parts {
+    if matrices.is_empty() {
+        return parts;
+    }
+    let moved = parts.iter().map(|part| {
+        let mut part = part.clone();
+        if let Some((slot, mount)) = part.mount
+            && let Some(matrix) = matrices.get(slot)
+        {
+            part.to_object =
+                mount * Mat4::from_cols_array(matrix) * mount.inverse() * part.to_object;
+        }
+        part
+    });
+    Arc::new(moved.collect())
+}
+
+/// A sound of a placed object.
+pub struct SceneSound {
+    pub sound: PlacedSound,
+    /// The object's own animation, at its start.
+    pub cycle: Option<Cycle>,
+}
+
+/// The sound components of one blueprint, and the animation they may follow.
+#[derive(Default)]
+struct KindSounds {
+    sounds: Vec<KindSound>,
+    /// The first animation of the object's set, and its length.
+    animation: Option<(String, f32)>,
+}
+
+#[derive(Clone)]
+struct KindSound {
+    /// The direct child that holds it, and that child's matrix.
+    mount: Option<(usize, Mat4)>,
+    /// From the sound to the object.
+    to_object: Mat4,
+    child: String,
+    proxy: String,
+    place: SoundPlace,
+}
+
+/// Where a sound is from its object, with the route's adjustment of its children.
+fn sound_offset(sound: &KindSound, matrices: &[[f32; 16]]) -> Vec3 {
+    let adjusted = match sound.mount {
+        Some((slot, mount)) if slot < matrices.len() => {
+            let own = Mat4::from_cols_array(&matrices[slot]);
+            mount * own * mount.inverse() * sound.to_object
+        }
+        _ => sound.to_object,
+    };
+    adjusted.w_axis.truncate()
+}
+
 /// An object standing in the world.
 pub struct Object {
     parts: Parts,
     place: Placement,
+    /// Which placed object it is; null where the route does not say.
+    id: Guid,
 }
 
 impl Object {
@@ -161,6 +230,7 @@ pub struct Loader {
     library: Arc<Library>,
     uploader: Uploader,
     blueprints: Shared<BlueprintId, Parts>,
+    sounds: Shared<BlueprintId, Arc<KindSounds>>,
     models: Shared<String, Option<Solid>>,
     animations: Shared<String, Option<Arc<Animation>>>,
     sections: Shared<BlueprintId, Option<Arc<Section>>>,
@@ -180,6 +250,7 @@ impl Loader {
             library,
             uploader,
             blueprints: Shared::default(),
+            sounds: Shared::default(),
             models: Shared::default(),
             animations: Shared::default(),
             sections: Shared::default(),
@@ -191,6 +262,7 @@ impl Loader {
     pub fn object(&self, entity: &Entity) -> Option<Object> {
         let placement = entity.placement?;
         let parts = self.parts(entity.blueprint.as_ref()?, Self::DEPTH);
+        let parts = adjusted(parts, &entity.child_matrices);
         if parts.is_empty() {
             return None;
         }
@@ -200,7 +272,104 @@ impl Loader {
             position: glam::DVec3::new(x, placement.height.into(), z),
             axes: Mat3::from_cols(axis(0), axis(1), axis(2)),
         };
-        Some(Object { parts, place })
+        Some(Object {
+            parts,
+            place,
+            id: entity.id,
+        })
+    }
+
+    /// The sounds of a placed object.
+    pub fn sounds(&self, entity: &Entity) -> Vec<SceneSound> {
+        let (Some(placement), Some(id)) = (entity.placement, &entity.blueprint) else {
+            return Vec::new();
+        };
+        let kind = self.kind_sounds(id, Self::DEPTH);
+        if kind.sounds.is_empty() {
+            return Vec::new();
+        }
+        let [x, z] = placement.position.metres();
+        let origin = glam::DVec3::new(x, placement.height.into(), z);
+        let axis = |index: usize| Vec3::from(placement.axes[index]) * placement.scale[index];
+        let axes = Mat3::from_cols(axis(0), axis(1), axis(2));
+        let cycle = kind.animation.as_ref().map(|(name, length)| {
+            let at = Placement {
+                position: origin,
+                axes,
+            };
+            Cycle {
+                controller: format!("AnimationTime_{name}"),
+                length: *length,
+                time: start_time(&at, *length),
+            }
+        });
+        kind.sounds
+            .iter()
+            .map(|sound| {
+                let offset = axes * sound_offset(sound, &entity.child_matrices);
+                SceneSound {
+                    sound: PlacedSound {
+                        object: entity.id,
+                        child: sound.child.clone(),
+                        proxy: sound.proxy.clone(),
+                        place: sound.place,
+                        position: (origin + offset.as_dvec3()).to_array(),
+                    },
+                    cycle: cycle.clone(),
+                }
+            })
+            .collect()
+    }
+
+    fn kind_sounds(&self, id: &BlueprintId, depth: usize) -> Arc<KindSounds> {
+        let key = BlueprintId {
+            provider: id.provider.to_lowercase(),
+            product: id.product.to_lowercase(),
+            path: id.path.to_lowercase(),
+        };
+        // What cannot be read has been reported by the drawing of it.
+        self.sounds.get(key, || {
+            Arc::new(self.read_sounds(id, depth).unwrap_or_default())
+        })
+    }
+
+    fn read_sounds(&self, id: &BlueprintId, depth: usize) -> Option<KindSounds> {
+        let bytes = self
+            .library
+            .read_blueprint(&id.provider, &id.product, &id.path)?
+            .ok()?;
+        if let Some(sound) = world::read_sound_blueprint(&bytes).ok().flatten() {
+            return Some(KindSounds {
+                sounds: vec![KindSound {
+                    mount: None,
+                    to_object: Mat4::IDENTITY,
+                    child: String::new(),
+                    proxy: sound.proxy,
+                    place: sound.place,
+                }],
+                animation: None,
+            });
+        }
+        let blueprint = ObjectBlueprint::read(&bytes).ok()?;
+        let mut sounds = Vec::new();
+        for (slot, child) in blueprint.children.iter().enumerate() {
+            if depth == 0 || child.blueprint == *id {
+                continue;
+            }
+            let to_parent = Mat4::from_cols_array(&child.matrix);
+            let inner = self.kind_sounds(&child.blueprint, depth - 1);
+            sounds.extend(inner.sounds.iter().map(|sound| KindSound {
+                mount: Some((slot, to_parent)),
+                to_object: to_parent * sound.to_object,
+                child: child.name.to_lowercase(),
+                ..sound.clone()
+            }));
+        }
+        let animation = blueprint.named_animations.first().and_then(|(name, path)| {
+            let length = self.animation(path)?.duration;
+            (length > 0.0).then(|| (name.clone(), length))
+        });
+        Some(KindSounds { sounds, animation })
     }
 
     /// What a section blueprint draws along a ribbon. `None` if it draws nothing.
@@ -277,8 +446,11 @@ impl Loader {
             to_object: Mat4::IDENTITY,
             animation: None,
             clock: None,
+            child: "".into(),
+            mount: None,
         };
         Some(Object {
+            id: Guid::default(),
             parts: Arc::new(vec![part]),
             place: Placement {
                 position,
@@ -339,22 +511,27 @@ impl Loader {
                 to_object: Mat4::IDENTITY,
                 animation,
                 clock,
+                child: "".into(),
+                mount: None,
             })
             .into_iter()
             .collect();
-        for child in &blueprint.children {
+        for (slot, child) in blueprint.children.iter().enumerate() {
             // A blueprint that holds itself would wait for itself for ever.
             if depth == 0 || child.blueprint == *id {
                 continue;
             }
             let to_parent = Mat4::from_cols_array(&child.matrix);
             let inner = self.parts(&child.blueprint, depth - 1);
+            let name: Arc<str> = child.name.to_lowercase().into();
             parts.extend(inner.iter().map(|part| Part {
                 model: part.model.clone(),
                 surfaces: part.surfaces.clone(),
                 to_object: to_parent * part.to_object,
                 animation: part.animation.clone(),
                 clock: part.clock.clone(),
+                child: name.clone(),
+                mount: Some((slot, to_parent)),
             }));
         }
         Ok(parts)
@@ -475,6 +652,10 @@ pub struct Crowd {
     hands: HashMap<usize, NodePose>,
     /// The second of the day the clocks show.
     second: Option<u32>,
+    /// The copies that scripts may dress, by the object: their model, placement and child.
+    known: HashMap<Guid, Vec<(usize, usize, Arc<str>)>>,
+    /// Where the nodes of the copies that were dressed are, by model and placement.
+    dressed: HashMap<(usize, usize), NodePose>,
 }
 
 /// A copy of a model that plays an animation all the time.
@@ -487,13 +668,20 @@ struct Moving {
 impl Crowd {
     /// `elapsed` is how long the route has been running, so that what was already moving does
     /// not start again when the objects are chosen anew.
-    pub fn new<'a>(objects: impl Iterator<Item = &'a Object>, elapsed: f32) -> Self {
+    ///
+    /// The objects named in `scripted` can be [dressed](Self::dress).
+    pub fn new<'a>(
+        objects: impl Iterator<Item = &'a Object>,
+        elapsed: f32,
+        scripted: &HashMap<Guid, usize>,
+    ) -> Self {
+        let mut known: HashMap<Guid, Vec<_>> = HashMap::new();
         let mut index = HashMap::new();
         let mut models: Vec<(Arc<GpuModel>, Vec<Placement>)> = Vec::new();
         let mut moving: Vec<Vec<Option<Moving>>> = Vec::new();
         let mut clocks = Vec::new();
         let mut surfaces = Vec::new();
-        for Object { parts, place } in objects {
+        for Object { parts, place, id } in objects {
             for part in parts.iter() {
                 let at = *index.entry(Arc::as_ptr(&part.model)).or_insert_with(|| {
                     models.push((part.model.clone(), Vec::new()));
@@ -509,6 +697,10 @@ impl Crowd {
                     position: place.position + offset.as_dvec3(),
                     axes: place.axes * Mat3::from_mat4(part.to_object),
                 };
+                if scripted.contains_key(id) {
+                    let copy = (at, models[at].1.len(), part.child.clone());
+                    known.entry(*id).or_default().push(copy);
+                }
                 models[at].1.push(placement);
                 moving[at].push(part.animation.as_ref().map(|animation| Moving {
                     animation: animation.clone(),
@@ -522,10 +714,58 @@ impl Crowd {
             surfaces,
             moving,
             clocks,
+            known,
             ..Self::default()
         };
         crowd.advance(0.0);
         crowd
+    }
+
+    /// The objects here that scripts may dress.
+    pub fn scripted(&self) -> impl Iterator<Item = Guid> + '_ {
+        self.known.keys().copied()
+    }
+
+    /// Shows the object as its script has it: the nodes it hid or showed and moved, on the
+    /// whole object (child "" for its own model, `*` for every part) or one child.
+    pub fn dress(
+        &mut self,
+        id: Guid,
+        shown: &std::collections::BTreeMap<(String, String), bool>,
+        moved: &HashMap<(String, String), animation::NodePose>,
+    ) {
+        for (at, placement, child) in self.known.get(&id).into_iter().flatten() {
+            let Some((model, _)) = self.models.get(*at) else {
+                continue;
+            };
+            let here = |of: &str| of == "*" || of == &**child;
+            let mut pose = model.rest_pose();
+            // "all" sorts where its name falls, so it goes first by hand.
+            for ((_, _), &visible) in shown
+                .iter()
+                .filter(|((of, node), _)| here(of) && node == "all")
+            {
+                model.show_all(&mut pose, visible);
+            }
+            for ((of, node), &visible) in shown {
+                if here(of) && node != "all" {
+                    model.show_node(&mut pose, node, visible);
+                }
+            }
+            for ((of, node), at) in moved {
+                if here(of) {
+                    model.pose_node(
+                        &mut pose,
+                        node,
+                        at.translation.map(Vec3::from),
+                        at.rotation.map(glam::Quat::from_array),
+                        Some(Vec3::splat(if at.mirrored { -1.0 } else { 1.0 })),
+                    );
+                }
+            }
+            model.solve(&mut pose);
+            self.dressed.insert((*at, *placement), pose);
+        }
     }
 
     /// Whether anything stands between two places.
@@ -599,7 +839,12 @@ impl Crowd {
             .map(|(at, row)| {
                 let hands = self.hands.get(&at);
                 row.iter()
-                    .map(|moving| moving.as_ref().map(|moving| &moving.pose).or(hands))
+                    .enumerate()
+                    .map(|(placement, moving)| {
+                        let dressed = self.dressed.get(&(at, placement));
+                        dressed.or(moving.as_ref().map(|moving| &moving.pose))
+                    })
+                    .map(|pose| pose.or(hands))
                     .collect()
             })
             .collect()
@@ -673,6 +918,24 @@ impl<K: Eq + Hash, V: Clone> Shared<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_on_a_child_moves_as_the_route_moves_the_child() {
+        let quarter = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let mount = Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0)) * quarter;
+        let sound = KindSound {
+            mount: Some((0, mount)),
+            to_object: mount * Mat4::from_translation(Vec3::new(1.0, 2.0, 0.0)),
+            child: "bell".to_owned(),
+            proxy: String::new(),
+            place: SoundPlace::Ambient,
+        };
+        let near = |a: Vec3, b: Vec3| assert!(a.distance(b) < 1e-5, "{a} is not {b}");
+        near(sound_offset(&sound, &[]), Vec3::new(5.0, 2.0, -1.0));
+        // Three metres along the child's own X.
+        let moved = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0)).to_cols_array();
+        near(sound_offset(&sound, &[moved]), Vec3::new(5.0, 2.0, -4.0));
+    }
 
     #[test]
     fn hands_turn_with_the_time_of_day() {

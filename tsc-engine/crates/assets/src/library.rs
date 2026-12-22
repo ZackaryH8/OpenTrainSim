@@ -174,7 +174,11 @@ impl Library {
         let stem = strip_ending(path, ".xml").or(strip_ending(path, ".bin"));
         let stem = parts(stem.unwrap_or(path))?.join("/");
         let full = format!("{provider}/{product}/{stem}");
-        if let Some(file) = self.find(&format!("{full}.bin")) {
+        // `find` also returns where an archived file would be; only a loose file is read here.
+        if let Some(file) = self
+            .find(&format!("{full}.bin"))
+            .filter(|file| file.is_file())
+        {
             let cached = self.pak(provider, product).and_then(|pak| {
                 let entry = pak.get(&format!("{stem}.bin"))?;
                 let written = std::fs::metadata(&file).ok()?.modified().ok()?;
@@ -411,6 +415,26 @@ mod tests {
         assert_eq!(packed.unwrap().unwrap(), b"packed");
         assert_eq!(loose.unwrap().unwrap(), b"loose");
         assert!(missing.is_none());
+    }
+
+    #[test]
+    fn reads_a_blueprint_that_is_only_in_an_archive() {
+        let root =
+            std::env::temp_dir().join(format!("assets-library-blueprint-{}", std::process::id()));
+        // A loose folder that holds other files of the same kind, beside the archive.
+        std::fs::create_dir_all(root.join("RSC/Line/Environment/Terrain")).unwrap();
+        std::fs::write(
+            root.join("RSC/Line/Environment/Terrain/Other.bin"),
+            b"loose",
+        )
+        .unwrap();
+        let zip = crate::archive::tests::make_zip(&[("Environment/Terrain/Blue.bin", b"packed")]);
+        std::fs::write(root.join("RSC/Line/LineAssets.ap"), zip).unwrap();
+
+        let library = Library::new(&root);
+        let read = library.read_blueprint("RSC", "Line", r"Environment\Terrain\Blue.xml");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(read.unwrap().unwrap(), b"packed");
     }
 
     #[test]

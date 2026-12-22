@@ -540,6 +540,15 @@ impl View {
             self.rig.select(view);
             return;
         }
+        // The game's key for asking to pass a signal at danger.
+        if key == KeyCode::Tab && !self.held().ctrl {
+            if let Some(route) = self.content.route_mut()
+                && let Some(said) = route.request_pass()
+            {
+                println!("{said}");
+            }
+            return;
+        }
         // The game's keys for the points ahead and behind.
         if key == KeyCode::KeyG && !self.held().ctrl {
             let behind = self.held().fast;

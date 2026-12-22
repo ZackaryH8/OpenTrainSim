@@ -1,14 +1,17 @@
 //! What the scenario has the player do, one instruction at a time.
 //!
-//! ASSUMPTION(Q78): in order, and each waits for the one before. A stop is made by standing
-//! with any part of the train on the named marker; a waypoint, or a place with a speed to
-//! pass it at, only has to be reached. Loading
-//! takes [`LOADING`] seconds, with the doors open if the train has any.
+//! In order, each waiting for the one before. A stop is made by standing with any part of the
+//! train on the named marker; a waypoint, or a place with a speed to pass it at, only has to be
+//! reached. Passenger loading takes the target's `Duration` if that is over [`LOADING`]
+//! seconds, else [`LOADING`], with the doors open if the train has any (spec: Q78).
+//! ASSUMPTION(Q78): the platform's own loading time, which the game also considers, is not read,
+//! nor is the entity time of fuel and freight stops, which ignore `Duration`: they take
+//! [`LOADING`].
 
 use world::{Instruction, InstructionKind, LocalisedText, Target};
 
-/// Seconds loading takes where the instruction does not say.
-const LOADING: f64 = 15.0;
+/// Seconds passenger loading takes at least.
+const LOADING: f64 = 35.0;
 
 /// What the train is doing.
 pub struct Observation<'a> {
@@ -69,7 +72,7 @@ impl Timetable {
             .get(self.current)
             .and_then(|i| i.targets.get(self.target))
             .map(|target| f64::from(target.duration))
-            .filter(|&seconds| seconds > 0.0)
+            .filter(|&seconds| seconds > LOADING)
             .unwrap_or(LOADING)
     }
 
@@ -104,7 +107,8 @@ impl Timetable {
                 if there(true) {
                     self.waited += seconds;
                 }
-                self.waited >= loading_time
+                // The target entity's own time decides, not `Duration`; that is not read yet.
+                self.waited >= LOADING
             }
         };
         if !reached {
@@ -171,6 +175,24 @@ impl Timetable {
 mod tests {
     use super::*;
 
+    #[test]
+    fn loading_takes_the_duration_only_over_35_seconds() {
+        let stop = target("platform", false);
+        let table = |duration| {
+            let mut stop = stop.clone();
+            stop.duration = duration;
+            Timetable::new(&[instruction(
+                InstructionKind::PickUpPassengers,
+                "",
+                vec![stop],
+            )])
+        };
+        assert_eq!(table(0).loading_time(), 35.0);
+        assert_eq!(table(20).loading_time(), 35.0);
+        assert_eq!(table(35).loading_time(), 35.0);
+        assert_eq!(table(90).loading_time(), 90.0);
+    }
+
     fn target(name: &str, waypoint: bool) -> Target {
         Target {
             name: name.into(),
@@ -236,7 +258,8 @@ mod tests {
         // Running through does not call there, nor does standing with the doors shut.
         assert!(see(&mut t, false, "B", Some(true)).is_empty());
         assert!(see(&mut t, true, "B", Some(false)).is_empty());
-        for _ in 0..3 {
+        // Loading takes 35 seconds, and the doors have to be shut after.
+        for _ in 0..7 {
             assert!(see(&mut t, true, "B", Some(true)).is_empty());
         }
         assert_eq!(see(&mut t, true, "B", Some(false)), event("end"));

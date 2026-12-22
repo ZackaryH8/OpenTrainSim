@@ -10,13 +10,15 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use assets::Library;
 use glam::{DVec3, Mat3, Vec3};
 use script::VehicleObject;
+use signalling::PlacedSound;
 use sound::{
     Config, Listener, Occlusion, Player, ProxyControl, ProxyId, Sample, SampleSource, SoundSystem,
     SourceState,
 };
-use world::{BlueprintId, BogieBlueprint, ObjectBlueprint, SoundPlace, VehicleBlueprint};
+use world::{BlueprintId, BogieBlueprint, Guid, ObjectBlueprint, SoundPlace, VehicleBlueprint};
 
 use crate::consist_sound::{Joints, TrackEnd, along, choose, ease_curvature};
+use crate::placed_sound::{Cycle, PlacedSounds};
 
 /// Reads samples from the game's `Assets`.
 struct Disk(Arc<Library>);
@@ -104,6 +106,10 @@ pub struct Audio {
     system: SoundSystem,
     cars: Vec<Car>,
     bogies: Vec<Bogie>,
+    /// The sounds by the line.
+    placed: PlacedSounds,
+    /// Their sound control files read so far.
+    placed_controls: BTreeMap<String, Option<Arc<ProxyControl>>>,
     bogie_places: Vec<f32>,
     joints: Joints,
     under: Under,
@@ -230,6 +236,8 @@ impl Audio {
             cars,
             bogie_places: bogies.iter().map(|bogie| bogie.behind).collect(),
             bogies,
+            placed: PlacedSounds::default(),
+            placed_controls: BTreeMap::new(),
             joints: Joints::default(),
             under: Under::default(),
             speed: 0.0,
@@ -248,6 +256,45 @@ impl Audio {
 
     pub fn set_track(&mut self, under: Under) {
         self.under = under;
+    }
+
+    /// Adds sounds by the line, in place of those `tile` had; `None` is the objects scripts
+    /// run.
+    pub fn place<'a>(
+        &mut self,
+        library: &Library,
+        tile: Option<[i32; 2]>,
+        sounds: impl Iterator<Item = (&'a PlacedSound, Option<Cycle>)>,
+    ) {
+        self.placed.retain(&mut self.system, |held| held != tile);
+        let mut controls = Controls {
+            library,
+            read: std::mem::take(&mut self.placed_controls),
+        };
+        for (sound, cycle) in sounds {
+            // Cab and passenger sounds belong to vehicles.
+            if matches!(sound.place, SoundPlace::Cab | SoundPlace::Passenger) {
+                continue;
+            }
+            let Some(control) = controls.load(&sound.proxy) else {
+                continue;
+            };
+            let position = DVec3::from_array(sound.position);
+            self.placed
+                .add(tile, sound.object, &sound.child, control, position, cycle);
+        }
+        self.placed_controls = controls.read;
+    }
+
+    /// Drops the sounds of the scenery tiles that are not ones to `keep`.
+    pub fn keep_tiles(&mut self, keep: impl Fn([i32; 2]) -> bool) {
+        self.placed
+            .retain(&mut self.system, |tile| tile.is_none_or(&keep));
+    }
+
+    /// A script's `SetParameter` on a child of `object`.
+    pub fn set_parameter(&mut self, object: Guid, child: &str, name: &str, value: f32) {
+        self.placed.set(object, child, name, value);
     }
 
     /// What ambient sounds depend on: the time of day in seconds, the season and the weather.
@@ -460,6 +507,8 @@ impl Audio {
             }
         }
 
+        self.placed
+            .update(&mut self.system, camera.position, seconds);
         self.system.update(seconds);
         let rate = f64::from(self.system.config().sample_rate);
         self.owed += f64::from(seconds) * rate;

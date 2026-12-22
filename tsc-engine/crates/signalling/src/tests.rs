@@ -1,0 +1,315 @@
+//! Hand-made signals on hand-made track.
+
+use script::ScenarioState;
+use world::{Connection, End, Guid, Network, Node, Ribbon, TrackFollower, TrackGraph};
+
+use crate::{Link, Output, Place, Restrictive, Setup, Signalling, Train};
+
+/// Keeps what it hears, passes message 20 on, answers a 21 with a 22.
+const SCRIPT: &str = r#"
+    heard = ""
+    passes = ""
+    state = 0
+    function Initialise() Call("BeginUpdate") end
+    function Update(time) updates = (updates or 0) + 1 Call("EndUpdate") end
+    function GetSignalState() return state end
+    function OnSignalMessage(message, argument, direction, link)
+        heard = heard .. message .. "/" .. argument .. "/" .. direction .. "/" .. link .. " "
+        if message == 20 then
+            Call("SendSignalMessage", 20, argument, -direction, 1, link)
+        end
+        if message == 21 then
+            found, ended = Call("SendSignalMessage", 22, "back", direction, 1, 0)
+        end
+        if message == 30 then state = 2 end
+    end
+    function OnConsistPass(prevFront, prevBack, front, back, link)
+        passes = passes .. prevFront .. "," .. prevBack .. "," .. front .. "," .. back .. " "
+        Call("SendConsistMessage", 15, "hello")
+    end
+"#;
+
+fn ribbon(id: u64) -> Ribbon {
+    Ribbon {
+        id: Guid([id, 0]),
+        length: 1000.0,
+        heights: Vec::new(),
+        properties: Vec::new(),
+        curves: Vec::new(),
+        superelevated: false,
+    }
+}
+
+fn graph() -> TrackGraph {
+    let connection = |id, end| Connection {
+        ribbon: Guid([id, 0]),
+        end,
+    };
+    TrackGraph::new(&Network {
+        ribbons: vec![ribbon(1), ribbon(2)],
+        nodes: vec![Node {
+            connections: vec![connection(1, End::Finish), connection(2, End::Start)],
+            junction: None,
+        }],
+        junctions: Vec::new(),
+    })
+}
+
+fn place(ribbon: u64, at: f32) -> TrackFollower {
+    TrackFollower {
+        ribbon: Guid([ribbon, 0]),
+        at,
+        forward: true,
+    }
+}
+
+fn signal(links: &[Place]) -> Setup {
+    Setup {
+        id: "s".to_owned(),
+        links: links
+            .iter()
+            .map(|&place| Link {
+                place: Some(place),
+                ..Link::default()
+            })
+            .collect(),
+        stopping: true,
+        script: Some("Signal.lua".to_owned()),
+        ..Setup::default()
+    }
+}
+
+/// Signals at 100, 500 and (on the second ribbon) 100, all for trains going forwards.
+fn three() -> Signalling {
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
+        (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
+    });
+    signals.load(vec![
+        signal(&[place(1, 100.0), place(1, 110.0)]),
+        signal(&[place(1, 500.0)]),
+        signal(&[place(2, 100.0)]),
+    ]);
+    signals
+}
+
+fn started() -> Signalling {
+    let mut signals = three();
+    signals.start(None);
+    signals
+}
+
+fn heard(signals: &Signalling, signal: usize) -> String {
+    signals.global(signal, "heard").to_display()
+}
+
+/// Runs a line of code as signal `signal`.
+fn tell(signals: &mut Signalling, signal: usize, code: &str) {
+    let chunk = signals.lua.load(code.as_bytes(), "=test").unwrap();
+    let globals = signals.shared.data.borrow().signals[signal].globals.clone();
+    let outer = std::mem::replace(&mut signals.lua.globals, globals);
+    signals.shared.current.set(signal);
+    signals.lua.call(chunk, vec![]).unwrap();
+    signals.lua.globals = outer;
+}
+
+#[test]
+fn every_signal_is_reset_when_loaded() {
+    let mut signals = started();
+    assert_eq!(heard(&signals, 2), "0//1/0 ");
+    signals.frame(0.1);
+    signals.frame(0.1);
+    assert_eq!(signals.global(1, "updates").to_display(), "1");
+    assert_eq!(signals.take_log(), Vec::<String>::new());
+}
+
+#[test]
+fn messages_go_to_the_next_link_and_back_again() {
+    let mut signals = started();
+    // Passed on by each signal until the track ends; the first hears its own link 1 first.
+    tell(
+        &mut signals,
+        0,
+        "Call('SendSignalMessage', 20, 'a', 1, 1, 0)",
+    );
+    assert_eq!(heard(&signals, 0), "0//1/0 20/a/-1/1 ");
+    assert_eq!(heard(&signals, 1), "0//1/0 20/a/-1/0 ");
+    assert_eq!(heard(&signals, 2), "0//1/0 20/a/-1/0 ");
+    // A reply reaches the sender while it is still sending.
+    tell(
+        &mut signals,
+        1,
+        "found, ended = Call('SendSignalMessage', 21, '', 1, 1, 0)",
+    );
+    assert_eq!(heard(&signals, 1), "0//1/0 20/a/-1/0 22/back/1/0 ");
+    // Nothing behind the first faces its way: the track runs out.
+    tell(
+        &mut signals,
+        0,
+        "found, ended = Call('SendSignalMessage', 5, '', -1, 1, 0)",
+    );
+    assert_eq!(signals.global(0, "found").to_display(), "false");
+    assert_eq!(signals.global(0, "ended").to_display(), "true");
+}
+
+#[test]
+fn the_next_state_is_asked_of_link_0() {
+    let mut signals = started();
+    tell(&mut signals, 2, "state = 1");
+    tell(&mut signals, 1, "function GetSignalState() return -1 end");
+    tell(
+        &mut signals,
+        0,
+        "next = Call('GetNextSignalState', '', 1, 1, 0)\n\
+         own = Call('GetConnectedLink', '10', 1, 0)",
+    );
+    assert_eq!(signals.global(0, "next").to_display(), "1");
+    assert_eq!(signals.global(0, "own").to_display(), "1");
+    assert_eq!(
+        signals.restrictive_ahead(place(1, 0.0), 2000.0),
+        [Restrictive {
+            distance: 1100.0,
+            state: 1,
+            map_pro_state: -1
+        }]
+    );
+}
+
+#[test]
+fn a_passing_train_is_told_twice_over() {
+    let mut signals = started();
+    let train = |at| Train {
+        front: place(1, at),
+        length: 60.0,
+        trail: &[],
+        speed: 10.0,
+    };
+    // The first sight of a link is only remembered.
+    signals.pass_train(&train(90.0));
+    assert_eq!(signals.global(0, "passes").to_display(), "");
+    signals.pass_train(&train(105.0));
+    // Link 1 is still ahead of the front, link 0 just behind it.
+    assert_eq!(
+        signals.global(0, "passes").to_display(),
+        "20,80,5,65 10,70,-5,55 "
+    );
+    assert!(signals.take_outputs().contains(&Output::Consist {
+        message: 15,
+        argument: "hello".to_owned()
+    }));
+}
+
+#[test]
+fn a_train_put_down_takes_up_its_blocks() {
+    let mut signals = three();
+    // Facing back towards the train: protects the line into where it stands.
+    signals.load(vec![signal(&[Place {
+        forward: false,
+        ..place(1, 700.0)
+    }])]);
+    signals.start(Some(&Train {
+        front: place(1, 520.0),
+        length: 60.0,
+        trail: &[],
+        speed: 0.0,
+    }));
+    // Ahead of the train and facing back at it.
+    assert_eq!(heard(&signals, 3), "10//1/0 0//1/0 1//1/0 ");
+    // Under the train: told from both ends, and not to pass it on.
+    assert_eq!(
+        heard(&signals, 1),
+        "10/DoNotForward/1/0 0//1/0 1/DoNotForward/1/0 3/DoNotForward/-1/0 "
+    );
+    // Behind, the nearest link protects the way in; beyond, the next one is prepared.
+    assert_eq!(heard(&signals, 0), "10//1/1 0//1/0 1//1/1 ");
+    assert_eq!(heard(&signals, 2), "0//1/0 3//-1/0 ");
+}
+
+#[test]
+fn lamps_and_texts_are_kept_for_drawing() {
+    let mut signals = started();
+    assert_eq!(signals.take_changed(), Vec::<usize>::new());
+    tell(
+        &mut signals,
+        1,
+        "Call('Head:ActivateNode', 'Red', 1) Call('ActivateNode', 'all', 0)\n\
+         Call('Head:SetText', '12', 0)",
+    );
+    assert_eq!(signals.take_changed(), [1]);
+    signals.look(1, |look| {
+        let nodes: Vec<_> = look.nodes.iter().collect();
+        assert_eq!(
+            nodes,
+            [
+                (&(String::new(), "all".to_owned()), &false),
+                (&("head".to_owned(), "red".to_owned()), &true)
+            ]
+        );
+        assert_eq!(look.texts[&("head".to_owned(), 0)], "12");
+    });
+}
+
+#[test]
+fn passing_a_signal_at_danger_is_asked_of_it() {
+    let mut signals = started();
+    assert_eq!(signals.request_pass(place(1, 200.0), 5000.0), Some(false));
+    tell(&mut signals, 1, "state = 2");
+    assert_eq!(signals.request_pass(place(1, 200.0), 5000.0), Some(true));
+    assert!(heard(&signals, 1).ends_with("4//1/0 "));
+}
+
+#[test]
+fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
+    let script = r#"
+        told = ""
+        function OnConsistApproach(front, back, speed)
+            told = told .. front .. "," .. back .. "," .. speed .. " "
+            Call("*:SetCrossingState", 2)
+            Call("Sound:SetParameter", "CrossingSound", 1)
+        end
+        function OnSignalMessage() heard = true end
+    "#;
+    let mut signals = Signalling::new(
+        graph(),
+        Vec::new(),
+        ScenarioState::new().into_ref(),
+        move |path| match path {
+            "Signal.lua" => Some(SCRIPT.as_bytes().to_vec()),
+            "Crossing.lua" => Some(script.as_bytes().to_vec()),
+            _ => None,
+        },
+    );
+    let at = |ribbon, at| Place {
+        ribbon: Guid([ribbon, 0]),
+        at,
+        forward: true,
+    };
+    signals.load(vec![
+        signal(&[place(1, 100.0)]),
+        Setup {
+            script: Some("Crossing.lua".to_owned()),
+            crossing: vec![at(1, 500.0)],
+            ..Setup::default()
+        },
+    ]);
+    signals.start(None);
+    assert_eq!(signals.crossing_count(), 1);
+    assert_eq!(signals.links_ahead(place(1, 0.0), 2000.0).len(), 1);
+    // Told at once, coming or going, unlike a signal.
+    for front in [400.0, 600.0] {
+        signals.pass_train(&Train {
+            front: place(1, front),
+            length: 60.0,
+            trail: &[],
+            speed: -10.0,
+        });
+    }
+    assert_eq!(
+        signals.global(1, "told").to_display(),
+        "100,160,10 -100,-40,10 "
+    );
+    assert!(signals.global(1, "heard").is_nil());
+    assert_eq!(signals.map_states(1), Some((0, 0, 2)));
+    let key = ("sound".to_owned(), "CrossingSound".to_owned());
+    let told = signals.look(1, |look| look.sounds.get(&key).copied());
+    assert_eq!(told, Some(Some(1.0)));
+}
