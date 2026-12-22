@@ -60,6 +60,58 @@ pub fn solid(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> GpuTe
     GpuTexture(Arc::new(view))
 }
 
+/// A cube map as a view that shaders can sample in any direction.
+pub fn cube(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    map: &assets::CubeMap,
+) -> wgpu::TextureView {
+    let descriptor = cube_descriptor(map.size, map.mips, wgpu::TextureFormat::Bc1RgbaUnorm);
+    view_as_cube(device, queue, &descriptor, &map.data)
+}
+
+/// A cube of one colour, for when the game's picture is not at hand.
+pub fn solid_cube(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
+    let descriptor = cube_descriptor(1, 1, wgpu::TextureFormat::Rgba8Unorm);
+    view_as_cube(device, queue, &descriptor, &rgba.repeat(6))
+}
+
+fn cube_descriptor(
+    size: u32,
+    mip_level_count: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("cube map"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 6,
+        },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    }
+}
+
+fn view_as_cube(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    descriptor: &wgpu::TextureDescriptor,
+    data: &[u8],
+) -> wgpu::TextureView {
+    device
+        .create_texture_with_data(queue, descriptor, TextureDataOrder::LayerMajor, data)
+        .create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        })
+}
+
 fn create(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

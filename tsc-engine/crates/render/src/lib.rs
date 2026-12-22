@@ -19,5 +19,5 @@ pub use ground::{
 pub use model::{GpuModel, NodePose, Placement};
 pub use overlay::{Image, Overlay};
 pub use pick::PickMesh;
-pub use renderer::{Batch, REQUIRED_FEATURES, Renderer, Scene, Uploader};
+pub use renderer::{Batch, Environment, Light, REQUIRED_FEATURES, Renderer, Scene, Uploader};
 pub use texture::GpuTexture;

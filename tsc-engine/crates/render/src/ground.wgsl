@@ -36,6 +36,8 @@ struct GroundOut {
     @builtin(position) clip: vec4f,
     @location(0) at: vec2f,
     @location(1) normal: vec3f,
+    // Relative to the camera.
+    @location(2) position: vec3f,
 }
 
 @vertex
@@ -45,6 +47,7 @@ fn vertex_ground(in: GroundIn) -> GroundOut {
     let position = in.origin + vec3f(at.x * SPACING, in.height, at.y * SPACING);
     out.clip = frame.view_projection * vec4f(position, 1.0);
     out.at = at;
+    out.position = position;
     let up = sqrt(max(1.0 - dot(in.normal, in.normal), 0.0));
     out.normal = vec3f(in.normal.x, up, in.normal.y);
     return out;
@@ -77,5 +80,6 @@ fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
         colour = mix(colour, texel.rgb, saturate((strength - strongest) / 16.0));
         strongest = max(strongest, strength);
     }
-    return vec4f(diffuse(colour, normalize(in.normal), 1.0), 1.0);
+    let lit = diffuse(colour, normalize(in.normal), 1.0);
+    return vec4f(fogged(lit, in.position), 1.0);
 }

@@ -303,6 +303,11 @@ pub struct NodePose {
 }
 
 impl GpuModel {
+    /// No point of the model at rest is further than this from its origin.
+    pub fn reach(&self) -> f32 {
+        self.centre.length() + self.radius
+    }
+
     /// Uploads a model. `load_texture` gets each texture name once; where it has no answer, a
     /// plain grey, a flat normal map or a light map without shade is used.
     pub fn new(
@@ -507,7 +512,9 @@ impl GpuModel {
         found
     }
 
-    /// Shows or hides the nodes called `name` in `pose`, and what is below them.
+    /// Shows or hides the nodes called `name` in `pose`. Only their own meshes: the game keeps a
+    /// flag for each node and hides nothing below it (the AP Class 365's unlit DRA button is a
+    /// child of the lit one).
     pub fn show_node(&self, pose: &mut NodePose, name: &str, visible: bool) -> bool {
         let mut found = false;
         for (index, _) in self.matching(name) {
@@ -547,15 +554,8 @@ impl GpuModel {
             .filter(move |(_, n)| n.name.eq_ignore_ascii_case(name))
     }
 
-    fn is_visible(&self, mut node: Option<usize>, pose: Option<&NodePose>) -> bool {
-        while let Some(index) = node {
-            let current = &self.nodes[index];
-            if !pose.map_or(current.visible, |pose| pose.visible[index]) {
-                return false;
-            }
-            node = current.parent;
-        }
-        true
+    fn is_visible(&self, node: Option<usize>, pose: Option<&NodePose>) -> bool {
+        node.is_none_or(|index| pose.map_or(self.nodes[index].visible, |pose| pose.visible[index]))
     }
 
     /// The matrix from a copy of the model to the space around the camera. `None` if the copy

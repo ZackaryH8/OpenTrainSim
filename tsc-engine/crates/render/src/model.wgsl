@@ -99,11 +99,9 @@ fn diffuse_texel(in: VertexOut) -> vec4f {
     return texel;
 }
 
-// ASSUMPTION(Q04): stands in for the original's reflection cube map.
+// The mirrored surroundings: a fixed picture, the same at any time of day.
 fn surroundings(direction: vec3f) -> vec3f {
-    let horizon = vec3f(0.72, 0.79, 0.86);
-    let sky = mix(horizon, vec3f(0.30, 0.48, 0.74), saturate(direction.y));
-    return mix(vec3f(0.30, 0.31, 0.27), sky, smoothstep(-0.08, 0.04, direction.y));
+    return textureSample(surroundings_map, texture_sampler, direction).rgb;
 }
 
 fn highlight(view: vec3f, normal: vec3f) -> f32 {
@@ -127,25 +125,29 @@ fn glossy(texel: vec4f, normal: vec3f, view: vec3f) -> vec3f {
 @fragment
 fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    return vec4f(diffuse(texel.rgb, normalize(in.normal), 1.0), texel.a);
+    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0);
+    return vec4f(fogged(colour, in.position), texel.a);
 }
 
 @fragment
 fn fragment_light_mapped(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let openness = textureSample(second_map, texture_sampler, in.uv1).r;
-    return vec4f(diffuse(texel.rgb, normalize(in.normal), openness), texel.a);
+    let colour = diffuse(texel.rgb, normalize(in.normal), openness);
+    return vec4f(fogged(colour, in.position), texel.a);
 }
 
 @fragment
 fn fragment_unlit(in: VertexOut) -> @location(0) vec4f {
-    return diffuse_texel(in) * in.colour;
+    let colour = diffuse_texel(in) * in.colour;
+    return vec4f(fogged(colour.rgb, in.position), colour.a);
 }
 
 @fragment
 fn fragment_glossy(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    return vec4f(glossy(texel, normalize(in.normal), normalize(in.position)), 1.0);
+    let colour = glossy(texel, normalize(in.normal), normalize(in.position));
+    return vec4f(fogged(colour, in.position), 1.0);
 }
 
 @fragment
@@ -160,7 +162,8 @@ fn fragment_bumped(in: VertexOut) -> @location(0) vec4f {
     if dot(across, across) > 1e-12 {
         normal = normalize(bump.x * normalize(along) + bump.y * normalize(across) + bump.z * up);
     }
-    return vec4f(glossy(texel, normal, normalize(in.position)), 1.0);
+    let colour = glossy(texel, normal, normalize(in.position));
+    return vec4f(fogged(colour, in.position), 1.0);
 }
 
 @fragment
@@ -173,5 +176,5 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     // Seen at a shallow angle, glass reflects more and lets less through.
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
     let colour = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
-    return vec4f(colour, mix(texel.a, 1.0, mirror));
+    return vec4f(fogged(colour, in.position), mix(texel.a, 1.0, mirror));
 }

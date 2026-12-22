@@ -18,16 +18,42 @@ pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSIO
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 
-// ASSUMPTION(Q04): a clear midday. The original takes these from the route's time of day.
-const SUN_DIRECTION: Vec3 = Vec3::new(0.45, 0.7, 0.55);
-const SUN_COLOUR: [f32; 3] = [0.75, 0.72, 0.66];
-const AMBIENT: [f32; 3] = [0.42, 0.44, 0.48];
-const BACKGROUND: wgpu::Color = wgpu::Color {
-    r: 0.62,
-    g: 0.72,
-    b: 0.82,
-    a: 1.0,
-};
+/// A light that comes from one direction everywhere.
+#[derive(Debug, Clone, Copy)]
+pub struct Light {
+    /// Towards where it comes from.
+    pub towards: Vec3,
+    pub colour: [f32; 3],
+}
+
+/// The light and air around everything.
+#[derive(Debug, Clone, Copy)]
+pub struct Environment {
+    /// The sun or the moon.
+    pub light: Light,
+    pub ambient: [f32; 3],
+    /// What shows where nothing is drawn.
+    pub background: [f32; 3],
+    pub fog_colour: [f32; 3],
+    /// Of exponential fog, per metre; 0 for none.
+    pub fog_density: f32,
+}
+
+impl Default for Environment {
+    /// A clear midday, for looking at models.
+    fn default() -> Self {
+        Self {
+            light: Light {
+                towards: Vec3::new(0.45, 0.7, 0.55),
+                colour: [0.75, 0.72, 0.66],
+            },
+            ambient: [0.42, 0.44, 0.48],
+            background: [0.62, 0.72, 0.82],
+            fog_colour: [0.0; 3],
+            fog_density: 0.0,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -39,6 +65,8 @@ struct FrameUniform {
     time: f32,
     camera_right: [f32; 4],
     camera_up: [f32; 4],
+    fog_colour: [f32; 3],
+    fog_density: f32,
 }
 
 /// Copies of one model.
@@ -96,6 +124,8 @@ pub struct Renderer {
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    sampler: wgpu::Sampler,
+    environment: Environment,
     instances: wgpu::Buffer,
     /// Multisampled colour and depth, and the size they were made for.
     targets: Option<((u32, u32), wgpu::TextureView, wgpu::TextureView)>,
@@ -166,7 +196,12 @@ impl Renderer {
             multisampled: false,
         };
         let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
-        let frame_layout = layout(&device, "frame", &[uniform, sampler]);
+        let cube = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::Cube,
+            multisampled: false,
+        };
+        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube]);
         let material_layout = layout(&device, "material", &[uniform, image, image]);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -189,20 +224,9 @@ impl Renderer {
             anisotropy_clamp: 8,
             ..Default::default()
         });
-        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &frame_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
+        let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
+        let frame_bind_group =
+            frame_bind_group(&device, &frame_layout, &frame_uniform, &sampler, &stand_in);
         Self {
             instances: instance_buffer(&device, 1024),
             uploader: Uploader {
@@ -220,12 +244,31 @@ impl Renderer {
             pipelines: HashMap::new(),
             frame_uniform,
             frame_bind_group,
+            sampler,
+            environment: Environment::default(),
             targets: None,
         }
     }
 
     pub fn device(&self) -> &wgpu::Device {
         &self.uploader.device
+    }
+
+    /// The light and air of the frames from now on.
+    pub fn set_environment(&mut self, environment: Environment) {
+        self.environment = environment;
+    }
+
+    /// The picture that shiny surfaces reflect.
+    pub fn set_reflection(&mut self, map: &assets::CubeMap) {
+        let cube = texture::cube(self.device(), self.queue(), map);
+        self.frame_bind_group = frame_bind_group(
+            self.device(),
+            &self.frame_layout,
+            &self.frame_uniform,
+            &self.sampler,
+            &cube,
+        );
     }
 
     /// The format of the views that are drawn to.
@@ -352,7 +395,15 @@ impl Renderer {
                         Look::Bumped => "fragment_bumped",
                         Look::Glass => "fragment_glass",
                     }),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        // What is added to or taken from the picture fades out instead of
+                        // turning the colour of the fog.
+                        constants: match key.blend {
+                            AlphaBlend::Add | AlphaBlend::Subtract => &[("FOG_TO_BLACK", 1.0)],
+                            AlphaBlend::None | AlphaBlend::Blend => &[],
+                        },
+                        ..Default::default()
+                    },
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.format,
                         blend: blend_state(key.blend),
@@ -377,15 +428,25 @@ impl Renderer {
         scene: &Scene,
     ) {
         let seen = View::new(camera, size.0 as f32 / size.1 as f32);
+        let surroundings = &self.environment;
         let uniform = FrameUniform {
             view_projection: seen.matrix,
-            sun_direction: SUN_DIRECTION.normalize().extend(0.0).to_array(),
-            sun_colour: pad(SUN_COLOUR),
-            ambient: AMBIENT,
+            sun_direction: surroundings
+                .light
+                .towards
+                .normalize_or_zero()
+                .extend(0.0)
+                .to_array(),
+            sun_colour: pad(surroundings.light.colour),
+            ambient: surroundings.ambient,
             time: time as f32,
             camera_right: camera.right().extend(0.0).to_array(),
             camera_up: camera.up().extend(0.0).to_array(),
+            fog_colour: surroundings.fog_colour,
+            fog_density: surroundings.fog_density,
         };
+        let [r, g, b] = surroundings.background.map(f64::from);
+        let background = wgpu::Color { r, g, b, a: 1.0 };
         self.queue()
             .write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
 
@@ -418,7 +479,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: Some(view),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(BACKGROUND),
+                        load: wgpu::LoadOp::Clear(background),
                         store: wgpu::StoreOp::Discard,
                     },
                 })],
@@ -537,6 +598,33 @@ fn plan<'a>(view: &View, batches: &[Batch<'a>]) -> (Vec<Call<'a>>, Vec<Mat4>) {
         });
     }
     (calls, matrices)
+}
+
+fn frame_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    sampler: &wgpu::Sampler,
+    reflection: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frame"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(reflection),
+            },
+        ],
+    })
 }
 
 fn pad([x, y, z]: [f32; 3]) -> [f32; 4] {

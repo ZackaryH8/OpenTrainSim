@@ -6,23 +6,117 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::Renderer;
 
-/// Liberation Sans Regular (SIL Open Font License).
-const FONT: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
-/// Pixels the glyphs are rasterised at; other sizes scale these.
-const RASTER: f32 = 40.0;
+/// Liberation Sans (SIL Open Font License), regular and bold.
+const FONTS: [&[u8]; 2] = [
+    include_bytes!("../fonts/LiberationSans-Regular.ttf"),
+    include_bytes!("../fonts/LiberationSans-Bold.ttf"),
+];
 const ATLAS: u32 = 1024;
-/// Empty pixels round each glyph so that scaling does not bleed its neighbours in.
+/// Empty pixels round each glyph so that filtering does not bleed its neighbours in.
 const PAD: u32 = 2;
+/// Radius of the disc that rounded corners are cut from, pixels of the atlas.
+const DISC: u32 = 32;
 
 /// Where a glyph is in the atlas and how to place it.
 #[derive(Clone, Copy)]
 struct Glyph {
     /// Atlas pixels: left, top, width, height.
     area: [u32; 4],
-    /// From the pen to the glyph's left, and from the baseline up to its top, at `RASTER`.
+    /// From the pen to the glyph's left, and from the baseline up to its top, pixels.
     left: f32,
     top: f32,
     advance: f32,
+}
+
+/// The glyphs rasterised so far, each at the size it is drawn at, packed in rows.
+struct Atlas {
+    fonts: [fontdue::Font; 2],
+    texture: wgpu::Texture,
+    glyphs: HashMap<(char, bool, u16), Glyph>,
+    /// Where the next glyph goes, and the height of its row.
+    next: [u32; 3],
+    /// Glyphs not yet on the GPU, with their coverage.
+    pending: Vec<([u32; 4], Vec<u8>)>,
+    /// No room was left; start over at the next frame.
+    full: bool,
+}
+
+impl Atlas {
+    /// The first row free for glyphs, below the disc and the solid block.
+    const FIRST: u32 = DISC * 2 + PAD * 2;
+
+    fn character(&self, character: char, bold: bool) -> char {
+        if self.fonts[usize::from(bold)].lookup_glyph_index(character) == 0 {
+            '?'
+        } else {
+            character
+        }
+    }
+
+    fn glyph(&mut self, character: char, bold: bool, size: u16) -> Option<Glyph> {
+        let character = self.character(character, bold);
+        if let Some(&glyph) = self.glyphs.get(&(character, bold, size)) {
+            return Some(glyph);
+        }
+        let (metrics, coverage) =
+            self.fonts[usize::from(bold)].rasterize(character, f32::from(size));
+        let (width, height) = (metrics.width as u32, metrics.height as u32);
+        let [mut x, mut y, mut row] = self.next;
+        if x + width + PAD > ATLAS {
+            (x, y, row) = (PAD, y + row + PAD, 0);
+        }
+        if y + height + PAD > ATLAS {
+            self.full = true;
+            return None;
+        }
+        self.next = [x + width + PAD, y, row.max(height)];
+        let glyph = Glyph {
+            area: [x, y, width, height],
+            left: metrics.xmin as f32,
+            top: (metrics.height as i32 + metrics.ymin) as f32,
+            advance: metrics.advance_width,
+        };
+        if width > 0 && height > 0 {
+            self.pending.push((glyph.area, coverage));
+        }
+        self.glyphs.insert((character, bold, size), glyph);
+        Some(glyph)
+    }
+
+    fn clear(&mut self) {
+        self.glyphs.clear();
+        self.pending.clear();
+        self.next = [PAD, Self::FIRST, 0];
+        self.full = false;
+    }
+
+    /// Writes `coverage` to the GPU as white with that alpha, so that glyphs and pictures share
+    /// one shader.
+    fn write(
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        [x, y, width, height]: [u32; 4],
+        coverage: &[u8],
+    ) {
+        let pixels: Vec<u8> = coverage.iter().flat_map(|&a| [255, 255, 255, a]).collect();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                ..texture.as_image_copy()
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -49,11 +143,9 @@ pub struct Overlay {
     runs: Vec<(usize, usize)>,
     buffer: wgpu::Buffer,
     capacity: usize,
-    glyphs: HashMap<char, Glyph>,
+    atlas: Atlas,
     /// A solid spot in the atlas, for rectangles.
     solid: [f32; 2],
-    /// Pixels from the top of a line to its baseline, at `RASTER`.
-    ascent: f32,
     /// In pixels from the top left; made into clip space when drawn.
     vertices: Vec<Vertex>,
 }
@@ -61,49 +153,10 @@ pub struct Overlay {
 impl Overlay {
     pub fn new(renderer: &Renderer) -> Self {
         let device = renderer.device();
-        let font = fontdue::Font::from_bytes(FONT, fontdue::FontSettings::default())
-            .expect("the built-in font is valid");
-        let ascent = font
-            .horizontal_line_metrics(RASTER)
-            .map_or(RASTER * 0.9, |metrics| metrics.ascent);
-        let mut pixels = vec![0_u8; (ATLAS * ATLAS) as usize];
-        let mut glyphs = HashMap::new();
-        let (mut x, mut y, mut row) = (PAD, PAD, 0);
-        for character in (' '..='~').chain(['?', '\u{b0}', '\u{2013}', '\u{2014}', '\u{2019}']) {
-            let (metrics, coverage) = font.rasterize(character, RASTER);
-            let (width, height) = (metrics.width as u32, metrics.height as u32);
-            if x + width + PAD > ATLAS {
-                (x, y, row) = (PAD, y + row + PAD, 0);
-            }
-            if y + height + PAD > ATLAS {
-                break;
-            }
-            for line in 0..height {
-                let from = (line * width) as usize;
-                let to = ((y + line) * ATLAS + x) as usize;
-                pixels[to..to + width as usize]
-                    .copy_from_slice(&coverage[from..from + width as usize]);
-            }
-            glyphs.insert(
-                character,
-                Glyph {
-                    area: [x, y, width, height],
-                    left: metrics.xmin as f32,
-                    top: (metrics.height as i32 + metrics.ymin) as f32,
-                    advance: metrics.advance_width,
-                },
-            );
-            x += width + PAD;
-            row = row.max(height);
-        }
-        // A solid block for rectangles, in the last corner of the atlas.
-        let solid = ATLAS - 8;
-        for line in solid..ATLAS {
-            let at = (line * ATLAS + solid) as usize;
-            pixels[at..at + 8].fill(255);
-        }
-        // White, with the coverage as alpha, so that glyphs and pictures share one shader.
-        let pixels: Vec<u8> = pixels.iter().flat_map(|&a| [255, 255, 255, a]).collect();
+        let fonts = FONTS.map(|bytes| {
+            fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+                .expect("the built-in font is valid")
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -130,7 +183,39 @@ impl Overlay {
                 },
             ],
         });
-        let atlas = bind(renderer, &layout, &sampler, (ATLAS, ATLAS), &pixels);
+        let (texture, atlas_group) = bind(
+            renderer,
+            &layout,
+            &sampler,
+            (ATLAS, ATLAS),
+            &vec![0; (ATLAS * ATLAS * 4) as usize],
+        );
+        // An anti-aliased disc for rounded corners, and a solid block for rectangles.
+        let radius = DISC as f32;
+        let disc: Vec<u8> = (0..(DISC * 2).pow(2))
+            .map(|at| {
+                let (x, y) = ((at % (DISC * 2)) as f32, (at / (DISC * 2)) as f32);
+                let out = (x + 0.5 - radius).hypot(y + 0.5 - radius);
+                ((radius - out + 0.5).clamp(0.0, 1.0) * 255.0) as u8
+            })
+            .collect();
+        Atlas::write(
+            renderer.queue(),
+            &texture,
+            [0, 0, DISC * 2, DISC * 2],
+            &disc,
+        );
+        let solid = DISC * 2 + PAD;
+        Atlas::write(renderer.queue(), &texture, [solid, 0, 8, 8], &[255; 64]);
+        let mut atlas = Atlas {
+            fonts,
+            texture,
+            glyphs: HashMap::new(),
+            next: [0; 3],
+            pending: Vec::new(),
+            full: false,
+        };
+        atlas.clear();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("overlay"),
             source: wgpu::ShaderSource::Wgsl(include_str!("overlay.wgsl").into()),
@@ -174,14 +259,13 @@ impl Overlay {
             pipeline,
             layout,
             sampler,
-            textures: vec![atlas],
+            textures: vec![atlas_group],
             sizes: Vec::new(),
             runs: Vec::new(),
             buffer: vertex_buffer(device, 1024),
             capacity: 1024,
-            glyphs,
-            solid: [(solid + 4) as f32 / ATLAS as f32; 2],
-            ascent,
+            atlas,
+            solid: [(solid + 4) as f32 / ATLAS as f32, 4.0 / ATLAS as f32],
             vertices: Vec::new(),
         }
     }
@@ -190,19 +274,17 @@ impl Overlay {
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.runs.clear();
+        if self.atlas.full {
+            self.atlas.clear();
+        }
     }
 
     /// Takes a picture to draw with [`sprite`](Self::sprite): `rgba` is `width × height` pixels
     /// of four bytes, rows from the top.
     pub fn image(&mut self, renderer: &Renderer, width: u32, height: u32, rgba: &[u8]) -> Image {
         debug_assert_eq!(rgba.len(), (width * height * 4) as usize);
-        self.textures.push(bind(
-            renderer,
-            &self.layout,
-            &self.sampler,
-            (width, height),
-            rgba,
-        ));
+        let (_, group) = bind(renderer, &self.layout, &self.sampler, (width, height), rgba);
+        self.textures.push(group);
         self.sizes.push((width, height));
         Image(self.sizes.len() - 1)
     }
@@ -231,29 +313,71 @@ impl Overlay {
         self.quad([x, y, x + width, y + height], [u, v, 0.0, 0.0], colour);
     }
 
+    /// A filled rectangle with its corners rounded to `radius` pixels.
+    pub fn round_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        radius: f32,
+        colour: [f32; 4],
+    ) {
+        let r = radius.min(width / 2.0).min(height / 2.0).floor();
+        if r < 1.0 {
+            self.rect(x, y, width, height, colour);
+            return;
+        }
+        self.rect(x + r, y, width - 2.0 * r, height, colour);
+        self.rect(x, y + r, r, height - 2.0 * r, colour);
+        self.rect(x + width - r, y + r, r, height - 2.0 * r, colour);
+        let half = DISC as f32 / ATLAS as f32;
+        for (column, left) in [x, x + width - r].into_iter().enumerate() {
+            for (row, top) in [y, y + height - r].into_iter().enumerate() {
+                let uv = [column as f32 * half, row as f32 * half, half, half];
+                self.quad([left, top, left + r, top + r], uv, colour);
+            }
+        }
+    }
+
     /// Text with the top of its line at `y`, `size` pixels tall from one line to the next.
     /// Returns the width in pixels. Characters the font lacks show as `?`.
     pub fn text(&mut self, x: f32, y: f32, size: f32, colour: [f32; 4], text: &str) -> f32 {
-        let scale = size / RASTER;
+        self.write(x, y, size, false, colour, text)
+    }
+
+    /// [`text`](Self::text) in bold.
+    pub fn bold(&mut self, x: f32, y: f32, size: f32, colour: [f32; 4], text: &str) -> f32 {
+        self.write(x, y, size, true, colour, text)
+    }
+
+    fn write(
+        &mut self,
+        x: f32,
+        y: f32,
+        size: f32,
+        bold: bool,
+        colour: [f32; 4],
+        text: &str,
+    ) -> f32 {
+        let size = pixel_size(size);
+        let font = &self.atlas.fonts[usize::from(bold)];
+        let ascent = font
+            .horizontal_line_metrics(f32::from(size))
+            .map_or(f32::from(size) * 0.9, |metrics| metrics.ascent);
+        let baseline = (y + ascent).round();
         let mut pen = x;
         for character in text.chars() {
-            let Some(glyph) = self.glyph(character) else {
+            let Some(glyph) = self.atlas.glyph(character, bold, size) else {
                 continue;
             };
             let [left, top, width, height] = glyph.area;
             if width > 0 && height > 0 {
-                let (x0, y0) = (
-                    pen + glyph.left * scale,
-                    y + (self.ascent - glyph.top) * scale,
-                );
+                // Whole pixels, so that the glyph is not smeared over two.
+                let (x0, y0) = ((pen + glyph.left).round(), baseline - glyph.top);
                 let atlas = ATLAS as f32;
                 self.quad(
-                    [
-                        x0,
-                        y0,
-                        x0 + width as f32 * scale,
-                        y0 + height as f32 * scale,
-                    ],
+                    [x0, y0, x0 + width as f32, y0 + height as f32],
                     [
                         left as f32 / atlas,
                         top as f32 / atlas,
@@ -263,26 +387,30 @@ impl Overlay {
                     colour,
                 );
             }
-            pen += glyph.advance * scale;
+            pen += glyph.advance;
         }
         pen - x
     }
 
     /// How wide [`text`](Self::text) would be.
     pub fn text_width(&self, size: f32, text: &str) -> f32 {
-        text.chars()
-            .filter_map(|character| self.glyph(character))
-            .map(|glyph| glyph.advance)
-            .sum::<f32>()
-            * size
-            / RASTER
+        self.width_of(size, false, text)
     }
 
-    fn glyph(&self, character: char) -> Option<Glyph> {
-        self.glyphs
-            .get(&character)
-            .or_else(|| self.glyphs.get(&'?'))
-            .copied()
+    /// How wide [`bold`](Self::bold) would be.
+    pub fn bold_width(&self, size: f32, text: &str) -> f32 {
+        self.width_of(size, true, text)
+    }
+
+    fn width_of(&self, size: f32, bold: bool, text: &str) -> f32 {
+        let size = f32::from(pixel_size(size));
+        let font = &self.atlas.fonts[usize::from(bold)];
+        text.chars()
+            .map(|character| {
+                font.metrics(self.atlas.character(character, bold), size)
+                    .advance_width
+            })
+            .sum()
     }
 
     /// `uv` is left, top, width, height in the atlas.
@@ -314,6 +442,9 @@ impl Overlay {
     pub fn draw(&mut self, renderer: &Renderer, view: &wgpu::TextureView, size: (u32, u32)) {
         if self.vertices.is_empty() {
             return;
+        }
+        for (area, coverage) in self.atlas.pending.drain(..) {
+            Atlas::write(renderer.queue(), &self.atlas.texture, area, &coverage);
         }
         let (width, height) = (size.0 as f32, size.1 as f32);
         let clip: Vec<Vertex> = self
@@ -376,7 +507,7 @@ fn bind(
     sampler: &wgpu::Sampler,
     (width, height): (u32, u32),
     rgba: &[u8],
-) -> wgpu::BindGroup {
+) -> (wgpu::Texture, wgpu::BindGroup) {
     let device = renderer.device();
     let size = wgpu::Extent3d {
         width,
@@ -404,7 +535,7 @@ fn bind(
         },
         size,
     );
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("overlay"),
         layout,
         entries: &[
@@ -419,7 +550,13 @@ fn bind(
                 resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
-    })
+    });
+    (texture, group)
+}
+
+/// The whole pixel size glyphs are rasterised at.
+fn pixel_size(size: f32) -> u16 {
+    size.round().clamp(6.0, 200.0) as u16
 }
 
 fn vertex_buffer(device: &wgpu::Device, vertices: usize) -> wgpu::Buffer {

@@ -49,6 +49,27 @@ impl PickMesh {
         }
     }
 
+    /// Whether any surface lies within `length` of `origin` along `direction`, both in the
+    /// model's space; distances are in lengths of `direction`.
+    pub fn blocks(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        length: f32,
+        place: impl Fn(Option<usize>) -> Mat4,
+    ) -> bool {
+        self.parts.iter().any(|part| {
+            let back = place(part.node).inverse();
+            let (origin, direction) = (
+                back.transform_point3(origin),
+                back.transform_vector3(direction),
+            );
+            part.triangles.iter().any(|&triangle| {
+                hit(origin, direction, triangle).is_some_and(|distance| distance < length)
+            })
+        })
+    }
+
     /// The name of the node of the nearest surface within `length` of `origin` along
     /// `direction` (of length 1), in the model's space, met from either side. `place` gives
     /// the matrix from a node to the model; a node that is hidden is still hit, as in the
@@ -112,6 +133,16 @@ mod tests {
                 [at(-1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)],
             ],
         }
+    }
+
+    #[test]
+    fn a_surface_blocks_only_what_is_behind_it() {
+        let mesh = PickMesh {
+            names: Vec::new(),
+            parts: vec![square(None, 5.0)],
+        };
+        let at = |length| mesh.blocks(Vec3::ZERO, Vec3::Z, length, |_| Mat4::IDENTITY);
+        assert!(at(6.0) && !at(4.0));
     }
 
     #[test]
