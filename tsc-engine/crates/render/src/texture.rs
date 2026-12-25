@@ -1,3 +1,5 @@
+//! Putting textures on the GPU, including solid colours and cube maps.
+
 use std::sync::Arc;
 
 use assets::{PixelFormat, Texture};

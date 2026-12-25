@@ -1,10 +1,16 @@
+//! Drawing the ground: a grid of cells per tile, and the pictures laid over it.
+
+use std::sync::OnceLock;
+
 use assets::{PixelFormat, Texture};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec3};
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use crate::camera::View;
+use crate::levels::Params;
 use crate::renderer::{Renderer, Target, layout};
+use crate::texture;
 
 /// Cells along each side of a tile.
 const CELLS: usize = 128;
@@ -55,12 +61,18 @@ struct Vertex {
 
 /// Ground that can be seen at one time, with everything it needs to be drawn.
 pub struct Ground {
-    pipeline: wgpu::RenderPipeline,
+    /// For 1, 2, 4 and 8 samples, made when first drawn with.
+    pipelines: [OnceLock<wgpu::RenderPipeline>; 4],
+    palette_layout: wgpu::BindGroupLayout,
     palette: wgpu::BindGroup,
     tile_layout: wgpu::BindGroupLayout,
     /// For every level, each with half the detail of the one before.
     levels: Vec<(wgpu::Buffer, u32)>,
     origins: wgpu::Buffer,
+    /// The camera's place for the shader: see [`Params`].
+    params: wgpu::Buffer,
+    /// What the ground fades to beyond the widest level.
+    distant: [f32; 3],
 }
 
 impl Ground {
@@ -71,8 +83,10 @@ impl Ground {
     /// Tiles drawn in one frame at most.
     const MOST_TILES: usize = 4096;
 
-    /// `textures` is the palette. A missing picture is shown grey.
-    pub fn new(renderer: &Renderer, textures: &[GroundPictures]) -> Self {
+    /// `textures` is the palette. A missing picture is shown grey. `detail` is the game's
+    /// `dev/textures/detaillow.dds`, which the nearest levels have added to them; without it
+    /// they stay as they are.
+    pub fn new(renderer: &Renderer, textures: &[GroundPictures], detail: Option<&Texture>) -> Self {
         let device = renderer.device();
         let storage = wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage { read_only: true },
@@ -91,6 +105,17 @@ impl Ground {
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 storage,
                 storage,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
             ],
         );
         let tile_layout = layout(device, "ground tile", &[storage, storage]);
@@ -105,9 +130,16 @@ impl Ground {
                 (buffer, indices.len() as u32)
             })
             .collect();
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ground levels"),
+            size: size_of::<Params>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
-            pipeline: pipeline(renderer, &palette_layout, &tile_layout),
-            palette: palette(renderer, &palette_layout, textures),
+            pipelines: Default::default(),
+            palette: palette(renderer, &palette_layout, textures, detail, &params),
+            palette_layout,
             tile_layout,
             levels,
             origins: device.create_buffer(&wgpu::BufferDescriptor {
@@ -116,7 +148,15 @@ impl Ground {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            params,
+            distant: [0.5; 3],
         }
+    }
+
+    /// Sets the colour the ground fades to beyond 1.45 km: the terrain blueprint's
+    /// `DistantTerrainColour`, or the winter one.
+    pub fn set_distant(&mut self, colour: [f32; 3]) {
+        self.distant = colour;
     }
 
     /// Uploads a tile, counted from the route's origin.
@@ -173,7 +213,7 @@ impl Ground {
     /// Draws the tiles that can be seen. The frame's bind group has to be set already.
     pub(crate) fn draw<'a>(
         &self,
-        queue: &wgpu::Queue,
+        renderer: &Renderer,
         pass: &mut wgpu::RenderPass,
         view: &View,
         tiles: impl Iterator<Item = &'a GroundTile>,
@@ -192,9 +232,18 @@ impl Ground {
             .iter()
             .map(|(_, tile)| (tile.corner - view.eye).as_vec3())
             .collect();
+        let queue = renderer.queue();
         queue.write_buffer(&self.origins, 0, bytemuck::cast_slice(&origins));
+        queue.write_buffer(
+            &self.params,
+            0,
+            bytemuck::bytes_of(&Params::new(view.eye, self.distant)),
+        );
 
-        pass.set_pipeline(&self.pipeline);
+        let made = &self.pipelines[renderer.samples().ilog2() as usize];
+        pass.set_pipeline(
+            made.get_or_init(|| pipeline(renderer, &self.palette_layout, &self.tile_layout)),
+        );
         pass.set_bind_group(1, &self.palette, &[]);
         pass.set_vertex_buffer(1, self.origins.slice(..));
         for (index, (distance, tile)) in (0..).zip(visible) {
@@ -327,6 +376,8 @@ fn palette(
     renderer: &Renderer,
     layout: &wgpu::BindGroupLayout,
     textures: &[GroundPictures],
+    detail: Option<&Texture>,
+    params: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     let (device, queue) = (renderer.device(), renderer.queue());
     let most = device.limits().max_texture_array_layers;
@@ -380,6 +431,19 @@ fn palette(
         anisotropy_clamp: 8,
         ..Default::default()
     });
+    // Detail is added signed, so grey adds nothing.
+    let detail = detail
+        .and_then(|picture| texture::upload(device, queue, picture))
+        .unwrap_or_else(|| texture::solid(device, queue, [128, 128, 128, 255]));
+    // The original sets no minifying filter for it, which Direct3D takes as nearest.
+    let detail_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    });
     let storage = |contents| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ground palette"),
@@ -409,6 +473,18 @@ fn palette(
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: choices.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&detail.0),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(&detail_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: params.as_entire_binding(),
             },
         ],
     })

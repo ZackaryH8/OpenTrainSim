@@ -1,0 +1,190 @@
+//! Planning a frame: which batches draw with which matrices, and the bind groups and buffers it needs.
+
+use super::*;
+
+/// What to draw and in which order.
+pub(super) struct Plan<'a> {
+    pub calls: Vec<Call<'a>>,
+    /// How many of the calls are for solid surfaces, which come first.
+    pub solid: usize,
+    pub instances: Vec<Instance>,
+    /// See `lamp_list` in `frame.wgsl`.
+    pub lamp_list: Vec<u32>,
+}
+
+/// Decides what to draw. `lamps` are the ones that are lit.
+pub(super) fn plan<'a>(
+    view: &View,
+    batches: &[Batch<'a>],
+    night: bool,
+    lamps: &[GpuLamp],
+) -> Plan<'a> {
+    let (mut calls, mut instances) = (Vec::new(), Vec::new());
+    let mut lamp_list: Vec<u32> = (0..lamps.len() as u32).collect();
+    /// A copy of a model: how near it comes to the camera, where it is and its nodes.
+    type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
+    let mut near: Vec<(&GpuModel, Vec<Copy<'a>>)> = batches
+        .iter()
+        .map(|batch| {
+            let copies = batch.placements.iter().enumerate();
+            let copies = copies.filter_map(|(index, placement)| {
+                let pose = batch.poses.get(index).copied().flatten();
+                let (distance, place) = batch.model.place(placement, view)?;
+                Some((distance, place, pose))
+            });
+            (batch.model, copies.collect())
+        })
+        .collect();
+    near.retain(|(_, places)| !places.is_empty());
+    // What is near hides what is behind it, so that is not worked out in vain.
+    for (_, places) in &mut near {
+        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    near.sort_by(|a, b| a.1[0].0.total_cmp(&b.1[0].0));
+    // A draw in one copy, if it shows.
+    let mut instance = |model: &GpuModel, draw: &GpuDraw, (_, place, pose): &Copy| {
+        if !model.shows(draw, place, *pose, night) {
+            return None;
+        }
+        let matrix = place * model.node_matrix(draw.node, *pose);
+        let (centre, radius) = draw.sphere(&matrix);
+        if !view.sees(centre, radius) {
+            return None;
+        }
+        let first = lamp_list.len() as u32;
+        lamp_list.extend(
+            (0..)
+                .zip(lamps)
+                .filter(|(_, lamp)| lamp.reaches(centre, radius))
+                .map(|(number, _)| number),
+        );
+        Some(Instance {
+            matrix,
+            lamps: [first, lamp_list.len() as u32 - first],
+            _padding: [0; 2],
+        })
+    };
+
+    // Copies of a model share a draw call, except where they have to be sorted.
+    let mut shared = |stage: Stage, calls: &mut Vec<Call<'a>>, instances: &mut Vec<Instance>| {
+        for &(model, ref places) in &near {
+            for draw in model.draws.iter().filter(|draw| draw.stage == stage) {
+                let first = instances.len() as u32;
+                instances.extend(places.iter().filter_map(|copy| instance(model, draw, copy)));
+                let drawn = first..instances.len() as u32;
+                if !drawn.is_empty() {
+                    calls.push(Call {
+                        model,
+                        draw,
+                        instances: drawn,
+                    });
+                }
+            }
+        }
+    };
+    shared(Stage::Solid, &mut calls, &mut instances);
+    let solid = calls.len();
+    shared(Stage::Decal, &mut calls, &mut instances);
+    let mut wires = Vec::new();
+    shared(Stage::Wire, &mut wires, &mut instances);
+
+    let mut sorted = Vec::new();
+    for &(model, ref places) in &near {
+        let draws = model.draws.iter();
+        for draw in draws.filter(|draw| draw.stage == Stage::Sorted) {
+            for copy in places {
+                if let Some(instance) = instance(model, draw, copy) {
+                    sorted.push((model.sort_distance(draw, &copy.1), model, draw, instance));
+                }
+            }
+        }
+    }
+    // Stable, so that draws at the same distance keep the model's order.
+    sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Wires leave no depth, so what does, like a fence, has to come before them or it would cover
+    // the wires in front of it. Glass nearer than that goes over them.
+    let writes = |entry: &(f32, &GpuModel, &GpuDraw, Instance)| entry.2.key.depth_write;
+    let before_wires = sorted.iter().rposition(writes).map_or(0, |last| last + 1);
+    for (number, (_, model, draw, instance)) in sorted.into_iter().enumerate() {
+        if number == before_wires {
+            calls.append(&mut wires);
+        }
+        let index = instances.len() as u32;
+        instances.push(instance);
+        calls.push(Call {
+            model,
+            draw,
+            instances: index..index + 1,
+        });
+    }
+    calls.append(&mut wires);
+    Plan {
+        calls,
+        solid,
+        instances,
+        lamp_list,
+    }
+}
+
+pub(super) fn frame_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    sampler: &wgpu::Sampler,
+    reflection: &wgpu::TextureView,
+    lamp_list: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frame"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(reflection),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: lamp_list.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+pub(super) fn pad([x, y, z]: [f32; 3]) -> [f32; 4] {
+    [x, y, z, 0.0]
+}
+
+pub(super) fn lamp_list_buffer(device: &wgpu::Device, numbers: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("lamp list"),
+        size: (numbers * size_of::<u32>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+pub(super) fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("instances"),
+        size: (count * size_of::<Instance>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+pub(super) fn quad_buffer(device: &wgpu::Device, quads: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("flare quads"),
+        size: (quads * size_of::<Quad>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}

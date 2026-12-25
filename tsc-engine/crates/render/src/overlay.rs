@@ -6,6 +6,8 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::Renderer;
 
+mod shapes;
+
 /// Liberation Sans (SIL Open Font License), regular and bold.
 const FONTS: [&[u8]; 2] = [
     include_bytes!("../fonts/LiberationSans-Regular.ttf"),
@@ -16,6 +18,15 @@ const ATLAS: u32 = 1024;
 const PAD: u32 = 2;
 /// Radius of the disc that rounded corners are cut from, pixels of the atlas.
 const DISC: u32 = 32;
+
+/// A typeface: one of the built-in two, or one given to [`Overlay::font`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Font(usize);
+
+impl Font {
+    pub const REGULAR: Self = Self(0);
+    pub const BOLD: Self = Self(1);
+}
 
 /// Where a glyph is in the atlas and how to place it.
 #[derive(Clone, Copy)]
@@ -30,9 +41,9 @@ struct Glyph {
 
 /// The glyphs rasterised so far, each at the size it is drawn at, packed in rows.
 struct Atlas {
-    fonts: [fontdue::Font; 2],
+    fonts: Vec<fontdue::Font>,
     texture: wgpu::Texture,
-    glyphs: HashMap<(char, bool, u16), Glyph>,
+    glyphs: HashMap<(char, Font, u16), Glyph>,
     /// Where the next glyph goes, and the height of its row.
     next: [u32; 3],
     /// Glyphs not yet on the GPU, with their coverage.
@@ -45,21 +56,20 @@ impl Atlas {
     /// The first row free for glyphs, below the disc and the solid block.
     const FIRST: u32 = DISC * 2 + PAD * 2;
 
-    fn character(&self, character: char, bold: bool) -> char {
-        if self.fonts[usize::from(bold)].lookup_glyph_index(character) == 0 {
+    fn character(&self, character: char, font: Font) -> char {
+        if self.fonts[font.0].lookup_glyph_index(character) == 0 {
             '?'
         } else {
             character
         }
     }
 
-    fn glyph(&mut self, character: char, bold: bool, size: u16) -> Option<Glyph> {
-        let character = self.character(character, bold);
-        if let Some(&glyph) = self.glyphs.get(&(character, bold, size)) {
+    fn glyph(&mut self, character: char, font: Font, size: u16) -> Option<Glyph> {
+        let character = self.character(character, font);
+        if let Some(&glyph) = self.glyphs.get(&(character, font, size)) {
             return Some(glyph);
         }
-        let (metrics, coverage) =
-            self.fonts[usize::from(bold)].rasterize(character, f32::from(size));
+        let (metrics, coverage) = self.fonts[font.0].rasterize(character, f32::from(size));
         let (width, height) = (metrics.width as u32, metrics.height as u32);
         let [mut x, mut y, mut row] = self.next;
         if x + width + PAD > ATLAS {
@@ -79,7 +89,7 @@ impl Atlas {
         if width > 0 && height > 0 {
             self.pending.push((glyph.area, coverage));
         }
-        self.glyphs.insert((character, bold, size), glyph);
+        self.glyphs.insert((character, font, size), glyph);
         Some(glyph)
     }
 
@@ -131,6 +141,15 @@ struct Vertex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Image(usize);
 
+/// Vertices that draw from one texture inside one rectangle.
+#[derive(Clone, Copy)]
+struct Run {
+    texture: usize,
+    clip: Option<[f32; 4]>,
+    /// Its first vertex.
+    start: usize,
+}
+
 pub struct Overlay {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
@@ -139,8 +158,9 @@ pub struct Overlay {
     textures: Vec<wgpu::BindGroup>,
     /// The sizes of the pictures, in pixels, by `Image`.
     sizes: Vec<(u32, u32)>,
-    /// The texture of each run of vertices, with where the run starts.
-    runs: Vec<(usize, usize)>,
+    runs: Vec<Run>,
+    /// Nothing outside is drawn: left, top, right and bottom in pixels.
+    clip: Option<[f32; 4]>,
     buffer: wgpu::Buffer,
     capacity: usize,
     atlas: Atlas,
@@ -208,7 +228,7 @@ impl Overlay {
         let solid = DISC * 2 + PAD;
         Atlas::write(renderer.queue(), &texture, [solid, 0, 8, 8], &[255; 64]);
         let mut atlas = Atlas {
-            fonts,
+            fonts: fonts.into(),
             texture,
             glyphs: HashMap::new(),
             next: [0; 3],
@@ -262,6 +282,7 @@ impl Overlay {
             textures: vec![atlas_group],
             sizes: Vec::new(),
             runs: Vec::new(),
+            clip: None,
             buffer: vertex_buffer(device, 1024),
             capacity: 1024,
             atlas,
@@ -274,6 +295,7 @@ impl Overlay {
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.runs.clear();
+        self.clip = None;
         if self.atlas.full {
             self.atlas.clear();
         }
@@ -343,32 +365,30 @@ impl Overlay {
     /// Text with the top of its line at `y`, `size` pixels tall from one line to the next.
     /// Returns the width in pixels. Characters the font lacks show as `?`.
     pub fn text(&mut self, x: f32, y: f32, size: f32, colour: [f32; 4], text: &str) -> f32 {
-        self.write(x, y, size, false, colour, text)
+        self.text_in(Font::REGULAR, x, y, size, colour, text)
     }
 
     /// [`text`](Self::text) in bold.
     pub fn bold(&mut self, x: f32, y: f32, size: f32, colour: [f32; 4], text: &str) -> f32 {
-        self.write(x, y, size, true, colour, text)
+        self.text_in(Font::BOLD, x, y, size, colour, text)
     }
 
-    fn write(
+    /// [`text`](Self::text) in any typeface.
+    pub fn text_in(
         &mut self,
+        font: Font,
         x: f32,
         y: f32,
         size: f32,
-        bold: bool,
         colour: [f32; 4],
         text: &str,
     ) -> f32 {
         let size = pixel_size(size);
-        let font = &self.atlas.fonts[usize::from(bold)];
-        let ascent = font
-            .horizontal_line_metrics(f32::from(size))
-            .map_or(f32::from(size) * 0.9, |metrics| metrics.ascent);
+        let ascent = self.ascent(font, size);
         let baseline = (y + ascent).round();
         let mut pen = x;
         for character in text.chars() {
-            let Some(glyph) = self.atlas.glyph(character, bold, size) else {
+            let Some(glyph) = self.atlas.glyph(character, font, size) else {
                 continue;
             };
             let [left, top, width, height] = glyph.area;
@@ -394,20 +414,21 @@ impl Overlay {
 
     /// How wide [`text`](Self::text) would be.
     pub fn text_width(&self, size: f32, text: &str) -> f32 {
-        self.width_of(size, false, text)
+        self.width_in(Font::REGULAR, size, text)
     }
 
     /// How wide [`bold`](Self::bold) would be.
     pub fn bold_width(&self, size: f32, text: &str) -> f32 {
-        self.width_of(size, true, text)
+        self.width_in(Font::BOLD, size, text)
     }
 
-    fn width_of(&self, size: f32, bold: bool, text: &str) -> f32 {
+    /// How wide [`text_in`](Self::text_in) would be.
+    pub fn width_in(&self, font: Font, size: f32, text: &str) -> f32 {
         let size = f32::from(pixel_size(size));
-        let font = &self.atlas.fonts[usize::from(bold)];
+        let face = &self.atlas.fonts[font.0];
         text.chars()
             .map(|character| {
-                font.metrics(self.atlas.character(character, bold), size)
+                face.metrics(self.atlas.character(character, font), size)
                     .advance_width
             })
             .sum()
@@ -419,10 +440,17 @@ impl Overlay {
         self.push_quad(corners, uv, colour);
     }
 
-    /// Starts a new run of vertices if the last one draws from another texture.
+    /// Starts a new run of vertices if the last one draws from another texture or is clipped
+    /// otherwise.
     fn use_texture(&mut self, texture: usize) {
-        if self.runs.last().is_none_or(|&(last, _)| last != texture) {
-            self.runs.push((texture, self.vertices.len()));
+        let clip = self.clip;
+        let same = |last: &Run| last.texture == texture && last.clip == clip;
+        if !self.runs.last().is_some_and(same) {
+            self.runs.push(Run {
+                texture,
+                clip,
+                start: self.vertices.len(),
+            });
         }
     }
 
@@ -487,13 +515,17 @@ impl Overlay {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_vertex_buffer(0, self.buffer.slice(..));
-            for (index, &(texture, start)) in self.runs.iter().enumerate() {
+            for (index, run) in self.runs.iter().enumerate() {
                 let end = self
                     .runs
                     .get(index + 1)
-                    .map_or(clip.len(), |&(_, next)| next);
-                pass.set_bind_group(0, &self.textures[texture], &[]);
-                pass.draw(start as u32..end as u32, 0..1);
+                    .map_or(clip.len(), |next| next.start);
+                let Some([x, y, w, h]) = shapes::scissor(run.clip, size) else {
+                    continue;
+                };
+                pass.set_scissor_rect(x, y, w, h);
+                pass.set_bind_group(0, &self.textures[run.texture], &[]);
+                pass.draw(run.start as u32..end as u32, 0..1);
             }
         }
         renderer.queue().submit([encoder.finish()]);

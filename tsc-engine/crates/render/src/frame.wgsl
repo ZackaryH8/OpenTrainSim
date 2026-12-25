@@ -14,11 +14,30 @@ struct Frame {
     fog_colour: vec3f,
     // Per metre.
     fog_density: f32,
+    // How many of `lamps` are lit.
+    lamp_count: u32,
+    // Metres across a pixel, one metre ahead.
+    pixel: f32,
+    lamps: array<Lamp, 256>,
+}
+
+// A local light. A spot light's cone is `direction`, with the cosines of its outer and inner
+// half angles; a point light has an outer cosine below -1.
+struct Lamp {
+    // Relative to the camera, with the range in metres.
+    position_range: vec4f,
+    // Red, green, blue, and the cosine of the inner half angle.
+    colour_inner: vec4f,
+    // Where the cone points, and the cosine of the outer half angle.
+    direction_outer: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var texture_sampler: sampler;
 @group(0) @binding(2) var surroundings_map: texture_cube<f32>;
+
+// Numbers of lamps, in pieces for the things they can reach. It begins with every lit lamp.
+@group(0) @binding(3) var<storage, read> lamp_list: array<u32>;
 
 // Set for surfaces that are added to the picture.
 override FOG_TO_BLACK: bool = false;
@@ -27,9 +46,68 @@ fn sunlight(normal: vec3f) -> f32 {
     return saturate(dot(normal, frame.sun_direction));
 }
 
-// `openness` is how much of the ambient light gets there.
-fn diffuse(albedo: vec3f, normal: vec3f, openness: f32) -> vec3f {
-    return albedo * (openness * frame.ambient + sunlight(normal) * frame.sun_colour);
+// What one lamp does to a surface: its attenuation and cone factor. `squared` is the
+// distance to it squared, and `way` the unit vector towards it.
+fn lamp_reach(number: u32, squared: f32, range: f32, way: vec3f) -> f32 {
+    // The original's falloff, for point and spot lights alike: 1 - (distance / range)^2.
+    let reach = saturate(1.0 - squared / (range * range));
+    let direction_outer = frame.lamps[number].direction_outer;
+    if direction_outer.w <= -1.0 {
+        return reach;
+    }
+    // The cone narrows from the inner to the outer angle.
+    let across = dot(-way, direction_outer.xyz);
+    return reach * smoothstep(direction_outer.w, frame.lamps[number].colour_inner.w, across);
+}
+
+// What the lamps near a surface add. `position` is relative to the camera. `reaching` is where
+// in `lamp_list` the lamps to look at begin, and how many there are.
+fn lamplight(position: vec3f, normal: vec3f, reaching: vec2u) -> vec3f {
+    var total = vec3f(0.0);
+    for (var index = 0u; index < reaching.y; index++) {
+        let number = lamp_list[reaching.x + index];
+        // Most lamps are too far away, so nothing else of them is read before this is known.
+        let place = frame.lamps[number].position_range;
+        let to_lamp = place.xyz - position;
+        let squared = dot(to_lamp, to_lamp);
+        if squared >= place.w * place.w {
+            continue;
+        }
+        let way = to_lamp * inverseSqrt(max(squared, 1e-8));
+        let reach = lamp_reach(number, squared, place.w, way);
+        total += frame.lamps[number].colour_inner.rgb * (reach * saturate(dot(normal, way)));
+    }
+    return total;
+}
+
+// The highlights of the lamps, before the material's power: Blinn's, and none on the side
+// facing away from the lamp. `view` is the unit vector from the camera.
+fn lampshine(position: vec3f, normal: vec3f, view: vec3f, exponent: f32, reaching: vec2u) -> vec3f {
+    var total = vec3f(0.0);
+    for (var index = 0u; index < reaching.y; index++) {
+        let number = lamp_list[reaching.x + index];
+        let place = frame.lamps[number].position_range;
+        let to_lamp = place.xyz - position;
+        let squared = dot(to_lamp, to_lamp);
+        if squared >= place.w * place.w {
+            continue;
+        }
+        let way = to_lamp * inverseSqrt(max(squared, 1e-8));
+        let facing = saturate(dot(normal, way));
+        if facing > 0.0 {
+            let reach = lamp_reach(number, squared, place.w, way);
+            let half_way = normalize(way - view);
+            let blinn = pow(max(dot(half_way, normal), 1e-4), exponent);
+            total += frame.lamps[number].colour_inner.rgb * (reach * blinn * saturate(16.0 * facing));
+        }
+    }
+    return total;
+}
+
+// `openness` is how much of the ambient light gets there. `position` is relative to the camera.
+fn diffuse(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reaching: vec2u) -> vec3f {
+    return albedo * (openness * frame.ambient + sunlight(normal) * frame.sun_colour
+        + lamplight(position, normal, reaching));
 }
 
 // `position` is relative to the camera.

@@ -14,6 +14,19 @@ struct Layer {
 @group(1) @binding(2) var<storage, read> palette: array<u32>;
 // Which of the eight to show, for 32 by 32 cells.
 @group(1) @binding(3) var<storage, read> choices: array<u32>;
+// The game's `detaillow.dds`, added signed to the nearest levels.
+@group(1) @binding(4) var detail_map: texture_2d<f32>;
+@group(1) @binding(5) var detail_sampler: sampler;
+@group(1) @binding(6) var<uniform> levels: Levels;
+
+struct Levels {
+    // The middle of each level's window relative to the camera, east then north, two levels to a row.
+    centres: array<vec4f, 4>,
+    // Where in the detail picture the camera is, as a fraction of its repeat.
+    detail_phase: vec2f,
+    // What the widest level fades to.
+    distant: vec3f,
+}
 
 // For each cell its first layer, times 256, plus the number of layers.
 @group(2) @binding(0) var<storage, read> cells: array<u32>;
@@ -21,6 +34,24 @@ struct Layer {
 
 const CELLS = 128u;
 const SPACING = 8.0;
+// Pixels along a side of a picture.
+const PICTURE = 256.0;
+
+// Spec: terrain.md, "Levels". The original draws the ground in eight levels, from the widest
+// (4096 m) to the finest (32 m), each fading out in a circle around the camera.
+const LEVELS = 8u;
+// Metres across the finest level's window; each level after it is twice as wide.
+const WINDOW = 32.0;
+// A level is fully there inside this fraction of its window's width and gone beyond the other.
+const FADE_FULL = 0.354;
+const FADE_NONE = 0.48;
+// The finest levels have the detail picture added.
+const DETAIL_LEVELS = 3u;
+const DETAIL_PER_METRE = 0.24;
+// A level is a texture of five mip levels, the last being 16 times coarser than the first.
+const LEVEL_MIPS = 4.0;
+// The anisotropy of the sampler of the pictures.
+const ANISOTROPY = 8.0;
 
 struct GroundIn {
     @location(0) height: f32,
@@ -53,14 +84,47 @@ fn vertex_ground(in: GroundIn) -> GroundOut {
     return out;
 }
 
-@fragment
-fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
-    let across = dpdx(in.at);
-    let down = dpdy(in.at);
-    let cell = min(vec2u(max(in.at, vec2f(0.0))), vec2u(CELLS - 1u));
-    let inside = saturate(in.at - vec2f(cell));
-    let choice = choices[(cell.y & 31u) * 32u + (cell.x & 31u)];
+// How much of a level there is at a place, relative to the camera, in metres east and north.
+fn level_alpha(level: u32, place: vec2f) -> f32 {
+    let row = levels.centres[level >> 1u];
+    let centre = select(row.xy, row.zw, (level & 1u) == 1u);
+    let across = length(place - centre) / (WINDOW * f32(1u << level));
+    return saturate((FADE_NONE - across) / (FADE_NONE - FADE_FULL));
+}
 
+// The original's sampler of a level's picture is biased towards the sharper mip levels: by 1 in
+// the levels with detail, 2 in the other ones and not in the widest.
+fn level_bias(level: u32) -> f32 {
+    if level < DETAIL_LEVELS {
+        return -1.0;
+    }
+    if level < LEVELS - 1u {
+        return -2.0;
+    }
+    return 0.0;
+}
+
+// The gradients to sample the pictures with for one level. A level is the pictures at the mip
+// level of its number, which the original's texture of it then samples with its own bias and no
+// further than its fifth mip level.
+fn level_gradients(level: u32, across: vec2f, down: vec2f) -> array<vec2f, 2> {
+    let longest = max(length(across), length(down)) * PICTURE;
+    let shortest = max(min(length(across), length(down)) * PICTURE, 1e-6);
+    // What an anisotropic filter makes of the footprint.
+    let footprint = max(longest / clamp(longest / shortest, 1.0, ANISOTROPY), 1e-6);
+    let wanted = log2(footprint) + level_bias(level) - f32(level);
+    if wanted < 0.0 {
+        // Finer than the level's own texels: they are magnified.
+        let size = exp2(f32(level)) / PICTURE;
+        return array<vec2f, 2>(vec2f(size, 0.0), vec2f(0.0, size));
+    }
+    let scale = exp2(min(wanted, LEVEL_MIPS) + f32(level) - log2(footprint));
+    return array<vec2f, 2>(across * scale, down * scale);
+}
+
+// The colour of the ground in one level, before detail is added.
+fn level_colour(level: u32, cell: vec2u, inside: vec2f, choice: u32, across: vec2f, down: vec2f) -> vec3f {
+    let gradients = level_gradients(level, across, down);
     var colour = vec3f(0.5);
     var strongest = -1000.0;
     let packed = cells[cell.y * CELLS + cell.x];
@@ -72,7 +136,7 @@ fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
         }
         let entry = palette[layer.texture - 1u];
         let picture = (entry >> 1u) + (entry & 1u) * choice;
-        let texel = textureSampleGrad(pictures, picture_sampler, inside, picture, across, down);
+        let texel = textureSampleGrad(pictures, picture_sampler, inside, picture, gradients[0], gradients[1]);
         let corners = unpack4x8snorm(layer.strengths) * 127.0;
         let south = mix(corners.x, corners.y, inside.x);
         let north = mix(corners.z, corners.w, inside.x);
@@ -80,6 +144,38 @@ fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
         colour = mix(colour, texel.rgb, saturate((strength - strongest) / 16.0));
         strongest = max(strongest, strength);
     }
-    let lit = diffuse(colour, normalize(in.normal), 1.0);
+    return colour;
+}
+
+@fragment
+fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
+    let across = dpdx(in.at);
+    let down = dpdy(in.at);
+    let cell = min(vec2u(max(in.at, vec2f(0.0))), vec2u(CELLS - 1u));
+    let inside = saturate(in.at - vec2f(cell));
+    let choice = choices[(cell.y & 31u) * 32u + (cell.x & 31u)];
+    // Added signed to the levels near the camera.
+    let detail_at = levels.detail_phase + in.position.xz * DETAIL_PER_METRE;
+    let detail = textureSampleGrad(detail_map, detail_sampler, detail_at, dpdx(detail_at), dpdy(detail_at)).rgb - 0.5;
+
+    // From the finest level out, until one hides the rest.
+    var colour = vec3f(0.0);
+    var left = 1.0;
+    for (var level = 0u; level < LEVELS && left > 0.0; level++) {
+        let alpha = level_alpha(level, in.position.xz);
+        if alpha <= 0.0 {
+            continue;
+        }
+        var here = level_colour(level, cell, inside, choice, across, down);
+        if level < DETAIL_LEVELS {
+            here += detail;
+        }
+        colour += saturate(here) * alpha * left;
+        left *= 1.0 - alpha;
+    }
+    // Beyond the widest level there is only the distant terrain.
+    colour += levels.distant * left;
+    let every_lamp = vec2u(0u, frame.lamp_count);
+    let lit = diffuse(colour, normalize(in.normal), 1.0, in.position, every_lamp);
     return vec4f(fogged(lit, in.position), 1.0);
 }

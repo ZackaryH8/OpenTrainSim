@@ -1,3 +1,5 @@
+//! The free camera: where it is, which way it looks, and the matrices from it.
+
 use glam::camera::lh::{proj::directx::perspective_infinite_reverse, view::look_to_mat4};
 use glam::{DVec3, Mat4, Vec3};
 
@@ -67,6 +69,14 @@ impl View {
             matrix,
             sides: [w + x, w - x, w + y, w - y].map(Vec3::normalize),
         }
+    }
+
+    /// Metres across a pixel one metre ahead, in a picture of `size`; the larger of width and
+    /// height.
+    pub fn pixel(&self, (width, height): (u32, u32)) -> f32 {
+        let across =
+            |row, pixels: u32| 2.0 / (self.matrix.row(row).truncate().length() * pixels as f32);
+        across(0, width).max(across(1, height))
     }
 
     /// Whether any part of a sphere may be in view. `centre` is relative to the camera.

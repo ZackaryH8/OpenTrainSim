@@ -1,8 +1,10 @@
+//! Models on the GPU: vertices, materials, and where each copy of a model stands.
+
 use std::collections::HashMap;
 
 use assets::{AlphaBlend, Material, Model};
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
+use glam::{DVec3, Mat3, Mat4, Quat, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::camera::View;
@@ -49,8 +51,12 @@ struct MaterialUniform {
 /// The looks we can draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Look {
+    /// Lit, and blended by how much of a pixel it covers.
+    Wire,
     Lit,
     Unlit,
+    /// A decal on an unlit surface: the texture as it is, without the corners' colours.
+    UnlitDecal,
     /// With a second texture that says how much ambient light gets there.
     LightMapped,
     /// With highlights and reflections.
@@ -59,6 +65,12 @@ pub(crate) enum Look {
     Bumped,
     Glass,
 }
+
+/// The shader name of a material for wires. Their corners are on the middle line, which the normal
+/// points along. The second texture coordinate has the radius in metres, negative on one side, and
+/// how much the surfaces face outwards: 1 for a round wire, less than 0 for one seen from inside.
+/// The tangent is the average of their normals, which is zero for a round wire.
+pub const WIRE_SHADER: &str = "OpenTrainSimWire";
 
 /// How the corners of the triangles are placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,6 +83,8 @@ pub(crate) enum Shape {
     FacingCamera,
     /// As [`FacingCamera`](Self::FacingCamera), but only turning around the normal.
     AroundAxis,
+    /// A wire, turned to the camera around its length: see [`WIRE_SHADER`].
+    Wire,
 }
 
 /// Everything that needs its own pipeline.
@@ -81,6 +95,21 @@ pub(crate) struct PipelineKey {
     pub blend: AlphaBlend,
     pub depth_write: bool,
     pub two_sided: bool,
+    /// Whether pixels are dropped by their alpha. The GPU is faster where none can be.
+    pub cut_out: bool,
+    pub mark: Mark,
+}
+
+/// What a draw does with the mark that each pixel has for whether its surface is unlit. The
+/// original blends decals into the surface's colour before it is lit, so they are as bright as
+/// what they lie on: the text on a backlit screen does not darken with the cab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Mark {
+    Ignore,
+    SetLit,
+    SetUnlit,
+    OnlyOnLit,
+    OnlyOnUnlit,
 }
 
 /// When a draw happens. Each stage needs the ones before it to be finished.
@@ -91,6 +120,8 @@ pub(crate) enum Stage {
     Decal,
     /// From back to front.
     Sorted,
+    /// Among the sorted ones, after the last that leaves its depth.
+    Wire,
 }
 
 /// How mirror-like a surface is. The strengths are fixed in the original's shaders.
@@ -142,6 +173,8 @@ fn style(material: &Material) -> Option<Style> {
         blend: material.blend,
         depth_write: material.depth_write,
         two_sided: material.two_sided,
+        cut_out: material.alpha_test.is_some(),
+        mark: Mark::Ignore,
     };
     let mut stage = if key.blend == AlphaBlend::None {
         Stage::Solid
@@ -161,6 +194,14 @@ fn style(material: &Material) -> Option<Style> {
         _ if !material.visible => return None,
         // The last two are shapes for casting shadows.
         "invisible" | "stencilshadow" | "trainshadowonly" => return None,
+        // Blended by how much of each pixel the wire covers.
+        "opentrainsimwire" => {
+            (key.look, key.shape) = (Look::Wire, Shape::Wire);
+            key.two_sided = true;
+            key.blend = AlphaBlend::Blend;
+            key.depth_write = false;
+            stage = Stage::Wire;
+        }
         "trainlightmapwithdiffuse" => key.look = Look::LightMapped,
         "trainbumpspecenvmask" => key.look = glossy(Look::Bumped, masked(1.0), masked(0.3)),
         "trainbumpspecenv" => key.look = glossy(Look::Bumped, masked(1.0), even(0.3)),
@@ -177,7 +218,7 @@ fn style(material: &Material) -> Option<Style> {
         "prelitperpaxisviewspaceoffset" => {
             (key.look, key.shape) = (Look::Unlit, Shape::AroundAxis);
         }
-        // ASSUMPTION(Q06): the glow of a lamp, shown at any time of day.
+        // The glow of a lamp. Whether it shows is up to the night-only node it sits in.
         "prelitviewspaceoffset" => (key.look, key.shape) = (Look::Unlit, Shape::FacingCamera),
         // The rest of the `.fx` shaders here blend whatever the material says.
         "trainglass" => {
@@ -207,6 +248,21 @@ fn style(material: &Material) -> Option<Style> {
         _ => {}
     }
     Some(Style { key, stage, gloss })
+}
+
+/// The pipelines a draw needs, now that it is known in which stage it is.
+fn passes(key: PipelineKey, stage: Stage) -> Vec<PipelineKey> {
+    let with = |look, mark| PipelineKey { look, mark, ..key };
+    match stage {
+        Stage::Solid if key.look == Look::Unlit => vec![with(key.look, Mark::SetUnlit)],
+        Stage::Solid => vec![with(key.look, Mark::SetLit)],
+        // Only one of them shows in each pixel.
+        Stage::Decal => vec![
+            with(key.look, Mark::OnlyOnLit),
+            with(Look::UnlitDecal, Mark::OnlyOnUnlit),
+        ],
+        Stage::Sorted | Stage::Wire => vec![key],
+    }
 }
 
 fn material_uniform(material: &Material, gloss: Gloss) -> MaterialUniform {
@@ -255,6 +311,11 @@ pub(crate) struct GpuDraw {
     lod: Vec<Lod>,
     /// In the model's space.
     sort_point: Vec3,
+    /// A sphere around it in its node's space.
+    centre: Vec3,
+    radius: f32,
+    /// How far the shader can move a corner from there, in metres.
+    spread: f32,
 }
 
 /// Limits to the distance at which something shows.
@@ -290,6 +351,9 @@ struct Node {
     rest: Mat4,
     parent: Option<usize>,
     visible: bool,
+    /// `Some(true)` for a node (or a child of one) that only shows at night, `Some(false)` for
+    /// one that only shows by day.
+    only_at_night: Option<bool>,
 }
 
 /// Where the nodes of one copy of a model are. Copies that are not posed use the model's own.
@@ -384,16 +448,26 @@ impl GpuModel {
         let draws: Vec<_> = model
             .draws
             .iter()
-            .filter_map(|draw| {
-                let Style { key, stage, .. } = styles[draw.material]?;
-                Some(GpuDraw {
+            .filter_map(|draw| Some((draw, styles[draw.material]?)))
+            .flat_map(|(draw, Style { key, stage, .. })| {
+                // The model can ask for sorting where the material does not blend.
+                let stage = if draw.sort.is_some() {
+                    Stage::Sorted
+                } else {
+                    stage
+                };
+                passes(key, stage)
+                    .into_iter()
+                    .map(move |key| (draw, key, stage))
+            })
+            .map(|(draw, key, stage)| {
+                let (centre, radius, spread) = draw_bounds(model, draw, key.shape);
+                GpuDraw {
                     key,
-                    // The model can ask for sorting where the material does not blend.
-                    stage: if draw.sort.is_some() {
-                        Stage::Sorted
-                    } else {
-                        stage
-                    },
+                    centre,
+                    radius,
+                    spread,
+                    stage,
                     material: draw.material,
                     node: draw.transform,
                     base_vertex: (buffer_starts[draw.vertex_buffer] + draw.base_vertex) as i32,
@@ -412,7 +486,7 @@ impl GpuModel {
                         || in_model([0.0; 3], draw.transform),
                         |sort| in_model(sort.point, sort.transform),
                     ),
-                })
+                }
             })
             .collect();
 
@@ -559,13 +633,18 @@ impl GpuModel {
             .filter(move |(_, n)| n.name.eq_ignore_ascii_case(name))
     }
 
-    fn is_visible(&self, node: Option<usize>, pose: Option<&NodePose>) -> bool {
-        node.is_none_or(|index| pose.map_or(self.nodes[index].visible, |pose| pose.visible[index]))
+    fn is_visible(&self, node: Option<usize>, pose: Option<&NodePose>, night: bool) -> bool {
+        node.is_none_or(|index| {
+            pose.map_or(self.nodes[index].visible, |pose| pose.visible[index])
+                && self.nodes[index]
+                    .only_at_night
+                    .is_none_or(|only| only == night)
+        })
     }
 
-    /// The matrix from a copy of the model to the space around the camera. `None` if the copy
-    /// cannot be seen.
-    pub(crate) fn place(&self, placement: &Placement, view: &View) -> Option<Mat4> {
+    /// How near a copy of the model comes to the camera, and the matrix from it to the space
+    /// around the camera. `None` if the copy cannot be seen.
+    pub(crate) fn place(&self, placement: &Placement, view: &View) -> Option<(f32, Mat4)> {
         let axes = placement.axes;
         let offset = (placement.position - view.eye).as_vec3();
         let stretch = axes.x_axis.length_squared();
@@ -574,8 +653,10 @@ impl GpuModel {
         let (centre, radius) = (offset + axes * self.centre, self.radius * stretch);
         // The points that distances are measured from can be anywhere in the model.
         let reach = self.visible_to + 2.0 * radius;
-        (centre.length_squared() <= reach * reach && view.sees(centre, radius))
-            .then(|| Mat4::from_mat3_translation(axes, offset))
+        (centre.length_squared() <= reach * reach && view.sees(centre, radius)).then(|| {
+            let matrix = Mat4::from_mat3_translation(axes, offset);
+            (centre.length() - radius, matrix)
+        })
     }
 
     pub fn node_matrix(&self, node: Option<usize>, pose: Option<&NodePose>) -> Mat4 {
@@ -585,8 +666,14 @@ impl GpuModel {
     }
 
     /// `place` is a matrix from [`place`](Self::place).
-    pub(crate) fn shows(&self, draw: &GpuDraw, place: &Mat4, pose: Option<&NodePose>) -> bool {
-        self.is_visible(draw.node, pose)
+    pub(crate) fn shows(
+        &self,
+        draw: &GpuDraw,
+        place: &Mat4,
+        pose: Option<&NodePose>,
+        night: bool,
+    ) -> bool {
+        self.is_visible(draw.node, pose, night)
             && draw.lod.iter().all(|range| {
                 let distance = place.transform_point3(range.point).length();
                 distance <= range.nearer_than && distance > range.further_than
@@ -600,10 +687,54 @@ impl GpuModel {
 }
 
 impl GpuDraw {
+    /// The centre and radius of a sphere around it. `matrix` is from its node to the space around
+    /// the camera.
+    pub(crate) fn sphere(&self, matrix: &Mat4) -> (Vec3, f32) {
+        let axes = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.truncate());
+        // The longest axis if they are at right angles, and never too little if they are not.
+        let stretch = axes
+            .map(|axis| axes.iter().map(|other| axis.dot(*other).abs()).sum())
+            .into_iter()
+            .fold(0.0, f32::max);
+        let radius = self.radius * stretch.sqrt() + self.spread;
+        (matrix.transform_point3(self.centre), radius)
+    }
+
     fn visible_to(&self) -> f32 {
         let limits = self.lod.iter().map(|range| range.nearer_than);
         limits.fold(f32::INFINITY, f32::min)
     }
+}
+
+/// The centre and radius of a sphere around the vertices of a draw, and how far its shader can
+/// move them.
+fn draw_bounds(model: &Model, draw: &assets::Draw, shape: Shape) -> (Vec3, f32, f32) {
+    let vertices = &model.vertex_buffers[draw.vertex_buffer].vertices;
+    let range = draw.first_index as usize..(draw.first_index + draw.index_count) as usize;
+    let used = || {
+        let indices = model.indices[range.clone()].iter();
+        indices.map(|&index| &vertices[(draw.base_vertex + index) as usize])
+    };
+    let (mut min, mut max, mut spread) = (Vec3::INFINITY, Vec3::NEG_INFINITY, 0.0_f32);
+    for vertex in used() {
+        let point = Vec3::from(vertex.position);
+        (min, max) = (min.min(point), max.max(point));
+        match shape {
+            Shape::FacingCamera | Shape::AroundAxis => {
+                spread = spread.max(Vec2::from(vertex.uv[1]).length());
+            }
+            Shape::Wire => spread = spread.max(vertex.uv[1][0].abs()),
+            Shape::Mesh | Shape::Plant => {}
+        }
+    }
+    if min.x > max.x {
+        return (Vec3::ZERO, 0.0, 0.0);
+    }
+    let centre = (min + max) / 2.0;
+    let radius = used()
+        .map(|vertex| centre.distance(Vec3::from(vertex.position)))
+        .fold(0.0, f32::max);
+    (centre, radius, spread)
 }
 
 /// The centre and radius of a sphere around all vertices.
@@ -633,7 +764,7 @@ fn bounds(model: &Model, nodes: &[Node]) -> (Vec3, f32) {
 }
 
 fn nodes(model: &Model) -> Vec<Node> {
-    model
+    let mut nodes: Vec<Node> = model
         .transforms
         .iter()
         .map(|transform| {
@@ -650,13 +781,79 @@ fn nodes(model: &Model) -> Vec<Node> {
                 rest: Mat4::from_cols_array(&transform.local),
                 parent: transform.parent,
                 visible: true,
+                only_at_night: None,
             }
         })
-        .collect()
+        .collect();
+    // Like the original, only the last node of each kind is switched with the time of day.
+    let last = |matches: fn(&str) -> bool| nodes.iter().rposition(|n| matches(&n.name));
+    let (night, day) = (last(is_night_name), last(is_day_name));
+    for index in 0..nodes.len() {
+        let mut node = Some(index);
+        while let Some(at) = node {
+            if Some(at) == night {
+                nodes[index].only_at_night = Some(true);
+            } else if Some(at) == day {
+                nodes[index].only_at_night = Some(false);
+            }
+            node = nodes[at].parent;
+        }
+    }
+    nodes
+}
+
+/// Whether a node is for the night: its name ends in `_night` or has `night` in it.
+fn is_night_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("night")
+}
+
+/// Whether a node is for the day: its name ends in `_day`.
+fn is_day_name(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with("_day")
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_sphere_of_a_draw_moves_and_grows_with_its_node() {
+        let draw = GpuDraw {
+            key: style(&material("TrainBasicObjectDiffuse.fx")).unwrap().key,
+            stage: Stage::Solid,
+            material: 0,
+            node: None,
+            base_vertex: 0,
+            first_index: 0,
+            index_count: 0,
+            lod: Vec::new(),
+            sort_point: Vec3::ZERO,
+            centre: Vec3::X,
+            radius: 2.0,
+            spread: 0.5,
+        };
+        let moved = Mat4::from_translation(Vec3::Y);
+        let (centre, radius) = draw.sphere(&moved);
+        assert!(centre.distance(Vec3::new(1.0, 1.0, 0.0)) < 1e-5 && (radius - 2.5).abs() < 1e-5);
+        let (_, radius) = draw.sphere(&(moved * Mat4::from_scale(Vec3::new(1.0, 3.0, 1.0))));
+        assert!((radius - 6.5).abs() < 1e-5);
+        // A sheared node stretches more than its longest axis.
+        let sheared = Mat4::from_cols(
+            Vec3::X.extend(0.0),
+            Vec3::new(1.0, 1.0, 0.0).extend(0.0),
+            Vec3::Z.extend(0.0),
+            Vec3::ZERO.extend(1.0),
+        );
+        let farthest = sheared.transform_vector3(Vec3::new(1.0, 1.0, 0.0).normalize() * 2.0);
+        assert!(draw.sphere(&sheared).1 >= farthest.length() + 0.5);
+    }
+
+    #[test]
+    fn day_and_night_names() {
+        assert!(super::is_night_name("Lamp_Night"));
+        assert!(super::is_night_name("nightglow"));
+        assert!(super::is_day_name("Windows_day"));
+        assert!(!super::is_day_name("day_windows"));
+    }
+
     use super::*;
 
     fn material(shader: &str) -> Material {
@@ -720,6 +917,23 @@ mod tests {
         for shader in ["StencilShadow.fx", "TrainShadowOnly.fx", "Invisible"] {
             assert_eq!(drawn(shader), None, "{shader}");
         }
+    }
+
+    #[test]
+    fn decals_are_as_bright_as_what_they_lie_on() {
+        let marks = |shader| {
+            let Style { key, stage, .. } = style(&material(shader)).unwrap();
+            let passes = passes(key, stage).into_iter();
+            passes.map(|k| (k.look, k.mark)).collect::<Vec<_>>()
+        };
+        assert_eq!(marks("UnlitSingle"), [(Look::Unlit, Mark::SetUnlit)]);
+        assert_eq!(marks("Lit3DirSingle"), [(Look::Lit, Mark::SetLit)]);
+        let both = [
+            (Look::Lit, Mark::OnlyOnLit),
+            (Look::UnlitDecal, Mark::OnlyOnUnlit),
+        ];
+        assert_eq!(marks("TrainDecal.fx"), both);
+        assert_eq!(marks("TrainGlass.fx"), [(Look::Glass, Mark::Ignore)]);
     }
 
     #[test]

@@ -6,6 +6,8 @@
 
 mod camera;
 mod ground;
+mod lamp;
+mod levels;
 mod model;
 mod overlay;
 mod pick;
@@ -16,8 +18,12 @@ pub use camera::Camera;
 pub use ground::{
     Ground, GroundPictures, GroundPoint, GroundTile, GroundTileData, GroundTileLayer,
 };
-pub use model::{GpuModel, NodePose, Placement};
-pub use overlay::{Image, Overlay};
+pub use lamp::{Cone, Flare, FlareArt, Ghost, Lamp};
+pub use model::{GpuModel, NodePose, Placement, WIRE_SHADER};
+pub use overlay::{Font, Image, Overlay};
 pub use pick::PickMesh;
-pub use renderer::{Batch, Environment, Light, REQUIRED_FEATURES, Renderer, Scene, Uploader};
+pub use renderer::{
+    Antialiasing, Batch, Environment, Light, REQUIRED_FEATURES, Renderer, Scene, Uploader,
+    most_samples,
+};
 pub use texture::GpuTexture;
