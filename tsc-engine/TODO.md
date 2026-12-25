@@ -4,11 +4,11 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 
 ## Open
 
-- **E44** Signalling: links from the route, track walk, messages, run the signal scripts. [notes](tasks/E44.md)
+- **E44** Signalling leftovers: theatre text, speed units, AWS/SPAD, level-crossing `SetState`. [notes](tasks/E44.md)
 - **E43** The game's own menus (proof of concept in `menu-ui/`): Quick Drive end to end. [notes](tasks/E43.md)
 - **E40** Sound: confirm by ear, then the unresearched parts. [notes](tasks/E40.md)
-- **E41** Driver's HUD: mouse clicks, next stop, signal aspects, per-traction layouts. [notes](tasks/E41.md)
-- **E18** Rest of the Lua API: speed signs, scenario starts; steam and save/resume are blocked; signals are E44. [notes](tasks/E18.md)
+- **E41** Driver's HUD: mouse clicks, next stop, per-traction layouts. [notes](tasks/E41.md)
+- **E18** Rest of the Lua API: speed signs, scenario starts; steam and save/resume are blocked. [notes](tasks/E18.md)
 - **E17** Scripts on vehicles, follow-ups: combined-lever brake side, mappers beyond Expert. [notes](tasks/E17.md)
 - **Try by hand** (needs the window): cab clicks, cameras, bogies on a curve, menu keys. [notes](tasks/by-hand.md)
 - **Backlog** Small leftovers from finished items. [notes](tasks/backlog.md)

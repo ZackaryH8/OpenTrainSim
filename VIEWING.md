@@ -81,6 +81,8 @@ one to start with. Its buttons and levers cannot be clicked yet; drive with the 
 |---|---|
 | `--camera X,Y,Z,YAW,PITCH` | Start position (metres) and look direction (degrees). On a route, Y is height above ground. |
 | `--distance KM` | How far to draw on a route (default 4, max 30). |
+| `--antialiasing LEVEL` | The game's levels: 0 off, 1 FXAA, 2 / 3 FXAA with 4x / 8x MSAA, 4 to 11 FXAA with SSAA (1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2). Without it, the settings page (2 at first). |
+| `-SetFOV=DEGREES` | The game's own field of view switch, more than 0 and less than 180. The angle is for a 4:3 screen and grows on wider ones (75 gives 87.5 at 16:9), as in the game. Without it, the "Field of view" of the Settings page, which works the same way; its Default is 75 degrees across on every screen. |
 | `--hide NODE[,NODE...]` | Hide named nodes of a model, and everything attached to them. |
 | `--anim FILE.ban[@SECONDS]` | Pose a model as this animation is SECONDS in (default 0); repeat for several. |
 | `--set CONTROL=VALUE` | Set a vehicle control before the first frame (e.g. `DoorsOpenCloseLeft=1`); repeat for several. |
@@ -96,7 +98,7 @@ Camera keys are the game's (`tsc-spec/specs/camera-input.md`). Hold the **right 
 
 | Key | Camera | Arrows |
 |---|---|---|
-| 1 | Cab | Up / Down zoom, Left / Right seat or window |
+| 1 | Cab | Up / Down zoom, Left / Right go round the seat, window and any other positions the cab has |
 | 2 | Outside, on the front | Up / Down nearer / further, Left / Right turn; with Control, tilt and change vehicle |
 | 3 | Outside, on the rear | As 2 |
 | Shift+2 | Head out of the window | Left / Right change side, Up look forwards, Down look back |
@@ -110,6 +112,15 @@ A camera the train has nothing for (no passenger view, say) does nothing. A mode
 
 - **Driving:** the keys of the train's own input mapper (below).
 - **Points:** G switches the next points ahead of the train, Shift+G the next behind it.
+- **Route map:** 9 opens and closes it, over the drive, which goes on. Drag to move it; the wheel or the bar zooms. A click
+  on a round points marker switches the points (in free roam all have one, elsewhere those worked by hand), a click on a
+  task goes there, Control and a click goes to that place. A right click, Back or F5 closes it. `--ui map` with
+  `--screenshot` takes a picture of it, and `MAP_ZOOM=-5` turns the wheel five notches back first.
+- **Signals:** they run while a train is on the route; Tab asks to pass the next one at danger.
+- **Markers:** platform, destination and siding markers on the line ahead show by name on the strip above the bar, platforms with a station roof, as on the game's track profile.
+- **Doors:** T opens the doors on the side of the platform the train stands at, or shuts them if they are open. A vehicle's own door keys (the Class 365's U and O) only release or move the door leaves.
+- **Level crossings:** they close and open for the train. The half barriers ring their bell within 50 m, and the motor sounds the first time they lower; the gated crossing has no sound of its own.
+- **Sounds by the line:** ambience, factories, rivers, bells and working machines are heard while you drive (not from a route viewed without a train). Stations only within 10 m, as their files say.
 - **Esc**: pause. **Ctrl+Q**: quit. **F11**: full screen.
 
 ## Notes
@@ -128,3 +139,5 @@ A camera the train has nothing for (no passenger view, say) does nothing. A mode
 - **Control panel:** the window also serves a page at <http://localhost:8787/> (`--panel PORT` to move it, `--panel 0` to turn it off; local machine only). It shows speed, effort, acceleration, frame rate, throttle, reverser, camera and camera position live; it controls nothing. The page is `tsc-engine/crates/viewer/src/panel.html`, plain HTML with no build step.
 - `cargo run -p world --example dump -- FILE` prints any SERZ file (`.bin` or XML) as a tree, for finding field names.
 - Run `cargo run -p viewer -- --help` for the current option list; it's the source of truth (`tsc-engine/crates/viewer/src/args.rs`).
+
+- **Track profile (HUD):** the line ahead is the route's height profile, as in the game's `cTrackProfile`: near-white line, zoom steps of 800/1200/1800/3000 m by speed (0/5/10/20 m/s, one up if the train would not fit). A marker's stretch is drawn over it in its colour: platform green, siding yellow, destination orange. HUD scale is 1 at 1080p.

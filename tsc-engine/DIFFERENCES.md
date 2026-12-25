@@ -37,7 +37,9 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
 - **Original:** with a SilverLining weather the sun, moon and ambient colours and the sun's and
   moon's directions come from the library's atmosphere model, which also draws the sky and clouds.
 - **Engine:** the sky blueprint's colours and directions, with cloud darkening `c` = 0.5, and the
-  sky blueprint's fog. The library's model is not to be reversed.
+  sky blueprint's fog. Superseded in part (2026-12-23): the library's integration is now specified in
+  `silverlining.md`; precipitation follows the original's target and ramp. Only the colour model and
+  clouds are still a stand-in, until their equations are read.
 
 ## D03 Own front end and HUD
 
@@ -46,17 +48,72 @@ Asked for by the user: 2026-12-21. Status: implemented in `crates/viewer/src/ui`
 - **Original:** Flash menus run by Scaleform (menus.md) and a HUD of the game's `.dlg` pictures.
 - **Engine:** our own screens, drawn with `render::Overlay`: one setup screen (route, start, train, time,
   season), pause, settings, controls, and a HUD bar. The original's HUD pictures stay as "HUD style:
-  Classic". `menu-ui` (the game's Flash menus in Ruffle) is untouched.
+  Classic". The settings page has a field of view, which the original only has as `-SetFOV`. `menu-ui` (the game's Flash menus in Ruffle) is untouched.
 
 ## Track drawing
 
-- **Junctions** are built from the shapes of the lines, not per pattern: wherever centre lines are
-  within 2.7 m, rails are cut where they cross, with check rails opposite, and timbers span the
-  lines.
-- **Switch blades** are the rail of each exit that runs inside another exit's gauge, from the toe until
-  it is 0.14 m clear (at most 25 m). Each is a straight hinge at its heel, opens 0.11 m at the tip and
-  is planed over its last 3 m. A move takes the time the track rules give.
+- **Plain turnouts** (two exits, `cTurnoutPattern`) lay the original's rails: blades over the zone
+  where the lines part by one to two rail widths, closure rails, inner stock rails starting at the vee
+  wall, and flared check rails. A move takes the time the track rules give; each blade hinges at its
+  heel, opens 0.11 m at the tip and is planed over its last 3 m.
+- **Diamond crossings** (`cCrossingPattern`, four arms) lay the original's 40 pieces: each running rail is
+  missing between its two meetings with the other line's rails, and the wing and check rails stand where the
+  original puts them. The missing stretches are cut square across the centre line, where the original cuts along
+  a plane (a mitre at the acute meetings).
+- **3-ways** (`c3WayPattern`) lay the original's 40 pieces from the three lines' own curves, as the plain
+  turnouts do; the missing stretches are cut square across the centre line.
+- **Slips** (single and double) lay the original's pieces, worked out from the lines of their ribbons as
+  the original does. Pieces that read stale global state (in the single slip) are left out, and a piece whose
+  start plane comes from a crossing that does not exist is left out. Blades are still the shape-based ones
+  (from the toe until the rail is 0.14 m clear, at most 25 m) and cut the rail they replace.
 - **G and Shift+G** throw the next points within 2 km ahead of or behind the train; points under it
   stay. Nothing else is checked (no signals, no interlocking).
 - **Levels of detail** of swept sections are chosen for squares of 256 m, never less detailed than at
   the section's own distances.
+
+## Ground levels
+- **Per pixel, not per texture.** The original mixes the ground layers into 8 moving textures and draws
+  them as levels. We mix per pixel in the shader and then blend levels with the game's fade (terrain.md,
+  "Levels"). A level's texels are the pictures at mip `l`, so the look at a given distance matches.
+- **Best quality assumed:** 1024-texel levels (32 px/m in the finest), the 3 nearest levels with detail. The
+  original's lower qualities (512 texels, 2 detail levels) are not offered.
+- **Windows** follow the camera exactly, as in a settled game. The original refills a level in budgeted steps
+  while the camera moves, so its ground can be blurrier for a moment.
+- **Distant terrain:** beyond 1.45 km the ground fades to the blueprint's `DistantTerrainColour`
+  (winter: `WinterDistantTerrainColour`), which is what the original's atlas holds in every slot that
+  has no baked picture, and no installed route has any. The route's own baked `tile_XX_YY` pictures and
+  `DistantPatches` meshes are not read.
+- **Detail phase:** the detail picture is placed by route coordinates; the original's origin differs, so
+  the grain is at other places, not other sizes.
+
+## Antialiasing
+Agreed: 2026-12-24. The levels, FXAA and supersampling are the original's (`../tsc-spec/specs/antialiasing.md`).
+
+- **MSAA smooths the whole scene.** With TSX on, the original's MSAA only reaches what its forward stage draws, so
+  wires and the edges of models stay jagged. Ours works on everything, as the original's does with TSX off.
+- **SSAA and FXAA always work.** The original needs TSX for them.
+
+## Thin things
+Agreed: 2026-12-24, against flicker. The original draws these as they are modelled, so they break up into dashes.
+
+- **Wires are strips that face the camera**, blended by how much of each pixel they cover, at every antialiasing level.
+  They keep their thickness, texture and shade. This goes for overhead wires and their droppers, and for parts of
+  scenery models with the plain diffuse shader that are at least 1 m long and at most 3 cm from the middle to the edge.
+- **Order.** Wires leave no depth. They are drawn after the last blended surface that does, so glass behind that one
+  does not tint them.
+- **Cut-out surfaces have soft edges with MSAA on** (alpha to coverage). Without MSAA they are cut off hard, as in the
+  original. Fences that the original blends stay as they were.
+- **Flat fences show one side at a time.** Their two sides are strips in the same place, and the original draws both
+  from both sides. We draw such a pair one-sided, so that they do not flicker through each other. Every other strip
+  shows from behind too, as in the original.
+
+## Drawing order and lamps
+Agreed: 2026-12-24, for speed. The picture is meant to stay the same; only the way to it differs.
+
+- **One forward pass.** The original with TSX on fills a G-buffer and then adds each light's volume to it. We light
+  each surface as it is drawn, which is what lets MSAA smooth the whole scene.
+- **Lamps by part.** Each copy of each part of a model gets a list of the lamps whose range reaches it, and only those
+  are worked out. A lamp left out would have added nothing. The ground still looks at every lit lamp.
+- **Near to far.** Solid models are drawn from the nearest to the farthest and the ground after them, so that what is
+  hidden costs little. Where the ground and a model are at exactly the same depth, the model shows.
+- **Parts out of view** are left out one by one, not only whole models.

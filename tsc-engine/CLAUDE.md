@@ -29,6 +29,8 @@ the original. There is no clean-room split (dropped 2026-12-19). This repo is pu
   `// ASSUMPTION(Qnn): ...` matching an entry in QUESTIONS.md, and carry on.
 - Carry on into the next TODO item while it makes sense.
 - One crate per subsystem under `crates/`. Add crates when there is code for them.
+- Keep files under about 500 lines: past that, make a folder with `mod.rs` and one child per part.
+  Start each file with a `//!` line, and give public items a `///` line.
 - Parsers return errors on bad input; they never panic.
 - Test against the values and edge cases in the spec, using hand-made data.
 
