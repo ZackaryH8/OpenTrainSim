@@ -18,6 +18,6 @@ pub use host::{Handled, MAX_DT, ScriptHost, ScriptId, ScriptKind};
 pub use object::{Callback, Event, Object, ObjectRef};
 pub use scenario::{Message, MessageKind, Scenario, ScenarioRef, ScenarioState, Weather};
 pub use track::{NextLimit, RestrictiveSignal, SignalsNear, TrackProfile};
-pub use vehicle::{ModelPart, VehicleObject, VehicleState};
+pub use vehicle::{Light, ModelPart, VehicleObject, VehicleState};
 
 pub use lua::{LResult, Throw, Value};

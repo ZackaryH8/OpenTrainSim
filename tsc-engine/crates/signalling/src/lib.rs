@@ -49,6 +49,8 @@ pub struct Setup {
     pub current_control_mode: i32,
     pub aspect_limiting_speed: f32,
     pub client_data: String,
+    /// What the game writes on its plate at load, primary and secondary.
+    pub plate: Option<(String, String)>,
     /// The script's path in `Assets`.
     pub script: Option<String>,
     /// The animations its parts have, by (child, name); child "" is the signal itself.
@@ -258,6 +260,11 @@ impl Signalling {
                     data.crossings.add(id, place);
                 }
                 let mut look = Look::default();
+                if let Some((primary, secondary)) = &setup.plate {
+                    // ASSUMPTION(Q99): written on the signal's own model only (child "").
+                    look.texts.insert((String::new(), 0), primary.clone());
+                    look.texts.insert((String::new(), 1), secondary.clone());
+                }
                 for (child, name, animation) in &setup.animations {
                     look.clips
                         .entry(child.to_lowercase())
@@ -272,8 +279,9 @@ impl Signalling {
                     globals,
                     wants_update: false,
                     state: 0,
-                    map_state: 0,
-                    map_pro_state: 0,
+                    // As the game starts them: nothing shown yet.
+                    map_state: -1,
+                    map_pro_state: -1,
                     crossing_state: 0,
                     look,
                 });
@@ -470,11 +478,14 @@ impl Signalling {
         };
         let mut seen = HashMap::new();
         self.shared.data.borrow_mut().handled = Some(train.speed);
-        for (id, front) in near {
+        for (id, front, facing) in near {
             if seen.contains_key(&id) {
                 continue;
             }
-            let back = front + train.length;
+            // Seen from a link that faces against the train, the train is on its other side
+            // (IDA: the dispatcher flips both signs when the facings differ).
+            let sign = if facing { 1.0 } else { -1.0 };
+            let (front, back) = (sign * front, sign * (front + train.length));
             seen.insert(id, (front, back));
             let Some(&(last_front, last_back)) = self.passing.get(&id) else {
                 continue;
@@ -489,7 +500,7 @@ impl Signalling {
             );
         }
         let mut told = HashSet::new();
-        for (id, front) in crossings {
+        for (id, front, _) in crossings {
             if !told.insert(id) {
                 continue;
             }
@@ -580,8 +591,7 @@ impl Signalling {
                 matches!(state, 1 | 2).then_some(Restrictive {
                     distance,
                     state,
-                    // Nothing set yet reads as invalid.
-                    map_pro_state: if pro > 0 { pro } else { -1 },
+                    map_pro_state: pro,
                 })
             })
             .collect()
@@ -651,6 +661,35 @@ impl Signalling {
         ))
     }
 
+    /// A signal's control mode by its blueprint and its own one now: 0 automatic, 1 controlled,
+    /// 2 controlled with call on.
+    pub fn control_modes(&self, signal: usize) -> Option<(i32, i32)> {
+        let data = self.shared.data.borrow();
+        let signal = data.signals.get(signal)?;
+        Some((signal.setup.control_mode, signal.control_mode))
+    }
+
+    /// Runs a piece of Lua with a signal's globals, as if it were part of its script (tools:
+    /// watching what one signal is told).
+    pub fn run_in(&mut self, signal: usize, source: &str) -> Result<(), String> {
+        let globals = self
+            .shared
+            .data
+            .borrow()
+            .signals
+            .get(signal)
+            .ok_or("no such signal")?
+            .globals
+            .clone();
+        let chunk = self.lua.load(source.as_bytes(), "=tool")?;
+        let outer = std::mem::replace(&mut self.lua.globals, globals);
+        let before = self.shared.current.replace(signal);
+        let result = self.lua.call(chunk, vec![]);
+        self.lua.globals = outer;
+        self.shared.current.set(before);
+        result.map(|_| ()).map_err(|error| error.text())
+    }
+
     /// A global of a signal's script (tests, tools).
     pub fn global(&self, signal: usize, name: &str) -> Value {
         let data = self.shared.data.borrow();
@@ -666,6 +705,9 @@ fn own_globals(base: &Rc<RefCell<Table>>, address: usize) -> Rc<RefCell<Table>> 
     meta.set_str("__index", Value::Table(base.clone()));
     let mut globals = Table::new();
     globals.meta = Some(Rc::new(RefCell::new(meta)));
+    // The game gives each script a Lua state of its own, so each runs what it requires.
+    let loaded = Rc::new(RefCell::new(Table::new()));
+    globals.set_str("_LOADED", Value::Table(loaded));
     for (name, offset) in [("mEntityAddress", 0), ("mScriptAddress", 0x10)] {
         let data = lua::Userdata {
             data: RefCell::new(Box::new(address + offset)),
@@ -710,13 +752,13 @@ fn run(
     }
 }
 
-/// The links within [`PASS_REACH`] of the train, ahead and behind, and how far each is from its
-/// front, positive ahead.
-fn near(links: &Links, graph: &TrackGraph, train: &Train) -> Vec<(LinkId, f32)> {
+/// The links within [`PASS_REACH`] of the train, ahead and behind: how far each is from its
+/// front, positive ahead, and whether it faces the way the train does.
+fn near(links: &Links, graph: &TrackGraph, train: &Train) -> Vec<(LinkId, f32, bool)> {
     let mut near = Vec::new();
     let mut walk = links.walk(train.front, PASS_REACH);
     while let Some(found) = walk.next(links, graph) {
-        near.push((found.id, found.distance));
+        near.push((found.id, found.distance, found.same_way));
     }
     // Back along the ribbons the train came by.
     let mut behind = train.front;
@@ -734,7 +776,8 @@ fn near(links: &Links, graph: &TrackGraph, train: &Train) -> Vec<(LinkId, f32)> 
             if walk.ribbon() != ribbon {
                 break;
             }
-            near.push((found.id, -(covered + found.distance)));
+            // This walk goes against the train.
+            near.push((found.id, -(covered + found.distance), !found.same_way));
         }
     }
     near

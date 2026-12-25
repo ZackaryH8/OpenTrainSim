@@ -104,7 +104,7 @@ fn call(lua: &mut Lua, shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
         return Err(Throw::msg("bad argument #1 to 'Call' (string expected)"));
     };
     let (child, function) = target.rsplit_once(':').unwrap_or(("", &target));
-    let args = &args[1..];
+    let args = &from_top(&args[1..], arity(function));
     let me = shared.current.get();
     if me >= shared.data.borrow().signals.len() {
         return Ok(vec![]);
@@ -139,6 +139,39 @@ fn call(lua: &mut Lua, shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
     })
 }
 
+/// How many values the game reads for a signal call, where that is fixed.
+fn arity(function: &str) -> Option<usize> {
+    Some(match function {
+        "SendSignalMessage" => 5,
+        "GetNextSignalState" | "GetNextDistantState" => 4,
+        "GetConnectedLink" => 3,
+        "SendConsistMessage" | "ActivateNode" | "SetText" => 2,
+        "GetTrackSpeedLimit"
+        | "GetLinkSpeedLimit"
+        | "GetLinkFeatherChar"
+        | "GetLinkApproachControl"
+        | "GetLinkLimitedToYellow"
+        | "SetSignalState"
+        | "Set2DMapSignalState"
+        | "Set2DMapProSignalState"
+        | "SetCrossingState" => 1,
+        _ => return None,
+    })
+}
+
+/// The arguments as the game reads them: from the top of the stack, the last one first. So
+/// extra ones at the front are never read, and missing ones are the first ones, read as nil
+/// (spec: lua-runtime, "Argument order in native functions").
+fn from_top(args: &[Value], count: Option<usize>) -> Vec<Value> {
+    let Some(count) = count else {
+        return args.to_vec();
+    };
+    let kept = &args[args.len().saturating_sub(count)..];
+    let mut aligned = vec![Value::Nil; count - kept.len()];
+    aligned.extend_from_slice(kept);
+    aligned
+}
+
 /// `SendSignalMessage(message, argument, direction, link, index)`: whether a signal link was
 /// found, and whether the track ran out. The receiver has run when this returns.
 fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> Vec<Value> {
@@ -171,50 +204,60 @@ fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> Vec<Value>
         let heard = if link < 0 { direction } else { -direction };
         deliver(lua, shared, to, message, &argument, heard);
     }
-    vec![Value::Bool(found.is_some()), Value::Bool(ran_out)]
+    // The game has no boolean result: both are pushed as integers (`cScriptState::PushInt`).
+    let flag = |set: bool| number(if set { 1.0 } else { 0.0 });
+    vec![flag(found.is_some()), flag(ran_out)]
 }
 
 /// `GetNextSignalState(argument, direction, link, index)`: asks the heads (link 0) of the
 /// signals on from one of this signal's links until one has an answer; 0 if none has.
+///
+/// As in the game, each step walks on from the link found last: `direction` and `link` (the
+/// same facing when not 0) are taken relative to that link, and its own signal's links are
+/// passed over. Coming back to a link already met ends it.
 fn next_state(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value], function: &str) -> f32 {
     let (direction, link, index) = (int(args, 1), int(args, 2), int(args, 3));
     let ahead = direction > 0;
-    let walk = {
-        let data = shared.data.borrow();
-        usize::try_from(index).ok().and_then(|index| {
-            let place = data.signals[me].setup.links.get(index)?.place?;
-            let id = LinkId {
-                signal: me,
-                link: index,
-            };
-            data.links.walk_from(id, place, ahead)
-        })
-    };
-    let Some(mut walk) = walk else {
+    let Ok(index) = usize::try_from(index) else {
         return 0.0;
     };
-    // Its own links are passed over, and then those of each signal asked.
-    let mut asked = vec![me];
+    let mut from = LinkId {
+        signal: me,
+        link: index,
+    };
+    let mut met = vec![from];
     loop {
         let found = {
             let data = shared.data.borrow();
+            let Some(place) = data.signals[from.signal]
+                .setup
+                .links
+                .get(from.link)
+                .and_then(|link| link.place)
+            else {
+                return 0.0;
+            };
+            let Some(mut walk) = data.links.walk_from(from, place, ahead) else {
+                return 0.0;
+            };
             std::iter::from_fn(|| walk.next(&data.links, &data.graph)).find(|found| {
-                found.id.link == 0
-                    && (found.same_way == ahead) == (link != 0)
-                    && found.id.signal != me
+                (found.same_way == ahead) == (link != 0) && found.id.signal != from.signal
             })
         };
         let Some(found) = found else {
             return 0.0;
         };
-        // Back where it has been: a loop.
-        if asked.contains(&found.id.signal) {
+        if met.contains(&found.id) {
             return 0.0;
         }
-        asked.push(found.id.signal);
-        if let Some(state) = answer(lua, shared, found.id.signal, function) {
+        met.push(found.id);
+        // Only a signal's head has a say; other links are stepped over.
+        if found.id.link == 0
+            && let Some(state) = answer(lua, shared, found.id.signal, function)
+        {
             return state as f32;
         }
+        from = found.id;
     }
 }
 
@@ -291,8 +334,9 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
             return vec![number(control as f32)];
         }
         "GetLinkLimitedToYellow" => {
+            // 1 or 0, an integer: scripts test `~= 0`, which `false` would pass.
             let limited = record.is_some_and(|record| record.limit_to_yellow);
-            return vec![Value::Bool(limited)];
+            return vec![number(if limited { 1.0 } else { 0.0 })];
         }
         "GetConsistSpeed" => return vec![number(handled.map_or(0.0, f32::abs))],
         // ASSUMPTION(Q85): the codes for kinds of train are not decoded.

@@ -410,7 +410,7 @@ fn child_objects_keep_their_state() {
     assert!(v.emitters["Smoke"].active);
     assert_eq!(v.emitters["Smoke"].rate, 0.5);
     assert!(v.lights["Lamp"].active);
-    assert_eq!(v.lights["Lamp"].colour, [1.0, 0.5, 0.0]);
+    assert_eq!(v.lights["Lamp"].colour, Some([1.0, 0.5, 0.0]));
     assert!(!v.nodes["door"]);
 }
 

@@ -1,3 +1,5 @@
+//! What a script's calls reach: the object trait, and what a script did that the simulation must act on.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

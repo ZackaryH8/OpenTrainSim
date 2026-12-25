@@ -145,7 +145,8 @@ pub fn read_setups(
                 link.record = record.clone();
             }
             Some(Setup {
-                id: world::signal_name(placed.guid),
+                id: world::signal_name(&placed.data),
+                plate: placed.data.plate(),
                 guid: placed.guid,
                 links,
                 stopping: blueprint.stopping,
@@ -171,7 +172,7 @@ pub fn read_setups(
             .clone()?;
         sounds.extend(kind.sounds.iter().filter_map(|sound| sound.placed(&entity)));
         Some(Setup {
-            id: world::signal_name(entity.id),
+            id: entity.id.to_string(),
             guid: entity.id,
             script: kind.script.clone(),
             animations: kind.animations.as_ref().clone(),
@@ -362,6 +363,7 @@ mod tests {
                 scale: [1.0; 3],
             }),
             child_matrices: vec![moved],
+            saved_light: None,
         };
         let placed = sound.placed(&entity).unwrap();
         assert_eq!(placed.child, "sound");

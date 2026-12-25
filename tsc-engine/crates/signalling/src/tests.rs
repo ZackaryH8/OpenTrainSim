@@ -147,8 +147,8 @@ fn messages_go_to_the_next_link_and_back_again() {
         0,
         "found, ended = Call('SendSignalMessage', 5, '', -1, 1, 0)",
     );
-    assert_eq!(signals.global(0, "found").to_display(), "false");
-    assert_eq!(signals.global(0, "ended").to_display(), "true");
+    assert_eq!(signals.global(0, "found").to_display(), "0");
+    assert_eq!(signals.global(0, "ended").to_display(), "1");
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
         "100,160,10 -100,-40,10 "
     );
     assert!(signals.global(1, "heard").is_nil());
-    assert_eq!(signals.map_states(1), Some((0, 0, 2)));
+    assert_eq!(signals.map_states(1), Some((-1, -1, 2)));
     let key = ("sound".to_owned(), "CrossingSound".to_owned());
     let told = signals.look(1, |look| look.sounds.get(&key).copied());
     assert_eq!(told, Some(Some(1.0)));
@@ -338,4 +338,62 @@ fn link_0_speed_limit_is_the_raw_unit_and_out_of_range_is_minus_one() {
     assert_eq!(signals.global(0, "negative").to_display(), "-1");
     tell(&mut signals, 1, "none = Call('GetLinkSpeedLimit', 0)");
     assert_eq!(signals.global(1, "none").to_display(), "-1");
+}
+
+#[test]
+fn a_link_facing_the_other_way_sees_the_train_from_its_far_side() {
+    let mut signals = three();
+    // Applies to trains going back along ribbon 1.
+    signals.load(vec![signal(&[Place {
+        forward: false,
+        ..place(1, 300.0)
+    }])]);
+    signals.start(None);
+    for at in [290.0, 305.0] {
+        signals.pass_train(&Train {
+            front: place(1, at),
+            length: 60.0,
+            trail: &[],
+            speed: 10.0,
+        });
+    }
+    // Both signs turned (IDA): the front crossing it reads as a train backing over it.
+    assert_eq!(signals.global(3, "passes").to_display(), "-10,-70,5,-55 ");
+}
+
+#[test]
+fn arguments_are_read_from_the_top_of_the_stack() {
+    let mut signals = started();
+    tell(&mut signals, 2, "state = 1");
+    tell(
+        &mut signals,
+        1,
+        // One too many: the first is never read. One too few: the direction is missing and
+        // reads as 0, as if the walk were asked to go back.
+        "Call('SendSignalMessage', 'extra', 20, 'a', 1, 1, 0)\n\
+         full = Call('GetNextSignalState', '', 1, 1, 0)\n\
+         short = Call('GetNextSignalState', 1, 0)\n\
+         back = Call('GetNextSignalState', '', 0, 1, 0)",
+    );
+    assert_eq!(heard(&signals, 2), "0//1/0 20/a/-1/0 ");
+    assert_eq!(signals.global(1, "full").to_display(), "1");
+    assert_eq!(signals.global(1, "short").to_display(), "0");
+    assert_eq!(signals.global(1, "back").to_display(), "0");
+}
+
+#[test]
+fn every_script_runs_the_files_it_requires_for_itself() {
+    let files = |path: &str| match path {
+        "Signal.lua" => Some(b"require('Common.lua') require('Common.lua')".to_vec()),
+        "Common.lua" => Some(b"FLASH = 0.5 runs = (runs or 0) + 1".to_vec()),
+        _ => None,
+    };
+    let scenario = ScenarioState::new().into_ref();
+    let mut signals = Signalling::new(graph(), Vec::new(), scenario, files);
+    signals.load(vec![signal(&[place(1, 100.0)]), signal(&[place(1, 500.0)])]);
+    assert!(signals.take_log().is_empty());
+    for number in 0..2 {
+        assert_eq!(signals.global(number, "FLASH").to_display(), "0.5");
+        assert_eq!(signals.global(number, "runs").to_display(), "1");
+    }
 }

@@ -1,3 +1,5 @@
+//! A named list of points read as a piecewise linear function, as the sound controls use it.
+
 /// A named list of (x, y) points, read as a piecewise linear function.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Curve {

@@ -113,25 +113,15 @@ impl Default for Emitter {
     }
 }
 
-#[derive(Clone, Debug)]
+/// What scripts have done to a light. A value they have not set is `None`, and the light's
+/// blueprint gives it.
+#[derive(Clone, Debug, Default)]
 pub struct Light {
     pub active: bool,
-    pub colour: [f32; 3],
-    pub range: f32,
-    pub umbra: f32,
-    pub penumbra: f32,
-}
-
-impl Default for Light {
-    fn default() -> Self {
-        Light {
-            active: false,
-            colour: [1.0; 3],
-            range: 10.0,
-            umbra: 0.0,
-            penumbra: 0.0,
-        }
-    }
+    pub colour: Option<[f32; 3]>,
+    pub range: Option<f32>,
+    pub umbra: Option<f32>,
+    pub penumbra: Option<f32>,
 }
 
 /// A child with a model of its own, such as a `CabChild`: what a script does to
@@ -534,37 +524,53 @@ impl VehicleObject {
                 let c = [num(a, 0)?, num(a, 1)?, num(a, 2)?];
                 Self::children(&mut self.lights, child)
                     .into_iter()
-                    .for_each(|l| l.colour = c);
+                    .for_each(|l| l.colour = Some(c));
                 vec![]
             }
             "GetColour" => {
-                let c = self.lights.get(child).map_or([1.0; 3], |l| l.colour);
+                let c = self
+                    .lights
+                    .get(child)
+                    .and_then(|l| l.colour)
+                    .unwrap_or([1.0; 3]);
                 c.iter().map(|v| n(*v)).collect()
             }
             "SetRange" => {
                 let v = num(a, 0)?;
                 Self::children(&mut self.lights, child)
                     .into_iter()
-                    .for_each(|l| l.range = v);
+                    .for_each(|l| l.range = Some(v));
                 vec![]
             }
-            "GetRange" => vec![n(self.lights.get(child).map_or(0.0, |l| l.range))],
+            "GetRange" => vec![n(self
+                .lights
+                .get(child)
+                .and_then(|l| l.range)
+                .unwrap_or(10.0))],
             "SetUmbraAngle" => {
                 let v = num(a, 0)?;
                 Self::children(&mut self.lights, child)
                     .into_iter()
-                    .for_each(|l| l.umbra = v);
+                    .for_each(|l| l.umbra = Some(v));
                 vec![]
             }
-            "GetUmbraAngle" => vec![n(self.lights.get(child).map_or(0.0, |l| l.umbra))],
+            "GetUmbraAngle" => vec![n(self
+                .lights
+                .get(child)
+                .and_then(|l| l.umbra)
+                .unwrap_or(0.0))],
             "SetPenumbraAngle" => {
                 let v = num(a, 0)?;
                 Self::children(&mut self.lights, child)
                     .into_iter()
-                    .for_each(|l| l.penumbra = v);
+                    .for_each(|l| l.penumbra = Some(v));
                 vec![]
             }
-            "GetPenumbraAngle" => vec![n(self.lights.get(child).map_or(0.0, |l| l.penumbra))],
+            "GetPenumbraAngle" => vec![n(self
+                .lights
+                .get(child)
+                .and_then(|l| l.penumbra)
+                .unwrap_or(0.0))],
             "SetParameter" => {
                 self.sound_parameters
                     .insert((child.to_string(), text(a, 0)?), num(a, 1)?);

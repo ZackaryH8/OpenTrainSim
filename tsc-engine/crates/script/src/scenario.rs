@@ -94,6 +94,9 @@ pub struct ScenarioState {
     pub sounds_playing: Vec<String>,
     pub highlighted: Vec<String>,
     pub stats: HashMap<String, f32>,
+    /// The scored operational errors by type (`cErrorMonitor::RecordOperationalError`): 2 is a
+    /// signal passed at danger. The amount is what was added up for that type.
+    pub operational_errors: HashMap<i32, f32>,
     conditions: Vec<String>,
     condition_status: HashMap<String, i32>,
     deferred: Vec<Deferred>,
@@ -129,6 +132,7 @@ impl Default for ScenarioState {
             sounds_playing: Vec::new(),
             highlighted: Vec::new(),
             stats: HashMap::new(),
+            operational_errors: HashMap::new(),
             conditions: Vec::new(),
             condition_status: HashMap::new(),
             deferred: Vec::new(),
@@ -144,6 +148,35 @@ impl ScenarioState {
 
     pub fn into_ref(self) -> Rc<RefCell<ScenarioState>> {
         Rc::new(RefCell::new(self))
+    }
+
+    /// Scores an operational error of `kind` worth `amount`.
+    pub fn record_operational_error(&mut self, kind: i32, amount: f32) {
+        *self.operational_errors.entry(kind).or_insert(0.0) += amount;
+    }
+
+    /// How many kinds of operational error have been scored.
+    pub fn operational_error_kinds(&self) -> usize {
+        self.operational_errors
+            .values()
+            .filter(|&&a| a != 0.0)
+            .count()
+    }
+
+    /// The driver passed a signal at danger (signal message 14, `cEngine::vf14`). In a
+    /// scenario this ends it as failed with the reason `GameOverSPAD`; the game also does so
+    /// for any scenario or free roam when the player's `GameplayExitOnSPAD` option is on.
+    /// Returns whether it ended the scenario.
+    pub fn signal_passed_at_danger(&mut self) -> bool {
+        if self.failed.is_some() || self.complete {
+            return false;
+        }
+        self.failed = Some("GameOverSPAD".to_owned());
+        self.messages.push(Message::ending(
+            "Scenario failed",
+            Some("Signal passed at danger".to_owned()),
+        ));
+        true
     }
 
     /// Has the script's `OnEvent(name)` called at the next frame.
@@ -403,5 +436,30 @@ impl Scenario for ScenarioState {
             self.condition_status.insert(name.to_string(), result);
             self.conditions.retain(|c| c != name);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operational_errors_add_up_by_kind() {
+        let mut state = ScenarioState::new();
+        state.record_operational_error(2, 1.0);
+        state.record_operational_error(2, 1.0);
+        state.record_operational_error(7, 0.5);
+        assert_eq!(state.operational_errors[&2], 2.0);
+        assert_eq!(state.operational_error_kinds(), 2);
+    }
+
+    #[test]
+    fn a_signal_passed_at_danger_fails_the_scenario_once() {
+        let mut state = ScenarioState::new();
+        assert!(state.signal_passed_at_danger());
+        assert_eq!(state.failed.as_deref(), Some("GameOverSPAD"));
+        assert_eq!(state.messages.len(), 1);
+        assert!(!state.signal_passed_at_danger());
+        assert_eq!(state.messages.len(), 1);
     }
 }
