@@ -1,3 +1,5 @@
+<img src="docs/images/logo.svg" alt="OTS logo" width="96">
+
 # OpenTrainSim
 
 A Rust reimplementation of the simulator in Train Simulator Classic, aiming to run existing content
@@ -5,6 +7,12 @@ A Rust reimplementation of the simulator in Train Simulator Classic, aiming to r
 
 **You need your own installed copy of Train Simulator Classic.** No game files are included. This
 project is not affiliated with or endorsed by Dovetail Games or any add-on publisher.
+
+![Driving from the cab, waiting at a station platform](docs/images/cab.png)
+
+![The menu: pick a route, a start and a train](docs/images/menu.png)
+
+The routes and trains in these pictures are separately installed game and add-on content, and are not included.
 
 ## Run it
 
@@ -27,7 +35,8 @@ See [VIEWING.md](VIEWING.md) for driving, controls and options.
 
 ## Contributing
 
-Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). You can use AI tools, but you
+are responsible for what you submit, including when it goes wrong.
 
 ## Licence
 

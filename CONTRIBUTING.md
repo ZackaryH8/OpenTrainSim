@@ -26,10 +26,32 @@ Tests that need the game are ignored by default. If you have it, set `RAILWORKS_
 
 Say in the pull request what you tested, and whether you tried it against the game.
 
+## Using an AI assistant
+
+You can use AI to write code, specs or docs here. But if it goes tits up, that is on you, not the AI:
+you are responsible for everything in your pull request, as if you had typed it yourself.
+
+- Read the whole diff and make sure you can explain it.
+- Run the checks above.
+- Say in the description that an assistant helped, and with what.
+- If it breaks something, you are the one who fixes it.
+
+The working rules above apply to assistants too. Pull requests that are unread, untested, or far
+bigger than what they claim to do will be closed without a review. Keep them small: one item or one
+fix each.
+
+## How to lay out code
+
+- One system per file. A file past about 500 lines should be a folder: `mod.rs` for the types and
+  main flow, one child file per part, as in `crates/viewer/src/route/`.
+- Start every file with a `//!` line saying what it is for, and give public items a `///` line that
+  says what they do or why, not what their name already says.
+- Comment where the original game's behaviour is not obvious, with the spec or capture it comes from.
+
 ## Never include
 
 - Game or add-on files (models, textures, sounds, blueprints, `.ap`, `.exe`, `.dll`), or keys taken
-  from them
+  from them. The phrases already in `crates/assets/src/crypt.rs` are a deliberate exception: don't add more
 - Decompiled code or pseudocode, IDA databases, or raw traces
 - Code translated line by line from the original: write your own design from the described behaviour
 
