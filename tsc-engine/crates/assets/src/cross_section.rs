@@ -1,3 +1,5 @@
+//! Reads the cross-section outlines that track is built from, one per level of detail (spec: `formats/xsec.md`).
+
 use serz::Element;
 
 use crate::Error;
@@ -18,10 +20,13 @@ pub struct Outline {
     pub stride: f32,
     /// Distances from the camera between which the outline shows, in metres.
     pub visible: [f32; 2],
+    /// Whether the strips show from behind too. The original's shaders never cull them, but the
+    /// sides of a flat fence lie in the same place and would flicker through each other.
+    pub two_sided: bool,
     pub segments: Vec<Segment>,
 }
 
-/// A strip between two points.
+/// A strip between two points. Seen from its front, its triangles run anticlockwise.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segment {
     pub points: [[f32; 2]; 2],
@@ -47,7 +52,8 @@ fn from_root(root: &Element) -> Result<Vec<Outline>, Error> {
     let detail = |section| count(section, "LOD").unwrap_or(0);
     let name = |section| text(section, "Name").unwrap_or_default();
     let distance = |section| number(section, "VisibleDistance").unwrap_or(f32::INFINITY);
-    ids.objects(sections)
+    let outlines = ids
+        .objects(sections)
         .map(|section| {
             // Each level starts where the one with more detail stops.
             let from = ids
@@ -70,13 +76,65 @@ fn from_root(root: &Element) -> Result<Vec<Outline>, Error> {
                     .collect(),
                 stride: number(section, "VStride").unwrap_or(0.0),
                 visible: [from, distance(section)],
+                two_sided: true,
                 segments: segments
                     .flat_map(|list| ids.objects(list))
                     .map(read_segment)
                     .collect::<Result<_, _>>()?,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(split_back_to_back(outlines))
+}
+
+/// Strips whose ends are closer than this, in metres, lie on each other.
+const BACK_TO_BACK: f32 = 0.01;
+
+/// Moves the strips that have another one right behind them, in any outline that shows at the
+/// same distances, to one-sided outlines of their own.
+fn split_back_to_back(outlines: Vec<Outline>) -> Vec<Outline> {
+    let mut split = Vec::new();
+    for outline in &outlines {
+        let has_back = |strip: &Segment| {
+            outlines
+                .iter()
+                .filter(|other| other.visible == outline.visible)
+                .flat_map(|other| &other.segments)
+                .any(|other| strip.is_back_to_back(other))
+        };
+        let (front, both): (Vec<_>, Vec<_>) = outline.segments.iter().copied().partition(has_back);
+        for (two_sided, segments) in [(true, both), (false, front)] {
+            if !segments.is_empty() {
+                split.push(Outline {
+                    two_sided,
+                    segments,
+                    ..outline.clone()
+                });
+            }
+        }
+    }
+    split
+}
+
+impl Segment {
+    /// Whether the two are in the same place and face opposite ways.
+    fn is_back_to_back(&self, other: &Self) -> bool {
+        let near = |[ax, ay]: [f32; 2], [bx, by]: [f32; 2]| (ax - bx).hypot(ay - by) < BACK_TO_BACK;
+        // The points of the other run the other way, unless both are too short to tell.
+        near(self.points[0], other.points[1])
+            && near(self.points[1], other.points[0])
+            && !near(self.points[0], self.points[1])
+            // One wound against its normal would vanish from the side it is meant for.
+            && self.is_wound_to_normal()
+            && other.is_wound_to_normal()
+    }
+
+    /// Whether the front, by the order of the points, is where the normals point.
+    fn is_wound_to_normal(&self) -> bool {
+        let [[ax, ay], [bx, by]] = self.points;
+        let [[nx, ny], [mx, my]] = self.normals;
+        (bx - ax) * (ny + my) - (by - ay) * (nx + mx) < 0.0
+    }
 }
 
 fn read_segment(segment: &Element) -> Result<Segment, Error> {
@@ -161,5 +219,49 @@ mod tests {
                 u: [0.25, 0.75],
             }]
         );
+    }
+
+    #[test]
+    fn only_strips_back_to_back_are_one_sided() {
+        let strip = |from, to, right| Segment {
+            points: [from, to],
+            normals: [[right, 0.0]; 2],
+            u: [0.0, 1.0],
+        };
+        let outline = |visible, segments: &[Segment]| Outline {
+            name: String::new(),
+            shader: "LoftTexDiffTrans.fx".to_owned(),
+            textures: Vec::new(),
+            stride: 1.0,
+            visible: [0.0, visible],
+            two_sided: true,
+            segments: segments.to_vec(),
+        };
+        let sides = |outlines| {
+            let split = split_back_to_back(outlines).into_iter();
+            split
+                .map(|outline| (outline.two_sided, outline.segments))
+                .collect::<Vec<_>>()
+        };
+        let right = strip([0.0, 0.0], [0.0, 2.0], 1.0);
+        let left = strip([-0.005, 2.0], [-0.005, 0.0], -1.0);
+        let wall = strip([3.0, 0.0], [3.0, 2.0], 1.0);
+        // The shipped flat fences have an outline for each side.
+        let fence = vec![outline(500.0, &[right, wall]), outline(500.0, &[left])];
+        let expected = [
+            (true, vec![wall]),
+            (false, vec![right]),
+            (false, vec![left]),
+        ];
+        assert_eq!(sides(fence), expected);
+        // Nothing would show from behind where the other side does not.
+        let levels = vec![outline(500.0, &[right]), outline(100.0, &[left])];
+        assert_eq!(sides(levels), [(true, vec![right]), (true, vec![left])]);
+        // The same strip twice has no other side to show.
+        let twice = vec![outline(500.0, &[right, right])];
+        assert_eq!(sides(twice), [(true, vec![right, right])]);
+        let wrong = strip([0.0, 2.0], [0.0, 0.0], 1.0);
+        let wound = vec![outline(500.0, &[right, wrong])];
+        assert_eq!(sides(wound), [(true, vec![right, wrong])]);
     }
 }

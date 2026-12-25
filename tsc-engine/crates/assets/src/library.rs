@@ -1,3 +1,5 @@
+//! The game's `Assets` folder: finding files whatever the case of their names.
+
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io;

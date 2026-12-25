@@ -1,3 +1,5 @@
+//! The errors reading game files.
+
 use std::fmt;
 
 /// Why a model or texture could not be loaded.

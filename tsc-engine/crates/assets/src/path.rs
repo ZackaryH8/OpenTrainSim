@@ -1,3 +1,5 @@
+//! Finding files by a path whose letter case may not match the file system's.
+
 use std::path::{Path, PathBuf};
 
 use crate::library::split_texture;

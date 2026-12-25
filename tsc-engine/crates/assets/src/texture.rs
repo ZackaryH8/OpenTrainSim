@@ -1,3 +1,5 @@
+//! Reads a texture (`.TgPcDx`) into pixels in one of the game's block-compressed formats (spec: `formats/tgpcdx.md`).
+
 use serz::Element;
 
 use crate::Error;

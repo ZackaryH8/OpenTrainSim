@@ -1,3 +1,5 @@
+//! Reads a model (`.GeoPcDx`): its vertices, materials and nodes (spec: `formats/geopcdx.md`).
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 
