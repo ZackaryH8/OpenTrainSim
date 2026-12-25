@@ -55,3 +55,24 @@ car's own dials and republishes them as numbers.
 ## Memory
 
 The game and IDA together nearly fill 8 GB. Watch `free -m`, and close other programs first.
+
+## Looking at track from above (junction shots)
+
+Quick Drive on the Great Western Mainline (Oxford to Radley) with the clock arrow at (369,529) clicked
+11 times (each click is 30 min; the default 02:30 is dark) gives daylight. Cameras: `3` outside,
+`5` passenger, `6` straight down on the front of the train (best for rails), `7` high aerial. The Oxford
+throat junctions are 0 to 150 m north of the start (drive in reverse: `s` twice, then `a:0.6` for about
+5 mph; the lever is power and brake in one, so `d` cuts it). A `shot` every 3 s at 10 to 20 mph catches them.
+After the drive, delete the new Quick Drive folders in the route's `Scenarios` and restore the backup.
+
+## The game's own test hooks (not yet tried)
+DTG's `Utilities.exe` has an auto-tester that starts `RailWorks.exe -VC -AutoTest -LogMate` and talks to the
+game through `TestLib64.dll` (named events: `TestLibPostEvent`, `TestLibEventPosted`, `TestLibConsumeEvent`).
+It sends `LOAD_ROUTES`, `LOAD_SCENARIOS` (route), `LOAD_SCENARIO` (scenario), `RUN_SCENARIO`, and waits for
+`FRONT_END_LOADED`, `ROUTES_LOADED`, `SCENARIOS_LOADED`, `SCENARIO_LOADED` / `SCENARIO_FAILED`,
+`SCENARIO_RUN_SUCCEED` / `_FAILED` / `_COP`. That could load a scenario without clicking through menus.
+
+`-LogMate` makes the game start `LogMate.exe` and send its internal log there (`WM_COPYDATA`, `dwData` 4 =
+UTF-16, else ANSI); `-SetLogFilters` / `-RemoveLogFilters` choose what is sent. Code: `cGameManager` set-up
+at `0x1805d64e0`.
+

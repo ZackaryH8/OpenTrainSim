@@ -14,7 +14,7 @@ tq — summarise .otst hook logs (never prints raw records)
 USAGE:
   tq files   <path>                           per-file record counts and duration
   tq summary <path> [--script TAG]            per-hook calls/returns and timing
-  tq args    <path> <hook> [--ret] [--script TAG]
+  tq args    <path> <hook> [--ret] [--where N=VALUE,...] [--script TAG]
                                               per-argument types and ranges
   tq order   <path> [--top N] [--hook NAME] [--script TAG]
                                               first-seen order, transitions, and
@@ -66,7 +66,7 @@ fn run(argv: &[String]) -> Result<(), String> {
     let (cmd, rest) = argv.split_first().ok_or(USAGE)?;
     let allowed: &[&str] = match cmd.as_str() {
         "summary" => &["--script"],
-        "args" => &["--ret", "--script"],
+        "args" => &["--ret", "--where", "--script"],
         "order" => &["--top", "--hook", "--script"],
         "track" => &["--min", "--top", "--script"],
         "series" => &["--every", "--from", "--to", "--script"],
@@ -101,7 +101,8 @@ fn run(argv: &[String]) -> Result<(), String> {
         "summary" => cmd_summary(&load(&path()?, script)?, script),
         "args" => {
             let hook = pos.get(1).ok_or("args: missing <hook>")?;
-            cmd_args(&load(&path()?, script)?, script, hook, opts.contains_key("--ret"))
+            let wanted = opts.get("--where").map(|w| parse_where(w)).transpose()?;
+            cmd_args(&load(&path()?, script)?, script, hook, opts.contains_key("--ret"), wanted)
         }
         "track" => {
             let hook = pos.get(1).ok_or("track: missing <hook>")?;
@@ -228,8 +229,11 @@ fn check_script(traces: &[Trace], script: &str) -> Result<(), String> {
         Some(_) => Ok(()),
         None => {
             let tags: Vec<&str> = traces.iter().flat_map(|t| t.scripts()).collect();
-            let more = if tags.len() > MAX_TAGS { ", …" } else { "" };
-            let shown = tags[..tags.len().min(MAX_TAGS)].join(", ");
+            // Tags carry a number, so a name alone never selects: list what holds it.
+            let named: Vec<&str> = tags.iter().copied().filter(|tag| tag.contains(script)).collect();
+            let listed = if named.is_empty() { &tags } else { &named };
+            let more = if listed.len() > MAX_TAGS { ", …" } else { "" };
+            let shown = listed[..listed.len().min(MAX_TAGS)].join(", ");
             Err(format!("no records for script '{script}'; {} scripts: {shown}{more}", tags.len()))
         }
     }
@@ -409,12 +413,49 @@ struct ArgSum {
     strs: HashMap<String, u64>,
 }
 
-fn cmd_args(traces: &[Trace], script: Option<&str>, hook: &str, ret: bool) -> Result<(), String> {
+/// `--where N=VALUE,...`: only the records whose arguments N are those values.
+fn parse_where(text: &str) -> Result<Vec<(usize, &str)>, String> {
+    text.split(',')
+        .map(|one| {
+            let (at, value) = one.split_once('=')?;
+            Some((at.parse().ok()?, value))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| "--where expects N=VALUE,...".to_owned())
+}
+
+fn matches(value: &Value, wanted: &str) -> bool {
+    let number = || wanted.parse::<f64>().ok();
+    match value {
+        Value::Str(s) => s == wanted,
+        Value::Int(x) => number() == Some(*x as f64),
+        Value::Float(x) => number() == Some(*x),
+        Value::Bool(b) => wanted.parse() == Ok(*b),
+        Value::Nil => wanted == "nil",
+    }
+}
+
+fn cmd_args(
+    traces: &[Trace],
+    script: Option<&str>,
+    hook: &str,
+    ret: bool,
+    wanted: Option<Vec<(usize, &str)>>,
+) -> Result<(), String> {
     let want = if ret { Kind::Return } else { Kind::Call };
     let mut cols: Vec<ArgSum> = Vec::new();
     let mut n = 0u64;
-    for (_, _, r) in select(traces, script).filter(|(_, _, r)| r.name == hook && r.kind == want) {
+    let mut times: Option<(u64, u64)> = None;
+    let chosen = select(traces, script)
+        .filter(|(_, _, r)| r.name == hook && r.kind == want)
+        .filter(|(_, _, r)| {
+            wanted.iter().flatten().all(|&(at, value)| {
+                r.args.get(at).is_some_and(|a| matches(a, value))
+            })
+        });
+    for (_, _, r) in chosen {
         n += 1;
+        times = Some(times.map_or((r.t_us, r.t_us), |(a, b)| (a.min(r.t_us), b.max(r.t_us))));
         if cols.len() < r.args.len() {
             cols.resize_with(r.args.len(), Default::default);
         }
@@ -435,6 +476,9 @@ fn cmd_args(traces: &[Trace], script: Option<&str>, hook: &str, ret: bool) -> Re
         return Err(format!("no {} records for hook '{hook}'{}", if ret { "return" } else { "call" }, only(script)));
     }
     println!("{hook} ({}) — {n} records{}\n", if ret { "return values" } else { "call args" }, only(script));
+    if let Some((first, last)) = times {
+        println!("first at {}, last at {}\n", fmt_us(first), fmt_us(last));
+    }
     let tagged = traces.iter().any(|t| t.tagged);
     for (i, c) in cols.iter().enumerate() {
         let types: Vec<String> = c.types.iter().map(|(t, k)| format!("{t}×{k}")).collect();
