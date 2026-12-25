@@ -10,6 +10,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{Curve, HeightPoint, point_at};
 
+mod crossing;
+mod joined;
+mod pieces;
+mod rails;
+mod rowtext;
+mod slip;
+mod threeway;
+
+pub use rails::{GuardRules, RailLeg};
+
 /// Centre lines closer than this share a junction. Parallel tracks are further apart.
 const REACH: f64 = 2.7;
 /// Lines this much higher or lower pass over or under.
@@ -20,10 +30,6 @@ const STEP: f32 = 0.5;
 const CELL: f64 = 6.0;
 /// Room for a wheel flange beside a rail.
 const FLANGEWAY: f64 = 0.045;
-/// A check rail: its straight part, and each flared end.
-const CHECK_STRAIGHT: f32 = 1.5;
-const CHECK_END: f32 = 0.25;
-const CHECK_FLARE: f32 = 0.1;
 /// A switch blade is hinged where it has drawn this far from its stock rail, which leaves room for
 /// it to open.
 const HEEL_GAP: f64 = 0.14;
@@ -39,6 +45,7 @@ pub struct TrackLine<'a> {
     pub half: f32,
     pub rail_width: f32,
     pub timbers: TimberRules,
+    pub guard: GuardRules,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,11 +65,23 @@ pub struct Overlap {
     /// Where the left and the right rail are missing.
     pub cuts: [Vec<[f32; 2]>; 2],
     pub checks: Vec<CheckRail>,
+    /// Check, wing and flared rails of points, which have more shapes than `checks`.
+    pub legs: Vec<RailLeg>,
     pub timbers: Vec<Timber>,
     /// The switch blades that are on this line. Their rails are among the `cuts`.
     pub blades: Vec<Blade>,
-    /// How many earlier lines this one runs into, to keep surfaces from being level with theirs.
+    /// How far this line's surfaces are sunk, so they are not level with those of any earlier line
+    /// it runs into.
     pub rank: u8,
+}
+
+/// What the points on a line lay, which the shapes of its neighbours do not decide.
+#[derive(Clone, Default)]
+struct Dressed {
+    /// The other exits of the same points.
+    partners: Vec<usize>,
+    cuts: [Vec<[f32; 2]>; 2],
+    legs: Vec<RailLeg>,
 }
 
 /// The ways out of a set of points: lines that leave one place together.
@@ -70,6 +89,38 @@ pub struct Overlap {
 pub struct Switch {
     /// Each a line, and whether it leaves by its start.
     pub exits: Vec<(usize, bool)>,
+    /// Plain points of two exits, whose rails are laid as the original lays them.
+    pub turnout: bool,
+}
+
+/// The four arms of a diamond crossing, each a line and whether it leaves the middle by its
+/// start. Arms 0 and 2 are one line, 1 and 3 the other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Crossing {
+    pub arms: [(usize, bool); 4],
+}
+
+/// The three exits of a three-way turnout, each a line and whether it leaves the toe by its start,
+/// as the left turnout, the right turnout and the straight line between them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreeWay {
+    pub arms: [(usize, bool); 3],
+}
+
+/// The ten ribbons of a double slip, in the order of `slip::Ribbons`: the outer and the inner ribbon
+/// of nodes 0 to 3, then the through ribbons of node 0 and node 3. Each is a line and whether the
+/// ribbon starts at the node it is listed for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoubleSlip {
+    pub ribbons: [(usize, bool); 10],
+}
+
+/// The seven ribbons of a single slip, in the order of `slip::SingleRibbons`: the outer and the inner
+/// ribbon of node 0, the two ribbons that leave the middle node without a switch, the inner and the
+/// outer ribbon of node 1, then the through ribbon from node 0 to node 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SingleSlip {
+    pub ribbons: [(usize, bool); 7],
 }
 
 /// A rail that moves with the points, from its tip to the heel it turns about.
@@ -290,11 +341,143 @@ fn merged(mut ranges: Vec<[f32; 2]>, gap: f32) -> Vec<[f32; 2]> {
 }
 
 /// The junctions among `lines`, one entry for each. `switches` says where there are points.
-pub fn overlaps(lines: &[TrackLine], switches: &[Switch]) -> Vec<Overlap> {
+pub fn overlaps(
+    lines: &[TrackLine],
+    switches: &[Switch],
+    crossings: &[Crossing],
+    three_ways: &[ThreeWay],
+    double_slips: &[DoubleSlip],
+    single_slips: &[SingleSlip],
+) -> Vec<Overlap> {
     let all = Lines::new(lines);
     // Found first, because a rail that moves does not stand in for one lying under it.
     let mut blades = vec![Vec::new(); lines.len()];
+    let mut dressed = vec![Dressed::default(); lines.len()];
+    for crossing in crossings {
+        let arms = crossing
+            .arms
+            .map(|(line, from_start)| (&lines[line], from_start));
+        let Some(laid) = crossing::crossing(arms) else {
+            continue;
+        };
+        for (slot, rails) in laid.iter().enumerate() {
+            let own = &mut dressed[crossing.arms[slot].0];
+            own.partners.extend(
+                crossing
+                    .arms
+                    .iter()
+                    .map(|arm| arm.0)
+                    .filter(|&l| l != crossing.arms[slot].0),
+            );
+            for side in 0..2 {
+                own.cuts[side].extend_from_slice(&rails.cuts[side]);
+            }
+            own.legs.extend_from_slice(&rails.legs);
+        }
+    }
+    let mut laid_lines: Vec<usize> = Vec::new();
+    for three in three_ways {
+        let arms = three
+            .arms
+            .map(|(line, from_start)| (&lines[line], from_start));
+        let Some(laid) = threeway::three_way(arms) else {
+            continue;
+        };
+        laid_lines.extend(three.arms.iter().map(|arm| arm.0));
+        for (slot, rails) in laid.iter().enumerate() {
+            let own = &mut dressed[three.arms[slot].0];
+            own.partners.extend(
+                three
+                    .arms
+                    .iter()
+                    .map(|arm| arm.0)
+                    .filter(|&l| l != three.arms[slot].0),
+            );
+            for side in 0..2 {
+                own.cuts[side].extend_from_slice(&rails.cuts[side]);
+            }
+            own.legs.extend_from_slice(&rails.legs);
+        }
+    }
+    for slip in double_slips {
+        let ribbons = slip
+            .ribbons
+            .map(|(line, from_start)| (&lines[line], from_start));
+        let Some(laid) = slip::double_slip(&ribbons) else {
+            continue;
+        };
+        for (slot, rails) in laid.iter().enumerate() {
+            let own = &mut dressed[slip.ribbons[slot].0];
+            own.partners.extend(
+                slip.ribbons
+                    .iter()
+                    .map(|arm| arm.0)
+                    .filter(|&l| l != slip.ribbons[slot].0),
+            );
+            for side in 0..2 {
+                own.cuts[side].extend_from_slice(&rails.cuts[side]);
+            }
+            own.legs.extend_from_slice(&rails.legs);
+        }
+    }
+    for slip in single_slips {
+        let ribbons = slip
+            .ribbons
+            .map(|(line, from_start)| (&lines[line], from_start));
+        let Some(laid) = slip::single_slip(&ribbons) else {
+            continue;
+        };
+        for (slot, rails) in laid.iter().enumerate() {
+            let own = &mut dressed[slip.ribbons[slot].0];
+            own.partners.extend(
+                slip.ribbons
+                    .iter()
+                    .map(|arm| arm.0)
+                    .filter(|&l| l != slip.ribbons[slot].0),
+            );
+            for side in 0..2 {
+                own.cuts[side].extend_from_slice(&rails.cuts[side]);
+            }
+            own.legs.extend_from_slice(&rails.legs);
+        }
+    }
     for (index, switch) in switches.iter().enumerate() {
+        // Rails that are laid as pieces have no blades of their own.
+        if switch.exits.len() == 3 && switch.exits.iter().all(|e| laid_lines.contains(&e.0)) {
+            continue;
+        }
+        if let [main, branch] = switch.exits[..]
+            && switch.turnout
+            && let Some(laid) = rails::turnout(
+                (&lines[branch.0], branch.1),
+                (&lines[main.0], main.1),
+                &lines[branch.0].guard,
+            )
+        {
+            for (exit, (line, rails)) in [(branch.0, &laid[0]), (main.0, &laid[1])]
+                .into_iter()
+                .enumerate()
+            {
+                let exit = 1 - exit;
+                let own = &mut dressed[line];
+                own.partners
+                    .extend([branch.0, main.0].into_iter().filter(|&l| l != line));
+                for side in 0..2 {
+                    own.cuts[side].extend_from_slice(&rails.cuts[side]);
+                }
+                own.legs.extend_from_slice(&rails.legs);
+                if let Some(span) = rails.blade {
+                    blades[line].push(Blade {
+                        switch: index,
+                        exit,
+                        side: span.side,
+                        tip: span.tip,
+                        heel: span.heel,
+                    });
+                }
+            }
+            continue;
+        }
         for (exit, &(line, _)) in switch.exits.iter().enumerate() {
             for (side, sign) in [(0, -1.0), (1, 1.0)] {
                 if let Some((tip, heel)) = blade(lines, &all, switch, exit, sign) {
@@ -313,7 +496,7 @@ pub fn overlaps(lines: &[TrackLine], switches: &[Switch]) -> Vec<Overlap> {
     // thousands.
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let next = AtomicUsize::new(0);
-    let mut found: Vec<(usize, Overlap)> = std::thread::scope(|scope| {
+    let mut found: Vec<(usize, Overlap, Vec<usize>)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
@@ -323,7 +506,8 @@ pub fn overlaps(lines: &[TrackLine], switches: &[Switch]) -> Vec<Overlap> {
                         if own >= lines.len() {
                             break own_results;
                         }
-                        own_results.push((own, overlap(lines, &all, &blades, own)));
+                        let (found, earlier) = overlap(lines, &all, &blades, &dressed, own);
+                        own_results.push((own, found, earlier));
                     }
                 })
             })
@@ -337,9 +521,23 @@ pub fn overlaps(lines: &[TrackLine], switches: &[Switch]) -> Vec<Overlap> {
             })
             .collect()
     });
-    found.sort_by_key(|&(line, _)| line);
-    found.into_iter().map(|(_, overlap)| overlap).collect()
+    found.sort_by_key(|&(line, ..)| line);
+    // Each line takes the lowest rank none of the earlier lines it runs into has, so no two lines
+    // that touch are level with each other (counting them is not enough: two lines that each meet
+    // one earlier line, and each other, would share a rank).
+    let mut ranks: Vec<u8> = Vec::with_capacity(found.len());
+    for (_, overlap, earlier) in &mut found {
+        let taken: Vec<u8> = earlier.iter().map(|&line| ranks[line]).collect();
+        overlap.rank = (0..MAX_RANK)
+            .find(|r| !taken.contains(r))
+            .unwrap_or(MAX_RANK);
+        ranks.push(overlap.rank);
+    }
+    found.into_iter().map(|(_, overlap, _)| overlap).collect()
 }
+
+/// The deepest a line's surfaces are sunk below those it runs into, in steps.
+const MAX_RANK: u8 = 7;
 
 /// The blade of one rail of an exit, as its tip and heel, if that rail is one: the one that runs
 /// between another exit's rails.
@@ -377,7 +575,13 @@ fn blade(
     longest
 }
 
-fn overlap(lines: &[TrackLine], all: &Lines, blades: &[Vec<Blade>], own: usize) -> Overlap {
+fn overlap(
+    lines: &[TrackLine],
+    all: &Lines,
+    blades: &[Vec<Blade>],
+    dressed: &[Dressed],
+    own: usize,
+) -> (Overlap, Vec<usize>) {
     let line = &lines[own];
     let samples = &all.samples[own];
     let total = samples.last().map_or(0.0, |s| s.at);
@@ -399,33 +603,35 @@ fn overlap(lines: &[TrackLine], all: &Lines, blades: &[Vec<Blade>], own: usize) 
     }
     result.blades = blades[own].clone();
     if ranges.is_empty() {
-        return result;
+        return (result, earlier);
     }
     result.ranges = merged(ranges, 2.0);
-    result.rank = earlier.len().min(7) as u8;
     for (side, sign) in [(0, -1.0), (1, 1.0)] {
-        let (mut cuts, crossings) = rail(lines, all, blades, own, sign, &result.ranges);
+        let (mut cuts, crossings) = rail(lines, all, blades, dressed, own, sign, &result.ranges);
+        cuts.extend_from_slice(&dressed[own].cuts[side]);
         let moving = blades[own].iter().filter(|blade| blade.side == side);
         cuts.extend(moving.map(|b| [b.tip.min(b.heel), b.tip.max(b.heel)]));
         result.cuts[side] = merged(cuts, 0.05);
         // The check rail is on the other rail, opposite the crossing.
-        let inward = f64::from(line.half) - f64::from(line.rail_width) - FLANGEWAY;
+        let guard = line.guard;
+        let inward = line.half - guard.indent;
         for at in crossings {
-            let half = CHECK_STRAIGHT / 2.0;
-            let (straight, end) = (-sign * inward as f32, -sign * (inward as f32 - CHECK_FLARE));
+            let half = guard.length;
+            let (straight, end) = (-sign * inward, -sign * (inward - guard.ext_offset));
             let along = |offset: f32| (at + offset).clamp(0.0, total);
             result.checks.push(CheckRail {
                 points: [
-                    [along(-half - CHECK_END), end],
+                    [along(-half - guard.ext_length), end],
                     [along(-half), straight],
                     [along(half), straight],
-                    [along(half + CHECK_END), end],
+                    [along(half + guard.ext_length), end],
                 ],
             });
         }
     }
+    result.legs = dressed[own].legs.clone();
     result.timbers = timbers(lines, all, own, &result.ranges);
-    result
+    (result, earlier)
 }
 
 /// Where the rail on one side is missing, and where it crosses other rails.
@@ -433,6 +639,7 @@ fn rail(
     lines: &[TrackLine],
     all: &Lines,
     blades: &[Vec<Blade>],
+    dressed: &[Dressed],
     own: usize,
     sign: f32,
     ranges: &[[f32; 2]],
@@ -449,7 +656,10 @@ fn rail(
         }
         let rail = s.beside(f64::from(sign * line.half));
         all.passing(own, rail, REACH, &mut found);
-        for near in &found {
+        for near in found
+            .iter()
+            .filter(|n| !dressed[own].partners.contains(&n.line))
+        {
             let half = f64::from(lines[near.line].half);
             for right in [false, true] {
                 // Positive between the other line's rails.
@@ -576,6 +786,7 @@ mod tests {
                 max_length: 4.5,
                 overhang: 0.45,
             },
+            guard: GuardRules::default(),
         }
     }
 
@@ -584,7 +795,14 @@ mod tests {
         let first = [curve(100.0, 100.0, [0.0, 1.0], 40.0, 0.0)];
         let next = [curve(100.0, 140.0, [0.0, 1.0], 40.0, 0.0)];
         let beside = [curve(103.4, 100.0, [0.0, 1.0], 80.0, 0.0)];
-        let found = overlaps(&[line(&first), line(&next), line(&beside)], &[]);
+        let found = overlaps(
+            &[line(&first), line(&next), line(&beside)],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
         assert!(found.iter().all(|o| *o == Overlap::default()), "{found:?}");
     }
 
@@ -592,7 +810,7 @@ mod tests {
     fn a_turnout_has_one_frog_and_shared_timbers() {
         let straight = [curve(100.0, 100.0, [0.0, 1.0], 60.0, 0.0)];
         let turned = [curve(100.0, 100.0, [0.0, 1.0], 60.0, 1.0 / 190.0)];
-        let found = overlaps(&[line(&straight), line(&turned)], &[]);
+        let found = overlaps(&[line(&straight), line(&turned)], &[], &[], &[], &[], &[]);
         // The rails nearest each other cross where the lines are a gauge apart.
         let frog = (2.0 * 190.0 * 1.504_f32).sqrt();
         for (overlap, side) in found.iter().zip([1, 0]) {
@@ -630,9 +848,17 @@ mod tests {
         let straight = [curve(100.0, 100.0, [0.0, 1.0], 60.0, 0.0)];
         let turned = [curve(100.0, 100.0, [0.0, 1.0], 60.0, 1.0 / 190.0)];
         let switch = Switch {
+            turnout: false,
             exits: vec![(0, true), (1, true)],
         };
-        let found = overlaps(&[line(&straight), line(&turned)], &[switch]);
+        let found = overlaps(
+            &[line(&straight), line(&turned)],
+            &[switch],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
         // The turned line goes right, so the straight one's blade is its right rail.
         let heel = (2.0 * 190.0 * 0.14_f32).sqrt();
         for (exit, (overlap, side)) in found.iter().zip([1, 0]).enumerate() {
@@ -659,12 +885,43 @@ mod tests {
             40.0,
             0.0,
         )];
-        for overlap in overlaps(&[line(&north), line(&across)], &[]) {
+        for overlap in overlaps(&[line(&north), line(&across)], &[], &[], &[], &[], &[]) {
             assert_eq!(overlap.checks.len(), 4, "{:?}", overlap.checks);
             for cuts in &overlap.cuts {
                 assert!(!cuts.is_empty() && cuts.len() <= 2, "{cuts:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_crossing_leaves_out_the_rail_between_its_meetings() {
+        let angle = 0.3_f32;
+        let (sin, cos) = (angle.sin(), angle.cos());
+        let arms = [
+            [curve(100.0, 100.0, [0.0, -1.0], 40.0, 0.0)],
+            [curve(100.0, 100.0, [-sin, -cos], 40.0, 0.0)],
+            [curve(100.0, 100.0, [0.0, 1.0], 40.0, 0.0)],
+            [curve(100.0, 100.0, [sin, cos], 40.0, 0.0)],
+        ];
+        let lines: Vec<_> = arms.iter().map(|arm| line(arm)).collect();
+        let crossing = Crossing {
+            arms: [(0, true), (1, true), (2, true), (3, true)],
+        };
+        let found = overlaps(&lines, &[], &[crossing], &[], &[], &[]);
+        // Each rail of the way in is cut from its first meeting to the middle, and of the way
+        // out from the middle to its second.
+        let half = lines[0].half;
+        let reach = half / (angle / 2.0).sin();
+        for side in 0..2 {
+            let cut = found[0].cuts[side]
+                .iter()
+                .map(|c| c[1] - c[0])
+                .fold(0.0, f32::max);
+            assert!(cut > 0.0 && cut < reach + 1.0, "{side} {cut}");
+        }
+        // Wing and check rails stand on every arm.
+        assert!(found.iter().all(|arm| arm.legs.len() > 4));
+        assert!(found[0].cuts.iter().flatten().any(|c| c[1] - c[0] > 0.5));
     }
 
     #[test]
@@ -687,7 +944,7 @@ mod tests {
             heights: &height,
             ..line(&over)
         };
-        let found = overlaps(&[line(&under), over], &[]);
+        let found = overlaps(&[line(&under), over], &[], &[], &[], &[], &[]);
         assert!(found.iter().all(|o| o.ranges.is_empty()));
     }
 }

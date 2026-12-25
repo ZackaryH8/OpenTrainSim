@@ -15,11 +15,13 @@ mod follow;
 mod ground;
 mod input_mapper;
 mod junction;
+mod map_blueprint;
 mod network;
 mod path;
 mod route;
 mod scenario;
 mod signal;
+mod silver;
 mod sky;
 #[cfg(test)]
 mod testing;
@@ -36,8 +38,8 @@ pub use animations::{
     VehicleAnimations, VisibilityObject,
 };
 pub use blueprint::{
-    Child, Clock, JunctionProperties, ObjectBlueprint, SectionBlueprint, SoundBlueprint,
-    SoundPlace, TrackSoundBlueprint, read_sound_blueprint,
+    Child, Clock, FlareSpec, JunctionProperties, LensGhost, LightShape, LightSpec, ObjectBlueprint,
+    SectionBlueprint, SoundBlueprint, SoundPlace, TrackSoundBlueprint, read_sound_blueprint,
 };
 pub use cab::{CabElement, Movement};
 pub use consist_blueprint::{ConsistBlueprint, ConsistEntry};
@@ -46,14 +48,19 @@ pub use error::Error;
 pub use follow::{TrackFollower, TrackGraph};
 pub use ground::{CellLayer, GroundCells, GroundStyle, GroundTexture, HeightGrid};
 pub use input_mapper::{Action, InputMapper, MapEntry, Modifiers};
-pub use junction::{Blade, CheckRail, Overlap, Switch, Timber, TimberRules, TrackLine, overlaps};
+pub use junction::{
+    Blade, CheckRail, Crossing, DoubleSlip, GuardRules, Overlap, RailLeg, SingleSlip, Switch,
+    ThreeWay, Timber, TimberRules, TrackLine, overlaps,
+};
 pub use lan::read_strings;
+pub use map_blueprint::{Cargo, MapBlueprint, MapSize, MapSprite};
 pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
 };
 pub use path::{
-    CurvePoint, PathPoint, curvature_at, height_at, path_points, point_at, signed_curvature_at,
+    CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
+    point_at, signed_curvature_at,
 };
 pub use route::{Layer, Route, RouteProperties};
 pub use scenario::{
@@ -62,12 +69,13 @@ pub use scenario::{
     VehicleKind, read_consists, read_junction_saves, read_network_changes,
 };
 pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
+pub use silver::{CloudLayer, CloudType, precipitation_target};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours};
 pub use tile::{GroundLayer, GroundMix, Terrain, read_ground_mix, read_scenery, read_terrain};
 pub use track_rules::TrackRules;
 pub use types::{
     BlueprintId, BlueprintSet, Direction, Entity, Guid, LocalisedText, Placement, Position,
-    TILE_SIZE,
+    SavedLight, TILE_SIZE,
 };
 pub use vehicle::{
     AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,

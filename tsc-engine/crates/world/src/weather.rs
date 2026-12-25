@@ -1,6 +1,7 @@
 //! Weather blueprints (spec: `tsc-spec/specs/environment.md`).
 
 use crate::Error;
+use crate::silver::{CloudLayer, precipitation_target};
 use crate::sky::{Rgb, read_colour};
 use crate::view::{View, read};
 
@@ -67,6 +68,11 @@ pub struct SilverLiningType {
     /// Of the cloud layer that lets most fall; 0 if none does.
     pub precipitation_density: f32,
     pub precipitation_type: i32,
+    /// The layers the library is given, in file order.
+    pub layers: Vec<crate::silver::CloudLayer>,
+    /// Metres; the wind blows between these altitudes.
+    pub wind_altitude: [f32; 2],
+    pub crepuscular_effect: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -84,6 +90,14 @@ pub struct SilverLiningWeather {
     pub transitions: Vec<SilverLiningTransition>,
     /// Such as `eWeatherTypeRain`.
     pub archetype: String,
+    /// `FogOverrideEnabled`, `FogColour`, `FogEnd`. Read, but no reader of them was found in the
+    /// game (spec: silverlining, Fog), so nothing uses them.
+    pub fog_override: Option<(Rgb, f32)>,
+    pub terrain_shadows: bool,
+    /// `(GMTOffset, DSTOffset)` hours when `TimeZoneOverrideEnabled`.
+    pub time_zone: Option<(f32, f32)>,
+    pub audio_control: Option<String>,
+    pub near_clip_adjustment: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -140,7 +154,7 @@ impl WeatherBlueprint {
     }
 }
 
-fn is_true(object: View, field: &str) -> bool {
+pub(crate) fn is_true(object: View, field: &str) -> bool {
     object.find_text(field) == Some("eTrue") || object.flag(field)
 }
 
@@ -226,20 +240,15 @@ fn read_silver(weather: View) -> SilverLiningWeather {
                 wind_speed: kind.find_f32("WindSpeed").unwrap_or_default(),
                 ..Default::default()
             };
-            for layer in kind.objects("CloudLayer") {
-                let number = match layer.find_text("PrecipitationType") {
-                    Some("eRain") => PRECIPITATION_RAIN,
-                    Some("eDrySnow" | "eWetSnow") => PRECIPITATION_SNOW,
-                    Some("eSleet") => PRECIPITATION_SLEET,
-                    _ => continue,
-                };
-                let rate = layer.find_f32("PrecipitationRate").unwrap_or_default();
-                let strength = (rate / 30.0).clamp(0.0, 1.0);
-                if strength > read.precipitation_density {
-                    read.precipitation_density = strength;
-                    read.precipitation_type = number;
-                }
-            }
+            read.layers = kind.objects("CloudLayer").map(CloudLayer::read).collect();
+            let (type_, density) = precipitation_target(&read.layers);
+            read.precipitation_type = type_;
+            read.precipitation_density = density;
+            read.wind_altitude = [
+                kind.find_f32("WindMinAltitude").unwrap_or_default(),
+                kind.find_f32("WindMaxAltitude").unwrap_or_default(),
+            ];
+            read.crepuscular_effect = kind.find_f32("CrepuscularEffect").unwrap_or_default();
             read
         })
         .collect();
@@ -255,6 +264,23 @@ fn read_silver(weather: View) -> SilverLiningWeather {
         types,
         transitions,
         archetype: text(weather, "WeatherArchetype"),
+        fog_override: is_true(weather, "FogOverrideEnabled").then(|| {
+            let colour = weather
+                .find("FogColour")
+                .and_then(|_| read_colour(weather, "FogColour").ok())
+                .unwrap_or_default();
+            (colour, weather.find_f32("FogEnd").unwrap_or_default())
+        }),
+        terrain_shadows: is_true(weather, "TerrainShadows"),
+        time_zone: is_true(weather, "TimeZoneOverrideEnabled").then(|| {
+            (
+                weather.find_f32("GMTOffset").unwrap_or_default(),
+                weather.find_f32("DSTOffset").unwrap_or_default(),
+            )
+        }),
+        audio_control: is_true(weather, "AudioControlOverrideEnabled")
+            .then(|| text(weather, "AudioControl")),
+        near_clip_adjustment: weather.find_f32("NearClipAdjustment").unwrap_or_default(),
     }
 }
 

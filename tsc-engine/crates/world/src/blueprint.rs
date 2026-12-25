@@ -1,5 +1,7 @@
+//! What a scenery or track object is made of, read from its blueprint (spec: `formats/bin-blueprint.md`).
+
 use crate::view::{View, read};
-use crate::{BlueprintId, Error};
+use crate::{BlueprintId, Error, WireKind};
 
 /// What an object is made of, from its blueprint (spec: `bin-blueprint.md`).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -18,7 +20,138 @@ pub struct ObjectBlueprint {
     pub clock: Option<Clock>,
     /// The model is only seen from inside (`ViewType` `InternalView`).
     pub internal_view: bool,
+    /// Set if the object is a point light, a spot light or a headlight.
+    pub light: Option<LightSpec>,
     pub children: Vec<Child>,
+}
+
+/// A light source's blueprint (spec: `lights.md`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LightSpec {
+    /// Where it shines: all round, or in a cone along the object's +Z axis.
+    pub shape: LightShape,
+    /// Beyond this many metres it has no effect.
+    pub radius: f32,
+    /// Red, green and blue.
+    pub colour: [f32; 3],
+    /// It is on from dusk to dawn by itself, and scripts need not switch it.
+    pub day_night: bool,
+    /// The texture it projects, relative to `Assets`, if it has one.
+    pub projected_texture: Option<String>,
+    /// A picture whose pixels, taken one after the other, are the colour of the light.
+    pub anim_texture: Option<String>,
+    /// The glare drawn at a headlight.
+    pub flare: Option<FlareSpec>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LightShape {
+    Point,
+    /// Angles in degrees across the whole cone: full strength inside `inner`, none beyond `outer`.
+    Spot {
+        outer: f32,
+        inner: f32,
+    },
+}
+
+/// The glare of a headlight (`cHeadLightFlareComponentBlueprint`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FlareSpec {
+    /// Textures relative to `Assets`.
+    pub texture: String,
+    /// Width and height in metres once far enough away.
+    pub size: [f32; 2],
+    /// The same at `fade_start`.
+    pub start_size: [f32; 2],
+    pub fade_start: f32,
+    pub fade_end: f32,
+    pub lens_texture: String,
+    /// How many pictures the lens flare texture holds, side by side.
+    pub lens_pictures: i32,
+    pub lens_intensity: f32,
+    /// How far in front of the lamp the glare is drawn, in metres.
+    pub extrusion: f32,
+    pub lens: Vec<LensGhost>,
+}
+
+/// One picture in a lens flare, which lies along the line from the light to the screen's centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LensGhost {
+    pub picture: i32,
+    pub scale: [f32; 2],
+    pub offset: f32,
+}
+
+impl LightSpec {
+    fn read(parts: &[View]) -> Option<Self> {
+        let part = |class: &str| parts.iter().copied().find(|part| part.class() == class);
+        let (light, point) = match part("cSpotLightComponentBlueprint") {
+            Some(light) => (light, false),
+            None => (part("cPointLightComponentBlueprint")?, true),
+        };
+        let colour = light.find("Colour").map_or([1.0; 3], |colour| {
+            // The colour may be held one object down.
+            let number = |name| {
+                colour.find_f32(name).or_else(|| {
+                    colour
+                        .direct_objects()
+                        .find_map(|inner| inner.find_f32(name))
+                })
+            };
+            [
+                number("Red").unwrap_or(1.0),
+                number("Green").unwrap_or(1.0),
+                number("Blue").unwrap_or(1.0),
+            ]
+        });
+        let shape = if point {
+            LightShape::Point
+        } else {
+            LightShape::Spot {
+                outer: light.find_f32("Phi").unwrap_or(45.0),
+                inner: light.find_f32("Theta").unwrap_or(30.0),
+            }
+        };
+        let text = |view: View, field| {
+            view.find_text(field)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        let flare = part("cHeadLightFlareComponentBlueprint").map(|flare| {
+            let number = |name| flare.find_f32(name).unwrap_or(0.0);
+            FlareSpec {
+                texture: text(flare, "FlareTextureID").unwrap_or_default(),
+                size: [number("FlareSizeX"), number("FlareSizeY")],
+                start_size: [number("FlareStartSizeX"), number("FlareStartSizeY")],
+                fade_start: number("FadeStartDistance"),
+                fade_end: number("FadeEndDistance"),
+                lens_texture: text(flare, "LensFlareTextureID").unwrap_or_default(),
+                lens_pictures: flare.find_i32("NumFlareTextures").unwrap_or(1).max(1),
+                lens_intensity: number("LensFlareIntensity"),
+                extrusion: number("ExtrusionOffset"),
+                lens: flare
+                    .objects("LensFlare")
+                    .map(|ghost| LensGhost {
+                        picture: ghost.find_i32("ImageIndex").unwrap_or(0),
+                        scale: [
+                            ghost.find_f32("LensScaleX").unwrap_or(1.0),
+                            ghost.find_f32("LensScaleY").unwrap_or(1.0),
+                        ],
+                        offset: ghost.find_f32("LensOffset").unwrap_or(0.0),
+                    })
+                    .collect(),
+            }
+        });
+        Some(Self {
+            shape,
+            radius: light.find_f32("Radius").unwrap_or(10.0),
+            colour,
+            day_night: light.flag("DayNightCycle"),
+            projected_texture: text(light, "ProjectedTexture"),
+            anim_texture: text(light, "AnimTexture"),
+            flare,
+        })
+    }
 }
 
 /// How an object shows the time of day.
@@ -76,6 +209,8 @@ impl ObjectBlueprint {
                     (!id.is_empty() && !path.is_empty()).then(|| (id.to_owned(), path.to_owned()))
                 })
                 .collect();
+            let all_parts: Vec<View> = parts().collect();
+            let light = LightSpec::read(&all_parts);
             let children = parts()
                 .filter(|part| part.class() == "cEntityContainerBlueprint")
                 .flat_map(|container| container.objects("Children"))
@@ -99,6 +234,7 @@ impl ObjectBlueprint {
                 named_animations,
                 clock,
                 internal_view,
+                light,
                 children,
             })
         })
@@ -134,14 +270,25 @@ pub struct SectionBlueprint {
     pub default_rumble: Option<BlueprintId>,
     /// The cross-section used in junctions: ballast without sleepers, and one rail.
     pub junction_section: Option<String>,
+    /// Track in a tunnel (`isTunnel`).
+    pub tunnel: bool,
     /// `JunctionProperties`, on track.
     pub junction: Option<JunctionProperties>,
+    /// Which wire a loft of catenary curves is (`SpecialCurve`).
+    pub wire: WireKind,
 }
 
 /// How a track section's junctions are built.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JunctionProperties {
     pub rail_width: f32,
+    /// How far a check rail is set in from the middle of the running rail.
+    pub check_rail_indent: f32,
+    /// Metres of check or wing rail either side of a vee.
+    pub guard_rail_length: f32,
+    /// Metres of each flared end of one, and how far it opens.
+    pub guard_rail_ext_length: f32,
+    pub guard_rail_ext_offset: f32,
     /// Metres between timbers.
     pub sleeper_pitch: f32,
     /// How far a timber reaches past an outer rail.
@@ -161,6 +308,10 @@ impl JunctionProperties {
         let number = |name| element.find_f32(name);
         Some(Self {
             rail_width: number("RailWidth")?,
+            check_rail_indent: number("CheckRailIndent").unwrap_or(0.07),
+            guard_rail_length: number("GuardRailLength").unwrap_or(1.5),
+            guard_rail_ext_length: number("GuardRailExtLength").unwrap_or(0.25),
+            guard_rail_ext_offset: number("GuardRailExtOffset").unwrap_or(0.1),
             sleeper_pitch: number("SleeperPitch")?,
             sleeper_overhang: number("SleeperGaugeExt")?,
             sleeper_width: number("SleeperWidth")?,
@@ -180,6 +331,7 @@ impl SectionBlueprint {
             let Some(render) = object.find("Render") else {
                 return Ok(Self {
                     default_rumble,
+                    tunnel: object.flag("isTunnel"),
                     ..Self::default()
                 });
             };
@@ -194,9 +346,14 @@ impl SectionBlueprint {
                     .find_text("CrossSectionCapID")
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned),
+                tunnel: object.flag("isTunnel"),
                 junction: object
                     .find("JunctionProperties")
                     .and_then(JunctionProperties::read),
+                wire: match render.find_text("SpecialCurve") {
+                    Some("eCatenary") => WireKind::Contact,
+                    _ => WireKind::Hanging,
+                },
             })
         })
     }
@@ -324,5 +481,75 @@ mod tests {
         assert_eq!(section.cross_section.as_deref(), Some(r"P\Q\Track"));
         assert!(section.editor_only);
         assert_eq!(read(""), SectionBlueprint::default());
+    }
+
+    #[test]
+    fn a_headlight_has_a_cone_a_colour_and_a_glare() {
+        let xml = r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+            <cHeadLightBlueprint>
+                <RenderComponent><cEditorSceneryRenderBlueprint><GeometryID></GeometryID>
+                </cEditorSceneryRenderBlueprint></RenderComponent>
+                <LightComponent><cSpotLightComponentBlueprint>
+                    <Radius d:type="sFloat32">50</Radius>
+                    <Phi d:type="sFloat32">15</Phi><Theta d:type="sFloat32">10</Theta>
+                    <Colour><cHcColour><Red d:type="sFloat32">0.8</Red>
+                        <Green d:type="sFloat32">0.9</Green><Blue d:type="sFloat32">1</Blue>
+                    </cHcColour></Colour>
+                    <DayNightCycle d:type="bool">0</DayNightCycle>
+                </cSpotLightComponentBlueprint></LightComponent>
+                <HeadLightFlareComponent><cHeadLightFlareComponentBlueprint>
+                    <FlareTextureID>P\Q\[00]flare</FlareTextureID>
+                    <FlareSizeX d:type="sFloat32">0.75</FlareSizeX>
+                    <FlareSizeY d:type="sFloat32">0.5</FlareSizeY>
+                    <FadeEndDistance d:type="sFloat32">30</FadeEndDistance>
+                    <NumFlareTextures d:type="sInt32">4</NumFlareTextures>
+                    <LensFlare><cHeadLightFlareComponentBlueprint-sLensFlare>
+                        <ImageIndex d:type="sInt32">2</ImageIndex>
+                        <LensScaleX d:type="sFloat32">0.2</LensScaleX>
+                        <LensOffset d:type="sFloat32">0.25</LensOffset>
+                    </cHeadLightFlareComponentBlueprint-sLensFlare></LensFlare>
+                </cHeadLightFlareComponentBlueprint></HeadLightFlareComponent>
+            </cHeadLightBlueprint></Blueprint></cBlueprintLoader>"#;
+        let light = ObjectBlueprint::read(xml.as_bytes())
+            .unwrap()
+            .light
+            .unwrap();
+        assert_eq!(
+            light.shape,
+            LightShape::Spot {
+                outer: 15.0,
+                inner: 10.0
+            }
+        );
+        assert_eq!(light.radius, 50.0);
+        assert_eq!(light.colour, [0.8, 0.9, 1.0]);
+        assert!(!light.day_night);
+        let flare = light.flare.unwrap();
+        assert_eq!(flare.texture, r"P\Q\[00]flare");
+        assert_eq!(flare.size, [0.75, 0.5]);
+        assert_eq!(flare.fade_end, 30.0);
+        assert_eq!(flare.lens_pictures, 4);
+        assert_eq!(flare.lens.len(), 1);
+        assert_eq!(flare.lens[0].picture, 2);
+        assert_eq!(flare.lens[0].offset, 0.25);
+    }
+
+    #[test]
+    fn a_point_light_that_follows_the_day_has_no_cone() {
+        let xml = r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+            <cPointLightBlueprint>
+                <LightComponent><cPointLightComponentBlueprint>
+                    <Radius d:type="sFloat32">10</Radius>
+                    <DayNightCycle d:type="bool">1</DayNightCycle>
+                </cPointLightComponentBlueprint></LightComponent>
+            </cPointLightBlueprint></Blueprint></cBlueprintLoader>"#;
+        let light = ObjectBlueprint::read(xml.as_bytes())
+            .unwrap()
+            .light
+            .unwrap();
+        assert_eq!(light.shape, LightShape::Point);
+        assert!(light.day_night);
+        assert_eq!(light.colour, [1.0; 3]);
+        assert!(light.flare.is_none());
     }
 }

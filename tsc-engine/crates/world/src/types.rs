@@ -160,6 +160,8 @@ pub struct Entity {
     /// child's frame (`StaticChildrenMatrix`). Stored by column, as the blueprint's are. Empty
     /// where the route moved nothing.
     pub child_matrices: Vec<[f32; 16]>,
+    /// What the route saved for the object's own light, which replaces its blueprint's.
+    pub saved_light: Option<SavedLight>,
 }
 
 /// The adjustments of an object's children, or nothing if none of them does anything.
@@ -198,6 +200,47 @@ impl Entity {
                 .map(Placement::from_component)
                 .transpose()?,
             child_matrices: child_matrices(view),
+            saved_light: SavedLight::find(view),
+        })
+    }
+}
+
+/// The values a placed light keeps for itself in place of its blueprint's
+/// (`cPointLightComponent` or `cSpotLightComponent` with `Saved` set; spec: `lights.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SavedLight {
+    pub radius: Option<f32>,
+    /// Red, green and blue.
+    pub colour: Option<[f32; 3]>,
+    /// The half-angles in degrees of a spot light's cone: none beyond `phi`, full within `theta`.
+    pub phi: Option<f32>,
+    pub theta: Option<f32>,
+}
+
+impl SavedLight {
+    fn find(view: View) -> Option<Self> {
+        let light = view.objects("Component").find(|component| {
+            matches!(
+                component.class(),
+                "cPointLightComponent" | "cSpotLightComponent"
+            )
+        })?;
+        if !light.flag("Saved") {
+            return None;
+        }
+        let colour = light.find("Colour").and_then(|colour| {
+            let colour = colour.direct_objects().next().unwrap_or(colour);
+            Some([
+                colour.find_f32("Red")?,
+                colour.find_f32("Green")?,
+                colour.find_f32("Blue")?,
+            ])
+        });
+        Some(Self {
+            radius: light.find_f32("Radius"),
+            colour,
+            phi: light.find_f32("Phi"),
+            theta: light.find_f32("Theta"),
         })
     }
 }
@@ -300,6 +343,25 @@ mod tests {
         let moved = read(&matrices(2.5));
         assert_eq!((moved.len(), moved[1][12]), (2, 2.5));
         assert!(read(&matrices(0.0)).is_empty());
+    }
+
+    #[test]
+    fn a_saved_light_keeps_its_own_values() {
+        let read = |saved: u8| {
+            let light = format!(
+                r#"<cPointLightComponent><Radius d:type="sFloat32">100</Radius><Colour><cHcColour>
+                <Red d:type="sFloat32">0.5</Red><Green d:type="sFloat32">0.25</Green>
+                <Blue d:type="sFloat32">0.125</Blue></cHcColour></Colour><Saved d:type="bool">{saved}</Saved></cPointLightComponent>"#
+            );
+            let xml = crate::testing::records(&crate::testing::entity(&light));
+            let mut entities = crate::view::read_records(xml.as_bytes(), Entity::read).unwrap();
+            entities.remove(0).saved_light
+        };
+        let saved = read(1).unwrap();
+        assert_eq!(saved.radius, Some(100.0));
+        assert_eq!(saved.colour, Some([0.5, 0.25, 0.125]));
+        assert_eq!(saved.phi, None);
+        assert_eq!(read(0), None);
     }
 
     #[test]

@@ -1,15 +1,18 @@
 //! Signals: what the route says about each one and what its blueprint says (spec:
 //! `signalling.md`, "Data: blueprint and route").
 
+use crate::Error;
 use crate::blueprint::ObjectBlueprint;
 use crate::view::{View, read};
-use crate::{Error, Guid};
 
 /// What the track network says about one signal, besides where its links are.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SignalData {
     /// Free text a route builder gave the signal (`ClientData`).
     pub client_data: String,
+    /// The signal's area and number (`Area`, `Number`), shown on its plate and joined by `GetId`.
+    pub area: String,
+    pub number: String,
     /// `CurrentControlMode`: 0 automatic, 1 controlled, 2 controlled with call on.
     pub control_mode: i32,
     pub aspect_limiting_speed: f32,
@@ -105,6 +108,8 @@ pub(crate) fn read_data(entity: View) -> Option<SignalData> {
             .find_text("ClientData")
             .unwrap_or_default()
             .to_owned(),
+        area: component.find_text("Area").unwrap_or_default().to_owned(),
+        number: component.find_text("Number").unwrap_or_default().to_owned(),
         control_mode: control_mode(component.find_text("CurrentControlMode")),
         aspect_limiting_speed: component.find_i32("AspectLimitingSpeed").unwrap_or(0) as f32,
         links: component
@@ -123,7 +128,54 @@ pub(crate) fn read_data(entity: View) -> Option<SignalData> {
     })
 }
 
-/// Names a signal as scripts see it (`GetId`).
-pub fn signal_name(id: Guid) -> String {
-    id.to_string()
+/// Names a signal as scripts see it (`GetId`): its area then its number, with nothing between
+/// (IDA `Network::cSignalComponent::Lua_GetId` 0x180AE8A00).
+pub fn signal_name(data: &SignalData) -> String {
+    format!("{}{}", data.area, data.number)
+}
+
+impl SignalData {
+    /// What the game writes on the signal's plate, primary and secondary, if anything: the
+    /// client data alone, else the area and the number (IDA
+    /// `Network::cSignalComponent::WriteSignalText` 0x180AE4FC0).
+    pub fn plate(&self) -> Option<(String, String)> {
+        if !self.client_data.is_empty() {
+            Some((self.client_data.clone(), String::new()))
+        } else if !self.area.is_empty() || !self.number.is_empty() {
+            Some((self.area.clone(), self.number.clone()))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(client: &str, area: &str, number: &str) -> SignalData {
+        SignalData {
+            client_data: client.into(),
+            area: area.into(),
+            number: number.into(),
+            ..SignalData::default()
+        }
+    }
+
+    #[test]
+    fn the_id_joins_area_and_number() {
+        assert_eq!(signal_name(&data("x", "BN", "123")), "BN123");
+        assert_eq!(signal_name(&data("", "", "")), "");
+    }
+
+    #[test]
+    fn the_plate_shows_client_data_else_area_and_number() {
+        let plate = |d: SignalData| d.plate();
+        assert_eq!(
+            plate(data("SN4", "BN", "1")),
+            Some(("SN4".into(), "".into()))
+        );
+        assert_eq!(plate(data("", "", "12")), Some(("".into(), "12".into())));
+        assert_eq!(plate(data("", "", "")), None);
+    }
 }

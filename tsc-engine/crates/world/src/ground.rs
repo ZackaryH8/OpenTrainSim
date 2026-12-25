@@ -7,7 +7,7 @@ use crate::{Error, GroundLayer, GroundMix, Terrain};
 
 /// A terrain blueprint: the palette of ground textures, and the rules for ground that is not
 /// painted.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GroundStyle {
     /// The palette. The numbers in a [`GroundLayer`] count from 1.
     pub textures: Vec<GroundTexture>,
@@ -17,6 +17,29 @@ pub struct GroundStyle {
     low_to_middle: Change,
     middle_to_high: Change,
     to_rock: Change,
+    /// `DistantTerrainColour` and `WinterDistantTerrainColour`: what the ground fades to far
+    /// away, red, green and blue.
+    distant: [[f32; 3]; 2],
+}
+
+/// The colours of the game's own default terrain blueprint.
+const DEFAULT_DISTANT: [[f32; 3]; 2] = [
+    [0.415_686, 0.364_706, 0.215_686],
+    [0.701_961, 0.717_647, 0.705_882],
+];
+
+impl Default for GroundStyle {
+    fn default() -> Self {
+        Self {
+            textures: Vec::new(),
+            by_height: [0; 3],
+            rock: 0,
+            low_to_middle: Change::default(),
+            middle_to_high: Change::default(),
+            to_rock: Change::default(),
+            distant: DEFAULT_DISTANT,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,8 +92,17 @@ impl GroundStyle {
                 low_to_middle: change("LowToMidHeightPoint", "LowToMidThreshold")?,
                 middle_to_high: change("MidToHighHeightPoint", "MidToHighThreshold")?,
                 to_rock: change("RockGradient", "RockThreshold")?,
+                distant: [
+                    colour(style, "DistantTerrainColour", DEFAULT_DISTANT[0]),
+                    colour(style, "WinterDistantTerrainColour", DEFAULT_DISTANT[1]),
+                ],
             })
         })
+    }
+
+    /// The colour the ground fades to far away: the winter one in winter (`season` 3).
+    pub fn distant_colour(&self, season: i32) -> [f32; 3] {
+        self.distant[usize::from(season == 3)]
     }
 
     /// The textures of ground that is not painted. `steepness` is the sum of the height
@@ -109,6 +141,24 @@ impl GroundStyle {
         };
         [layer(main, 0.0), second, third, none]
     }
+}
+
+/// A `cHcColour` field of the blueprint, or `default` if it has none.
+fn colour(style: View, field: &str, default: [f32; 3]) -> [f32; 3] {
+    let Some(colour) = style
+        .find(field)
+        .filter(|colour| colour.class() == "cHcColour")
+    else {
+        return default;
+    };
+    ["Red", "Green", "Blue"]
+        .map(|channel| colour.find_f32(channel))
+        .into_iter()
+        .zip(default)
+        .map(|(value, default)| value.unwrap_or(default))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap_or(default)
 }
 
 fn read_texture(texture: View) -> Result<GroundTexture, Error> {
@@ -288,7 +338,18 @@ mod tests {
             low_to_middle: change(100.0, 64.0),
             middle_to_high: change(200.0, 64.0),
             to_rock: change(10.0, 6.4),
+            distant: [[0.1, 0.2, 0.3], [0.7, 0.8, 0.9]],
         }
+    }
+
+    #[test]
+    fn the_distant_colour_follows_the_season() {
+        let style = style();
+        for season in [0, 1, 2] {
+            assert_eq!(style.distant_colour(season), [0.1, 0.2, 0.3]);
+        }
+        assert_eq!(style.distant_colour(3), [0.7, 0.8, 0.9]);
+        assert_eq!(GroundStyle::default().distant_colour(1), DEFAULT_DISTANT[0]);
     }
 
     #[test]

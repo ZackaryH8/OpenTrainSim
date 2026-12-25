@@ -1,3 +1,5 @@
+//! Why part of a route or scenario could not be loaded.
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 

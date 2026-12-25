@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::signal::SignalData;
 use crate::view::{View, read, read_records};
-use crate::{BlueprintId, Entity, Error, Guid, Position};
+use crate::{BlueprintId, Entity, Error, Guid, LocalisedText, Position};
 
 /// Track, roads or lofts, as ribbons joined by nodes.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -108,8 +108,15 @@ pub enum PropertyKind {
         entity: Entity,
         /// Which link of a signal this is. All links share one entity.
         link: Option<i32>,
-        /// The name a marker is known by, such as `Stevenage Platform 2`.
+        /// The name a marker or transfer point is known by, such as `Stevenage Platform 2`.
         label: Option<String>,
+        /// The name to show players, where it has one: of markers, portals and transfer points.
+        title: Box<LocalisedText>,
+        /// The number on a milepost.
+        distance: Option<i32>,
+        /// The marker's `WaitTime` in seconds, 0 if it has none: how long loading at a platform
+        /// takes when the instruction names no longer time.
+        wait_time: i32,
         /// Whether `_direction` is `forwards`: a link applies to trains going towards the
         /// ribbon's finish.
         forward: bool,
@@ -319,9 +326,30 @@ pub(crate) fn read_property(property: View) -> Result<Property, Error> {
                 link: property.find_i32("Index"),
                 label: entity
                     .objects("Component")
-                    .find(|component| component.class().ends_with("cTrackMarkerComponent"))
+                    .find(|component| {
+                        ["cTrackMarkerComponent", "cTransferPointComponent"]
+                            .iter()
+                            .any(|named| component.class().ends_with(named))
+                    })
                     .and_then(|marker| marker.find_text("DisplayName"))
                     .map(str::to_owned),
+                title: entity
+                    .objects("Component")
+                    .find(|part| part.find("LocalisedDisplayName").is_some())
+                    .map(|part| Box::new(LocalisedText::read(part, "LocalisedDisplayName")))
+                    .unwrap_or_default(),
+                distance: entity
+                    .objects("Component")
+                    .find(|component| component.class().ends_with("cMilepostComponent"))
+                    .and_then(|milepost| {
+                        let number = milepost.find_i32("Distance");
+                        number.or_else(|| Some(milepost.find_f32("Distance")? as i32))
+                    }),
+                wait_time: entity
+                    .objects("Component")
+                    .find(|component| component.class().ends_with("cTrackMarkerComponent"))
+                    .and_then(|marker| marker.find_i32("WaitTime"))
+                    .unwrap_or(0),
                 forward: property
                     .find("_direction")
                     .and_then(|direction| direction.find_text("_dir"))
