@@ -1,3 +1,5 @@
+//! An animation of a vehicle's model that a control plays by itself, such as a door opening.
+
 use world::AnimStyle;
 
 /// How a control plays an animation of its vehicle's model by itself (spec: `animation.md`,

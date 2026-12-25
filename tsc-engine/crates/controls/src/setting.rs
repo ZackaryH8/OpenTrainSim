@@ -1,3 +1,5 @@
+//! What a control is: its levers, notches and the difficulty it works at.
+
 /// Who may use a control (spec rule 13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Difficulty {

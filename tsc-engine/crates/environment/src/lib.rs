@@ -5,7 +5,7 @@
 mod lighting;
 mod weather;
 
-pub use lighting::{Levels, Light, Lighting, colours_at, light, sky_fog};
+pub use lighting::{Levels, Light, Lighting, colours_at, is_night, light, sky_fog};
 pub use weather::{Conditions, WeatherController};
 
 /// Seconds in a day.

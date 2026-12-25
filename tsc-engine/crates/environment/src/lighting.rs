@@ -110,6 +110,17 @@ fn source([x, y, z]: [f32; 3]) -> [f32; 3] {
     }
 }
 
+/// Whether it is night, for lamps that switch themselves on and off with the time of day
+/// (`DayNightCycle`): a hard switch, on from the sixth colour entry's time until the second's.
+/// The default sky has them at 19:00 and 06:00. Fewer than six entries never gives night.
+pub fn is_night(sky: &SkyBlueprint, time: f32) -> bool {
+    let (Some(dusk), Some(dawn)) = (sky.colours.get(5), sky.colours.get(1)) else {
+        return false;
+    };
+    let since = |from: f32, to: f32| (to - from).rem_euclid(DAY);
+    since(dusk.time, dawn.time) > since(dusk.time, time)
+}
+
 /// The lights at `time`. `darkening` is the clouds' `c`, 0 to 1.
 pub fn light(sky: &SkyBlueprint, time: f32, darkening: f32, levels: Levels) -> Lighting {
     let colours = colours_at(sky, time);
@@ -214,5 +225,20 @@ mod tests {
     #[test]
     fn a_body_below_the_horizon_shines_level() {
         assert_eq!(source([-0.5, -0.5, 0.5]), [-1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn night_runs_from_the_sixth_entry_to_the_second() {
+        let mut sky = summer();
+        sky.colours = [5.0, 6.0, 8.0, 12.0, 17.0, 19.0, 22.0, 24.0]
+            .iter()
+            .map(|hour| entry(*hour, 0.5))
+            .collect();
+        assert!(!is_night(&sky, 12.0 * HOUR));
+        assert!(!is_night(&sky, 18.9 * HOUR));
+        assert!(is_night(&sky, 19.1 * HOUR));
+        assert!(is_night(&sky, 1.0 * HOUR));
+        assert!(!is_night(&sky, 6.1 * HOUR));
+        assert!(!is_night(&summer(), 0.0));
     }
 }

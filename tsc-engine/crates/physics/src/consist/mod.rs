@@ -1,0 +1,337 @@
+//! A consist: its cars, how it is pulled and braked, and how fast it goes (spec: `physics.md`, `brakes.md`).
+//!
+//! This file holds the data and the step. The children: `engines` is what each engine pulls with,
+//! `braking` the brake system, and `forces` traction, slope and resistance.
+
+use crate::{BAR_PER_PSI, BrakeGear, Curve, DynamicBrake, Pipes, STEP};
+
+mod braking;
+mod engines;
+mod forces;
+
+/// Newtons in a pound-force, for the blueprint's `MaxForce` (thousands of pounds-force).
+const NEWTONS_PER_POUND_FORCE: f32 = 4.448_221_6;
+/// The game turns m/s into the mph of its curves with this, not 2.23694.
+const MPH_FACTOR: f32 = 2.25;
+/// Metres per second to miles per hour, as the gear curve uses it.
+const MPH_SCALE: f32 = 2.2369;
+const GRAVITY: f32 = 9.81;
+/// Slopes gentler than this (1 in 150) count as level.
+const LEVEL_SLOPE: f32 = 1.0 / 150.0;
+/// What a vehicle's brake gives at full application when its blueprint does not say, m/s².
+/// The spec's capture of a stop shows about 0.9 (physics.md, Edge cases: Stopping).
+pub const DEFAULT_BRAKE: f32 = 0.9;
+/// Below this speed a train that nothing pushes is held still (DIFFERENCES.md D01).
+const RESTING_SPEED: f64 = 0.05;
+
+/// Drag and rolling resistance (spec: Resistance).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Resistance {
+    /// `DragCoefficient`.
+    pub drag: f32,
+    /// `RollingFrictionCoefficient`.
+    pub rolling: f32,
+}
+
+/// An electric engine's traction settings (spec: Traction: electric vehicles).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Electric {
+    /// `MaxForce`, in thousands of pounds-force.
+    pub max_force: f32,
+    /// `MaxSpeed`, mph.
+    pub max_speed: f32,
+    /// `TractiveForceVSpeed`: kN against mph.
+    pub force_by_speed: Curve,
+}
+
+/// A diesel-electric engine's traction settings (spec: Traction: diesel-electric vehicles).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diesel {
+    /// `MaxForce`, in thousands of pounds-force.
+    pub max_force: f32,
+    /// `MaxSpeed`, mph.
+    pub max_speed: f32,
+    /// Output of the power units at the rail, kW.
+    pub power: f32,
+    /// `HasThyristorControl`: the force is held to `MaxForce` instead of the throttle curve.
+    pub thyristor: bool,
+    /// `TimeToGetToMaxForce`, seconds.
+    pub time_to_max_force: f32,
+    /// `TractiveForceVSpeed`: kN against mph.
+    pub force_by_speed: Curve,
+    /// `TractiveEffortVThrottle`: kN against percent throttle. Empty for none.
+    pub force_by_throttle: Curve,
+}
+
+/// One gear of a geared power unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gear {
+    /// Top speed, mph.
+    pub top_speed: f32,
+    /// Tractive effort, kN.
+    pub effort: f32,
+}
+
+/// A power unit with a gearbox (`cDieselGearedPowerUnitBlueprint`) and its state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GearUnit {
+    pub idle_rpm: f32,
+    pub max_rpm: f32,
+    /// `MaxRpmChangePerSecond`.
+    pub rpm_rate: f32,
+    pub gears: Vec<Gear>,
+    rpm: f32,
+    /// 0 is neutral, then 1 for the first of `gears`.
+    gear: usize,
+}
+
+/// A geared or hydraulic diesel's traction settings (spec: Traction: diesel-geared).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Geared {
+    /// `MaxForce`, in thousands of pounds-force.
+    pub max_force: f32,
+    /// `MaxContinuousForce`, the same; 0 for none.
+    pub max_continuous_force: f32,
+    /// `MaxSpeed`, mph.
+    pub max_speed: f32,
+    pub thyristor: bool,
+    pub time_to_max_force: f32,
+    /// `TractiveEffortVThrottle`: kN against percent throttle. Empty for none.
+    pub force_by_throttle: Curve,
+    /// `TractiveEffortVsGearProportion`. Empty for none.
+    pub gear_proportion: Curve,
+    pub units: Vec<GearUnit>,
+    /// The sum of the units' force at the last update, kN, before the ramp.
+    force: f32,
+}
+
+/// The engine of a powered vehicle.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Engine {
+    Electric(Electric),
+    Diesel(Diesel),
+    Geared(Geared),
+}
+
+/// One vehicle of a consist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Car {
+    /// The blueprint `Mass`, tonnes.
+    pub mass: f32,
+    /// Fuel and other cargo, tonnes. It has to be moved, but is no pull down a slope.
+    pub cargo: f32,
+    pub resistance: Resistance,
+    /// The force of the brake at `TrainBrakeControl` 1, kN per tonne (so m/s² on its own
+    /// mass): the `MaxForcePercentOfVehicleWeight` of the train brake, over 100.
+    // ASSUMPTION(Q17): brake force = lever × percent/100 × mass in kN, no cylinder lag. The AP
+    // Class 156 script's full service of 32.2 kN on 35.8 t at percent 90 fits it.
+    pub brake: f32,
+    /// The train brake and hand brake; without it the car brakes by the `brake` stand-in.
+    pub brake_gear: Option<BrakeGear>,
+    /// The locomotive's own brake (`LocoBrakeAssembly`).
+    pub loco_gear: Option<BrakeGear>,
+    /// Where this vehicle's own `EngineBrakeControl` lever sits when nobody drives it: its
+    /// default. Every loco with a loco brake works its own valve from it (spec: brakes).
+    pub loco_lever: Option<controls::BrakeLever>,
+    pub dynamic_brake: Option<DynamicBrake>,
+    /// `CylinderPressureForBrakeToCutPower`, psi: no traction with more in a cylinder.
+    pub power_cut: Option<f32>,
+    /// `AntiSlipBrakeCylinderPressure`, psi: held in the cylinders while `AntiSlip` is on.
+    pub anti_slip_pressure: f32,
+    pub engine: Option<Engine>,
+    /// Has a `Powered` bogie. Without one the engine runs but its force reaches no wheel, as on
+    /// the trailers of a unit whose cars all share one engine simulation.
+    pub powered: bool,
+    /// Faces the other way from the front of the consist.
+    pub reversed: bool,
+}
+
+/// The lever positions that matter.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Controls {
+    /// `Regulator`, 0 to 1.
+    pub throttle: f32,
+    /// `Reverser`: only the sign counts, positive forwards.
+    pub reverser: f32,
+    /// `TrainBrakeControl`, 0 (off) to 1 (full).
+    pub brake: f32,
+    /// The brake valve's handle state and fraction, if the vehicle has a `TrainBrakeControl`.
+    pub brake_lever: Option<controls::BrakeLever>,
+    /// `HandBrake`, 0 to 1.
+    pub hand_brake: f32,
+    /// The loco brake valve's handle (`EngineBrakeControl`).
+    pub loco_lever: Option<controls::BrakeLever>,
+    /// `DynamicBrake`, 0 to 1.
+    pub dynamic_brake: f32,
+    /// `AntiSlip` is on.
+    pub anti_slip: bool,
+}
+
+impl Controls {
+    /// The levers as the vehicle's control set has them now: the power asked for
+    /// (`ControlSet::throttle_fraction`), `TrainBrakeControl` and `Reverser`. A vehicle without one has it at rest (no power, brake off,
+    /// neutral).
+    pub fn read(set: &controls::ControlSet) -> Self {
+        let lever = |name| {
+            set.setting(name)
+                .and_then(|s| Some(controls::read_brake_lever(s, set.value(name)?)))
+        };
+        Self {
+            throttle: set.throttle_fraction(),
+            reverser: set.value("Reverser").unwrap_or(0.0),
+            brake: set.value("TrainBrakeControl").unwrap_or(0.0),
+            brake_lever: lever("TrainBrakeControl"),
+            hand_brake: set.value("HandBrake").unwrap_or(0.0),
+            // Stock locos (Class 47, BR 155) name their loco valve's control this.
+            loco_lever: lever("EngineBrakeControl"),
+            dynamic_brake: set.value("DynamicBrake").unwrap_or(0.0),
+            anti_slip: set.value("AntiSlip").is_some_and(|v| v > 0.0),
+        }
+    }
+}
+
+/// A train on a line. Speed is positive towards where the first car faces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Consist {
+    pub cars: Vec<Car>,
+    /// The vehicle the driver sits in; its brake valve works the train if it has one.
+    pub driver: usize,
+    /// m/s.
+    speed: f64,
+    /// m/s², the mean of the last step's change.
+    acceleration: f64,
+    /// `GetTractiveEffort` of the first engine: force over its maximum, signed.
+    effort: f32,
+    /// Seconds not yet run, less than one step.
+    spare: f64,
+    /// Each diesel car's force so far, kN, magnitude only: it builds up slowly.
+    built: Vec<f32>,
+    /// Whether the driver's valve was in `Emergency` at the last step.
+    in_emergency: bool,
+    /// Emergency enter / leave events not yet taken.
+    emergency_events: Vec<EmergencyEvent>,
+}
+
+/// The brake valve entering or leaving `Emergency` (spec brakes.md, lever layer step 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmergencyEvent {
+    Entered,
+    Left,
+}
+
+impl Consist {
+    pub fn new(cars: Vec<Car>) -> Self {
+        Self {
+            cars,
+            driver: 0,
+            speed: 0.0,
+            acceleration: 0.0,
+            effort: 0.0,
+            spare: 0.0,
+            built: Vec::new(),
+            in_emergency: false,
+            emergency_events: Vec::new(),
+        }
+    }
+
+    /// The emergency enter / leave events since the last call, oldest first.
+    pub fn take_emergency_events(&mut self) -> Vec<EmergencyEvent> {
+        std::mem::take(&mut self.emergency_events)
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    pub fn acceleration(&self) -> f64 {
+        self.acceleration
+    }
+
+    /// A proportion of the first engine's `MaxForce`; it can stay well below 1 at full power.
+    pub fn effort(&self) -> f32 {
+        self.effort
+    }
+
+    /// Stops the train dead, as the end of the line does.
+    pub fn halt(&mut self) {
+        self.speed = 0.0;
+        self.acceleration = 0.0;
+    }
+
+    /// Total mass with cargo, tonnes.
+    pub fn mass(&self) -> f32 {
+        self.cars.iter().map(Car::total_mass).sum()
+    }
+
+    /// Runs `seconds` in fixed steps and returns how far the train went, metres, negative
+    /// backwards. `slope` is the rise per metre along the track in the direction the first car
+    /// faces (positive uphill), the same under every bogie, and is taken as constant over this time.
+    pub fn advance(&mut self, seconds: f64, controls: Controls, slope: f32) -> f64 {
+        let force = self.uniform_gradient_force(slope);
+        self.run(seconds, controls, force)
+    }
+
+    /// Like `advance`, but each car's bogies have their own slope: `slopes[car][bogie]`, rise per
+    /// metre in the direction the train runs (spec: Gradient, rule 2). A car missing from
+    /// `slopes`, or with an empty list, feels none.
+    pub fn advance_by_bogie(
+        &mut self,
+        seconds: f64,
+        controls: Controls,
+        slopes: &[Vec<f32>],
+    ) -> f64 {
+        let force = self.bogie_gradient_force(slopes);
+        self.run(seconds, controls, force)
+    }
+
+    fn run(&mut self, seconds: f64, controls: Controls, gradient: f64) -> f64 {
+        self.spare += seconds.max(0.0);
+        let mut moved = 0.0;
+        while self.spare >= STEP {
+            self.spare -= STEP;
+            moved += self.step(controls, gradient);
+        }
+        moved
+    }
+
+    fn step(&mut self, controls: Controls, gradient: f64) -> f64 {
+        let mass = f64::from(self.mass());
+        if mass <= 0.0 {
+            return 0.0;
+        }
+        let drive = self.drive_force(controls);
+        let push = drive + gradient;
+        let (rolling, drag) = self.resistance();
+        let speed = self.speed;
+        // The brakes give at most the lever's share of full service, and fade out with the
+        // speed so that they cannot overshoot a stop (spec: Brake force near a stop).
+        let brake_force = self.brake_force(controls);
+        let brake = brake_force.min(0.5 * mass * speed.abs() * 60.0);
+        let against = if speed != 0.0 {
+            speed.signum()
+        } else {
+            push.signum()
+        };
+        // Below 0.1 m/s the rolling part fades with the speed (spec: Resistance, rule 3).
+        let fade = if speed.abs() < 0.1 {
+            speed.abs() * 10.0
+        } else {
+            1.0
+        };
+        let resist = drag * speed * speed + rolling * fade;
+        let net = push - against * (resist + brake);
+        let mut next = speed + net / mass * STEP;
+        // Friction cannot reverse the train, and holds one that nothing pushes hard enough.
+        let holds = push.abs() <= rolling + brake_force;
+        let crossed = speed != 0.0 && next.signum() != speed.signum();
+        if (crossed || speed.abs() < RESTING_SPEED) && holds {
+            next = 0.0;
+        }
+        self.acceleration = (next - speed) / STEP;
+        self.speed = next;
+        (speed + next) / 2.0 * STEP
+    }
+}
+
+#[cfg(test)]
+mod tests;

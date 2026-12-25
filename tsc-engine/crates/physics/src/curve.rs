@@ -1,3 +1,5 @@
+//! A curve of points read as straight lines between them, used for forces and rates.
+
 /// Straight lines between points, and the nearest end value outside them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Curve {

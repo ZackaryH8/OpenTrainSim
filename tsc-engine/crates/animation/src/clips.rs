@@ -1,3 +1,5 @@
+//! Animation clips playing on a model: which are running, and the pose they give each node.
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

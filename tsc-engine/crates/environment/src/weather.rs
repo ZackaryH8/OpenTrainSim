@@ -3,8 +3,8 @@
 use std::f32::consts::{PI, TAU};
 
 use world::{
-    CLEAR, EventChain, Fog, LoopMode, PRECIPITATION_RAIN, STORM, SilverLiningType,
-    SilverLiningWeather, WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType,
+    CLEAR, EventChain, Fog, LoopMode, STORM, SilverLiningType, SilverLiningWeather,
+    WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType,
 };
 
 use crate::{DAY, mix, mix3};
@@ -43,6 +43,9 @@ pub struct WeatherController {
     start: f32,
     running: Option<Running>,
     wanted: Option<String>,
+    /// SilverLining: the precipitation amount now, and the time of day it was last moved.
+    ramp: f32,
+    last_time: Option<f32>,
 }
 
 /// Minutes of time of day from `from` to `to`.
@@ -163,17 +166,10 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
     };
     let (from, to) = (of(from), of(to));
     let mut blended = blend(from, to, weight);
-    // The old clouds fade out as the new ones fade in.
-    let (old, new) = (
-        from.precipitation_density * (1.0 - weight),
-        to.precipitation_density * weight,
-    );
-    blended.precipitation_density = old.max(new);
-    blended.precipitation_type = match () {
-        () if new > old => to.precipitation_type,
-        () if old > 0.0 => from.precipitation_type,
-        () => PRECIPITATION_RAIN,
-    };
+    // The new type's precipitation is the target from the moment it starts; the amount only
+    // ramps towards it (in `WeatherController::update`), so it does not follow the blend.
+    blended.precipitation_density = to.precipitation_density;
+    blended.precipitation_type = to.precipitation_type;
     blended
 }
 
@@ -185,6 +181,8 @@ impl WeatherController {
             start: time,
             running: None,
             wanted: None,
+            ramp: 0.0,
+            last_time: None,
         }
     }
 
@@ -208,7 +206,26 @@ impl WeatherController {
         let passed = minutes(self.start, time);
         match &self.weather {
             // Rule 23: a chain is remembered but never runs.
-            WeatherBlueprint::SilverLining(weather) => silver_lining(weather, passed, sky_fog),
+            WeatherBlueprint::SilverLining(weather) => {
+                let mut result = silver_lining(weather, passed, sky_fog);
+                // `cSilverLiningWeather::Update` moves the amount by one unit per second.
+                // ASSUMPTION(Q101): the step is the game clock's time since the last call
+                // (the original's step source is unknown), and the camera is always inside the
+                // layers (they are infinite in every shipped file).
+                let step = self
+                    .last_time
+                    .map_or(0.0, |last| (time - last).rem_euclid(DAY))
+                    .min(DAY / 2.0);
+                self.last_time = Some(time);
+                let target = result.precipitation_density;
+                self.ramp = if target > self.ramp {
+                    (self.ramp + step).min(target)
+                } else {
+                    (self.ramp - step).max(target)
+                };
+                result.precipitation_density = self.ramp;
+                result
+            }
             WeatherBlueprint::Pattern(pattern) => {
                 let mut result = legacy(pattern, passed, sky_fog);
                 if self.running.is_none()
@@ -418,11 +435,17 @@ mod tests {
                 duration: 2.0,
             }],
             archetype: "eWeatherTypeRain".to_owned(),
+            ..Default::default()
         });
         let mut weather = WeatherController::new(weather, WeatherExtension::default(), 0.0);
         assert_eq!(weather.update(600.0, SKY).precipitation_density, 0.0);
+        // The new type's amount is the target as soon as its time has passed, and one second of
+        // clock is enough to reach a full one.
+        let start = weather.update(600.5, SKY);
+        assert_eq!(start.precipitation_density, 0.5);
         let half = weather.update(660.0, SKY);
-        assert_eq!((half.precipitation_density, half.darkening), (0.5, 0.5));
+        assert_eq!((half.precipitation_density, half.darkening), (1.0, 0.5));
+        // And back down at one unit per second when the type changes back.
         // A rain archetype does not make the ambient sounds rain: `Weather_Type` stays 0.
         assert_eq!((half.weather_type, half.fog), (CLEAR, SKY));
     }

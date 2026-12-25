@@ -1,3 +1,5 @@
+//! All the controls of one vehicle, and how a lever moves towards where it is sent.
+
 use crate::{Difficulty, Setting};
 
 /// The longest time one frame moves levers for, seconds (spec: "A slow frame moves levers by
