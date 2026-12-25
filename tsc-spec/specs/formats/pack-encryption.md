@@ -26,6 +26,11 @@ RC4 over the whole file. The key is the 16 bytes of MD5 over `phrase ‖ seed`:
 This is the same wrapper that the system's crypto provider is used for (IDA: MD5 hash, then
 `CryptDeriveKey` to RC4 with the default 128-bit key length).
 
+## Where the phrases are
+In the game's own `plugins/GameManagerVC64.dll` (also in `GameManagerDX12_VC64.dll` and `GameManagerVC.dll`): ten
+zero-ended texts of 20 characters, ROT13, 24 bytes apart, in seed order. No other row of ten has that shape in any of
+the three, so a loader can find them without their address. They are not written down here.
+
 ## Model blobs
 RC4 with key = MD5 of the pack's `EncryptionKey` (the string's bytes, no terminator). One continuous
 stream per file, starting at byte 0 of the first vertex buffer's blob: the vertex buffers in list

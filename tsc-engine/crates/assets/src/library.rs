@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::{Archive, Pak};
+use crate::{Archive, Pak, Phrases};
 
 /// The game's `Assets` folder. Finds files whatever the case of their names, and remembers what
 /// is in each folder, so files added later may not be found.
@@ -17,6 +17,7 @@ pub struct Library {
     root: PathBuf,
     folders: Mutex<HashMap<PathBuf, Arc<Folder>>>,
     keys: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
+    phrases: OnceLock<Option<Phrases>>,
     archives: Mutex<HashMap<PathBuf, Arc<Vec<Archive>>>>,
     paks: Mutex<HashMap<String, Option<Arc<Pak>>>>,
 }
@@ -30,6 +31,7 @@ impl Library {
             root: root.into(),
             folders: Mutex::default(),
             keys: Mutex::default(),
+            phrases: OnceLock::new(),
             archives: Mutex::default(),
             paks: Mutex::default(),
         }
@@ -226,10 +228,30 @@ impl Library {
 
     fn read_pack_key(&self, folder: &str) -> Option<Vec<u8>> {
         let blueprint = match self.find(&format!("{folder}/_.sbn")) {
-            Some(path) => crate::decrypt_sbn(&crate::read_file(&path).ok()?, "_.sbn"),
+            Some(path) => {
+                let phrases = self.phrases()?;
+                crate::decrypt_sbn(&crate::read_file(&path).ok()?, "_.sbn", phrases)
+            }
             None => crate::read_file(&self.find(&format!("{folder}/_.bin"))?).ok()?,
         };
         crate::read_pack_key(&blueprint).ok()
+    }
+
+    /// What unscrambles `_.sbn` files, read from the game beside this `Assets` folder the first
+    /// time it is needed and never saved.
+    fn phrases(&self) -> Option<&Phrases> {
+        self.phrases
+            .get_or_init(|| {
+                let found = self.root.parent().and_then(Phrases::of_game);
+                if found.is_none() {
+                    eprintln!(
+                        "the keys of add-on packs were not found in the game's plugins folder \
+                         (GameManagerVC64.dll): models of scrambled packs will not load"
+                    );
+                }
+                found
+            })
+            .as_ref()
     }
 
     /// The key for a model named as in blueprints, which starts with its provider and product.
@@ -324,6 +346,29 @@ pub(crate) fn split_texture(name: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs the game (RAILWORKS_DIR)"]
+    fn every_scrambled_pack_of_the_game_gives_its_key() {
+        let game = PathBuf::from(std::env::var_os("RAILWORKS_DIR").expect("RAILWORKS_DIR"));
+        let library = Library::new(game.join("Assets"));
+        let mut packs = 0;
+        for provider in library.list("").iter().filter(|path| path.is_dir()) {
+            let provider = provider.file_name().unwrap().to_string_lossy();
+            for product in library.list(&provider) {
+                let product = product.file_name().unwrap().to_string_lossy();
+                if library
+                    .find(&format!("{provider}/{product}/_.sbn"))
+                    .is_some()
+                {
+                    packs += 1;
+                    let key = library.pack_key(&provider, &product);
+                    assert!(key.is_some(), "{provider}/{product}");
+                }
+            }
+        }
+        assert!(packs > 0);
+    }
 
     #[test]
     fn finds_files_in_any_case() {

@@ -51,7 +51,7 @@ fix each.
 ## Never include
 
 - Game or add-on files (models, textures, sounds, blueprints, `.ap`, `.exe`, `.dll`), or keys taken
-  from them. The phrases already in `crates/assets/src/crypt.rs` are a deliberate exception: don't add more
+  from them: the engine reads those from the player's own copy when it runs
 - Decompiled code or pseudocode, IDA databases, or raw traces
 - Code translated line by line from the original: write your own design from the described behaviour
 

@@ -40,9 +40,10 @@ fn sbn_seed_of_the_pack_blueprint_name() {
 #[test]
 fn sbn_unscrambles_itself() {
     let data = b"SERZ some blueprint".to_vec();
-    let scrambled = decrypt_sbn(&data, "_.sbn");
+    let phrases = Phrases::find(&crate::phrases::tests::row()).unwrap();
+    let scrambled = decrypt_sbn(&data, "_.sbn", &phrases);
     assert_ne!(scrambled, data);
-    assert_eq!(decrypt_sbn(&scrambled, "_.sbn"), data);
+    assert_eq!(decrypt_sbn(&scrambled, "_.sbn", &phrases), data);
 }
 
 #[test]

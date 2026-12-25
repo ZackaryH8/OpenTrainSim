@@ -5,12 +5,12 @@
 //! Every pack with paid content has a `_.sbn` next to its models: a blueprint that is itself
 //! scrambled, and that holds the pack's `EncryptionKey`. The vertex and index blobs of the
 //! pack's models are scrambled with that key. Both use RC4; they differ in where the RC4 key
-//! comes from.
+//! comes from. The phrases for the `.sbn` key are read from the installed game.
 
 use serz::Element;
 use serz::lookup::text;
 
-use crate::Error;
+use crate::{Error, Phrases};
 
 /// RC4, as the system's cryptographic service provider does it.
 #[derive(Clone)]
@@ -54,20 +54,6 @@ pub fn model_stream(pack_key: &[u8]) -> Rc4 {
     Rc4::new(&md5(pack_key))
 }
 
-/// Strings that, by the seed, pick what goes in front of the seed in the key of a `.sbn` file.
-const SEED_PHRASES: [&str; 10] = [
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-    "removed-from-history",
-];
-
 /// The number a file name stands for, which picks the phrase and goes into the key.
 fn name_seed(name: &str) -> u32 {
     let hash = name.bytes().fold(0i32, |hash, byte| {
@@ -76,12 +62,11 @@ fn name_seed(name: &str) -> u32 {
     hash.wrapping_abs() as u32
 }
 
-/// Unscrambles a `.sbn` file, whose key depends only on its name (without the folder).
-pub fn decrypt_sbn(bytes: &[u8], name: &str) -> Vec<u8> {
+/// Unscrambles a `.sbn` file, whose key depends on its name (without the folder) and the game's
+/// phrases.
+pub fn decrypt_sbn(bytes: &[u8], name: &str, phrases: &Phrases) -> Vec<u8> {
     let seed = name_seed(name);
-    let mut input = SEED_PHRASES[seed as usize % SEED_PHRASES.len()]
-        .as_bytes()
-        .to_vec();
+    let mut input = phrases.pick(seed).to_vec();
     input.extend(seed.to_le_bytes());
     let mut data = bytes.to_vec();
     Rc4::new(&md5(&input)).apply(&mut data);

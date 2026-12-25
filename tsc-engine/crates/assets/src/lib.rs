@@ -15,6 +15,7 @@ mod library;
 mod model;
 mod pak;
 mod path;
+mod phrases;
 #[cfg(test)]
 mod testing;
 mod texture;
@@ -35,4 +36,5 @@ pub use model::{
 };
 pub use pak::{Pak, PakEntry, file_time};
 pub use path::{find_ignoring_case, resolve_texture};
+pub use phrases::Phrases;
 pub use texture::{Image, PixelFormat, Texture, read_texture};
