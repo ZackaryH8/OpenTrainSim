@@ -1,3 +1,5 @@
+//! The tree a SERZ file is read into: documents, elements, arrays and values.
+
 use std::sync::Arc;
 
 /// A whole SERZ file.

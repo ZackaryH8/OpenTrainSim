@@ -1,3 +1,5 @@
+//! The base library: `print`, `pairs`, `pcall`, `setmetatable` and the other global functions.
+
 use std::rc::Rc;
 
 use super::*;
@@ -203,52 +205,43 @@ pub fn open(l: &mut Lua) {
         let f = load_file(l, &name).map_err(|e| l.rt_error(e))?;
         l.call(f, vec![])
     });
-    let loaded = new_table();
-    {
-        let loaded = loaded.clone();
-        let package = new_table();
-        package
-            .borrow_mut()
-            .set_str("loaded", Value::Table(loaded.clone()));
-        l.set_global("package", Value::Table(package));
-        l.register("require", move |l, a| {
-            let name = string(l, &a, 0, "require")?;
-            let key = Value::Str(name.clone());
-            let have = loaded.borrow().get(&key);
-            if !have.is_nil() {
-                return Ok(vec![have]);
-            }
-            let n = String::from_utf8_lossy(&name).into_owned();
-            // the game searches `?;?.lua` only
-            let mut tried = Vec::new();
-            let mut found = None;
-            for path in [n.clone(), format!("{n}.lua")] {
-                match l.read_file.as_ref().and_then(|r| r(&path)) {
-                    Some(b) => {
-                        found = Some((path, b));
-                        break;
-                    }
-                    None => tried.push(path),
-                }
-            }
-            let Some((path, bytes)) = found else {
-                return Err(l.rt_error(format!("could not load package `{n}' from path `?;?.lua'")));
-            };
-            let f = l
-                .load(&bytes, &format!("@{path}"))
-                .map_err(|e| l.rt_error(e))?;
-            let r = l.call1(f, vec![Value::Str(name.clone())])?;
-            let have = loaded.borrow().get(&key);
-            let out = if have.is_nil() {
-                let v = if r.is_nil() { Value::Bool(true) } else { r };
-                let _ = loaded.borrow_mut().set(key, v.clone());
-                v
-            } else {
-                have
-            };
-            Ok(vec![out])
-        });
-    }
+    // What `require` has run is kept in the global `_LOADED`, found through the caller's globals:
+    // scripts that share this state but have their own globals each need their own.
+    l.set_global("_LOADED", Value::Table(new_table()));
+    l.register("require", |l, a| {
+        let name = string(l, &a, 0, "require")?;
+        let key = Value::Str(name.clone());
+        let globals = Value::Table(l.globals.clone());
+        let Value::Table(loaded) = l.index(&globals, &Value::str("_LOADED"))? else {
+            return Err(l.rt_error("`_LOADED' is not a table"));
+        };
+        let have = loaded.borrow().get(&key);
+        if have.truthy() {
+            return Ok(vec![have]);
+        }
+        let n = String::from_utf8_lossy(&name).into_owned();
+        // the game searches `?;?.lua` only
+        let found = [n.clone(), format!("{n}.lua")]
+            .into_iter()
+            .find_map(|path| Some((l.read_file.as_ref()?(&path)?, path)));
+        let Some((bytes, path)) = found else {
+            return Err(l.rt_error(format!("could not load package `{n}' from path `?;?.lua'")));
+        };
+        let f = l
+            .load(&bytes, &format!("@{path}"))
+            .map_err(|e| l.rt_error(e))?;
+        // The file can read its own name while it runs.
+        let outer = l.get_global("_REQUIREDNAME");
+        l.set_global("_REQUIREDNAME", key.clone());
+        let result = l.call1(f, vec![]);
+        l.set_global("_REQUIREDNAME", outer);
+        let mut value = result?;
+        if value.is_nil() {
+            value = Value::Bool(true);
+        }
+        let _ = loaded.borrow_mut().set(key, value.clone());
+        Ok(vec![value])
+    });
     let _ = Rc::new(());
 }
 

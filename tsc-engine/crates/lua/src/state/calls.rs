@@ -1,0 +1,187 @@
+//! The stack and call frames: growing the stack, upvalues, and calling a function.
+
+use super::*;
+
+impl Lua {
+    pub(super) fn ensure(&mut self, n: usize) -> LResult<()> {
+        if n > self.ex.stack.len() {
+            if n > MAX_STACK {
+                return Err(self.rt_error("stack overflow"));
+            }
+            self.ex.stack.resize(n + 64, Value::Nil);
+        }
+        Ok(())
+    }
+
+    pub(super) fn frame_top(&self) -> usize {
+        self.ex
+            .frames
+            .last()
+            .map(|f| f.base + f.cl.proto.max_stack as usize)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn find_upval(&mut self, idx: usize) -> UpRef {
+        let open = &self.ex.open;
+        let mut pos = open.len();
+        while pos > 0 {
+            match &*open[pos - 1].borrow() {
+                Upval::Open(i) if *i == idx => return open[pos - 1].clone(),
+                Upval::Open(i) if *i < idx => break,
+                _ => {}
+            }
+            pos -= 1;
+        }
+        let u = Rc::new(RefCell::new(Upval::Open(idx)));
+        self.ex.open.insert(pos, u.clone());
+        u
+    }
+
+    pub(super) fn close_upvals(&mut self, level: usize) {
+        while let Some(u) = self.ex.open.last() {
+            let idx = match &*u.borrow() {
+                Upval::Open(i) => *i,
+                Upval::Closed(_) => usize::MAX,
+            };
+            if idx != usize::MAX && idx < level {
+                break;
+            }
+            let u = self.ex.open.pop().unwrap();
+            if idx != usize::MAX {
+                let v = self.ex.stack.get(idx).cloned().unwrap_or_default();
+                *u.borrow_mut() = Upval::Closed(v);
+            }
+        }
+    }
+
+    pub(super) fn push_frame(
+        &mut self,
+        cl: Rc<Closure>,
+        func: usize,
+        nargs: usize,
+        nresults: i32,
+    ) -> LResult<()> {
+        if self.ex.frames.len() >= MAX_FRAMES {
+            return Err(self.rt_error("stack overflow"));
+        }
+        let p = cl.proto.clone();
+        let base = func + 1;
+        let np = p.num_params as usize;
+        self.ensure(base + p.max_stack as usize + np + 8)?;
+        // Compiled scripts of the game also have functions flagged 1 ("has arg") alone, whose
+        // `arg` table sits in the first register after the parameters.
+        if p.is_vararg & 3 != 0 {
+            let extra: Vec<Value> = if nargs > np {
+                self.ex.stack[base + np..base + nargs].to_vec()
+            } else {
+                vec![]
+            };
+            for i in nargs..np {
+                self.ex.stack[base + i] = Value::Nil;
+            }
+            let mut t = Table::with_capacity(extra.len(), 1);
+            let n = extra.len();
+            for (i, v) in extra.into_iter().enumerate() {
+                t.set_int(i + 1, v);
+            }
+            t.set_str("n", Value::Num(n as f32));
+            self.ex.stack[base + np] = Value::Table(Rc::new(RefCell::new(t)));
+        } else {
+            for i in nargs..np {
+                self.ex.stack[base + i] = Value::Nil;
+            }
+        }
+        self.ex.frames.push(Frame {
+            cl,
+            func,
+            base,
+            pc: 0,
+            nresults,
+        });
+        Ok(())
+    }
+
+    pub(super) fn place_results(
+        &mut self,
+        func: usize,
+        rets: Vec<Value>,
+        nres: i32,
+    ) -> LResult<()> {
+        if nres < 0 {
+            self.ensure(func + rets.len() + 1)?;
+            self.ex.ret_top = func + rets.len();
+            for (i, v) in rets.into_iter().enumerate() {
+                self.ex.stack[func + i] = v;
+            }
+        } else {
+            let n = nres as usize;
+            self.ensure(func + n + 1)?;
+            let mut it = rets.into_iter();
+            for i in 0..n {
+                self.ex.stack[func + i] = it.next().unwrap_or(Value::Nil);
+            }
+        }
+        Ok(())
+    }
+
+    /// Call any value with arguments and collect every result. Errors unwind the Lua stack.
+    pub fn call(&mut self, f: Value, mut args: Vec<Value>) -> LResult<Vec<Value>> {
+        if self.c_depth >= MAX_C_DEPTH {
+            return Err(self.rt_error("C stack overflow"));
+        }
+        let mut f = f;
+        for _ in 0..8 {
+            match &f {
+                Value::Native(n) => {
+                    let n = n.clone();
+                    self.c_depth += 1;
+                    let r = (n.f)(self, args);
+                    self.c_depth -= 1;
+                    return r;
+                }
+                Value::Func(cl) => {
+                    let cl = cl.clone();
+                    let top = self.frame_top();
+                    let depth = self.ex.frames.len();
+                    self.ensure(top + args.len() + 2)?;
+                    let nargs = args.len();
+                    for (i, a) in args.into_iter().enumerate() {
+                        self.ex.stack[top + 1 + i] = a;
+                    }
+                    self.push_frame(cl, top, nargs, -1)?;
+                    self.c_depth += 1;
+                    let r = self.execute(depth);
+                    self.c_depth -= 1;
+                    return match r {
+                        Ok(()) => Ok(self.ex.stack[top..self.ex.ret_top].to_vec()),
+                        Err(e) => {
+                            self.ex.frames.truncate(depth);
+                            self.close_upvals(top);
+                            Err(match e {
+                                Throw::Yield(_) => {
+                                    Throw::msg("attempt to yield across a call boundary")
+                                }
+                                e => e,
+                            })
+                        }
+                    };
+                }
+                other => {
+                    let h = self.metamethod(other, &self.names.call);
+                    if h.is_nil() {
+                        return Err(
+                            self.rt_error(format!("attempt to call a {} value", other.type_name()))
+                        );
+                    }
+                    args.insert(0, f.clone());
+                    f = h;
+                }
+            }
+        }
+        Err(self.rt_error("'__call' chain too long"))
+    }
+
+    pub fn call1(&mut self, f: Value, args: Vec<Value>) -> LResult<Value> {
+        Ok(self.call(f, args)?.into_iter().next().unwrap_or(Value::Nil))
+    }
+}

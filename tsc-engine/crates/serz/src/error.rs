@@ -1,3 +1,5 @@
+//! The errors reading a SERZ file.
+
 use std::fmt;
 
 /// Why a file could not be read, and where.

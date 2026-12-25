@@ -1,3 +1,5 @@
+//! Writes a document as the binary SERZ format.
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;

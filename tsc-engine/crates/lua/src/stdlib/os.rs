@@ -1,3 +1,5 @@
+//! The `os` library: `time`, `clock` and `difftime`; `date` and `getenv` give nothing.
+
 use super::*;
 
 pub fn open(l: &mut Lua) {

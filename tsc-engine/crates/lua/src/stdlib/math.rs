@@ -1,3 +1,5 @@
+//! The `math` library.
+
 use super::*;
 
 fn unary(l: &mut Lua, _t: &str, _n: &'static str) {

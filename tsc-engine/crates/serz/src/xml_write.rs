@@ -1,3 +1,5 @@
+//! Writes a document as XML.
+
 use std::fmt::Write;
 
 use crate::{Array, Document, Element, Node, Value};

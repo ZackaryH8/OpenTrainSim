@@ -1,3 +1,5 @@
+//! Reads the XML form of a SERZ document.
+
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;

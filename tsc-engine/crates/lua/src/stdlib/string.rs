@@ -1,3 +1,5 @@
+//! The `string` library: `format`, `find`, `gsub` and the rest.
+
 use std::cell::Cell;
 use std::rc::Rc;
 

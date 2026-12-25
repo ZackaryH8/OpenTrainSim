@@ -1,3 +1,5 @@
+//! The `table` library.
+
 use super::*;
 
 fn merge_sort(l: &mut Lua, v: Vec<Value>, cmp: &Option<Value>) -> LResult<Vec<Value>> {

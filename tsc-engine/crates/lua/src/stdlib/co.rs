@@ -1,3 +1,5 @@
+//! The `coroutine` library.
+
 use super::*;
 
 pub fn open(l: &mut Lua) {

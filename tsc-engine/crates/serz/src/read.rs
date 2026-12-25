@@ -1,3 +1,5 @@
+//! Reads the binary SERZ format into a document (spec: `serz.md`).
+
 use std::sync::Arc;
 
 use crate::{Array, Document, Element, Error, ErrorKind, Node, SizeHint, Value, ValueType};
