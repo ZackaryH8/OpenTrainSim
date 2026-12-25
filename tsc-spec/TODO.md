@@ -9,7 +9,7 @@ Method: find the class vtable (`??_7<Class>@@6B@`), diff slots against the base,
 Skip editor and render classes (`*Editing`, `*Renderer`, `*Gizmo`, `*Save`, `kWin::`). Do in order.
 
 - **G02** Plugin initialisers: unnamed callers of `cSingletonManager::Register`, managers per plugin, interface id lookup → architecture.md
-- **G07** Signalling: spec written (specs/signalling.md). Left: capture with AI trains or coupling (messages 10/11, link-0 rule); `cConsist::vf90`; message 0 call site; `SendConsistMessage` route → signalling.md
+- **G07** Signalling: specified and implemented. Left: capture with AI trains or coupling (10/11); link `SpeedLimit` unit and `ApproachControl` values from a route that has them → signalling.md. Level crossings: specified; capture a drive over one (`OnConsistApproach` args, `SetState`) → level-crossings.md
 - **G08** Dispatcher and driver AI (both dispatcher versions: why?) → ai-traffic.md
 - **G09** Scenarios: `cScenarioManager`, `cScenarioAction*`, `cScenarioCareer` → scenarios.md
 - **G10** Distant trains: `cSimLiteEngine*`, `cSimLiteVehicle` → physics.md

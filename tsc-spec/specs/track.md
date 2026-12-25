@@ -244,8 +244,16 @@ Evidence: static analysis in IDA (2026-12-21); nothing traced.
 
 1. The limit at a place is the `DefaultSpeedLimit` of the track rules blueprint laid there, unless a speed
    limit stretch (`cTrackNetworkSpeedLimit`) covers it. Each has a primary value and a secondary one for
-   slower trains. A flag read from the consist picks which (guess: passenger or freight).
+   slower trains. The driver's `ServiceClass` picks which: classes 4-7 (High-speed, Express, Standard and Low-speed
+   freight) get the **secondary** value, every other class (and a vehicle with no driver) the **primary** one
+   (`cDriver::vf25` 0x1808BFDE0 -> flag passed to `NetworkProperties::GetLineSpeedLimitLowest` 0x1811B9A80; the stretch
+   holds primary at +0x3C and secondary at +0x40, the lowest value is returned). Values: see bin-scenario.md "Driver
+   instruction targets".
 2. Both are in the unit of the track rules (`SpeedUnitValue`): mph (x 0.44704 to m/s) or km/h (x 1/3.6).
+2a. **The speed limit shown (HUD, `GetCurrentSpeedLimit`)** is the **lowest** limit (primary or secondary by rule 1) over the
+   stretch of track under the whole train: `GetLineSpeedLimitLowest` takes the leading follower and the consist length
+   (`cConsist::vf64` -> the physics consist's length) and returns the minimum. The same call is made by
+   `cRailVehicle::Lua_GetCurrentSpeedLimit` 0x180C12D90 and the HUD container code 0x180EFF7D0.
 3. `GetNextSpeedLimit` searches from the vehicle's **own** front follower forwards, or from its rear
    follower turned round backwards, starting `minDistance` further on, ribbon by ribbon as points are set.
 4. What counts first: a limit different from the one at the start (type 1); a speed sign within about
@@ -253,6 +261,26 @@ Evidence: static analysis in IDA (2026-12-21); nothing traced.
    the track (type 0, limit 0). Nothing within range: type -1, and the distance given is `maxDistance`.
 5. Curvature is that of the curve under the follower (0 on straights), negated when the follower runs
    against the ribbon: positive is to the right of the way it faces.
+
+## Wires in lofts (`cCurveCatenary`)
+
+Seen from above a wire is a straight. What it does in height depends on the section blueprint's
+`SpecialCurve` (enum: eWire 4, eCatenary 5, eCompoundCatenary 6). Heights are relative to the ribbon's
+height at that distance, which is where the hanging (messenger) wire is held up.
+
+- **eWire** (hanging wire; `ACat_wire_02`, return wires, pylon wires): at fraction t of the curve's length
+  it is `A0.y + (A1.y − A0.y)·t + s·(cosh((2t − 1)/s) − cosh(1/s))` above the ribbon, with `s` = CurveScale
+  and `A0`/`A1` = StartOffsetA / EndOffsetA. The dip does not depend on the span: at s = 0.75 it is 0.77 m
+  in the middle, 0.54 m on average. Built at 0x1809D6340 (`LoftCatenary::BuildHangingWire`, 8 steps).
+- **eCatenary** (contact wire; `ACat_wire_01`, `Wires\ohle_contact_wire`): drawn straight from
+  StartOffsetB to EndOffsetB, which are x, y, z, w added to the ribbon point (on King's Lynn y is −0.16 to
+  −1.74 and x, z are millimetres). Droppers are drawn every length/6 m (at least 4 steps, not at the ends)
+  between the contact wire and a hanging wire computed as above from the A offsets; if that would come
+  within 5 cm of the contact wire anywhere, its scale grows by a quarter of `s` and it is tried again
+  (up to 8 times). The same builder draws that hanging wire (a second polyline through the
+  flattened points), so a contact wire ribbon is all three: contact wire, hanging wire, droppers.
+  There is no separate eWire ribbon over it. Built at 0x1809D6750.
+- eCompoundCatenary: 0x1809D7190, not read yet.
 
 ## IDA references
 | Rule | Function | Address | What is there |

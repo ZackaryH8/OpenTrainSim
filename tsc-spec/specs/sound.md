@@ -25,8 +25,19 @@ A proxy holds named `(current, previous)` pairs.
 - Built in, set every update (source alive only): `ListenerDistanceSquared` (3D, listener 0, m²),
   `Speed`, `AbsoluteSpeed`.
 - Loops and oneshots whose controller does not exist do nothing. A modifier whose controller
-  is missing is undefined in the original (it multiplies by an uninitialised value);
-  the engine skips it.
+  is missing multiplies by 1 (all three kinds: the curve is not evaluated; the linear one also
+  logs an error). Confirmed in IDA (QUESTIONS Q36); the old "uninitialised value" reading was wrong.
+- A modifier with `ControllerIsGlobal` reads the global controller bank (below) instead of the
+  proxy's controllers; a global controller that does not exist also gives factor 1.
+
+### Global controllers
+One bank for the whole sound system (the sound system's +0x148 object, `cGlobalControl`), set by the
+game, readable by modifiers (`ControllerIsGlobal`) and by ambient controls. Known entries:
+`Minutes_Since_Midnight` (integer minutes of the time of day, set by `cSoundManager` 0x180d1fa80 when the
+minute changes), `Current_Season` (0 spring ... 3 winter, set by `cTimeOfDay::vf23` 0x18060d2e0; the
+value can reach 4, which no ambient filter accepts), `Weather_Type` (environment.md, "Weather sound
+controllers"), `WindSpeed`, `RainDensity`, `SleetDensity`, `HailDensity`, `SnowDensity` (same place), and
+the volume options (three setters at 0x180d15400, 0x180d15460, 0x180d154c0, each clamping to 0..1).
 
 ## Proxy update
 1. Active iff enabled and (source not alive, or `ActivationDistance² > distance²`).
@@ -52,12 +63,14 @@ fires if `prev>b` and `cur<=b` (so from a non-multiple the nearest multiple belo
 reproduced). 8 both, increasing tested first. Only one sound per update.
 
 ## Starting a sound
-1. A random sound picks `r = rand(0, Σlikelihood)` and takes the first sample whose running sum
-   exceeds `r`, else the last. (Σ as the total is inferred from the field read, not proven.)
+1. A random sound picks `r = rand(0, T)` and takes the first sample whose running sum
+   exceeds `r`, else the last. `T` is a float at +0x50 of the random sound object (size 0x58); the
+   constructor does not set it, it is not a serialised property and no writer was found in the
+   sound library, so "T = sum of the likelihoods" is still an inference (Q37).
 2. The sample must be loaded.
 3. Group: the loop's or oneshot's own group, else the sound's. Room if `count < max`; otherwise
-   RejectNew refuses, StopOldest stops the first, StopNewest the last (value 2 is
-   inferred from the pattern).
+   RejectNew (0) refuses, StopOldest (1) stops the first, StopNewest (2) the last. The values
+   are from the enum table `kLoud::eInstanceExceededAction` at 0x181637da0 (Q37).
 4. Volume: `VolumeVariation > 0` gives `clamp(base + rand(-var, var), 0, 1)`. Pitch:
    `PitchShiftVariation > 0` gives `max(0, base · 2^rand(-var, var))`.
 5. Voice: a free source, else the least important playing one is taken, unless the new one is
@@ -69,8 +82,11 @@ RNG: `seed = seed·214013 + 2531011` (u32, starts 0); `r = (seed>>16) & 0x7FFF`;
 ## Per frame, per instance
 - Distance: X and Z only, to the nearest listener.
 - Importance = `(1 - min(1, dist / min(2000, NoFutherAttenuationDist))) · priority`.
-- Modifier volume and pitch start at 1; each modifier multiplies in: Volume and Pitch modifiers
-  by `curve(controller)`, Linear volume by the raw controller (no clamp). A null curve does nothing.
+- Modifier volume and pitch start at 1; each modifier multiplies in: a Volume modifier by
+  `clamp(curve(controller), 0, 1)`, a Pitch modifier by `curve(controller)` (no clamp), a Linear volume
+  modifier by `clamp(controller, 0, 1)` (an out-of-range controller logs an error first; read in
+  `cLinearVolumeModifier::applyModifier` 0x1807af820, `cVolumeCurveModifier::vf1` 0x1807afdf0, `cPitchCurveModifier::vf1`
+  0x1807afbe0). So each volume modifier is clamped on its own, before the product. A null curve does nothing.
 - `gain = clamp(base,0..1) · clamp(modifier,0..1) · distance gain`;
   `pitch = max(0,base) · max(0,modifier)` (not capped).
 - Distance gain (OpenAL): `ref / (ref + rolloff · (clamp(d, ref, max) - ref))`, `ref` =
@@ -142,24 +158,78 @@ sound component sets:
   for a sound component).
 - Bogies set `JointCount`, `Curvature`, `Acceleration`; the consist sources `DistanceToConsist`
   and `JetFighter` (sound-train.md).
-- Lua `SetParameter(name, value)` sets a controller directly. Which sound component of the
-  vehicle it reaches when a child name is given is not traced (QUESTIONS Q56).
-- Named at call sites but not researched: `WindSpeed`, `RainDensity`, `SleetDensity`,
-  `HailDensity`, `SnowDensity`, `CouplingState`, `DerailImpactCount`, `SwitchingProgress`,
-  `TrafficReleaseInterval`, `ObjectRadius`, `FrontEndLoop`, `ScenarioTrigger`, `NextSoundTime`,
-  and the steam ones.
+- Lua `SetParameter(name, value)` is a call on one entity (`Call("<child>:SetParameter", ...)`): it reaches
+  only the sound component of that child entity (its proxy, through the component interface), by a
+  plain `set`. It does nothing if that child has no sound component or the component has no proxy at
+  that moment (`cSoundComponent::Lua_SetParameter` 0x180d1d5e0). It does not go to the other components
+  of the vehicle (Q56).
+- `ControlType` is the difficulty option: 0 StopGo, 1 Intermediate, 2 Expert (enum `iEngineSim::eControlType`;
+  `IsExpertMode` is "== 2"). It is the player profile's value, not per scenario (Q58).
+- Weather proxy and junction, coupling, derailment controllers: see environment.md ("Weather sound
+  controllers") and sound-train.md ("Junction, coupling and derailment controllers").
+- `NextSoundTime`: a controller of the random ambient proxy control (`cRandomAmbientProxyControl::vf1`
+  0x180d28200): when sim time exceeds it, its sound is started and the controller becomes
+  `now + interval + a random draw` (the draw's range was not read).
+- Named at call sites but not researched: `TrafficReleaseInterval`, `ObjectRadius` (`cRadiusOneshot`),
+  `FrontEndLoop`, `ScenarioTrigger` (UI), and the steam ones.
+
+## Sounds by the line
+A scenery entity whose blueprint is a `cSoundBlueprint`, or holds one as a child, gives a `cSoundComponent` like a
+vehicle's: not a rail vehicle, so it runs while active, hears the ambient volume (group mask 7), and is enabled only
+within 3 tiles of the camera's. Its root is the scenery entity, so an animated one (diggers, forklifts) feeds
+`AnimationTime_<name>`. On the Great Western route (`00000001…`) there are some 400, all `Type` `Ambient`, their
+controls `ambient loop` / `ambient oneshot` ones with `ActivationDistance` 10 to 800 m.
+
+The station controls (`AMB_ST_*`) have `ActivationDistance` 10 m, although their loop ranges over
+`ListenerDistanceSquared` up to 2,850,000 (1.7 km). `.proxyxml` and `.proxybin` agree, and `cProxy::update` applies the
+distance to ambient controls like any other, so by the code a station is heard only within 10 m (QUESTIONS Q90).
+Re-read in IDA: `cProxy::update` 0x1807b4260 makes a proxy with a live source inactive when
+`ActivationDistance² <= distance²` (distance² = 3D, listener 0, to the source matrix); the ambient
+control uses the same path (it derives `cProxyControl`). Not heard-checked in the game.
 
 ## Differences
 See DIFFERENCES.md: the engine mixes in software, uses constant-power panning for mono, the
 voice limit is configurable, and loop points count frames.
 
+## Ambient controls (`cAmbientAudioControl`)
+A proxy control whose `AmbientLoop` list (`cAmbientSoundLooped`) and `AmbientRandomOneshot` list
+(`cAmbientSoundRandomOneshot`) each have: `PlayState`, a `Sound`, a `ModifierChain`, `Weathers`
+(`Clear`, `Overcast`, `Rain`, `Storm`), `Seasons` (`Spring`, `Summer`, `Autumn`, `Winter`),
+`StartHour`/`StartMinute`/`EndHour`/`EndMinute`, `ControllerName` with `ActiveRangeStartValue` and
+`ActiveRangeEndValue`; oneshots also `Delay` and `RandomDelayVariation`. Read in IDA (Q33).
+- **Filter** (`cAmbientSoundBase::matchesNow` 0x180d25780): true iff `Weathers[Weather_Type]`, `Seasons[Current_Season]`
+  and `start <= Minutes_Since_Midnight <= end`, with start = 60·StartHour + StartMinute and end likewise (post-load,
+  0x180d25800). Those three values are read from the global controllers (above) each update, as integers. There
+  is no wrap past midnight (a start after the end never matches). `Weather_Type` outside 0..3 or
+  `Current_Season` outside 0..3 never matches.
+- **Loop** (`cAmbientSoundLooped::update` 0x180d258c0), each update of an active proxy: if the play state
+  does not allow, or the named controller exists and is outside the active range (an empty or missing
+  controller name means no range test), a running instance is stopped. Otherwise: filter true and no
+  instance, start one (the instance is a looped sound; the sound's own group applies); filter false and an
+  instance, stop it. Deactivating the proxy (`cAmbientAudioControl::onDeactivate`) stops every loop.
+- **Random oneshot**: only one oneshot per proxy is "armed" at a time. Each proxy keeps one float per
+  oneshot, FLT_MAX at creation (`initProxyData`). When the proxy goes from inactive to active
+  (`onActivate`), and again each time an armed oneshot fires, `pickRandomOneshot` (0x180d26700) takes all
+  oneshots whose filter is true now, picks one with the global RNG (seeded from the performance counter
+  in the original; any uniform pick will do), and arms it for `now + Delay + rand(-RandomDelayVariation,
+  +RandomDelayVariation)` (`scheduleNext` 0x180d25d50; `now` = sim time). Per update, an armed oneshot fires when
+  `now >= armed time` and its play state allows (`tryFire` 0x180d25ca0): it starts its sound once, the armed
+  time becomes FLT_MAX, and the next one is picked and armed. If no oneshot matches at that moment nothing is
+  armed until the proxy next becomes active. A oneshot's `ControllerName` and active range are **not** used,
+  and the filter is only tested when picking, not when firing.
+- `cRandomAmbientProxyControl` (0x180d28200) is a different control: see Not researched.
+
 ## Not researched yet (**unverified**)
-- Ambient controls (`cAmbientAudioControl`: `AmbientLoop`, `AmbientRandomOneshot` with delay,
-  weather, season and hour filters).
 - `cRadiusOneshot`, the Lua proxy control, steam exhaust logic, track/weather/junction/traffic/UI
   controls beyond their controller names.
-- The `cue ` chunk's "start" label (stored by the loader, use unknown).
-- How a vehicle's `ProxyName`/`Type` pick the control file and which object gets which proxy.
+- The `cue ` chunk's "start" label: the loader stores its byte offset (cue sample offset · channels ·
+  bytes per sample) in the sample at +0x60 and exposes it as seconds (`cSampleWav::getCueStartSeconds`
+  0x1807b7930, `getSecondsAfterCueStart` 0x1807b7960); no caller was found in the instance, buffer or
+  output code, so it appears unused (Q35).
+- Which object gets which proxy beyond sound components, bogies and consist sources (sound-train.md).
+  A sound component's file is `Assets\<dir>\<ProxyName>.proxyxml`, loaded by `cProxyControlLoadSync::vf3`
+  0x1807b7110 (`<dir>` is "." for sound components); `Type` does not choose the file, only the
+  camera and cab behaviour (Q35).
 - The global modifier chain bank (`cGroupBank`): no shipped control file refers to it.
 
 ## IDA references
@@ -185,4 +255,10 @@ voice limit is configurable, and loop points count frames.
 | System update, play-state bits | `kLoud::cSoundSystem::update` 0x1807a0000; `isState` 0x1807a0600; `setState` 0x1807a0630; `clearState` 0x1807a0660 |
 | In-cab flag | `cRailSimSoundSystem::setInCab` 0x180d14960 |
 | Initial controller values | `cSoundComponent::setInitalValues` 0x180d1dbb0 |
+| Ambient controls | `cAmbientAudioControl::update` 0x180d25e80, `initProxyData` 0x180d260d0, `onActivate` 0x180d262a0, `onDeactivate` 0x180d26330; `cAmbientSoundLooped::update` 0x180d258c0; `cAmbientSoundBase::matchesNow` 0x180d25780; `cAmbientSoundRandomOneshot::tryFire` 0x180d25ca0, `scheduleNext` 0x180d25d50; `cAmbientAudioControl::pickRandomOneshot` 0x180d26700 |
+| Modifiers | `kLoud::cModifierChain::applyModifiers` 0x1807ac5f0; `cLinearVolumeModifier::applyModifier` 0x1807af820; `cVolumeCurveModifier::vf1` 0x1807afdf0; `cPitchCurveModifier::vf1` 0x1807afbe0 |
+| Play-state test | `kLoud::cPlayStateMask::matchesCurrentState` 0x1807adbb0 |
+| Group action enum | `kLoud::eInstanceExceededAction` table at 0x181637da0 |
+| Control file load | `cProxyControlLoadSync::vf3` 0x1807b7110 (path `Assets\<dir>\<name>.proxyxml`) |
+| Lua `SetParameter` | `cSoundComponent::Lua_SetParameter` 0x180d1d5e0 |
 | Sample loader | `kLoud::cSampleWav` 0x1807b7af0; `postLoad` in `cSampleWavPcOAl` |

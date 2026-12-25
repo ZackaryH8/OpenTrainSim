@@ -41,15 +41,22 @@ Subsystem: (tbd)
 
 ## Edge cases
 - A character with no entry in the texture set leaves that texture unchanged.
+- **Nothing written.** A scenery model with a primary named texture set starts with its text marked changed (the
+  constructor sets the dword at `+0xA8` to `0x10001`, so the flag byte `+0xAA` is 1), and both texts empty. Its first
+  render applies `""` to both sets, so every `primarydigits_C` and `secondarydigits_C` group is hidden: an unwritten
+  number plate is blank, not the model's own placeholder digits. A model whose primary texture set fails to load
+  collects no digits nodes and is left as modelled.
 
 ## Evidence
 Confidence: static analysis
 - community TypeScript typings for the RailWorks API (local copy; origin URL not recorded)
 - IDA: `cSceneryRender::Lua_SetText` (1808E7950) passes the text to the child renderer with the
-  key `PrimaryText` or `SecondaryText`; `vf4_o72` (1808E6910) stores it; `sub_1808EAFE0`
-  applies it (character order, node choice, missing entries), matching slots by name suffix
-  through `sub_1809F1100`; `sub_1808EA5C0` finds the
-  `primarydigits_1..32` nodes.
+  key `PrimaryText` or `SecondaryText`; `vf4_o72` (1808E6910) and `cSceneryRender::StoreText` (1808EAFB0) store it and set the
+  changed flag `+0xAA`; `cSceneryRender::ApplyText` (1808EAFE0, from `cSceneryRender::vf3_o48` and
+  `cAnimObjectRender::vf3_o56`) applies it only while that flag is set (character order, node choice, missing entries), matching slots by name suffix
+  through `sub_1809F1100`; `cSceneryRender::SetupTextNodes`
+  (1808EA5C0, from `cSceneryRender::vf20`) loads the texture sets and finds the
+  `primarydigits_1..32`/`secondarydigits_1..32` nodes; the constructor (1808E4900) starts the flag at 1.
 - AP Class 365 script `c365-numbers.lua` and its number decal model; viewer pictures of all four
   cars of a unit show the numbers the script computes.
 

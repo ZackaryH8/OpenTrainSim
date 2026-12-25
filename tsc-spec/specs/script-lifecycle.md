@@ -60,6 +60,11 @@ what arguments.
 16. After a resume, the saved control values are reported through `OnControlValueChange`
     *before* the first `Update` (C: 0.8 s before). In a fresh start the first reports come after it.
 
+17. **Errors** (IDA, Q20; messages go to the game's trace log only, never on screen):
+    - Top level of the file: `cScriptState::LoadScript` (0x180d0c530) runs the chunk with `lua_pcall`. On an error it keeps the message and returns false; `cScriptInstance::Create` returns false and `cScriptManager::CreateScriptInstance` (0x180d02f50) destroys the instance, so **no script exists**: no `Initialise`, no `Update`. `cScriptComponent::preSetup` (0x180d08aa0) traces "Error creating instance of script <name>".
+    - `Initialise`: absent is fine (`cScriptState::CallInitialise`, 0x180d0d390, returns true). An error inside it makes `ExecuteFunction` (0x180d0cdf0) trace `error in "<script>" running function : <lua message>` and return false; `cScriptComponent::RunInitialise` (0x180d095f0) traces "Error calling Initialise function" and returns true anyway, so the script stays loaded and later callbacks run.
+    - Any other callback (`Update`, `OnControlValueChange`...): the same `ExecuteFunction` trace; the script stays. A failing `OnControlValueChange` makes the game apply the value itself (controls rule 7).
+
 ## Timing
 - Order for an engine: load, `Initialise`, first `Update`, then the first
   `OnControlValueChange` calls.
@@ -92,6 +97,8 @@ From `luaapi-scenario-20261219` (one tutorial):
   `TestCondition` only when a condition check began.
 - `TestCondition` runs once per tick until it returns a value other than 0.
 
+**SysCall targets** (IDA, Q73): the scenario script is an ordinary script component made by `cScriptComponent::preSetup`. `cScenarioProperties::ResolveSysCallTarget` (0x180cf1930) resolves a target name in this order: (1) the scenario's registry of named objects (a name-keyed map in `cScenarioProperties` at +864, filled by `cScenarioProperties::vf87`, 0x180cf13e0; the object is looked up through the scenery manager); (2) the literal `PlayerEngine`, the vehicle the player's consist is driving; (3) a vehicle by running number through the consist manager. So other objects of the scenario that carry a registered name are known to `SysCall`. Why the trace shows two loads is not found: nothing in the scenario script path loads twice (the single loader is `preSetup`), so the first state is probably a different pass (a preview or editor load) and the engine may load it once.
+
 **What raises `OnEvent`** (static): the player's instructions in `Scenario.bin` name a `SuccessEvent`. A
 `cTriggerInstruction` notes the time on its first update (`StartTime`, 0 meaning not yet) and completes once the
 time exceeds that by `SecondsDelay` (`cTriggerInstruction::vf32`, 0x1808cd800). Tutorials start with a run of
@@ -108,7 +115,6 @@ scripted scenarios with a placed train). Its `FrontFollower` is at the front of 
 - Restarting a scenario: the same as resuming? C contains only one reload, a resume.
 - What makes the game move a script to the end of the update list?
 - Does `dt` follow the simulation speed-up setting?
-- An error in `Update` does not stop later calls ([Lua runtime](lua-runtime.md), rule 8). Is it the same for `Initialise`?
 - Is index ever anything but 0 in `OnControlValueChange`?
 - Camera callbacks: selecting camera 2 called nothing, but this train's scripts may not
   have any.

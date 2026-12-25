@@ -1,7 +1,7 @@
 # SetCrossingState
 
 Status: draft
-Script types: level crossing (inferred, unconfirmed)
+Script types: level crossing
 Direction: called by script
 Subsystem: (tbd)
 
@@ -36,4 +36,4 @@ Name: registered in GameManagerVC64.dll. Trace: offered by Level crossing (S02 c
 - `Network::cLevelCrossingComponent::Lua_SetCrossingState` 0x180b05bf0
 
 ## Open questions
-- Names of states 1, 3 and 4.
+None. Names of the states and the rest of the crossing: [../level-crossings.md](../level-crossings.md).

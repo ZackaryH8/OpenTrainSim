@@ -132,7 +132,15 @@ Fields of `cWeatherPatternBP`:
 The weather controller hands start, end and colour to `cGraphicsEngine::SetFog`, which stores the
 density 1 / (end − start). The shaders that fog do it by `1 − exp(−density · distance)`
 (`PostTrainVolumetricFog.fx`, `TrainGlass.fx`), towards the fog colour; neither uses the start.
-That the stored density is their `FOGDENSITY` is inferred. `SetFog` also fogs the sky, only when
+`SetFog` (0x1809080A0) stores start (+0x110), end (+0x114), density `1.0 / (end - start)` (+0x118) and the colour
+(+0x11C); it pushes the density to the global shader-constant block as float slot 0 (and the colour as vector slot 0),
+and the shader parameter binder (0x180778675) names slot 0 `FOGDENSITY`, so the shaders get exactly that density: the
+stored density is their `FOGDENSITY` (confirmed by the binding, not seen in a frame). Start and end are **also**
+written as the fixed-function render states (`cGraphicsEngine::vf14`, 0x1809065D0: D3DRS_FOGENABLE, FOGCOLOR,
+FOGTABLEMODE = linear, FOGSTART, FOGEND), so geometry drawn without a fogging shader gets linear fog
+`(end - d) / (end - start)` and does use the start. With exponential fog and 1000 to 2000 m, 63% of the fog colour is
+reached at 1000 m and 86% at 2000 m: that is as the original does it (still not compared with a screenshot).
+`SetFog` also fogs the sky, only when
 the end is under 1000 m: with v = clamp01((1000 − end)/1000), the amount is 2v³ + 3v² (limit taken
 as 1).
 
@@ -165,6 +173,25 @@ type fields above but `PrecipitationType` and `CloudType`, and `PrecipitationDes
     earlier `T` if it was already stopping). The new one starts on the update after the old one is gone.
 23. With a SilverLining weather the chain is remembered but never runs.
 
+## Weather sound controllers
+`cWeatherController::Update` (0x1809ad6e0) feeds the sound system (sound.md, "Global controllers"). Read in IDA (Q34, Q70).
+- **Weather proxy** (the pattern's `AudioControl`), and the same names as global controllers, every frame:
+  `WindSpeed` = the blended wind speed (SilverLining: its wind speed); `RainDensity`, `SleetDensity`,
+  `HailDensity`, `SnowDensity` = the precipitation density, in the channel of the precipitation type
+  (rain 0, sleet 1, hail 2, snow 3), the others 0. Legacy density: `(1 - w)·d1·(1 - c)` for the pattern
+  weather plus `w·d2·(1 - c)` for the event overlay, each into its type's channel (`w`, `c` as in rules 14 and 21).
+- **`Weather_Type`** (global, used only by ambient sound filters) is the **index of the current weather event's type**
+  in the legacy pattern: 0 clear, 1 overcast, 2 rain, 3 storm. It is written only when the event index changes
+  (and 0 at start), by the legacy branch of `Update`. It does not depend on the archetype. With SilverLining
+  active the branch never runs, so `Weather_Type` stays 0 (clear) for the whole session. With SilverLining off, the
+  substitute pattern (rule 10) drives it through its `WeatherEvent` list, which for the shipped files starts like this
+  (first event first, then the pattern repeats the listed sequence once; see rule 12):
+  `RW_Clear` clear; `RW_Cloudy`, `RW_Night_Cloudy` clear, overcast, ...; `RW_Overcast`, `RW_Night_Overcast`
+  overcast, clear, ...; `RW_Overcast_HeavyRain` overcast, clear, rain, ...; `RW_Stormy_HeavyRain` rain,
+  overcast, clear, ...; `RW_Foggy`, `RW_Foggy_Snow`, `RW_Night_Foggy` rain, overcast, clear, ...
+  So the sound weather changes over time and a Rain or Storm archetype does not hold "rain" or "storm".
+  (`Weather/Default.xml`: clear, overcast, clear, overcast, clear, 20 minutes each.)
+
 ## SilverLining weather
 Fields: `WeatherType` list (`TypeName`, `WindDirection` in degrees, `WindSpeed`, wind altitude range,
 `CloudLayer`s, `CrepuscularEffect`), `WeatherTransition` list (`TypeName`, `Time`, `TransitionTime`),
@@ -175,7 +202,7 @@ Fields: `WeatherType` list (`TypeName`, `WindDirection` in degrees, `WindSpeed`,
     passed wins) the named type takes over, blending over `TransitionTime` minutes: wind and crepuscular
     effect linearly, the old cloud layers faded out and the new ones in. Every `SL_*` file in the core
     set and the ECML South set has an empty transition list, so they do not change.
-25. Precipitation: for each cloud layer with a `PrecipitationType`, strength = min(1,
+25. Precipitation (details and the ramp in [silverlining](silverlining.md)): for each cloud layer with a `PrecipitationType`, strength = min(1,
     `PrecipitationRate`/30); the largest gives the density and type (rain → 0, dry or wet snow → 3,
     sleet → 1). `GetPrecipitationSpeed` is 1.
 26. The library is given the route origin's latitude and longitude, the scenario date, the time of day
@@ -203,7 +230,10 @@ the original): the sky blueprint's sun, moon and ambient colours and sun directi
 ## Reflection cube map
 The game loads `dev/cubemap.dds` (128×128 DXT1, all six faces, mipmaps) once, as the texture
 `cubemap`. It is a fixed picture: it does not follow the time of day or weather, and the reflection is
-not scaled by the lights. That it fills the models' `dummy` slot is inferred (the binding was not
+is scaled by the global light colour: the colour of the reflection is multiplied by it
+(`DeferredDirectional.fx` `PS_Directional`, `TrainGlass.fx`). That colour is `cLightManager` +772 (`vf34`, set by
+`vf35` at `0x18095c460`): the ambient colour plus the sum of the lights in use (one in deferred mode) divided by
+(1.33 × their count), each channel capped at 1, so the reflection is dim at night. That it fills the models' `dummy` slot is inferred (the binding was not
 traced).
 
 27. `cRouteBlueprint` has `SpringCubeTextureID`, `SummerCubeTextureID`, `AutumnCubeTextureID` and
@@ -240,6 +270,7 @@ Lights and sky colours are recomputed by the time-of-day update; the clock advan
 | 17 | `cWeatherController::SetExtensionBlueprint` | `0x1809ac130` | `T`, `L` |
 | 21 | `cWeatherController::BlendEventWeather`, `::ApplyEventOverlay` | `0x1809afff0`, `0x1809b0a90` | |
 | 23 | `cWeatherController::Update` | `0x1809ad6e0` | SilverLining takes the early branch |
+| sound | `cWeatherController::Update` | `0x1809ad6e0` | global controls: `Weather_Type` at the event change (`0x1809addc2`), the five weather values every frame (`0x1809ad949`..) |
 | 24 | `cSilverLiningWeather::UpdateTransitions`, `::SetWeatherType` | `0x180a2d250`, `0x180a2cd80` | |
 | 25 | `cSilverLiningWeather::SetWeatherType` | `0x180a2cd80` | type table at `0x181658260` |
 | 26 | `cSilverLiningWeather::SetUpTimeAndPlace`, `::Update` | `0x180a2c8e0`, `0x180a2ae00` | |
@@ -249,6 +280,7 @@ Lights and sky colours are recomputed by the time-of-day update; the clock advan
 | Reflection | `cGraphicsEngine::vf7` | `0x180903e80` | loads `dev/cubemap.dds` |
 
 ## Open questions
+- SilverLining integration: see silverlining.md (Unknowns).
 - Capture or screenshot comparison of the whole chain.
 - The SilverLining atmosphere model (sun, moon, ambient colours) and its sky and cloud drawing.
 - Fog in SilverLining weather: where `FogOverrideEnabled`, `FogColour`, `FogEnd` are used.

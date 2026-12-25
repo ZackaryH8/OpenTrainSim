@@ -19,7 +19,8 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Called for a signal's `SendConsistMessage` with message number 15 only (IDA `cEngine::vf15`, 0x180BC9DF0). The argument is
+the signal's. See [signalling.md](../signalling.md).
 
 ## Timing
 (tbd)

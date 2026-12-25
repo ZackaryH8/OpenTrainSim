@@ -20,6 +20,7 @@ Common shape of the larger classes:
 | `Name` | internal name |
 | `BrowseInformation` | editor browser entry: localised display name, description, category, where it may be used |
 | `RenderComponent` | geometry path, textures, animations, shadow and detail options |
+| `_object` | the same render blueprint in a signal (`cSignalBlueprint`, a `cSceneryRenderBlueprint`): geometry and the `PrimaryNamedTextureSet` / `SecondaryNamedTextureSet` of its number plate |
 | `PosOriComponent` | position/orientation options |
 | `ContainerComponent` | child blueprints attached at a transform |
 | `ScriptComponent` | Lua script path |

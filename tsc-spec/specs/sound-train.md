@@ -28,7 +28,8 @@ constructor sets them 0, 0, 0, 0, 0, 1.
 - If the root is a rail vehicle (it has the interface the code reaches through GUID
   `0EC146F8-…`): `isRailVehicle` = 1, `ambientVolume` = 0, and the vehicle's brake and slip
   values (its interface slot 90) and its impact counter are kept. If the root also has the
-  cab-controls interface (GUID `C50935B2-…`), `keepOn` = 1.
+  engine interface (GUID `C50935B2-…`: the one `iEngine::vf23` 0x180bcce30 and `cEngine::vf23` answer to,
+  so a locomotive or powered unit, not a wagon, tender or coach), `keepOn` = 1 (Q59).
 - If the root has the interface of GUID `8BEFCA33-…`, `ambientVolume` = 0.
   (So rail vehicle sounds get group mask 5, other entities' 7; see Start.)
 
@@ -72,12 +73,21 @@ Disable the proxy, destroy it (its instances stop as when a proxy goes inactive)
    - every control of the root's control container, under its name, current value;
    - `AnimationTime_<name>` = that animation's current time, for each cached animation;
    - `BrakeAmount`, `TrainBrakeAmount`, `LocoBrakeAmount`, `WheelSlipAmount` =
-     ⌊100·v⌋/100 of the vehicle's four values (slot 90 object, slots 0, 1, 2, 3);
+     ⌊100·v⌋/100 of the vehicle's four values: the slot 90 object is the rail vehicle's embedded
+     `cRailVehicle::cBrakeAudioControllers` (at +0x30, plain storage of four floats; getters slots 0..3
+     for those four names in that order, setters slots 4..7). The generic rail-vehicle brake step
+     (0x180c08d00) sets `BrakeAmount` and `TrainBrakeAmount` to the train brake assembly's value
+     over its maximum (a vehicle without one uses the second assembly) and `LocoBrakeAmount` to 0;
+     engines and the wheel-slip setter (`WheelSlipAmount`) were not traced to their sources (Q59);
    - `ControlType` = the player profile's option 0 (`cOptions` slot 7 with 0 →
-     `cPlayerProfile` +0x100). Its values are not identified (QUESTIONS Q58);
+     `cPlayerProfile` +0x100): 0 StopGo, 1 Intermediate, 2 Expert (`iEngineSim::eControlType`; the
+     `IsExpertMode` Lua call is "== 2") (Q58);
    - cargo, per cargo item of the root, by its type: 3 → `CoalAmount`, 4 → `DieselAmount`,
      5 → `WaterAmount` (each amount ÷ capacity), 6 → `PassengerAmount` (the amount);
-   - `ImpactCount` = the vehicle's impact count (its slot 99);
+   - `ImpactCount` = the vehicle's impact count (its slot 99, a plain counter at +0x48 of the
+     vehicle); it is incremented by slot 98 (0x180c0e400), which the physics manager's contact
+     callback (`cPhysicsManager::vf10` 0x180b5c3d0) calls on the vehicle for each contact report with another
+     body (Q59);
    - `DistanceTravelled`: `add(dt · speed)` while `speed > 0.01`, where `dt` is the time
      module's frame time and `speed` is the component's (below).
 5. `cProxy::update`.
@@ -196,12 +206,29 @@ Joints are points running along the train, in metres from the front, kept in a l
 | Bogie speed | `cAudioBogie::getConsistSpeed` 0x180d2bae0 |
 | Track state | `cAudioTrackState::set` 0x180d36bc0, `update` 0x180d35fe0, `getJunctionClatterDistance` 0x180d36cf0 |
 | Consist sources | `cAudioConsistSoundSource::enable` 0x180d343a0, `disable` 0x180d343f0, `setController` 0x180d34320, `updateProxies` 0x180d34290, `addTrackProxy` 0x180d33f30 |
+| Junction, coupling | `cJunctionAudioManager::addJunction` 0x180d21cc0, `setSwitchingProgress` 0x180d21e90, `removeJunction` 0x180d21f00; `cAudioConsist::doPendingCoupling` 0x180d32460, `doPendingUncoupling` 0x180d32250, `onDerailImpact` 0x180d329d0 |
+| Brake controllers | `cRailVehicle::cBrakeAudioControllers` (vtable stored at vehicle +0x30), generic brake step 0x180c08d00 |
 | Controller names | `JointCount` 0x1823caf60, `Curvature` 0x1823cafd8, `Acceleration` 0x1823cb078, `DistanceToConsist` 0x1823caee8, `JetFighter` 0x1823caef0, `DerailImpactCount` 0x1823caff0, `CouplingState` 0x1823cb090 |
+
+## Junction, coupling and derailment controllers
+- **Junction** (`cJunctionAudioManager`, one proxy per switching junction, from the junction blueprint's
+  `JunctionAudioControlName`): `addJunction` 0x180d21cc0 creates it, `setSwitchingProgress` 0x180d21e90 sets
+  `SwitchingProgress` and updates it, `removeJunction` 0x180d21f00 destroys it. The driver is the junction
+  pattern's per-frame update (`Network::cTurnoutPattern::vf27`, and the single slip, double slip and 3-way
+  equivalents): progress = (switch time · progress + dt) / switch time, 0 to 1 over the state's
+  switch time; on reaching 1 the proxy is removed (Q34).
+- **Coupling** (`cAudioConsist::doPendingCoupling` 0x180d32460, `doPendingUncoupling` 0x180d32250): the
+  `CouplingState` controller of the chosen coupling's proxy is set to +1 when coupled and -1 when uncoupled
+  (once; it stays there). The pending flags (+0x3A8 couple, +0x3A9 uncouple) and index (+0x3AC) are set
+  elsewhere (not traced).
+- **Derailment** (`cAudioConsist::vf12`): the consist-wide derailment proxy gets `DerailImpactCount` =
+  a counter (+0x390) incremented by `cAudioConsist::onDerailImpact` 0x180d329d0 (slot 6) and once more
+  at one other point of `vf5` when a flag (+0xB) is clear.
+- `ControlType`: above.
 
 ## Not researched yet
 - Which proxies the consist sources hold (`addTrackProxy`: the track blueprints'
-  `RumbleAudioControlName`, `TingleAudioControlName`, …), how `D` (+0x10) is computed, and the
-  derailment and coupling sources (`DerailImpactCount`, `CouplingState`).
+  `RumbleAudioControlName`, `TingleAudioControlName`, …) and how `D` (+0x10) is computed.
 - Engine +920 and the consist flag behind the audio rail vehicle's +0x40.
 - Exact meaning of the camera manager slots (cab camera slot 15, passenger slot 16, inside
   flag +0x188, type slot 22) and the camera types 4, 5 and 13.

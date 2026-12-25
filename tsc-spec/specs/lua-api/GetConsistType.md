@@ -19,7 +19,7 @@ Subsystem: (tbd)
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
-| 1 | number | - | 0 special, 1 light engine, 2 express passenger, 3 stopping passenger, 4 high speed freight, 5 express freight, 6 standard freight, 7 low speed freight, 8 other freight, 9 empty stock, 10 international |
+| 1 | number | - | The SDK documents 0 special, 1 light engine, 2 express passenger, 3 stopping passenger, 4 high speed freight, 5 express freight, 6 standard freight, 7 low speed freight, 8 other freight, 9 empty stock, 10 international. The game's own enum (`kConsist::eConsistType`, table 0x181620A60) is: PassengerRegional 0, Fast 1, Intercity 2, International 3, Commuter 4, PassengerScrap 5, FreightCoal 6, Gravel 7, Oil 8, Wood 9, Paper 10, Livestock 11, NuclearFlask 12, Container 13, FreightScrap 14, Preserved 15, Custom1..8 16..23, DoNotSpawn -1; see signalling.md for what was traced |
 
 ## Behaviour
 *Static* (`cRailVehicle::Lua_GetConsistType`, 0x180c13120): the consist's type number (consist object

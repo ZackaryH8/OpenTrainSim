@@ -43,7 +43,9 @@ Subsystem: (tbd)
 
 ### Signal
 
-Sends a message to the passing consist. Custom messages reach the engine script through OnCustomSignalMessage, other types are handled by the game.
+Sends to the consist the signal is handling (during `OnConsistPass` or a consist message). Lua order is
+`(message, argument)`. The game reads the number: 15 reaches the engine script as `OnCustomSignalMessage(argument)`; 11 is
+the built-in AWS, 12 TPWS, 14 a signal passed at danger; others do nothing. See [signalling.md](../signalling.md).
 
 ### Rail vehicle (all), Engine (adds to rail vehicle)
 

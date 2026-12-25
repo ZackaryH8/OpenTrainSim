@@ -26,6 +26,7 @@ formats (`.bin`), and names lie (`.png` files that are JPEG).
 | Extension | Purpose | Container | Spec | Confidence |
 |---|---|---|---|---|
 | `.bin` | blueprints | SERZ | [bin-blueprint](bin-blueprint.md), [classes](blueprint-classes.md), [nested classes](bin-class-dictionary.md) | structure high, meanings low |
+| `Temp/BlueprintSchema.XML` | every blueprint class's fields, types, enums, units (written by the game) | XML | [blueprint-schema](blueprint-schema.md) | structure high; its defaults are not load fallbacks |
 | `.bin` | route tiles, networks | SERZ | [bin-route](bin-route.md) | high |
 | `.bin` | scenarios | SERZ | [bin-scenario](bin-scenario.md) | medium |
 | `.pak` | blueprint cache | own | [blueprints-pak](blueprints-pak.md) | high |

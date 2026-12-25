@@ -29,4 +29,4 @@ Plain `.wav` also exists (2 files). The shipped docs say scripts may name either
 The first loop of the `smpl` chunk (start and end, at offsets 44 and 48 of the chunk) splits the
 sample into intro, body and outro (sound.md, "Playback of a sample"). The loader (IDA
 `kLoud::cSampleWav` 0x1807b7af0) also reads `cue ` and `LIST/adtl`; a "start" label sets a field
-whose use was not found.
+whose use was not found (sound.md: the value is the cue's byte offset, kept at +0x60 of the sample and exposed in seconds; no consumer found, probably unused).

@@ -36,12 +36,20 @@ and what happens when it fails.
    `.out` is used. The content decides how it is read, not the extension: a `.out` holding plain Lua text works.
 7. **`require`** searches `?;?.lua` only. A missing module raises
    ``could not load package `name' from path `?;?.lua'``.
+   It runs a file once per Lua state, so once per script instance (rule 3): what has run is kept in the global table
+   `_LOADED` (*static*, string at 0x1813A8870), as in stock 5.0. Two crossings that require the same file each get its
+   globals.
 8. **A script error does not disable the script.** An error raised in `Update` ended that call only. The next
    tick called `Update` again, and it was still being called 100 ticks later. The script stays in the update list.
 
 **Argument order in native functions** (*static*): every API function takes its values from the top of the Lua
 stack, the last argument first. So extra arguments are not ignored: they shift the others, and the ones read are the
 last ones passed. `Call` and `SysCall` remove only the function name before this.
+
+- **No boolean results.** Native functions hand their results back through `cScriptState`'s pushes, which are
+  `PushString`, `PushFloat`, `PushInt` and `PushNil` (vtable 0x1812AF9A8, slots `+48`..`+72`); there is no boolean push.
+  A yes/no answer is the integer 1 or 0, so a script's `if Call(...) then` is always taken and `~= 0` is the test that
+  works. The only `lua_pushboolean` from the game's own code is `cScriptState::Lua_Is64Bit` (0x180D0EB30).
 
 ## Timing
 The error test: error at 10.005 s, next `Update` at 10.022 s, one tick later.
@@ -51,6 +59,5 @@ The error test: error at 10.005 s, next `Update` at 10.022 s, one tick later.
 
 ## Open questions
 - Is `io` missing in some script types? *Static*: it and `loadlib` are opened only under some condition.
-- Where is a script error reported? No message appeared on screen during the test.
-- Does an error in `Initialise`, or at the top level of the file, behave the same way?
+- (Answered, IDA) Script errors are written to the trace log only; an error at the top level means no script is created, an error in `Initialise` keeps the script. See [script-lifecycle.md](script-lifecycle.md), rule 17.
 - `.lua` or `.out` inside an `.ap`, against a loose file (F02).

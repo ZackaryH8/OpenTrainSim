@@ -2,6 +2,7 @@
 
 Status: stub (names and types only; meanings not yet described)
 Generated from a census of shipped files; parent format: [bin-blueprint.md](bin-blueprint.md).
+The game's own full list of classes and fields (431 classes) is in [blueprint-schema.md](blueprint-schema.md).
 87 classes. "Files" = number seen (loose files and `.ap` contents), files over
 1.5 MB skipped. A field is listed if it was seen at least once, so all are
 potentially optional.

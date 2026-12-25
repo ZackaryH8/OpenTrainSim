@@ -37,12 +37,19 @@ Pack keys differ; `Class91Addon` and `Class91Pack02` share one.
 ## Which files are scrambled
 Almost all files in these packs, but not all: 7 are plain (`ParticleGizmo`, `SoundEmitter`,
 `Mod_trk_TPWS`, `linterna`), apparently copies of stock files. Nothing in the file tells them apart
-(same fields, same blob layout), and the code that decides was not found. Loaders should read the
+(same fields, same blob layout). What the original does (IDA): when a geometry (`cHcGeometry` constructor, 0x1808376C0)
+is created it asks the blueprint library (`cBlueprintLibrary::vf20`, 0x18080FF20) for a cipher by its path. The library
+takes the first two path components after `Assets\` (`Assets\<provider>\<product>`), looks that up in its table of
+packs that have an `EncryptionKey`, and if found returns a new `cBlobCipher` (0x18111F720: MD5 of the key string,
+RC4); otherwise nothing. The cipher is attached to the geometry's binary stream (`cDeltaBinarySerializationStream::vf6`,
+field +6280) and every raw blob read (`vf3`, 0x181111A70) is decrypted in place, one RC4 stream per file. **So the
+original decides by folder, not by file**: no per-file flag was found. The 7 plain files are therefore not read through
+a geometry keyed to their pack folder in the game either (they are probably loaded from the stock copies); the
+fallback below stays the safe way for a loader that only sees the file. Loaders should read the
 file as it is first and use the key only if that fails (indices or vertices out of range): a
 scrambled file fails that test every time in the data seen.
 
 ## Open questions
-- How the original knows which files to unscramble.
 - The other nine phrases are untested.
 - Whether other scrambled content exists (textures, `.bin` blueprints).
 
@@ -53,3 +60,6 @@ scrambled file fails that test every time in the data seen.
 | Phrase table | data | `0x1816278F0` | ten pointers to the phrases (stored ROT13) |
 | Decrypt a read | `sub_180747CC0` | `0x180747cc0` | `CryptDecrypt` on a buffer |
 | Seed from a name | `sub_180743350` | `0x180743350` | h ← c + 37·h over a path string |
+| Cipher for a geometry's path | `cBlueprintLibrary::vf20` | `0x18080FF20` | pack lookup by folder prefix; builds the cipher |
+| Key to RC4 / decrypt a blob | `cBlobCipher::cBlobCipher`, `Decrypt` | `0x18111F720`, `0x18111F910` | MD5 of the key string, `CryptDeriveKey` |
+| Blob read | `cDeltaBinarySerializationStream::vf3` | `0x181111A70` | reads, then decrypts if a cipher is set |

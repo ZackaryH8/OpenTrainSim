@@ -6,7 +6,7 @@ Status: draft (file types; looks of the most used shaders)
 |---|---|---|
 | `.fx`, `.fxh` | Direct3D effect source, text | game (`dev/Shaders`), sky library |
 | `.fx.o` | compiled Direct3D 9 effect | game |
-| `.shaders` | XML list of named shaders | older tools |
+| `.shaders` | XML list of named shaders | game: `dev/StandardShaders.shaders` is loaded at start-up (below); `dev/Shaders/*.shaders` are older copies (`standard.shaders` is PS2 only) |
 | `.vsh` | compiled vertex shader | older tools |
 | `.vcl`, `.vsm` | PlayStation 2 vector-unit source | leftovers, unused |
 | `.hlsl`, `.glsl`, `.glsl15`, `.vert`, `.frag` | shader source text | sky library |
@@ -41,7 +41,7 @@ with no sRGB conversion.
 | `TrainBumpSpecEnvMask.fx` | lit + highlight + reflection (0.3), the last two scaled by diffuse alpha | diffuse, normal map, cube map | normal, tangent, UV 0, UV 1 for the normal map |
 | `TrainSpecEnvMask.fx` | as above without normal map; reflection 0.2 | diffuse, cube map | normal, UV 0 |
 | `TrainGlass.fx` | lit + highlight, mixed with the reflection by f = 0.3 + 0.4 · (1 − \|V·N\|)^5; alpha goes from the texture's to 1 by f. Alpha blended, no Z write, one-sided | diffuse, cube map | normal, UV 0 |
-| `TrainDecal.fx` | texture, alpha blended over the solid surface before it is lit | diffuse | UV 0 |
+| `TrainDecal.fx` | texture, alpha blended over the solid surface before it is lit. It only changes the colour, not the surface's normal or its unlit flag, so on an unlit surface it is unlit too (text on a backlit cab screen stays bright in a dark cab) | diffuse | UV 0 |
 | `Lit3DirSingle` | lit | diffuse | normal, UV 0 |
 | `UnlitSingle` | texture as it is | diffuse | UV 0 |
 | `TrainLightMapWithDiffuse.fx` | lit, with light map | diffuse, light map | normal, UV 0, UV 1 for the light map |
@@ -82,7 +82,25 @@ engine goes by shader name instead; whether names and vertex formats always agre
 
 The cube map slot of a model names a texture called `dummy`; the game supplies the real one.
 
+## Named fixed-function shaders (`dev/StandardShaders.shaders`, IDA)
+The game reads this file when the display starts, from the install's `Dev` folder, and builds every
+`Shader` whose `PlatformShader` has `Platform="PC"`. These definitions are what the older materials
+that are **not** replaced (above) draw with. The file is game data, so the engine should read it
+too instead of guessing from the shader name.
+
+The file is XML with entities for `,` `;` `|` and similar, and a `d:` namespace prefix that is never
+declared, so strict XML parsers reject it. 61 shaders. Per shader: `PlatformShader` (`VertexFormat`),
+one or more `Technique`s (tried in order; `Requirements` text such as `TextureStages,2;`), each with
+`RenderPass`es of `RenderStage`s (`UVChannel`, `TextureIndex`, optional `TextureTransformFlags`) holding
+`D3DTextureStageVars` (`ColorOp`, `ColorArg1`, `ColorArg2`, `AlphaOp`, `AlphaArg1`, `AlphaArg2` as Direct3D 9
+numbers: `D3DTOP_*`, `D3DTA_*`). Also `VertexShader` names (10) and `Lights` (19).
+
+Example, `PrelitDualLightmap`: stage 0 selects texture 0 (UV 0); stage 1 multiplies by texture 1 (UV 1),
+alpha from texture 1.
+
 ## Open questions
+- Which shipped models keep a named shader (blended, under a Z sorter), and which names they use.
+- How a `Technique`'s `Requirements` is checked, and what `Lights` and `VertexShader` do on PC.
 - The same for the other shaders. Most used by models: `SkinDiffuse.fx` (173 materials),
   `TrainEmissiveGlow.fx` (96), `TrainPostDPPObjectDiffuse.fx` (96), `LoftTexDiff.fx` (80).
 - What the emissive colour adds to older materials that are not replaced.
@@ -93,3 +111,5 @@ The cube map slot of a model names a texture called `dummy`; the game supplies t
 |---|---|---|---|
 | Replacement | `cHcGeometry::ReplaceLegacyMaterials` | `0x180760a90` | choice by vertex format |
 | Replacement | `cHcGeometry::IsMaterialUnderZSorter` | `0x180762070` | which materials keep their shader |
+| Named shaders | `LoadNamedShaderFile` | `0x180785dd0` | reads `<root><dir>\<name>.shaders`, keeps `Platform="PC"` |
+| Named shaders | `InitDisplayAndShaders` | `0x18078f3c0` | display start; calls the above with `Dev`, `StandardShaders` |

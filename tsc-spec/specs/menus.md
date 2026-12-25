@@ -122,6 +122,22 @@ From the ActionScript only, except where `menu-ui` has run it.
 | `GetLastQuickDriveTime` | Minutes after midnight |
 | `GetLastQuickDriveSeason`, `…Weather` | 0-based; the movie shows value + 1 and sends back value − 1 |
 
+Quick Drive picks the train first: a 3 × 3 grid of loco groups (`GetLocoGroups`), filtered by
+three drop-downs whose values are bits of `FilterTags`: Type (128 steam, 256 diesel, 512 electric),
+Continent (1 Africa, 2 Asia, 4 Australia, 8 Europe, 16 North America, 32 South America, 64 other)
+and Era (1024 historic, 2048 heritage, 4096 modern); 0 is "None". Picking a group lists its
+consists (`GetConsists(group)`), sorted by `consistName`. The route grid then asks
+`RequestRoutes(consist)`, and start and end come from that route and consist.
+
+### Scenario lists
+Career, Standard and Free Roam (`DriverTabData`) list scenarios from `GetScenarioDetails`, with
+`scenarioName`, `routeName`, `duration`, `difficulty`, `description`, `hours`, `mins`, `season`,
+`weather`, `completion`, `flags`, and in the extended details `locos` (`locoName`,
+`locoGroupName`, `locoThumb`, blueprint). The Standard list is scenario type 1 followed by type 2.
+Column headers sort it (name, driver's loco `locoName`, numeric `duration`, completion), each
+ascending or descending; within that, rows are grouped by `routeName`, or by `locoGroup` when
+the list is filtered to a route. Favourites come first.
+
 Season, shown values: 1 spring, 2 summer, 3 autumn, 4 winter. Weather, shown values: 1 clear,
 2 cloudy, 3 foggy, 4 rain, 5 stormy, 6 overcast, 7 cloudy snow.
 

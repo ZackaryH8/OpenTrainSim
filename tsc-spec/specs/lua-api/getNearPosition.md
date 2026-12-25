@@ -23,10 +23,10 @@ Subsystem: (tbd)
 ## Behaviour
 Position relative to a moving origin centred on the camera's current tile.
 
-The IDA implementation resolves a named position/orientation component on the caller, asks that
-component for its position, and pushes three numeric results. It returns no values if that
-component cannot be resolved. The exact transform and origin calculation still need tracing; the
-viewer currently approximates this with the vehicle's world position (Q30).
+The implementation (`cPosOri::Lua_getNearPosition`, 0x1808fb000) resolves the position/orientation component of the object the script is called on (the named child component for `Call("Name:getNearPosition")`) and pushes three numbers, or returns no values if that component does not exist.
+
+The position is the component's own far matrix (`cFarMatrix`, +48 of `cPosOri`): a tile pair (integers) plus an offset inside the 1024 m tile. `cFarMatrix::GetNearPosition` (0x1805b4450) returns
+`x = (tileX - originX)·1024 + offX`, `z = (tileZ - originZ)·1024 + offZ`, and `y` = the stored height unchanged, where `origin` is the global floating-origin tile `g_FarOriginTile` (0x18171cdd0), the tile the renderer currently centres on (set by the graphics engine, the terrain manager and the track network; normally the camera's tile). The numbers are therefore world coordinates minus the tile origin, in metres. Whether the component's matrix for a vehicle child equals that node's world transform (Y value, X/Z within the tile) depends on who updates the matrix; the call itself adds no node transform. `setNearPosition` (0x1808fb120) is the inverse (`cFarMatrix::SetFromNearPosition`, 0x1805b44b0).
 
 ## Timing
 (tbd)
@@ -43,3 +43,4 @@ Name: registered in GameManagerVC64.dll. Trace: offered by Position/orientation 
 
 ## Open questions
 - Arguments and returns are not traced, only that the name is offered.
+- Which code writes a vehicle child component's far matrix (so whether it includes the node transform).

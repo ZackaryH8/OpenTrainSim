@@ -1,0 +1,138 @@
+# SilverLining (statically linked atmosphere library) and its use by TSC
+
+Status: draft (integration read in IDA 2026-12-23; the library's colour model is only located, not specified)
+Related: [environment](environment.md) ("SilverLining weather" rules 9, 10, 23–26 and "SilverLining colours and lights").
+Evidence: IDA (`GameManagerVC64.dll`, image base `0x180000000`), `data/SilverLining/SilverLining.config`,
+the `SL_*` weather blueprints of `Kuju/RailSimulatorCore/Weather`. No capture.
+
+Labels: **CONFIRMED** (read in code or data), **SUPPORTED** (several indirect observations),
+**HYPOTHESIS**, **UNKNOWN**. Only CONFIRMED items are implementation requirements.
+
+## Architecture
+- CONFIRMED: the library is linked into `GameManagerVC64.dll`; there is no separate DLL. Its classes (`SilverLining::Atmosphere`,
+  `Sky`, `CloudLayer`, `Camera`, `WindVolume`, `LocalTime`, `ResourceLoader`, `AtmosphericConditions`) appear in the
+  IDB with partial names. Resources are loaded from `data\SilverLining\` (`cSilverLiningWeather::Initialise`).
+- CONFIRMED: only `cSilverLiningWeather` (a member of `cWeatherController`, at +0x3D8 of it) talks to the library. Legacy weather,
+  the sky blueprint and the lights never do. The weather controller reads four values from it: precipitation density,
+  type, wind speed, wind direction, plus `cTimeOfDay::UpdateLighting` asks for sun, moon and ambient colours and directions.
+- CONFIRMED: `cSilverLiningWeather` also has two render passes (`cDepthPass`, `cObjectPass`, `vf1` at `0x180a29720`, `0x180a2a880`)
+  and a draw hook (`vf1` `0x180a2ad90`, which draws the sky through the library when the object is active and the graphics
+  engine's flag allows it).
+- Split: TSC does the weather timetable (blueprints, transitions, which type is current), precipitation ramp, wind blend, the
+  constant cloud darkening 0.5 (`GetColourDarkening` returns the constant at `0x18120F8A4` = 0.5) and the time-zone choice. The library does
+  the ephemeris, atmosphere colours, sky and cloud drawing.
+
+## Initialisation
+| Step | Function | Finding |
+|---|---|---|
+| 1 | `cSilverLiningWeather::Initialise` `0x180a2acc0` | CONFIRMED: creates the resource loader for `data\SilverLining\`, then two library setup calls, then a library call with arguments (true, 20000, 0); 20000 is a distance in metres. |
+| 2 | `cSilverLiningWeather::SetBlueprint` `0x180a2b980` | CONFIRMED: clears the library's layers, sets a double 20000.0 (`0x40D3880000000000`) in the conditions object (+0x10 of the library's inner object; meaning of the field unknown), stores the blueprint, makes one library cloud layer per `cSLCloudLayer` of every weather type (`CreateCloudLayer` `0x180a2dca0`), and keeps their handles per type (vector of 24-byte vectors at +0xB0). Current type index (+0xC8) = −1. |
+| 3 | `SilverLining::Sky::ReadConfig` `0x181093870` | CONFIRMED: reads the sky's tuning keys by name (`sunset-X-boost`, `twilight-chromaticity-x`, `sun-transmission-scale`, `solar-altitude-offset`, …) from the loaded `SilverLining.config`. |
+| 4 | `cSilverLiningWeather::SetUpTimeAndPlace` `0x180a2c8e0` | see environment rule 26. |
+- CONFIRMED: `data/SilverLining/SilverLining.config` (70 KB, commented, 499 live lines) is the library's whole tuning set. Examples: `sun-luminance-scale 1.0`,
+  `moon-luminance-scale 0.25`, `moon-transmission-scale 0.4`, `atmosphere-scale-height-meters 8435`, `atmosphere-ozone-mass 0.35`,
+  `atmosphere-water-vapor-mass 2.5`, `sky-box-gamma-preetham 2.2`, `twilight-scale 0.1`, `cloud-atlas-texture-name CloudAtlas.tga`.
+  Any model of the library has to start from these values.
+
+## Data structures
+`cSilverLiningWeather` (offsets in the object; CONFIRMED unless marked)
+| Offset | Field |
+|---|---|
+| +0x30 | library `Atmosphere*` (null = inactive: colours then 1,1,1) |
+| +0x38 | flag set when no location event covers the camera (see below) — SUPPORTED |
+| +0x3C | precipitation type target (weather controller numbering) |
+| +0x40 | precipitation strength target (0–1) |
+| +0x44 | precipitation density now (what `GetPrecipitationDensity` returns) |
+| +0x60 | time of day (s) the transitions were last measured against |
+| +0x68, +0x6C, +0x70 | blend elapsed (s), blend length (s), blend active |
+| +0x74..+0x80 | wind at the blend start: direction, speed, min and max altitude |
+| +0x88..+0x98 | wind now (same four, written each frame) |
+| +0xA0 | blueprint (smart pointer) |
+| +0xB0 | per-type vector of library layer handles (24 bytes each) |
+| +0xC8 | current weather type index, −1 = none |
+
+`cSilverLiningWeatherBlueprint` fields: `WeatherType` list at +0x98 (56-byte records), `WeatherTransition` list at +0xB0 (16-byte records:
+name, time min, transition min); `FogOverrideEnabled` +0xD0, `FogColour` +0xD4 (4 floats), `FogEnd` +0xE4.
+`cSLCloudLayer` record (80 bytes): +0 `IsInfinite` (1 = infinite), +0x34 cloud type enum, +0x44 precipitation type enum, +0x48 `PrecipitationRate`.
+File fields (all in the `SL_*` files): `IsInfinite`, `Longitude`, `Latitude`, `BaseAltitude`, `BaseWidth`, `BaseLength`,
+`RelativeToCameraAltitude`, `Thickness`, `Density`, `Alpha`, `CloudType`, `VoxelSpinRate`, `EnableGrowth`,
+`InitialGrowthIterations`, `PrecipitationType`, `PrecipitationRate`. The type has `WindDirection`, `WindSpeed`, `WindMinAltitude`,
+`WindMaxAltitude`, `CloudLayer`s, `CrepuscularEffect`.
+
+Enum tables (CONFIRMED, game data):
+- `CloudType` file order: `eCirrocumulus` 0, `eCirrusFibratus` 1, `eStratus` 2, `eCumulusMediocris` 3, `eCumulusCongestus` 4,
+  `eCumulonimbusCappilatus` 5, `eStratocumulus` 6. Given to the library as 0, 2, 3, 4, 5, 7, 8 (table `0x181658278`). Which library
+  class each number builds is not named yet (the layer factory is `0x18107BA40`).
+- `PrecipitationType` file order: `eNone` 0, `eRain` 1, `eDrySnow` 2, `eWetSnow` 3, `eSleet` 4. To the library: identity (table `0x181658248`).
+  To the weather controller: 0, 0, 3, 3, 1 (table `0x181658260`): rain → 0, both snows → 3, sleet → 1.
+
+## Function reference
+| Function | Address | Finding |
+|---|---|---|
+| `cSilverLiningWeather::CreateCloudLayer` | `0x180a2dca0` | CONFIRMED. Builds a library layer from a record: type from the table, position (infinite layers have none; others take the layer's longitude and latitude, converted to a position through the terrain), base altitude, width and length, thickness, density, precipitation type, and `IsInfinite`. Also fixes the alpha to 1 ("fade" starts at full) and for finite layers a per-type constant. |
+| `cSilverLiningWeather::SetWeatherType` | `0x180a2cd80` | CONFIRMED. Clamps the index to the type count; if it differs from the current: stores blend length (s), zeroes elapsed, marks blend active, copies the wind now to the blend start; zeroes the precipitation target and picks the new one (rule below); fades the old layers to alpha 0 and the new ones to 1 over `length × 1000` ms (`FadeCloudLayers` `0x180a2df90`). |
+| `cSilverLiningWeather::UpdateTransitions` | `0x180a2d250` | CONFIRMED (rule 24 of environment). Blend length = transition's `TransitionTime` × 60 s. |
+| `cSilverLiningWeather::Update` | `0x180a2ae00` | CONFIRMED. Runs the transitions; while a blend is active moves its elapsed by the frame step and sets wind = start + (target − start) × elapsed/length (all four values linearly; target from the type's file entry, or +0x88.. when none), pushes it to the library as a wind volume; resets the library's clock when 120 s from the game's; calls the library's per-frame update; then the precipitation ramp below. |
+| `GetPrecipitationDensity`, `GetPrecipitationType`, `GetPrecipitationSpeed`, `GetColourDarkening` | `0x180a2b940`, `…960`, `…950`, `…970` | CONFIRMED: +0x44, +0x3C, constant 1, constant 0.5. |
+| `GetSunColour`, `GetMoonColour`, `GetAmbientColour` | `0x180a2c700`, `0x180a2c830`, `0x180a2c5a0` | CONFIRMED: library colour (r, g, b), alpha 1; (1,1,1,1) when there is no library object. |
+| `SilverLining::Atmosphere::GetSunColor` | `0x18106e9e0` | CONFIRMED: reads the sky's cached sun colour (doubles at sky +0x608, scaled by sky +0xD20, through the library's colour-space object, then clamped), then, if the conditions' visibility value is above the atmosphere's threshold (+0x20), attenuates it through `0x18106f570` (cloud effect; unread). The ambient colour is the sky's cached value at +0x5E8, same clamp. |
+| `SilverLining::Sky::UpdateEphemeris` | `0x1810900d0` | CONFIRMED: when time or place changed, recomputes Julian centuries, sun and moon positions (`ComputeSunPosition` `0x18108f7f0`, `ComputeMoonPosition` `0x18108ea20`: low-precision series, moon distance 384400 km), and the sky's cube faces. |
+
+Precipitation selection (`SetWeatherType`, CONFIRMED): over the new type's layers in order, each layer with a precipitation type other than none has
+strength = min(1, rate/30) (negative rate counts as 0). It replaces the best so far when its strength is larger, **or** when the best so far is not rain and this layer is rain.
+Type is mapped by the weather controller table above.
+
+Precipitation ramp (`Update`, CONFIRMED structure): the target is the type's strength while the camera is inside one of the current type's
+layers (a library test on a camera at the game camera's position, `FarOriginTile.z × 1024` added to the height) and not covered by a location event; otherwise 0.
+The amount (+0x44) moves towards the target by the frame step per second — one unit per second — and never overshoots.
+- UNKNOWN: whether the step is the real frame time or the game clock's (the controller passes `iTimeModule` slot 10's value; slot 10 of `cTimeOfDay` as listed
+  returns a pointer, so the slot used is another). The engine uses game-clock time (Q101).
+- HYPOTHESIS: the loop over `iWeatherController` location events (count at vf +224, event at vf +232) switches the SL precipitation off while an event covers the
+  camera (event result ≠ 2) and its own range is ≤ 20 m (constant `0x181658298` = 20.0). Not implemented.
+
+## Weather simulation (what the engine reproduces)
+CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/src/silver.rs`):
+1. Type switching by transition (rule 24), wind linear over the transition.
+2. Precipitation target chosen at the transition **start** by the rule above, then a one-unit-per-second ramp. (Earlier engine versions blended it over `TransitionTime`; that was wrong.)
+3. Darkening constant 0.5; speed constant 1.
+4. The blueprint's cloud layers, wind altitude range, crepuscular effect, time-zone and audio override and near-clip adjustment are parsed and kept; the library-facing ones are not used because there is no cloud renderer yet.
+
+## Rendering
+- CONFIRMED (location only): the library draws the sky box (`sky-box-size 100000`, resolution 40, Preetham/Hosek gamma keys), the sun and moon (`sun-width-degrees`,
+  glow sizes), the clouds from `CloudAtlas.tga` and the `Clouds` folder, and rain, sleet and snow from `rain`, `sleet`, `snow` in the resource folder. `cSilverLiningWeather::vf1` triggers the draw.
+- UNKNOWN: the sky colour model's equations (sun transmission, scattering, tone mapping) and cloud shading. They are driven by `SilverLining.config` and by the position
+  computed in `UpdateEphemeris`. Next investigation: find the writer of the sky's cached sun colour (`0x181093870` writes sky +0x608 in the same function that reads
+  the config; the colour is probably set in the per-time-step update following `UpdateEphemeris`), follow `0x1810bf170` (colour space) and `0x1810925a0`.
+
+## TSC integration
+- Which weather runs and the substitute without the library: environment rules 9 and 10. Sound: `Weather_Type` stays 0 with SilverLining.
+- Weather controller's SL branch (`cWeatherController::Update`, `0x1809ad6e0`): CONFIRMED that it only takes density, wind speed and precipitation type from the library
+  and feeds the five sound controls; it sets no fog.
+- Fog: `FogOverrideEnabled` (+0xD0), `FogColour` (+0xD4), `FogEnd` (+0xE4) are only touched by the blueprint's property accessors (`0x1806d18a0`, `…80`, `…90`, data references only);
+  a scan of the weather, graphics and time-of-day address ranges found no reader. SUPPORTED: they do nothing in the shipped build (`SL_Foggy` sets the override to true and
+  `FogEnd` 500, so a game that used it would look foggy; this needs a screenshot to settle, Q102).
+
+## Unknowns
+- The atmosphere colour model (sun, moon, ambient) — location known, equations not read. The engine keeps the stand-in of DIFFERENCES D02.
+- Cloud drawing and shading, precipitation drawing, the effect of `CrepuscularEffect`, `TerrainShadows`, `NearClipAdjustment`.
+- Library cloud-type names for the numbers 0, 2, 3, 4, 5, 7, 8.
+- Whether the precipitation step is scaled by the time scale, location-event interplay, in-cab behaviour of the gating call at `iWeatherController` vf +184.
+
+## Implementation requirements
+1. Precipitation of a SilverLining type = the selection rule; changes at the transition's start; amount ramps at 1/s.
+2. Wind blends linearly over `TransitionTime` minutes (done in the engine's `silver_lining`).
+3. Darkening 0.5, precipitation speed 1.
+4. Parse every layer field (done); expose layers for a future renderer.
+5. Do not use `FogOverrideEnabled`, `FogColour`, `FogEnd` until a reader is found.
+
+## Verification
+| Case | Expected (source) | State |
+|---|---|---|
+| Rain/snow layer pick incl. rain priority | code reading, unit tests in `world::silver` | verified against the reading only |
+| Ramp 1/s, transitions | code reading, `environment::weather` test | verified against the reading only |
+| Colours, clouds, fog | needs capture or screenshot | unverified; engine differs (D02) |
+
+## IDA references
+Named in this session: `cSilverLiningWeather::CreateCloudLayer` `0x180a2dca0`, `SilverLining::Sky::ReadConfig` `0x181093870`,
+`SilverLining::Sky::UpdateEphemeris` `0x1810900d0`, `::ComputeSunPosition` `0x18108f7f0`, `::ComputeMoonPosition` `0x18108ea20`.
+Tables: `0x181658248`, `0x181658260`, `0x181658278`; cloud enum names `0x1816214c8`; precipitation enum `0x181621590`; blueprint property table `0x181606080`.

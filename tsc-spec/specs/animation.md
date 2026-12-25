@@ -59,7 +59,30 @@ the angle comes from the bogie pose, consist.md rule 9). Bogie `Animation`/`Anim
 | `cBogey::ApplyYawToNode` | 0x180c50400 |
 | `Matrix::RotationX` | 0x18079f120 |
 | `LoadAnimationFile` | 0x181138630 |
+| Rotation keys: decode, sample, blend | `cAnimation2::DecodeRotationKey` 0x1811418b0, `SampleRotation` 0x181141360, `cAnimation2::vf0` 0x181141d10 (pose), `vf1` 0x181141ef0 (blend) |
+| Quaternion to node matrix | `cShapeAnimationController::buildParentRelativeMatrices` 0x181139ce0 |
+
+## Rotation key convention (`.ban`, Q38)
+A key is three words: x and y as 15-bit values `(v & 0x7FFF - 16384)/16384`, z as `(v - 32768)/32768`, and w
+rebuilt as `sqrt(1 - x² - y² - z²)` times a sign table indexed by bit 15 of the first word; bit 15 of the second
+word says the key is stored negated (it is negated back when sampled, and the blend of two keys uses the
+negation to take the short way). Samples are blended linearly and renormalised. The node matrix is then
+built from `(x, y, z, w)` with the usual column-vector formula `R(q)` (row 0 = `1-2(y²+z²), 2(xy-zw), 2(xz+yw)`,
+row 1 = `2(xy+zw), 1-2(x²+z²), 2(yz-xw)`, row 2 = `2(xz-yw), 2(yz+xw), 1-2(x²+y²)`), written row by row into the
+row-vector matrices the game uses (`v' = v·M`, translation in the fourth row). A column-vector matrix read as a
+row-vector one is its transpose, so the turn that is applied is the **inverse** of `q`. That is why the
+engine's conjugate `(-x, -y, -z, w)` is right (Q38); no other flip is involved.
 
 ## Open questions
 - Wheel spin sign for cars facing backwards, and whether the rotation is applied before or after the node's rest rotation (engine: after).
 - Coupling animations (`cCouplingTypeBlueprint.Anim`) not wired.
+
+## Wiper mask texture (from the shipped `WiperMotion.exe`)
+The tool that makes wipers writes a texture (`.ace`, square grid) that says, per pixel, when in the wipe
+each of two wipers last covers it. It steps through the wiper animation in 2048 steps j = 0…2047 and
+fills each wiper's shape with t = 65535 − round(65534 · j / 2048), later steps drawing over earlier
+ones. A pixel no wiper reaches stays 65535. Wiper 1's t is stored in red (low byte) and green (high
+byte); wiper 2's in blue (low) and alpha (high). Which shader reads it, and how it compares t with the
+animation position (`GetWiperValue`), is not yet looked up; `TrainGlassWeatherEffects.fx` is the
+likely one (see the TS12 guide in `dev/Docs`, "wiper mask").
+

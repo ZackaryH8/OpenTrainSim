@@ -1,7 +1,7 @@
 # OnConsistApproach
 
 Status: draft
-Script types: level crossing (inferred, unconfirmed)
+Script types: level crossing
 Direction: called by game (callback)
 Subsystem: (tbd)
 
@@ -13,15 +13,15 @@ Subsystem: (tbd)
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
-| front | number | first value of the track event, as OnConsistPass gets; taken to be the front distance |
-| back | number | second value; taken to be the back distance |
+| front | number | signed distance to the front of the train, m, as OnConsistPass's `frontDist` |
+| back | number | the same for the back of the train |
 | speed | number | m/s, absolute speed of the consist the consist manager reports as current (taken to be the player's) |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 
 ## Behaviour
-Sent to a level crossing by the same track events that drive `OnConsistPass`, with these three numbers. Event code 8 (the pass) does not call it.
+Sent to a level crossing by the same track events that drive `OnConsistPass`: event code 8, and only that code, calls it. See [../level-crossings.md](../level-crossings.md).
 
 ## Timing
 When the track network reports an event for the crossing.
@@ -38,4 +38,4 @@ Name: string looked up by GameManagerVC64.dll. No trace yet.
 - `Network::cLevelCrossingComponent::vf12` 0x180b055f0
 
 ## Open questions
-- Signs and units of the two distances, and whether `speed` is the approaching train's; needs a capture.
+- Whether `speed` is that of the train the distances are to, or of the player's; needs a capture with two trains.

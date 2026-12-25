@@ -20,7 +20,9 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Sets a parameter on an audio proxy.
+Sets the named controller of the sound component's proxy (IDA `cSoundComponent::Lua_SetParameter` 0x180D1D5E0): a plain
+`set`, so setting the value a controller already has is no change (sound.md, "Controllers"). Level crossings use it for
+their bell and gate motor (level-crossings.md, "Sounds").
 
 ## Timing
 (tbd)

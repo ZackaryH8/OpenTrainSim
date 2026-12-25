@@ -36,11 +36,29 @@ The number keys select; keys that drive the train work in every camera.
 
 * **Lens zoom** (all but yard and coupling): wheel moves a target `z` by 0.001 per wheel unit (120 a notch), clamped to
   [0, 1]. The shown `z̃` approaches it at a fixed rate `r`. The field of view is `s(z̃)` × the base field of view; the base is
-  the engine's global setting (value not read). `s` also scales mouse look.
+  the engine's global setting: **75 degrees (1.309 rad), the default of `cGraphicsEngine::vf7` 0x180903E80**, which a
+  camera copies when it is activated (`cCameraUpdate::vf8` 0x1809E4960 saves the renderer's current value at +0x68) and
+  multiplies by `s` each frame (the cab: `s(z̃)` × +0x68, written to renderer +0xDC). The renderer builds the projection
+  from that angle as the **horizontal** one (`sub_180791560` 0x180791560: x scale `1/tan(fov/2)`, y scale
+  that times the aspect ratio), so at `s = 1` and the default setting the field of view is 75° across, i.e. about 47°
+  vertical at 16:9. `s` also scales mouse look.
+* **`-SetFOV=<degrees>`** on the command line is the player's only field of view option (no menu entry or saved
+  setting was found). It replaces the base with `degrees · π/180 · clamp(1 + (aspect/1.333 − 1)/2, 1, 2)`, where the
+  aspect is that of the resolution the game started with. The default 75° is not scaled, so `-SetFOV=75` at 16:9
+  gives 87.5°. Only `0 < degrees < 180` counts, otherwise the default stays; the number is read with `strtod`, so
+  text after it is ignored. The name is case-sensitive. Options are `NAME` or `NAME=value`, with spaces allowed round
+  the `=` and either side allowed in double quotes. The same setter serves the developer script's `setFov` and is
+  called by `ActivateCamera` and `LookAt`.
 * **Mouse look** speed: `c = 0.004` rad per mouse unit, `0.016` with fast; times `s`. Mouse right turns right, mouse
   down looks down.
 * **Head speed** of a joystick: `0.5 + 3.5·clamp(option 53 / 9, 0, 1)` rad/s; option 54 inverts the vertical axis.
 * Smoothing, where used: `a = 0.5^(dt / h)`, `shown ← target − (target − shown)·a`, half-life `h`.
+
+## Camera types (`cCameraManager` +0x288, getter `vf22` 0x18091E510)
+The manager's current type (`CycleCamera` 0x18091C150, `vf13` 0x1809171E0): 0 cab, 1 external, 2 head out, 5 passenger
+(carriage), 6 coupling, 13 free (others 4, 7, 8: trackside, yard and derailment in some order). `SetCabCamera`
+(`cCameraManager::vf34` 0x180918BD0) sets type 0 on selecting a cab camera. `OnCameraEnter`'s second argument is
+`type == 5` (`cControlContainer::vf3_o56` 0x180BAA680), so it is 1 exactly in the passenger view.
 
 ## Cab (`cCabCameraUpdate`, camType 4) and passenger (camType 5)
 Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `CarriageInteriorInterface`
@@ -48,7 +66,7 @@ Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `Ca
 
 | Field | Meaning |
 |---|---|
-| `cameraOffset`, `cameraDirection` | eye and first look direction, vehicle axes (X right, Y up, Z forward); zero direction = forward |
+| `cameraOffset`, `cameraDirection` | eye and first look direction, vehicle axes (X right, Y up, Z forward); zero direction = forward (`sub_1809875F0` 0x1809875F0 turns a direction into yaw and pitch; when its length squared is 0.01 or less, e.g. (0,0,0), both are 0, so the view looks along the vehicle's +Z). The yaw is only worked out when the direction's X is not 0 and the pitch only when its Y is not 0, so (0,0,-1) also looks along +Z (the Class 365's passenger camera, at the coach's rear end, relies on it). The eye's Z also gets the vehicle's `CollisionCentreX` added (`cCabCameraUpdate` 0x180984700 adds the X of `cRailVehicle::GetCollisionCentre` 0x180c04b60, blueprint +376, to the Z offset; the Class 465 pack's Class 365s, with 0.381, rely on it) |
 | `HasWindowCamera`, `windowCameraOffset`, `windowCameraDirection` | a second viewpoint at the window |
 | `horizontalDirectionalFreedom` | yaw limit either side of the direction, rad; π or more = all round |
 | `verticalDirectionalFreedom` | pitch limit, rad, at most 1.47 |
@@ -56,7 +74,14 @@ Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `Ca
 | `Spring?Coefficient`, `Damping?Coefficient` | head sway (not read) |
 
 * Viewpoints are a ring: seat, window, then any extra viewpoints. Left arrow goes back one, Right goes on one. A new
-  viewpoint starts looking along its own direction.
+  viewpoint starts looking along its own direction. The extra ones are the blueprint's `TimelineEntry` list of
+  `cCabCameraPosition` (`CameraOffset`, `CameraDirection`, `Vertical/HorizontalDirectionalFreedom`, `MinFOV`, `MaxFOV`,
+  `TransitionIn`, `TransitionOut`), each with its own limits. The Class 317's cab has three and no window; its passenger
+  view has one. A vehicle with neither a window nor entries has nowhere to go.
+* The change is a glide of 0.6 s with share `0.5 − 0.5·cos(π·t/0.6)` for offset, yaw, pitch, FOV limits and lens (which
+  ends all the way out). More arrow presses during it are ignored. Going Right it is a jump instead when neither the new
+  viewpoint's `TransitionIn` nor the old one's `TransitionOut` is set; going Left, when neither the old one's `In` nor
+  the new one's `Out` is. Seat ↔ window always glides. (The seat's own flags were not looked up; taken as unset.)
 * Up / Down zoom the lens in / out (1 per second); `r = 1`/s.
 * Mouse look turns the head within the limits.
 * Passenger view: the first vehicle of the train with a passenger interior. Ctrl+Left / Right moves to the previous /
@@ -124,7 +149,18 @@ Vehicle blueprint `HeadOutCameraBlueprint` → `cHeadOutCameraBlueprint`: `Prima
 * Top: Up / Down move nearer / further (`v` as the external camera: 7 m/s growing 7.5 m/s² to 25, ×4 fast), within
   [5, 25] m. It looks straight down.
 * Sides: `DistanceSide` out from the coupling, level, looking across the train.
-* Ctrl+Left / Right (and Ctrl+Up / Down) step to the neighbouring coupling towards the front / rear.
+* Ctrl+Left jumps to the **front** end of the train's first vehicle, Ctrl+Right to the **rear** end of its last vehicle
+  (`cCouplingCameraUpdate::vf24` 0x18098E190: first / last vehicle of the consist; flag +0x7C = 1 front, 0 rear).
+  Ctrl+Up / Ctrl+Down (`vf34` 0x18098C800, `vf36` 0x18098CDA0) step to the neighbouring coupling along the consist (Up the
+  way `vf34` walks, Down the other; the sign is **not settled**, Up = towards the front is the working guess).
+* **Coupling point** (`PlaceCamera` 0x18098D4F0): vehicle origin + `Z·X_p + Y·max(0, Y_p)`, where `(X_p, Y_p)` is the
+  vehicle's `FrontPivotX/Y` (front end) or `BackPivotX/Y` (rear end), read through `cRailVehicle::vf9` 0x180C04C60
+  (blueprint +0x168/+0x170). So the height is the blueprint's pivot Y (not a constant), floored at 0, and along the
+  vehicle it is the pivot X. (Medium confidence: the field names come from the dictionary order and the +0x178
+  `CollisionCentreX` that follows them.)
+* **Left** side: the camera sits at `-DistanceSide` along the vehicle's X (X is right, so on its left), and the sides swap
+  when the viewed vehicle faces the other way along the consist (the code compares the vehicles' flipped flags), i.e. left
+  and right are as seen by someone facing the front of the train.
 * Never below terrain + 1 m.
 
 ## Yard (`cYardCameraUpdate`)
@@ -139,8 +175,13 @@ Vehicle blueprint `HeadOutCameraBlueprint` → `cHeadOutCameraBlueprint`: `Prima
 * Starts where the previous camera was, looking the same way.
 * Up / Down fly forward / back along the look direction; Left / Right strafe; Ctrl+Up / Down rise / sink along the
   camera's up axis.
-* Speed `V` rises linearly from 10 to 100 m/s as height above terrain goes from 10 to 100 m; fast makes it `8·V`.
-  Acceleration and braking are `10·V`/s (`200·V`/s with fast), so it is nearly immediate.
+* Speed `V` rises linearly from 10 to 100 m/s as height above terrain goes from 10 to 100 m.
+* Two velocity vectors (`ApplyMoveInput` 0x18097B690, `Accelerate` 0x18097BB10), each axis alone: part 1 tops out at
+  `V`, part 2 at `7·V`. Both always chase the keys; the camera moves by part 1 plus, while Shift is held, part 2.
+  So Shift jumps to `8·V` and letting go drops to `V` at once, with no ramp (the 0x200 flag; the joystick axis 8
+  scales part 2 smoothly instead).
+* Per axis, per part: a key adds, and no key brakes toward zero (never past it), at `10·max(top, scale·|speed|)`
+  per second where `scale` is 1 or 7, then clamped to `±top`. So it takes about 0.1 s to get up to speed.
 * Mouse look with `c = 0.004` (fast has no effect), pitch ±π/2, smoothing `h = 30 ms`. Lens as external with `r = 0.5`/s.
 * Held at least 1 m and at most 750 m above terrain, and within 2000 m (flat) of the nearer end of the player's train.
 
@@ -151,10 +192,12 @@ Scripted and editor cameras; not used by the number keys.
 | Area | Function | Address |
 |---|---|---|
 | Key table | `cCameraManager::InputActionTable` (static init) | 0x180592000 |
+| Field of view | `cGraphicsEngine::SetFOV` 0x180907BA0 (vtable +0x2D0), switch read in `cGraphicsEngine::vf7` 0x180904DF5, put back by `onResetDevice` 0x180908940, `BuildPerspectiveProjection` 0x180791560 | |
+| Command line | `ParseCommandLineOptions` | 0x1805DFB70 |
 | Cycle | `cCameraManager::CycleCamera` | 0x18091C150 |
 | Activation | `ActivateCabCamera` 0x18091A420, `Follow` 0x18091A4D0, `HeadOut` 0x18091AC70, `Rear` 0x18091A850, `TrackSide` 0x18091B0F0, `Carriage` 0x18091B360, `Coupling` 0x18091B7E0, `Yard` 0x18091BA30, `Derailment` 0x18091BC80, `FreeCam` 0x18091BFF0 | |
 | Common keys | `cCameraUpdate::OnKeyEvent` (vf24) | 0x1809E5E70 |
-| Cab | `Update` 0x180982CB0, `ApplyKeys` 0x1809843C0, `CycleViewPosition` 0x1809832A0, `ResetToViewPosition` 0x180986610, `OnAxisInput` 0x1809873B0 | |
+| Cab | `Update` 0x180982CB0, `ApplyKeys` 0x1809843C0, `CycleViewPosition` 0x1809832A0 (starts a glide), `PlaceCamera` 0x180984700 (runs it), viewpoint by index 0x180987E50, carriage before / after 0x180986110 / 0x180985C90, `ResetToViewPosition` 0x180986610, `OnAxisInput` 0x1809873B0 | |
 | External | `Update` 0x18097D500, `PlaceCamera` 0x18097D6F0, `ApplyMoveInput` 0x18097EB90, `OnAxisInput` 0x1809814C0, `OnTargetChanged` 0x18097E460, `LiftAboveConsistVehicle` 0x180980BB0, `KeepAboveGround` 0x1809808F0 | |
 | Head out | `Update` 0x180988010, `PlaceCamera` 0x180988460, `OnKeyEvent` 0x180989350, `OnAxisInput` 0x1809894A0 | |
 | Trackside | `Update` 0x180989BF0, `UpdateShot` 0x18098A0E0, `NewShot` 0x18098A460 | |
@@ -163,7 +206,7 @@ Scripted and editor cameras; not used by the number keys.
 | Free | `Update` 0x18097AB70, `ApplyMoveInput` 0x18097B690, `Accelerate` 0x18097BB10, `PlaceCamera` 0x18097BE80, `SmoothLook` 0x18097C580 | |
 
 ## Open questions
-- Base field of view.
+- (Base field of view: answered above; the axis the angle applies to is inferred from the matrix.)
 - Head sway springs; scenery queries (external, trackside); extra cab viewpoints' layout in the blueprint.
-- Which side of a coupling is "left" when the vehicle is turned; the order couplings are stepped in.
+- The sign of Ctrl+Up / Down coupling stepping.
 - Nothing here is checked against the running game.

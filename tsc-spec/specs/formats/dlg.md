@@ -1,7 +1,7 @@
 # Interface layouts (`.dlg`, `.dlg.ed`)
 
-Status: stub
-Evidence: headers and control tags of all 272 pairs.
+Status: draft
+Evidence: headers and control tags of all 272 pairs; records from the game's `serialize` functions, tried on `2dMap*.dlg`.
 
 ## Purpose
 Position and contents of older dialogs, screens and flyouts. Newer menus use Flash:
@@ -33,6 +33,26 @@ Each control carries a four-letter type stored reversed:
 About 15 rarer types exist. Controls also hold an id, a rectangle, colours, text
 (UTF-16) and image names with a UV rectangle.
 
+## Records
+Each starts with its own version byte (`v`), then what its kind adds, then the record it is based on. A string is a u16
+length and the characters: `text8` one byte each, `text16` UTF-16. `[vN]` is only there from version N on.
+
+| Record | Fields, in order |
+|---|---|
+| File | u8 1, u32 width, u32 height, u8 3, u32, text8 name, Control |
+| GUI | v, i32 x, y, w, h |
+| Sprite | v, u32 style, 4 f32 UV (u0, v0, u1, v1), u32 ARGB, [v3] f32, u8 has a texture, then text8 if so, [v4] text8, [v5] f32, [v6] u8, GUI |
+| Window | v, u32 inset, 2 i32 origin, 2 i32 border, f32 zoom, u32 id, text16, u32 count + tagged children, u32 count + tagged sprites, Sprite |
+| Control | v, u32 font, 8 u32 (the control to go to in each direction), Window |
+| STAT | v, [v2] u8, u32 text colour, Control |
+| BUTT | v, [v3] f32, [v2] text8 sound, u32 text colour, Control |
+| SCRO | v, Control |
+| SLID | v, i32 range: two lows, two highs, Control |
+| SLBX | v, [v2] 4 f32 inner UV, 4 i32 border, u32, Control |
+
+A tagged record is its stored type and the record. Style bits: 0x100 text to the left, 0x200 to the right, neither in the
+middle; 0x1000 a black copy at +1, +1; 0x2000 dots for what does not fit. An alpha of 128 is solid.
+
 ## Control tree (from the HUD dialogs)
 - A control's children are stored before its own trailing fields, so tags come in pre-order and
   rectangles in post-order. A stack over (tag, rectangle) rebuilds the tree.
@@ -50,4 +70,4 @@ Editor companion, one per `.dlg`: control names, mostly blank. Starts with u8 = 
 Probably not needed at run time.
 
 ## Open questions
-- Full control record, anchoring and scaling on other resolutions.
+- LIST, LBOX, EDIT, COMB and the rarer kinds. Scaling is up to each screen (one case: [route-map.md](../route-map.md), rule 21).

@@ -13,13 +13,14 @@ Subsystem: (tbd)
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
-| state | number | go, warning or stop |
+| state | number | 0 go, 1 warning, 2 stop |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+What the [route map](../route-map.md) shows while the pro state is −1: green, amber, red. −1 (the start) and any
+other value show the failed picture.
 
 ## Timing
 (tbd)
@@ -34,4 +35,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by Signal (S02 captures); no call traced.
 
 ## Open questions
-- Numeric values are not stated on the reference page.
+- None. The values are from the map's drawing code (IDA, static).

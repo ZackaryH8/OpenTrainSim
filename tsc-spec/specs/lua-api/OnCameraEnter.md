@@ -14,7 +14,7 @@ Subsystem: cab controls (`cControlContainer`)
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
 | cabEnd | number | The vehicle's cab end (`cControlContainer::getCabEnd`, +0x2C4 of the +0x28 base): 1 = A end; the B end is nonzero (2 inferred); 0 on a vehicle the player is not in. Set by `cConsist::MovedToCab`, which gives the vehicle moved into its end and every other vehicle of the consist 0. |
-| passenger | number | 1 if the camera manager's type (vfunc +176) is 5, else 0. Type 5 is taken to be the passenger view (**unverified**). |
+| passenger | number | 1 if the camera manager's type (vfunc +176) is 5, else 0. Type 5 is the passenger (carriage) camera: `CycleCamera` 0x18091C150 selects `SelectCarriageCamera` and tests the type against 5 (confirmed 2026-12-22); the cab camera is type 0. |
 
 No return value is read.
 
@@ -25,7 +25,7 @@ sets `InCab`).
 
 ## Timing
 On the camera change, outside the script's `Update`. **Unverified:** which cameras raise it (cab
-and passenger are assumed; QUESTIONS Q57).
+and passenger are assumed; the raiser of event 1 was not found, QUESTIONS Q57).
 
 ## Evidence
 IDA `cControlContainer::onCameraEvent` 0x180baa680, `cConsist::MovedToCab` 0x180c27310 (calls

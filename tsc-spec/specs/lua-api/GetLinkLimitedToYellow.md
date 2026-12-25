@@ -1,6 +1,6 @@
 # GetLinkLimitedToYellow
 
-Status: stub
+Status: draft
 Script types: signal (inferred, unconfirmed)
 Direction: called by script
 Subsystem: (tbd)
@@ -20,7 +20,10 @@ Subsystem: (tbd)
 | 1 | number | - | 1 if the link's limited aspect box is ticked |
 
 ## Behaviour
-(tbd)
+- Pushes the integer 1 when the link record's `LimitToYellow` (`+16`) is set, else 0, through `PushInt`; 0 also for
+  link 0 and for an index past the records (`Network::cSignalComponent::Lua_GetLinkLimitedToYellow` 0x180AE8030).
+- It is a number, never a boolean: the Pro / UK colour light scripts test `Call("GetLinkLimitedToYellow", link) ~= 0`,
+  which a boolean `false` would pass, holding every signal at yellow.
 
 ## Timing
 (tbd)

@@ -12,6 +12,7 @@ Status: draft
 | `ConfigContainer` | `config.xml`, `config_fullscreen.xml` | plain |
 | `credits` | `Dialogs/` | plain |
 | `NamedShaders`, `LegacyShaderFile` | `dev/` | plain; tools only |
+| `Reflect` | `Temp/BlueprintSchema.XML` | plain; written by the game for the Blueprint Editor: [blueprint-schema.md](blueprint-schema.md) |
 
 "SERZ-style" follows the rules in [../serz.md](../serz.md). Files may start with a
 UTF-8 byte-order mark.

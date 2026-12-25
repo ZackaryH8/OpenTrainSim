@@ -52,7 +52,7 @@ Settings of each control, from the vehicle blueprint:
    lever does not move (*static*; in the trace the Class 166 script makes exactly one such call
    for each of its 2,401 callbacks).
 7. If there is no such function, or it fails, the game sets the value itself (*static*).
-8. `SetControlValue` does not call `OnControlValueChange`. So setting a control inside the callback is
+8. `SetControlValue` limits the value to min..max and stores it (value and ratio only: `cChildControl::SetValueClamped`, 0x180bb20e0, called by `Lua_SetControlValue`, 0x180bae1f0). It leaves the target and the movement flag alone, so a lever keeps moving towards its target while the script answers every step; it also does not call `OnControlValueChange`. So setting a control inside the callback is
    safe, and a script is not told about values that it or another script sets.
 
 ### Letting go
@@ -94,6 +94,7 @@ Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlSto
 
 ## Timing
 - Lever movement happens once per frame, after the scripts' `Update`.
+- (IDA, Q14) A control object is created with value 0 and target 0 (`cChildControl` constructor, 0x180b8bf30). The first container update (`cControlContainer::UpdateControls`, 0x180ba9f70) sets the target to the default and raises the movement flag; the following frames move it by `s·dt` through `Advance`, and each step goes through `NotifyValueChange`, so scripts see the run-in. There is no jump to the default except when `s` = 0.
 - In a new scenario each control that has a lever, button or gauge in the cab starts at 0 and moves to its
   default as in rule 4 (Class 166: `ThrottleAndBrake` to 0.25, `SimpleChangeDirection` to 1, both as in
   its data). A control with `s = 1` and default 1 takes 1 s.
@@ -127,12 +128,37 @@ Checks for an implementation (Class 166, `s = 1`, notches 0, 0.08, 0.18, 0.25, 0
 | `cEngineSimCabControls::StopControl` / `GetCurrentNotch` | 0x180c41c20 / 0x180c41c50 | stop actions, notch chooser (rules 9-11) |
 | `cEngineSimController::StopControl` | 0x180c40da0 | shared by the StopGo, Intermediate and Expert controllers |
 | `cControlContainer::Lua_*` | 0x180bae020 .. 0x180baec40 | the Lua functions; `GetControlTargetValue` (0x180bae470) reads the stored target, `SetControlTargetValue` (0x180bae560) writes it and raises the flag |
+| `cControlContainer::cChildControl::SetValueClamped` | 0x180bb20e0 | limits, stores value and ratio, drives animations and linked controls; the setter behind `SetControlValue` |
+| `cControlContainer::UpdateControls` | 0x180ba9f70 | the container's per-frame update (rule 3a) |
+| `cControlContainer::SetFromJumperCable` / `::cJumperControls::Visit` | 0x180baf630 / 0x180bb3cd0 | `ApplyToConsist` copy |
 | `ResolveActionControl` | 0x180f03380 | HUD only (`cHUDControls.cpp`): `Regulator` becomes `VirtualThrottle` / `ThrottleAndBrake`, `TrainBrakeControl` becomes `VirtualBrake` / `M8Brake` / `EngineBrakeControl` ... by `HUDControlID` 104 / 105 / 106. Mapper keys do not pass through it. |
 | `GetRegulatorFraction` | 0x180bec980 | physics: `Regulator` value over its maximum, else the `CombinedThrottleBrake` notch state (see "Power the physics reads") |
 | `cEngineSimBrakeControl::getCombinedThrottleFraction` | 0x180bfa0b0 | `1 - within` when the combined control's notch is `Throttle`, else 0 |
 | `cEngineSimBrakeControl::setCombinedThrottleBrakeValue` | 0x180bf9e70 | asks for power `t`: notch `Throttle`, position `1 - t` (asserts 0 ≤ t ≤ 1) |
 | `cEngineSimCabControls::GetNotchState` / `SetCurrentNotch` | 0x180c422a0 / 0x180c42510 | value ⇄ (notch identifier, position in the notch) |
 | `cEngineSimCabControls::FindIrregularNotchedElement` | 0x180c42b00 | the first irregular notched element of the control, any difficulty |
+
+## ApplyToConsist
+Settings: a control value in the vehicle blueprint (`cControlValue`, bool at +168, serialised as `ApplyToConsist`).
+*Static* (IDA):
+1. On every consist update (`cConsist::vf72`, 0x180c1de30, the per-frame consist tick that also raises the signal-passed-at-danger messages), when the consist has a driver/follower, each vehicle other than the cab vehicle gets `cControlContainer::SetFromJumperCable` (0x180baf630) with the cab vehicle (the one set by `cConsist::MovedToCab`, fields +400 / +408) as the source.
+2. For every control of the source that has `ApplyToConsist` set (visitor `cJumperControls::Visit`, 0x180bb3cd0), the receiver's control with the same name gets the source's current *value* through `SetValueClamped` (so limited to the receiver's own min..max). Target and movement flag are not touched, and no `OnControlValueChange` is raised on the receiver. It is a plain copy every tick, not only on change.
+3. The copy does not negate anything. A flipped vehicle's `Reverser` is handled where the physics reads the direction (physics.md, "d"), not in the copy.
+4. A control that has the flag but whose name does not exist on the receiver is skipped.
+5. Controls without the flag (the common case) are not copied.
+Wherever `IncreaseControlStart/Stop`, `DecreaseControlStart/Stop` and `ToggleControl` return a bool, it is this flag; the caller uses it to know that the input must be mirrored.
+
+## Input mappers
+*Static* (IDA):
+1. A vehicle names its mapper by the `RemapperName` inside the mapper file, not by the file's name
+   (`iInputMapper::FindInputMapper`, 0x180884410: visits every loaded blueprint, exact comparison, case included).
+   The AP Class 317 asks for `317_AP`, which is in `317.bin`; the RSC Class 66 for `class66_expert`, in
+   `class66_mapper_expert.bin`. `US_Expert.bin` also calls itself `Default_Expert`; which of the two wins is not settled.
+2. `<name>_<two letters>` is tried first, then `<name>`. The letters are the first two of a text a DLL returns,
+   probably the language; no installed mapper has such a name.
+3. An entry fires when its device, button state (down or up), button and modifiers all match (`cInputMapper::vf7`,
+   0x180884940). The modifiers are those held at that moment, for a release as for a press: a button that springs
+   back with `ButtonUp` + `DecreaseControlStart` on Shift+P needs Shift still held.
 
 ## Power the physics reads
 *Static* (IDA, `GetRegulatorFraction` 0x180bec980 and the functions around it). The engine never splits
@@ -159,7 +185,6 @@ Notch identifiers the brake control knows (index: name): 0 Direct, 1 MaxQuickRel
 The brake side of a combined lever (the brake control's use of these, 0x180bfa210) is not worked out.
 
 ## Open questions
-- `ApplyToConsist`: which vehicles get the value, and when?
 - Analogue input (joystick, RailDriver): how `AnalogInputSensitivity` is used. Mouse input is in [cab-input.md](cab-input.md).
 - How controls without a cab element (such as `RPM`) get their default.
 - A target outside the limits: does the movement ever end? (`cControlContainer::cChildControl::Advance`, 0x180bb2720: the value steps by `s·dt` towards the stored target, and the movement ends when the next step would pass it or `s` is 0; the target is not limited there, so a target beyond the range moves the value beyond the range unless the setter limits it. Not confirmed which.)

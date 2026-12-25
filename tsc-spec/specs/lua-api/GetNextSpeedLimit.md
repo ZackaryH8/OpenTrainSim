@@ -45,4 +45,4 @@ Name: registered in GameManagerVC64.dll. Trace: offered by Engine (adds to rail 
 
 ## Open questions
 - No call traced.
-- Which of the primary and secondary limits a given consist gets.
+- (Answered 2026-12-22: freight service classes 4-7 get the secondary limit, see track.md.)

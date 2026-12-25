@@ -15,8 +15,17 @@ encryption. Folder entries are included. Separator is `/`.
 - Archives hold the same file types as loose folders. Some geometry, textures and
   audio exist only here.
 - Lookups must ignore case and accept `\` for `/`.
+- **Loose beats archived** (IDA): before treating a path as inside an archive, `cVArchivedDirectory::ResolveArchivePath`
+  (0x180735BB0) calls `GetFileAttributesA` on it and returns "not archived" if a regular file exists there; only
+  then does `cFxFileSystemRouter::Route` (0x180730400) pick the archive file system. A folder lookup (stat) asks the
+  archives first and falls back to the OS.
+- **Archives of one folder**: `cVArchivedDirectory::openArchives` (0x180734A10) enumerates `<folder>\*.ap` with
+  `FindFirstFileA`/`FindNextFileA` (the file system's order, alphabetical on NTFS) and adds each archive's entries to
+  one name map; a name already present is overwritten, so **the later archive wins**. Only archives directly in the
+  folder count.
+- **Compression**: entries are read with the standard minizip calls (`unzOpenCurrentFile`, `unzReadCurrentFile`); the
+  game code never looks at the method, so a deflated entry is read like a stored one (none exist in the installed
+  archives). Read-only: opening an archived path for writing goes to the OS.
 
 ## Open questions
-- Does a loose file override an archived one? Order between archives?
 - Archive entry times come from the ZIP DOS date (see [blueprints-pak.md](blueprints-pak.md)).
-- Are compressed entries accepted?

@@ -22,7 +22,14 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+- Works on the renderer of the object the call reaches. `Call("ActivateNode", ...)` is the vehicle's own model;
+  `Call("<child>:ActivateNode", ...)` is that child's own renderer, so every child with a model has its own
+  node flags (the AP Class 365 drives its `lights` and `ExtStatusLights` children this way). Cab and exterior
+  children alike (`cSceneryRender::Lua_ActivateNode`, 0x1808e7450).
+- `name` "all" sets every node's flag (`cNodeFlags::SetAll`, 0x1809f1070); otherwise the node is looked up by name
+  (`cNodeFlags::FindNode`, 0x1809f10b0) and its flag set (`cNodeFlags::SetNode`, 0x1809f1050). A flag is per node:
+  children are not touched. Unknown names do nothing.
+- A name that starts with `mini_theatre_` takes a different path (texture-set text), not traced here.
 
 ## Timing
 (tbd)

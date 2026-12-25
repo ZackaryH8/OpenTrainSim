@@ -198,6 +198,11 @@ the whole train in the same step: **there is no lag along the train**.
   (0x180beb140). With a loco control: with a train control too, `P_own = max(P_own, M_loco - P_loco)` (a steam
   brake takes the pipe pressure instead); without one, `P_own = M_loco - P_loco`. Then the loco cylinder is
   `max(P_own, P_train)`. So the train brake applies the loco brake, and the loco valve never adds to it.
+- **Which vehicles' valves run.** In `updateBrakeAssemblies` the *train* brake's handle valve (and its air draw) runs
+  only when the vehicle is the driven one (the compare of the owner with the consist's driven vehicle). The *loco*
+  brake's `updateHandleValve` and draw are **not** gated: every vehicle that has a loco brake assembly with a control
+  works its own valve from its own control value. Only the driven vehicle's controls receive player input, so in
+  double heading the other loco's lever stays where it is (its default) and `P_own` is computed from that.
 - **Force**: the traction update (electric 0x180bfe620, diesel 0x180bff7b0 and their callers) hands
   `applyBrake` the largest of the train brake force, the loco brake force and the dynamic brake force.
 - `cEngineSimComponent::applyBrake` (0x180bcf650) splits that equally over the bogies; the sum is unchanged.
@@ -251,7 +256,10 @@ the ammeter only. With several `DynamicBrakesSystem` entries the last wins. Exam
 - **Gauges** (`registerPressureGauge`, 0x180bef8d0): each is registered as `<name>PSI`, `<name>BAR` and
   `<name>INCHES`, for `BrakePipePressure`, `AirBrakePipePressure`, `EqReservoirPressure`,
   `TrainBrakeCylinderPressure`, `LocoBrakeCylinderPressure`, `MainReservoirPressure`,
-  `VacuumBrakePipePressure`, `VacuumBrakeChamberPressure`. The code that writes the values was not found.
+  `VacuumBrakePipePressure`, `VacuumBrakeChamberPressure`. The registration (`cEngineSimBraking::vf37`, per vehicle with an assembly: train
+gauges when called with true, `LocoBrakeCylinderPressure` with false) is the only code that names them; no writer of
+the `<name>PSI/BAR/INCHES` values was found by string, so the values are probably computed when the control is read
+(the cab gauge lookup `sub_180F03E80` tries the plain name, then `PSI`, `BAR`, `INCHES`).
 
 ## Checked
 
@@ -299,7 +307,7 @@ blueprint and has an empty `Control`.
 ## Open
 
 - No capture of any follower's pressures, of vacuum, dual, EP, dynamic or loco brakes.
-- The code writing the gauge controls; the units of a vacuum pressure in `PSI` / `BAR`.
+- The code writing the gauge controls (not found by string, see Gauges); the units of a vacuum pressure in `PSI` / `BAR`.
 - `cEngineSimSteamBrake`.
 
 ## IDA references

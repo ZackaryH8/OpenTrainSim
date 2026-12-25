@@ -77,17 +77,58 @@ Settings come from the engine simulation blueprint. Checked with the Class 375, 
    (*static*).
 
 ## Traction: diesel-electric vehicles
-All *static*, from the same family of code. Not traced.
+Read from IDA, not traced (`cEngineSimDieselElectric::calcTractiveForce`, `cEngineSimDieselOrElectricBase::limitAndRampForce`).
 
-1. `F = min(P / |v|, curve(2.25 · |v|))`, with `P` the summed output of the power units.
-   Below a minimal output the force is 0. Locomotives with field diverts use
-   another curve per stage (not studied).
-2. Unlike electrics, the result is then limited:
-   - with `HasThyristorControl`: to `4.4482216 · MaxForce`;
-   - without it: to `TractiveEffortVThrottle` read at `100 · T` (X axis in percent).
-3. The force builds up at no more than `4.4482216 · MaxForce / TimeToGetToMaxForce` per second.
-   Falling towards 0 is not slowed.
-4. Electric rules 4 and 5 also apply, and direction works the same way.
+1. Demand force (kN): `F = min(P / |v|, curve(2.25 · |v|))`, `P` the sum of what the power units deliver (kW), `curve` the
+   `TractiveForceVSpeed` table. With no field-divert stages the curve is used as it stands; with stages, each unit whose
+   threshold lies above `2.25 · |v|` shares the power instead (not studied). If `P < 1` the force is 0.
+   `F` is then multiplied by the drive direction (see "Which way a vehicle faces"), and is 0 when `Reverser` is 0.
+2. Power of one unit: with `HasThyristorControl` off, the unit's RPM follows the throttle (idle RPM + throttle · (max - idle))
+   and `P_unit` is a fixed function of RPM: `0.7457 · MaxPower[hp] · 1.25 · (1.4x - 0.6x²)` with `x` the RPM fraction.
+   With thyristor control the RPM is chosen so that the unit delivers the demanded force: demand `= throttle · 4.4482 · MaxForce`,
+   power wanted `= demand · |v|` (at `|v| < 2 m/s` a speed-independent figure instead). So with thyristor control the throttle
+   scales the force limit (`MaxForce`) rather than the curve: `F ≈ min(throttle · 4.4482 · MaxForce, curve, P/|v|)`, not
+   `throttle · curve`. RPM moves towards its target at a bounded rate per second, so power lags the lever.
+   An electric power unit delivers nothing below a speed threshold of its own blueprint (field at +104; unit not studied further).
+3. Then the limits and the ramp, applied to the signed force (`limitAndRampForce`):
+   - with `HasThyristorControl`: clamp to `±4.4482 · MaxForce`;
+   - without it: clamp to `±TractiveEffortVThrottle(100 · throttle)`;
+   - the force may grow in magnitude from 0 (or in its own direction) by no more than `4.4482 · MaxForce / TimeToGetToMaxForce`
+     per second; reductions and sign changes are immediate.
+4. Electric rules 4 and 5 also apply.
+5. There is no separate "start-up" model for force, but `cEngineSimDiesel::updateStartupProcess` runs the start sequence
+   (engine state 2 = running); out of fuel the unit sets the state to 3 and delivers nothing.
+
+## Traction: diesel-geared and diesel-hydraulic vehicles
+Read from IDA (`cEngineSimDieselGeared::calcTractiveForce`, `cDieselGearedPowerUnit::calcGearForce`,
+`cDieselGearedPowerUnit::updateGearSelection`). `cDieselHydraulicSubSystemBlueprint` (Class 166) uses exactly the geared code:
+the vtable of `cEngineSimDieselHydraulic` shares the geared slots (force, gear selection, `vf25`/`vf32`/`vf33`).
+Diesel-electric's curve is **not** used; the gear list and RPM matter.
+
+1. Each power unit has a gear list (entries: top speed at +4, tractive effort at +8; units assumed mph and kN) and a current gear `g`
+   (0 = neutral). Auto selection (read quickly, details unconfirmed) (when the `GearLever` is not scripted): at throttle > 0, shift up when `2.25 · |v|` reaches the
+   current gear's top speed (the unit's own tolerance field), shift down when it falls below the previous gear's top speed;
+   at zero throttle step down one gear per update.
+2. RPM `n` moves towards a target at a bounded rate (idle RPM to max RPM), never below idle. The target is
+   `idle + throttle · (max - idle)`, or in the "scripted gear lever" case taken from `cSimLiteEngineDiesel`. With a gear engaged
+   and the reverser at 0 the RPM is instead tied to speed: `n = 2.25 · |v| / topSpeed(g) · maxRPM`.
+3. Force of one unit (kN), only when gear `g > 0`, the reverser is non-zero, and `|v| < topSpeed(g) / 2.25`:
+   `F_u = (n / maxRPM) · E · effort(g)`, where `E` is the `TractiveEffortVsGearProportion` curve evaluated at
+   `(2.2369 · |v| - top(g-1)) / (top(g) - top(g-1))` when the blueprint has that curve, else 1. Otherwise `F_u = 0`.
+   The unit also reports power `0.7457 · MaxPowerAtRail · n / maxRPM` kW (for the gauges).
+4. Total `F = min(4.4482 · MaxForce, 4.4482 · MaxContinuousForce, Σ F_u)`, then multiplied by the drive direction and passed
+   through `limitAndRampForce` as for diesel-electric (thyristor clamp or `TractiveEffortVThrottle`, ramp by
+   `TimeToGetToMaxForce`). `TractiveForceVSpeed` is not read.
+5. Gaps: the exact meaning of the unit tolerance field for shifting, and the units of gear speed (mph assumed from the `2.25`/`2.2369`
+   factors), are not confirmed.
+
+## Which way a vehicle faces
+Each rail vehicle has a one-byte flipped flag (`cRailVehicle` +0x15C; accessors `cRailVehicle::GetFlipped`/`SetFlipped`/`ToggleFlipped`;
+saved as `IsFlipped` per consist entry, the editor's flip actions toggle it). A flipped vehicle faces against the consist's
+forward direction: it swaps its two end followers (`cRailVehicle::vf11`, index 0/1 swapped) and its bogie axle offsets are mirrored.
+Traction direction `d` comes from `cEngineSimLocoBase::getDriveDirection`: sign of `Reverser`, negated when the engine's vehicle
+and the vehicle that holds the cab controls have different flipped flags (and in one more case, a vehicle type test at +480 = 2,
+not studied). So `reversed` of a car = its `IsFlipped`; the lead vehicle defines "forward" and the others compare to it.
 
 ## Resistance: drag and rolling
 Worked out for each vehicle, each physics step. Masses in tonnes, speeds in m/s, forces in kN.
@@ -147,6 +188,10 @@ effect. Here the two end cars face opposite ways, so the sum of `s` is 2.6 forwa
 `a = (ΣF - ΣR + ΣG) / M`, with `M` the mass of all vehicles. Every powered vehicle pushes with its own
 force.
 
+An engine's force is shared equally between the vehicle's bogies with `Powered` `eTrue`; the others get 0 (*static*).
+So a vehicle with an engine but no powered bogie does not push. This matters for units that give every car the same
+engine simulation: in the AP Class 317 only the MSO has powered bogies (75 kN for the unit, not 300).
+
 `M` includes cargo, fuel among it: a vehicle's mass is its blueprint `Mass` plus its cargo, and
 `GetConsistTotalMass` returns the sum (*static*). The Class 156 reported 79.9 t against 79.0 t in the blueprints. The
 Class 166 reported 122.33 t against 119.24 t: three cars with a `Capacity` of 1030 (diesel fuel) each, which
@@ -166,6 +211,9 @@ Found by static analysis; the traces confirm rules 1 and 3 except for a few per 
      (the sine of the slope). Positive when it helps the vehicle forwards.
 2. A whole train therefore accelerates by `9.81 · g · M_b / M`, with `M_b` the sum of the blueprint masses
    and `M` the total mass with cargo. For the Class 166: 119.24 / 122.33 = 0.975 of the full value.
+   **The slope is per bogie, not per consist**: `physWheel_applyForces` reads the positions of the bogie's own axles 0 and 1
+   (`g = (y1 - y0) / distance`), so each bogie of a vehicle sees the slope under itself. A consist spanning a change of
+   gradient feels a different `g` on each bogie. (Confirmed in IDA, 0x180b73410.)
 3. **Slopes gentler than 1 in 150 count as level**: when `|g| < 1/150`, `G` is 0.
    At 1 in 150 the full force appears at once.
 4. The physics world also has ordinary gravity, 9.81 m/s² downwards. It adds no pull along the track:
@@ -200,6 +248,12 @@ out; "full" is 9.81 × `GetGradient` / 100. In m/s²:
 **Content warning**: some add-ons make up for the limit themselves. The AP Class 156 powers or brakes itself
 from its script on gentle slopes (its manual says so). Don't use it to measure gradient force, and
 expect it to pull wrongly in an engine that applies real gravity on every slope.
+
+## Resting and slopes
+The original has no "stopped" snap and no static friction: a train at rest is only held by brake force (which fades near
+zero speed, next section) and by the 1 in 150 level limit above. A train without brakes on a slope steeper than 1 in 150
+therefore rolls away; below it nothing pulls. The engine's "stopped train stays still" rule (DIFFERENCES D01, its 0.05 m/s
+threshold and its holding limits) is the engine's own design, not original behaviour: IDA shows no counterpart.
 
 ## Brake force near a stop
 *Static.* The brake force on an axle is limited to `0.5 · m_a · |v| · 60`: half of what would stop it in
@@ -258,11 +312,20 @@ Build and address rules: CLAUDE.md, "Spec content rules".
 | Gradient 1 | `cRailVehicle_CreateBogeys` | `0x180c09e20` | blueprint mass divided by the number of bogies |
 | Gradient 1 | `cBogey_GetCarriedMass`, `cBogey_SetCarriedMass` | `0x180c519a0`, `0x180c51a20` | that mass, stored once |
 | Resistance | `physCar_applyResistance` | `0x180b7c900` | drag and rolling resistance, 1 or 0.6 |
+| Force to acceleration | `cEngineSimComponent::vf15_o56`, `cBogey::vf44`, `cBogey::vf23` | `0x180bce9b0`, `0x180c51900`, `0x180c51a00` | counts the powered bogies and shares the force; reads `Powered` (+228); sets a bogie's drive force (+136) |
 | Adhesion | `physAdhesion_limitForce`, `physAdhesion_getMu` | `0x180b80f70`, `0x180b81160` | limit, slip and recovery; friction by weather |
 | Force to acceleration | `cRailVehicle_GetTotalMass`, `cRailVehicle_GetBlueprintMass` | `0x180c0c850`, `0x180c10e00` | mass with and without cargo |
 | Force to acceleration | `physVehicle_splitMass`, `physCar_refreshMass` | `0x180b79020`, `0x180b7ccb0` | split between body and bogies; update when the mass changes |
+| Diesel traction | `cEngineSimDieselElectric::calcTractiveForce` | `0x180c01190` | `min(P/\|v\|, curve)`, 0 under 1 kW |
+| Diesel traction | `cEngineSimDieselOrElectricBase::limitAndRampForce` | `0x180bfc770` | thyristor/throttle clamp, ramp by `TimeToGetToMaxForce` |
+| Diesel traction | `cDieselPowerUnit::vf1` | `0x180bfeed0` | RPM target and unit power (thyristor branch at blueprint +156) |
+| Geared/hydraulic | `cEngineSimDieselGeared::calcTractiveForce`, `cDieselGearedPowerUnit::calcGearForce`, `cDieselGearedPowerUnit::updateGearSelection` | `0x180c024f0`, `0x180c01b70`, `0x180c019b0` | gear model; shared with `cEngineSimDieselHydraulic` |
+| Facing | `cRailVehicle::GetFlipped` / `SetFlipped` / `ToggleFlipped`, `cEngineSimLocoBase::getDriveDirection` | `0x180c04e40`, `0x180c04e50`, `0x180c04e60`, `0x180beeb30` | flipped byte at +0x15C; reverser sign |
+| Bogie pose | `cBogey::CalculateWorldPosition` | `0x180c50b70` | returns at once for a bogie with fewer than 2 axles |
 
-Traction and the speed/acceleration outputs have no references yet: add them when the code is next opened.
+Engine blueprint fields (read via the serialization tables): `MaxPower` +0x48, `MaxForce` +0x4C, `MaxSpeed` +0x58, `HasThyristorControl` +0x9C, `CylinderPressureForBrakeToCutPower` +0xAC, `MaxContinuousForce` +0xB0, `TractiveEffortVsGearProportion` curve +0x108, `TimeToGetToMaxForce` +0x120; power unit blueprint `MaxPowerAtRail` +0x14.
+
+Electric traction and the speed/acceleration outputs have no references yet: add them when the code is next opened.
 
 ## Open questions
 - What keeps the resting speed above zero: a guess is leftover motion in the physics solver.

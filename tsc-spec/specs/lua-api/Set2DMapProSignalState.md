@@ -19,7 +19,8 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Stores `state` on the signal (+124). `Set2DMapSignalState` stores to a separate field (+120).
+0 clear, 1 and 10 yellow, 2 and 11 double yellow, 3 danger; −1 (the start) leaves it to the basic state. The
+[route map](../route-map.md) has the pictures. Stores `state` on the signal (+124). `Set2DMapSignalState` stores to a separate field (+120).
 
 ## Timing
 Immediate.
@@ -36,4 +37,4 @@ Name: registered in GameManagerVC64.dll. Trace: offered by Signal (S02 captures)
 - `Network::cSignalComponent::Lua_Set2DMapProSignalState` 0x180ae8950
 
 ## Open questions
-- The meaning of each value.
+- What sets 10 and 11 apart from 1 and 2 (flashing?): the map draws them the same.

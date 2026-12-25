@@ -34,8 +34,12 @@ network, because the engine has to choose between one follower per vehicle, per 
    front, using that vehicle's end follower) to the state the consist's path wants; the junction code is in track.md.
 5. `cConsist::UpdateCollisionFollowers` keeps a follower at each end of the consist for collision queries.
 6. A consist is first put on the track by `cScenarioManager::placeConsistAtSpawn` (0x180CA5A00) → `consist->AddToTrack(ribbon, point, direction, movement)`
-   from the spawn point (the property `cSpawnPointProperty`).
+   from the spawn point (the property `cSpawnPointProperty`). The spawn component's `SpawnPointOffset` (`Network::eSpawnPointOffset`,
+   table at 0x18167B548: `eSpawnPointOffsetBack` 0, `...Front` 1, `...Middle` 2) says which part of the train stands on the point. Back:
+   the rear, so the train runs ahead of it the way the point faces (King's Lynn's terminus spawn is 6 m from the buffers, facing out). Front:
+   the front. Middle: assumed the middle (Q100); not read in `placeConsistAtSpawn`.
 7. **Vehicle numbers** come from the `Name` fields in the vehicle's `NumberingList` CSV. The CSV container keeps a usage count per entry. A rail vehicle finds the smallest count, chooses randomly among entries tied at that count, assigns that entry's name as its RV number, then increments its count. This balances use across the list while randomizing which number is used next. An empty list has no number to assign.
+8. **Consist and fragment blueprints** (IDA, Q23). A blueprint entry is 32 bytes: three name strings (blueprint ID: provider, product, name) and a `Flipped` flag at +24. Adding a blueprint (`cConsist::AddFragmentOrConsistBlueprint`, 0x180c3acc0, from `cConsist::AddBlueprintInstance`, 0x180c3b840) works on a flip value `f = parent flip XOR the entry's own Flipped`. A vehicle gets `SetFlipped(f)`. A fragment or nested consist blueprint with `f` set is walked from its **last entry to its first**, each child getting parent flip 1; with `f` clear it is walked first to last with parent flip 0. So a flipped fragment is the same cars turned end for end: the order reverses and each car's own flag toggles. Nested fragments compose by XOR. A blueprint that already appears in the stack is refused (cycle check, `bpStack`).
 
 ## Placing bogies and bodies (E10)
 
@@ -49,7 +53,7 @@ network, because the engine has to choose between one follower per vehicle, per 
 | `HorizontalOffset` | bogie blueprint, `Axle` | metres forward of the bogie centre, per axle |
 | `PivotOffset/HorizontalOffset` | bogie blueprint, first `PivotOffset` entry | metres forward of the bogie centre where the body rests; `cBogey` +224 (`GetPivotOffset`); 0 if none. `VerticalOffset` not used here |
 | `Geometry` | bogie blueprint | name of the bogie's model node (+152); its node index (+168) is found in `cBogey::Setup`, -1 if missing |
-| `CollisionCentreX/Y`, `CollisionWidth/Height/Length` | vehicle blueprint | blueprint +376/+380/+384/+388/+392; the chase camera uses them (camera-input.md) |
+| `CollisionCentreX/Y`, `CollisionWidth/Height/Length` | vehicle blueprint | blueprint +376/+380/+384/+388/+392; the chase camera uses them (camera-input.md); `CollisionCentreX` (the box's offset along the vehicle, Z) is also added to the Z of the cab and passenger camera eye (`cRailVehicle::GetCollisionCentre` 0x180c04b60, read by `cCabCameraUpdate` 0x180984700) |
 
 ### Order
 7. **Bogies are kept front first.** `cRailVehicle::InsertBogeyByPivot` puts each new bogie before the first one with a smaller
@@ -96,6 +100,25 @@ network, because the engine has to choose between one follower per vehicle, per 
 ## IDA references
 | Rule | Function | Address | What is there |
 |---|---|---|---|
+| 7 | `cRailVehicle::GetSpeed` / `GetVelocity` / `SetVelocity` | 0x180C04E80 / 0x180C05390 / 0x180C05260 | Speed at +376 (asserts not NaN), velocity vector at +380. `SetVelocity` stores the vector and sets the speed to its length, negated when it points against the track direction. |
+| 7 | `cRailVehicle::GetBogeys` / `SerializeIO` / `QueryInterface` | 0x180C04BC0 / 0x180C0ACC0 / 0x180B8A860 | Bogey list at +184; save/load; GUID interface lookup. |
+| 7 | `cRailVehicle::AddBogey` / `GetBogey` / `GetBogeyCount` / `ClearBogeys` | 0x180C090B0 / 0x180C04BF0 / 0x180C04BD0 / 0x180C0A440 | Bogey list at +184 (16-byte entries). `AddBogey` rejects null and duplicates, tells the bogey its owner, appends. |
+| 7 | `cRailVehicle::GetFollower` | 0x180C04C90 | Index 0 or 1, from +248 (16-byte stride). Other index: null. |
+| 7 | `cRailVehicle::SetRVNumber` / `InitNodeLightsAndNumberText` | 0x180C0C9F0 / 0x180C0C2F0 | Number string at +352 pushed to the `PrimaryText` display. The second also collects the model nodes `_fwdhead`, `_fwdtail`, `_revhead`, `_revtail` into the light-node list at +880. |
+| 7 | `cRailVehicle::SetLightChannel` / `SetAllLightChannels` | 0x180C13DE0 / 0x180C05860 | Four channels; for a channel, switches the node flags and light components of the entries tagged with it, on when their value equals the new one (-1 resets). |
+| 7 | `cRailVehicle::DestroyBrakeAssembly` / `CreateSimLiteVehicle` | 0x180C0AF80 / 0x180C0C800 | Frees the brake assembly at +128 or +136; creates the sim-lite vehicle at +144. |
+| 7 | `cAudioRailVehicle::registerRailVehicle` / `unregisterRailVehicle` | 0x180C0B5D0 / 0x180C0B790 | Named by their own trace strings. |
+| 7 | `cRailVehicle::InitExtentsFromBogeys` | 0x180C0E530 | Copies the blueprint's `FrontPivotX/Y` and `BackPivotX/Y` (+360..+372) to +208/+212 and +216/+220, and sets the front/rear overhangs (+224/+232) as pivot X minus first/last bogey pivot minus first/last axle offset. `GetPivotDistance` 0x180C04B40 returns the distance between the two pivot X values; `GetCollisionHeight` 0x180C04AE0 is blueprint +388. Also stores the collision-centre vector (+240). Fails on an empty bogey list. |
+| 7 | `cRailVehicle::GetAxle` / `GetAxleCount` / `ContainsBogey` / `SetFollower` | 0x180C0D520 / 0x180C106C0 / 0x180C0E420 / 0x180C13590 | Axles are indexed across all bogeys in order (bogey axle count subtracted per bogey). `SetFollower` takes index 0 or 1. |
+| 7 | `cRailVehicle::CalcNodeChainMatrix` | 0x180C0AAD0 | Same node-chain matrix as in `RefreshLightsAndAttachMatrix_o8`, written to the caller's buffer. |
+| 7 | `cRailVehicle::UpdatePantographControls` | 0x180C10860 | State at +336 (1 start, 2 lowering, 3 raising), `PantographControl`, `FrontPantographControl`, `RearPantographControl` read from the script. |
+| 7 | `cRailVehicle::ApplyLateralSway` / `UpdateCouplingRenderMatrices` | 0x180C10CE0 / 0x180C0E2F0 | Sway: from 10 m/s speed, adds sin(phase) to the matrix X translation, phase step ±(speed/10000+0.001) reversing at ±0.04. |
+| 7 | `cRailVehicle::CallScriptOnConsistMessage` / `GetBlueprintPathString` | 0x180C0D150 / 0x180C0AFF0 | Calls the script's `OnConsistMessage(id, text, id)`; builds `provider\product\blueprint` or `!!UNKNOWN!!`. |
+| 7 | `cRailVehicle::InitFromBlueprint_o8` | 0x180C058D0 | Component slot 7, cRailVehicle.cpp. Creates the front/back coupling render objects (+528/+536) and copies their blueprint matrices, builds the two brake assemblies (+120/+128), generates the vehicle GUID (+344) if none is set. |
+| 7 | `cRailVehicle::BindEntityInterfaces_o8` | 0x180C06570 | Slot 8. Caches the entity's interfaces (+312, node tree +800, script component +816, +808/+824/+832); +840 set if the script has `OnConsistMessage`. |
+| 7 | `cRailVehicle::Teardown_o8` | 0x180C06E00 | Slot 10. Releases the two refs at +240/+256 and decrements a per-name counter from the blueprint's list. |
+| 7 | `cRailVehicle::SetConsistManagerRegistered_o8` | 0x180C07090 | Slot 15. Flag adds or removes the vehicle in `iConsistManager` (`iConsistManager::Get`). |
+| 7 | `cRailVehicle::RefreshLightsAndAttachMatrix_o8` | 0x180C070E0 | Slot 16. See lights.md. Slots 9 and 19 return true / false. |
 | 7 | `cRailVehicle::InsertBogeyByPivot` | 0x180C0EBF0 | Sorted insert by `BogeyPivotX`. |
 | 7 | `cRailVehicle_CreateBogeys` | 0x180C09E20 | Blueprint list (32-byte entries: id, pivot X/Y at +24), creates each `cBogey`. |
 | 7 | `cBogey::SetBlueprint` | 0x180C4E370 | `Geometry`, `Animation`, `Powered` (+228), first `PivotOffset` (+224). |
@@ -106,7 +129,7 @@ network, because the engine has to choose between one follower per vehicle, per 
 | 8 | `cPhysicalConsist_update` | 0x180B60C00 | Per vehicle, bogie, axle: fills the wheel records. |
 | 8 | `cPhysicalConsist::SetWheelSupportFromTrack` | 0x180B651B0 | Support frame from the follower. |
 | 8 | `physWheel_checkOffTrack` | 0x180B661D0 | 0.5 m test. |
-| 9 | `cBogey::CalculateWorldPosition` | 0x180C50B70 | Bogie pose from axles, yaw +180. |
+| 9 | `cBogey::CalculateWorldPosition` | 0x180C50B70 | Bogie pose from axles, yaw +180. Returns at once (success, pose untouched) when the bogie has fewer than 2 axles, so such a bogie keeps whatever pose it had before. |
 | 9 | `cBogey::ApplyYawToNode` | 0x180C50400 | Node yaw. |
 | 9 | `cRailVehicle::CalculateWorldPosition` | 0x180C0F880 | Body pose from bogies. |
 | 9 | `cBogey::GetPivot` / `GetPivotOffset` | 0x180C4E4F0 / 0x180C4E510 | +8 / +224. |
@@ -134,5 +157,5 @@ movement. Body roll comes from the front bogie's cant only.
 - Which callers use the geometric path (rule 9) and when.
 - Where the two vehicle followers are (end buffers, or the bogey pivots)?
 - Coupling and uncoupling: what `AttemptUncoupling` checks, and how the lists and the physics consist are joined.
-- Reversing: whether the consist flips its direction flag or its vehicle order.
+- Reversing: whether the consist flips its direction flag or its vehicle order. Per vehicle the flag is `cRailVehicle` +0x15C (`GetFlipped`/`SetFlipped`/`ToggleFlipped`, 0x180C04E40/50/60; saved as `IsFlipped`); a flipped vehicle swaps its two end followers (`cRailVehicle::vf11`). See physics.md, "Which way a vehicle faces".
 - What the two counters at +136 / +140 of `cConsistFollower` are (probably distance moved forward and in total).
