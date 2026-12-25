@@ -1,7 +1,7 @@
 //! The route's sky and weather: what gets lit how, as the clock runs.
 
 use assets::Library;
-use environment::{Conditions, Levels, WeatherController, light, sky_fog};
+use environment::{Conditions, Levels, WeatherController, is_night, light, sky_fog};
 use glam::Vec3;
 use render::{Environment, Light};
 use world::{
@@ -138,6 +138,16 @@ impl Surroundings {
         &self.conditions
     }
 
+    /// The time of day, in seconds since midnight.
+    pub fn seconds(&self) -> f64 {
+        f64::from(self.time)
+    }
+
+    /// 1 at night and 0 by day: whether lamps that follow the day are on.
+    pub fn darkness(&self) -> f32 {
+        f32::from(u8::from(is_night(&self.sky, self.time)))
+    }
+
     /// What the renderer needs.
     pub fn environment(&self) -> Environment {
         let lit = light(
@@ -164,6 +174,7 @@ impl Surroundings {
             }),
             fog_colour: fog.colour,
             fog_density: if depth > 0.0 { 1.0 / depth } else { 0.0 },
+            night: is_night(&self.sky, self.time),
         }
     }
 }

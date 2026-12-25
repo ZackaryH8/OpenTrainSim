@@ -64,7 +64,7 @@ impl Couplers {
 
     /// The ends of the vehicle that `blueprint` names.
     pub fn ends(&mut self, library: &Library, blueprint: &Path, renderer: &mut Renderer) -> Ends {
-        let Some(vehicle) = std::fs::read(blueprint)
+        let Some(vehicle) = assets::read_file(blueprint)
             .ok()
             .and_then(|bytes| VehicleBlueprint::read(&bytes).ok())
         else {

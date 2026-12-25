@@ -614,7 +614,7 @@ impl Controls<'_> {
 
 /// The sound components among a vehicle's children.
 fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Component> {
-    let blueprint = std::fs::read(path)
+    let blueprint = assets::read_file(path)
         .ok()
         .and_then(|bytes| ObjectBlueprint::read(&bytes).ok());
     blueprint

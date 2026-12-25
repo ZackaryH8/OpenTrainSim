@@ -1,3 +1,5 @@
+//! Opens the GPU and loads what the command line names: a model, a route or a drive.
+
 use std::error::Error;
 use std::path::Path;
 
@@ -29,7 +31,9 @@ pub async fn open_gpu(
     println!("GPU: {} ({:?})", info.name, info.backend);
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
-            required_features: REQUIRED_FEATURES,
+            // The second is for 8 samples for each pixel, where the GPU has them.
+            required_features: REQUIRED_FEATURES
+                | (adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
             required_limits: adapter.limits(),
             ..Default::default()
         })
@@ -178,6 +182,7 @@ impl Content {
                 let scene = Scene {
                     batches: &batches,
                     ground: None,
+                    ..Default::default()
                 };
                 renderer.render(target, size, camera, time, &scene);
             }
@@ -251,8 +256,8 @@ pub fn open_model(
 
 /// The cameras at the start, with the free camera at `camera`. A driven train is seen from its
 /// cab, or from outside if it has none.
-pub fn start_rig(args: &Args, camera: Camera) -> Rig {
-    let mut rig = Rig::new(camera);
+pub fn start_rig(args: &Args, camera: Camera, base_fov: f32) -> Rig {
+    let mut rig = Rig::new(camera, base_fov);
     let driven = args.loco.is_some() || args.consist.is_some() || args.scenario.is_some();
     let wanted = args
         .view

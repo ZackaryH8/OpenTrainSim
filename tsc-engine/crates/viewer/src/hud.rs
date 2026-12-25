@@ -91,6 +91,78 @@ pub enum Mark {
     Signal(Option<i32>),
     /// The limit from here on, in the route's unit.
     Limit(i32),
+    /// A marker of the route: its name's place in [`Track::names`], what it is and how far its
+    /// stretch of line reaches on from there, metres. The profile colours that stretch.
+    Marker {
+        name: usize,
+        kind: MarkerKind,
+        length: f32,
+    },
+}
+
+/// What a track marker is for, which sets the colour of its stretch on the track profile
+/// (`cTrackMarkerComponent` 0x180AAC730).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerKind {
+    Platform,
+    Siding,
+    Destination,
+}
+
+impl MarkerKind {
+    pub fn colour(self) -> [f32; 4] {
+        match self {
+            Self::Platform => [0.22, 0.93, 0.11, 1.0],
+            Self::Siding => [1.0, 0.95, 0.04, 1.0],
+            Self::Destination => [1.0, 0.52, 0.04, 1.0],
+        }
+    }
+}
+
+impl Track {
+    /// The profile as fractions of the chart's height, by distance from the leading end
+    /// (negative behind it): the lowest point minus 5 m at 15 %, a span of at least 100 m
+    /// filling the next 50 % (`cTrackProfile`, 0x180F09B60).
+    pub fn profile_fractions(&self) -> Vec<(f32, f32)> {
+        let low = self.profile.iter().map(|p| p.1).fold(f32::MAX, f32::min) - 5.0;
+        let high = self.profile.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+        let range = (high - low + 5.0).max(100.0);
+        self.profile
+            .iter()
+            .map(|&(at, h)| (at, 0.15 + 0.5 * (h - low) / range))
+            .collect()
+    }
+}
+
+/// The fraction at a distance along a profile, linear between its samples.
+pub fn fraction_at(points: &[(f32, f32)], at: f32) -> f32 {
+    match points.iter().position(|p| p.0 >= at) {
+        None => points.last().map_or(0.15, |p| p.1),
+        Some(0) => points[0].1,
+        Some(i) => {
+            let (a, b) = (points[i - 1], points[i]);
+            a.1 + (b.1 - a.1) * ((at - a.0) / (b.0 - a.0).max(1e-3))
+        }
+    }
+}
+
+/// A line along screen points, left to right, as a column of thin rectangles per pixel.
+pub fn trace(points: &[[f32; 2]], thick: f32, mut rect: impl FnMut([f32; 4])) {
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let columns = (b[0] - a[0]).ceil().max(1.0) as usize;
+        for i in 0..columns {
+            let t = [i as f32 / columns as f32, (i + 1) as f32 / columns as f32];
+            let y = [a[1] + (b[1] - a[1]) * t[0], a[1] + (b[1] - a[1]) * t[1]];
+            let top = y[0].min(y[1]);
+            rect([
+                a[0] + (b[0] - a[0]) * t[0],
+                top - thick / 2.0,
+                (b[0] - a[0]) / columns as f32 + 0.5,
+                (y[0] - y[1]).abs() + thick,
+            ]);
+        }
+    }
 }
 
 /// What is on the line.
@@ -101,8 +173,13 @@ pub struct Track {
     pub length: f32,
     /// How far ahead `marks` reach, metres.
     pub reach: f32,
-    /// Ahead of the leading end, nearest first, metres.
+    /// Metres ahead of the leading end, nearest first. Markers under the train are negative.
     pub marks: Vec<(f32, Mark)>,
+    /// The names of the markers in `marks`.
+    pub names: Vec<String>,
+    /// The height of the line, metres, at distances from the leading end (negative under the
+    /// train), every few metres.
+    pub profile: Vec<(f32, f32)>,
     /// The limit on the train now.
     pub limit: Option<i32>,
     /// Percent, positive uphill the way the train goes.
@@ -145,9 +222,13 @@ pub struct Hud {
     extra: Option<Image>,
     steam: Option<Image>,
     backdrop: Option<Image>,
+    /// The icons of the track profile.
+    profile: Option<Image>,
 }
 
 const WIDTH: f32 = 1024.0;
+/// Where the station icon is in `trackprofile_icons.tga` (`cTrackProfile`).
+const STATION_ICON: [f32; 4] = [28.0, 13.0, 35.0, 20.0];
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const DIM: [f32; 4] = [0.7, 0.72, 0.76, 1.0];
 const DARK: [f32; 4] = [0.09, 0.11, 0.15, 1.0];
@@ -232,6 +313,7 @@ impl Hud {
             extra: picture("2013_DrivingInt_steam_Extra.tga"),
             steam: picture("DrivingInt_steam.tga"),
             backdrop: picture("DrivingInt_dieselbg.tga"),
+            profile: picture("trackprofile_icons.tga"),
         }
     }
 
@@ -249,7 +331,9 @@ impl Hud {
             Mode::Minimal => 115.0,
             Mode::Full => 199.0,
         };
-        let scale = (size.0 as f32 / WIDTH).min(size.1 as f32 / 600.0);
+        let scale = (size.1 as f32 / 1080.0)
+            .clamp(0.75, 2.0)
+            .min(size.0 as f32 / WIDTH);
         let mut page = Page {
             overlay,
             scale,
@@ -458,10 +542,40 @@ impl Hud {
         let line = y + h - 23.0;
         let per_metre = (w - 40.0) / (track.length + track.reach).max(1.0);
         let front = x + 14.0 + track.length * per_metre;
-        page.rect([x + 12.0, line, w - 24.0, 1.5], WHITE);
+        // The height profile, its base line the game's near-white, over a chart 40 high.
+        let (bottom, tall) = (line + 16.0, 40.0);
+        let fractions = track.profile_fractions();
+        let screen =
+            |distance: f32, fraction: f32| [front + distance * per_metre, bottom - fraction * tall];
+        let flat = [[x + 12.0, line], [x + w - 12.0, line]];
+        let points: Vec<[f32; 2]> = if fractions.len() < 2 {
+            flat.to_vec()
+        } else {
+            fractions.iter().map(|&(d, f)| screen(d, f)).collect()
+        };
+        trace(&points, 1.5, |r| page.rect(r, [0.95, 0.95, 0.95, 1.0]));
+        // Each marker's stretch in its colour over it.
+        for &(distance, mark) in &track.marks {
+            if let Mark::Marker { kind, length, .. } = mark {
+                let end = distance + length.max(10.0);
+                let mut part = vec![screen(distance, fraction_at(&fractions, distance))];
+                part.extend(
+                    fractions
+                        .iter()
+                        .filter(|p| p.0 > distance && p.0 < end)
+                        .map(|&(d, f)| screen(d, f)),
+                );
+                part.push(screen(end, fraction_at(&fractions, end)));
+                trace(&part, 3.0, |r| page.rect(r, kind.colour()));
+            }
+        }
         for car in &track.cars {
             let width = (car.length * per_metre - 1.5).max(2.0);
             let left = front - (car.behind + car.length) * per_metre;
+            let line = screen(
+                0.0,
+                fraction_at(&fractions, -(car.behind + car.length / 2.0)),
+            )[1] - 2.0;
             let colour = if car.driven {
                 [0.8, 0.22, 0.25, 1.0]
             } else {
@@ -470,7 +584,8 @@ impl Hud {
             page.rect([left, line - 8.0, width, 7.0], colour);
         }
         // Labels of one kind that would run into each other are left out.
-        let mut free = [front, front];
+        // The names of markers may also stand under the train.
+        let mut free = [front, front, x + 14.0];
         for &(distance, mark) in &track.marks {
             let at = front + distance * per_metre;
             let away = if situation.metric {
@@ -500,6 +615,20 @@ impl Hud {
                         free[0] = at + 36.0;
                     }
                 }
+                Mark::Marker { name, kind, .. } => {
+                    let platform = kind == MarkerKind::Platform;
+                    // The marker's name, behind the station icon if it is a platform.
+                    let label = track.names.get(name).map_or("", String::as_str);
+                    let icon = if platform { 19.0 } else { 0.0 };
+                    if at >= free[2] {
+                        if platform {
+                            let to = [at + 1.0, y + 47.0, 17.5, 10.0];
+                            page.sprite(self.profile, STATION_ICON, to, WHITE);
+                        }
+                        page.text(at + 2.0 + icon, y + 46.0, 11.0, WHITE, label);
+                        free[2] = at + icon + page.width(11.0, label) + 12.0;
+                    }
+                }
                 Mark::Limit(limit) => {
                     let text = limit.to_string();
                     let width = page.width(11.0, &text) + 6.0;
@@ -525,7 +654,7 @@ fn clock(seconds: f64) -> String {
 
 /// An uncompressed 32-bit Targa picture, the only kind the HUD's are: width, height and RGBA
 /// rows from the top.
-fn read_tga(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+pub(crate) fn read_tga(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     let header = bytes.get(..18).ok_or("too short for a TGA picture")?;
     let number = |at: usize| u32::from(u16::from_le_bytes([header[at], header[at + 1]]));
     if header[1] != 0 || header[2] != 2 || header[16] != 32 {

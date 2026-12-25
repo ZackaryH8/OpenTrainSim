@@ -283,7 +283,7 @@ mod tests {
         assert!(low.position.y > 0.99, "{}", low.position);
         // Inside a vehicle behind the one looked at.
         let inside = DVec3::new(0.0, 3.0, -25.0);
-        let cars = [train[0], vehicle(-21.0, Mat3::IDENTITY)];
+        let cars = [train[0].clone(), vehicle(-21.0, Mat3::IDENTITY)];
         assert_eq!(lifted(inside, &scene(&cars)), Some(6.0));
         assert_eq!(lifted(DVec3::new(5.0, 3.0, -25.0), &scene(&cars)), None);
     }

@@ -1,7 +1,9 @@
+//! The command line: what to open and how, parsed into `Args`.
+
 use std::path::PathBuf;
 
 use glam::DVec3;
-use render::Camera;
+use render::{Antialiasing, Camera};
 
 use crate::camera::{BASE_FOV, View};
 use crate::hud::Mode;
@@ -14,6 +16,12 @@ usage: viewer [options]                    choose a route and train in the windo
   --camera X,Y,Z,YAW,PITCH   start here (metres, degrees) instead of beside the model or above
                              the track. On a route, Y counts from the ground
   --distance KILOMETRES      how far to see on a route (4)
+  -SetFOV=DEGREES            the game's own switch: how wide the cameras see, more than 0 and less
+                             than 180. The angle is for a 4:3 screen and grows on wider ones (75 is
+                             87.5 at 16:9). Without it, the angle on the
+                             settings page, or by default 75 across on every screen
+  --antialiasing LEVEL       the game's levels: 0 off, 1 FXAA, 2 and 3 with 4 or 8 x MSAA, 4 to 11 with SSAA
+                             1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2. Without it, the one on the settings page (2)
   --hide NODE[,NODE...]      leave out these nodes of a model and everything attached to them
   --set CONTROL=VALUE        set a control of the driven vehicle at the start (e.g. DoorsOpenCloseLeft=1);
                              may be given more than once
@@ -39,7 +47,7 @@ usage: viewer [options]                    choose a route and train in the windo
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
   --hud full|minimal|off     which HUD a driven train starts with (full)
   --screenshot FILE.png      save one picture instead of opening a window
-  --ui setup|pause|settings|controls
+  --ui setup|pause|settings|controls|map
                              with --screenshot: the screen of the interface to show
 
 Cameras, with the game's keys: 1 cab, 2 outside the front, Shift+2 head out of the window,
@@ -51,7 +59,8 @@ look forwards / back; passenger: as the cab, Control with Left / Right walks; co
 Right / Up pick the side, Down zooms away, Control steps along the train; overhead: height; free:
 fly, with Control Up / Down rise and sink.
 G switches the next points ahead of the train, Shift+G the next behind it. Tab asks to pass the
-signal ahead at danger.
+signal ahead at danger. 9 opens and closes the route map: drag to move it, the wheel zooms, a
+click on points switches them, a right click closes it.
 Driving: the keys of the train's own input mapper, such as A / D for the throttle and brake and
 W / S for the reverser. In the cab, point at a lever or switch to see its name, click a button or
 switch, and drag a lever with the left button.
@@ -64,6 +73,10 @@ pub struct Args {
     pub path: PathBuf,
     /// Metres.
     pub distance: f64,
+    /// The angle of `-SetFOV`, degrees, if it is one the game takes.
+    pub set_fov: Option<f32>,
+    /// The antialiasing level, if given.
+    pub antialiasing: Option<usize>,
     pub camera: Option<Camera>,
     pub hidden: Vec<String>,
     /// Animation files, each with the second to pose the model at.
@@ -137,6 +150,10 @@ fn parse_key(text: &str) -> Result<ScriptedKey, String> {
             letter(n.chars().next().unwrap())
         }
         "Space" => KeyCode::Space,
+        "Left" => KeyCode::ArrowLeft,
+        "Right" => KeyCode::ArrowRight,
+        "Up" => KeyCode::ArrowUp,
+        "Down" => KeyCode::ArrowDown,
         "Enter" => KeyCode::Enter,
         "Tab" => KeyCode::Tab,
         "Period" => KeyCode::Period,
@@ -166,7 +183,7 @@ fn parse_key(text: &str) -> Result<ScriptedKey, String> {
     })
 }
 
-/// Vertical field of view in radians.
+/// Default horizontal field of view in radians.
 pub const FOV: f32 = BASE_FOV;
 
 /// `None` if the user asked for help.
@@ -179,11 +196,21 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     let (mut consist, mut scenario, mut spawn) = (None, None, 0);
     let (mut clock, mut ui) = (None, None);
     let (mut hud_given, mut distance_given) = (false, false);
+    let (mut set_fov, mut antialiasing) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
             "--camera" => camera = Some(parse_camera(&value()?)?),
+            "--antialiasing" => {
+                let text = value()?;
+                let level = text
+                    .parse()
+                    .ok()
+                    .filter(|&level| level < Antialiasing::LEVELS.len());
+                antialiasing =
+                    Some(level.ok_or_else(|| format!("--antialiasing is 0 to 11, not {text:?}"))?);
+            }
             "--hide" => hidden.extend(value()?.split(',').map(str::to_owned)),
             "--set" => {
                 let text = value()?;
@@ -243,7 +270,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             }
             "--ui" => {
                 let text = value()?;
-                if !["setup", "pause", "settings", "controls"].contains(&text.as_str()) {
+                if !["setup", "pause", "settings", "controls", "map"].contains(&text.as_str()) {
                     return Err(format!("--ui does not have a screen called {text:?}"));
                 }
                 ui = Some(text);
@@ -258,6 +285,9 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                 };
             }
             "--screenshot" => screenshot = Some(value()?.into()),
+            // Spelt as the game has it, and an angle it does not take is passed over as there.
+            "-SetFOV" => set_fov = None,
+            _ if arg.starts_with("-SetFOV=") => set_fov = parse_fov(&arg["-SetFOV=".len()..]),
             _ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
             _ if path.is_some() => return Err("only one thing can be shown".to_owned()),
             _ => path = Some(arg.into()),
@@ -282,6 +312,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     Ok(Some(Args {
         path,
         distance,
+        set_fov,
+        antialiasing,
         camera,
         hidden,
         poses,
@@ -309,6 +341,16 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
 fn parse_number(option: &str, text: &str) -> Result<f64, String> {
     text.parse()
         .map_err(|_| format!("{option} needs a number, not {text:?}"))
+}
+
+/// The number `text` starts with, if it is an angle the game takes.
+pub fn parse_fov(text: &str) -> Option<f32> {
+    let text = text.trim_start();
+    let number = (1..=text.len())
+        .rev()
+        .filter_map(|end| text.get(..end)?.parse::<f32>().ok())
+        .next()?;
+    (number > 0.0 && number < 180.0).then_some(number)
 }
 
 /// `HH:MM` as seconds since midnight.
@@ -374,6 +416,29 @@ mod tests {
         let camera = args.camera.unwrap();
         assert_eq!(camera.position, DVec3::new(1.0, 2.0, 3.0));
         assert!((camera.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn reads_the_antialiasing_level() {
+        let level = |line: &str| parsed(line).map(|args| args.unwrap().antialiasing);
+        assert_eq!(level("a"), Ok(None));
+        assert_eq!(level("a --antialiasing 11"), Ok(Some(11)));
+        assert!(level("a --antialiasing 12").is_err());
+        assert!(level("a --antialiasing fxaa").is_err());
+    }
+
+    #[test]
+    fn reads_the_field_of_view_as_the_game_does() {
+        let fov = |line: &str| parsed(line).unwrap().unwrap().set_fov;
+        assert_eq!(fov("a"), None);
+        assert_eq!(fov("a -SetFOV=90"), Some(90.0));
+        assert_eq!(fov("a -SetFOV=62.5deg"), Some(62.5));
+        assert_eq!(fov("a -SetFOV=60 -SetFOV=90"), Some(90.0));
+        for text in ["", "=", "=wide", "=0", "=-20", "=180", "=inf", "=nan"] {
+            assert_eq!(fov(&format!("a -SetFOV{text}")), None, "{text}");
+        }
+        // The game compares the name letter by letter.
+        assert!(parsed("a -setfov=90").is_err());
     }
 
     #[test]

@@ -23,6 +23,18 @@ use seat::Seat;
 /// zoom). The lens factor scales it.
 pub const BASE_FOV: f32 = 75.0 * std::f32::consts::PI / 180.0;
 
+/// The base field of view in radians for the `-SetFOV` angle, on a screen of `size` pixels. As in
+/// the game, the angle is for a 4:3 screen and grows with half of what a screen is wider than
+/// that, to twice at most. The default does not grow, so `-SetFOV=75` is not the default.
+pub fn base_fov(degrees: Option<f32>, size: (u32, u32)) -> f32 {
+    let Some(degrees) = degrees else {
+        return BASE_FOV;
+    };
+    let aspect = size.0.max(1) as f32 / size.1.max(1) as f32;
+    let wider = (1.0 + (aspect / 1.333 - 1.0) * 0.5).clamp(1.0, 2.0);
+    degrees.to_radians() * wider
+}
+
 /// Radians of mouse look for each mouse unit, without and with Shift.
 const LOOK: [f32; 2] = [0.004, 0.016];
 /// Radians of pitch the cameras that turn round something stop at.
@@ -67,7 +79,7 @@ impl View {
 }
 
 /// A vehicle of the train, front to back, as the cameras see it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Vehicle {
     pub place: Placement,
     /// Metres up from the origin to the middle of the collision box.
@@ -185,6 +197,21 @@ fn angles(direction: Vec3) -> (f32, f32) {
     )
 }
 
+/// The yaw and pitch of a viewpoint's direction in its blueprint, as the game reads it
+/// (`cCabCameraUpdate::DirectionToYawPitch` 0x1809875F0): the yaw is only worked out when X is not
+/// zero and the pitch only when Y is not zero, so `(0, 0, -1)` looks forwards, not back. A
+/// direction that is nearly zero looks forwards.
+fn blueprint_angles(direction: Vec3) -> (f32, f32) {
+    if direction.length_squared() <= 0.01 {
+        return (0.0, 0.0);
+    }
+    let (yaw, pitch) = angles(direction);
+    (
+        if direction.x == 0.0 { 0.0 } else { yaw },
+        if direction.y == 0.0 { 0.0 } else { pitch },
+    )
+}
+
 /// A camera fixed to a vehicle at `offset`, turned from the direction `ahead` (vehicle axes)
 /// by `right` and `down` radians.
 fn mounted(
@@ -195,7 +222,7 @@ fn mounted(
     down: f32,
     fov: f32,
 ) -> Camera {
-    let (yaw, pitch) = angles(Vec3::from(ahead));
+    let (yaw, pitch) = blueprint_angles(Vec3::from(ahead));
     let local = direction(yaw + right, (pitch - down).clamp(DOWN, -DOWN));
     let (yaw, pitch) = angles(vehicle.place.axes * local);
     Camera {
@@ -209,6 +236,8 @@ fn mounted(
 /// Every camera, and which one is in use.
 pub struct Rig {
     view: View,
+    /// The field of view at a lens factor of 1, radians.
+    base_fov: f32,
     queue: Vec<Input>,
     /// What was shown last.
     last: Camera,
@@ -223,12 +252,13 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// The free camera at `camera`.
-    pub fn new(camera: Camera) -> Self {
+    /// The free camera at `camera`. `base_fov` is what the lens of every camera scales, radians.
+    pub fn new(camera: Camera, base_fov: f32) -> Self {
         let mut free = Free::default();
         free.place(&camera);
         Self {
             view: View::Free,
+            base_fov,
             queue: Vec::new(),
             last: camera,
             external: External::default(),
@@ -244,6 +274,15 @@ impl Rig {
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    pub fn base_fov(&self) -> f32 {
+        self.base_fov
+    }
+
+    pub fn set_base_fov(&mut self, base_fov: f32) {
+        self.last.fov *= base_fov / self.base_fov;
+        self.base_fov = base_fov;
     }
 
     /// Asks for a camera. One the train has nothing for is passed over.
@@ -316,8 +355,10 @@ impl Rig {
             }
         }
         let shown = scene.and_then(|scene| match self.view {
-            View::Cab => self.cab.update(seconds, held, scene, |v| v.cab),
-            View::Passenger => self.passenger.update(seconds, held, scene, |v| v.passenger),
+            View::Cab => self.cab.update(seconds, held, scene, |v| v.cab.as_ref()),
+            View::Passenger => self
+                .passenger
+                .update(seconds, held, scene, |v| v.passenger.as_ref()),
             View::HeadOut => self.head_out.update(seconds, scene),
             View::Front | View::Rear => self.external.update(seconds, held, scene),
             View::Trackside => self.trackside.update(seconds, scene),
@@ -325,10 +366,17 @@ impl Rig {
             View::Yard => self.yard.update(seconds, held, scene),
             View::Free => None,
         });
+        let shown = match shown {
+            None if self.view == View::Free => Some(self.free.update(seconds, held, scene)),
+            shown => shown,
+        };
         let camera = match shown {
-            Some(camera) => camera,
-            // The free camera, or one whose vehicle cannot be placed just now.
-            None if self.view == View::Free => self.free.update(seconds, held, scene),
+            // The cameras work with the default base field of view.
+            Some(camera) => Camera {
+                fov: camera.fov / BASE_FOV * self.base_fov,
+                ..camera
+            },
+            // One whose vehicle cannot be placed just now.
             None => self.last,
         };
         self.last = camera;
@@ -382,10 +430,11 @@ impl Rig {
             Arrow::Up | Arrow::Down => 0,
         };
         match self.view {
-            View::Cab if step != 0 => self.cab.change_viewpoint(scene, |v| v.cab),
+            View::Cab if step != 0 => self.cab.change_viewpoint(step, scene, |v| v.cab.as_ref()),
             View::Passenger if step != 0 && ctrl => self.passenger.walk(step, scene),
             View::Passenger if step != 0 => {
-                self.passenger.change_viewpoint(scene, |v| v.passenger);
+                self.passenger
+                    .change_viewpoint(step, scene, |v| v.passenger.as_ref());
             }
             View::HeadOut => self.head_out.pressed(arrow),
             View::Front | View::Rear if step != 0 && ctrl => {
@@ -446,12 +495,64 @@ pub(crate) mod test {
     }
 
     fn start() -> Rig {
-        Rig::new(Camera {
+        start_with(BASE_FOV)
+    }
+
+    fn start_with(base_fov: f32) -> Rig {
+        let camera = Camera {
             position: DVec3::new(1.0, 5.0, 2.0),
             yaw: 0.3,
             pitch: -0.1,
-            fov: BASE_FOV,
-        })
+            fov: base_fov,
+        };
+        Rig::new(camera, base_fov)
+    }
+
+    #[test]
+    fn a_set_field_of_view_grows_on_wide_screens_only() {
+        let degrees = |set, size| base_fov(set, size).to_degrees();
+        for (set, size, expected) in [
+            // The default is the same on every screen.
+            (None, (1024, 768), 75.0),
+            (None, (1920, 1080), 75.0),
+            (Some(75.0), (1024, 768), 75.01),
+            (Some(75.0), (1920, 1080), 87.51),
+            (Some(60.0), (3440, 1440), 83.77),
+            // Never less than what was asked for, never more than twice.
+            (Some(60.0), (1080, 1920), 60.0),
+            (Some(60.0), (8000, 1000), 120.0),
+        ] {
+            let got = degrees(set, size);
+            assert!((got - expected).abs() < 0.02, "{set:?} {size:?}: {got}");
+        }
+    }
+
+    #[test]
+    fn every_camera_scales_the_base_field_of_view() {
+        let train = [vehicle(0.0, Mat3::IDENTITY)];
+        let mut rig = start_with(1.7);
+        for view in [
+            View::Free,
+            View::Front,
+            View::Trackside,
+            View::Coupling,
+            View::Yard,
+        ] {
+            rig.select(view);
+            // Twice, as what was shown last must not be scaled again.
+            for _ in 0..2 {
+                let camera = rig.update(0.0, Held::default(), Some(&scene(&train)));
+                assert_eq!(rig.view(), view);
+                assert!((camera.fov - 1.7).abs() < 1e-5, "{view:?}: {}", camera.fov);
+            }
+        }
+        // Zoomed right in, the lens still works on the set angle.
+        rig.select(View::Front);
+        rig.update(0.0, Held::default(), Some(&scene(&train)));
+        rig.wheel(10_000.0);
+        let camera = rig.update(100.0, Held::default(), Some(&scene(&train)));
+        let least = Lens::OUTSIDE[0].min(Lens::OUTSIDE[1]);
+        assert!((camera.fov - 1.7 * least).abs() < 1e-4, "{}", camera.fov);
     }
 
     #[test]

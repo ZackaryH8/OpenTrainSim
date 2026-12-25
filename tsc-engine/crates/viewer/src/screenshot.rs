@@ -1,31 +1,51 @@
+//! Draws one frame without a window and saves it as a picture.
+
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 
-use render::Renderer;
+use render::{Antialiasing, Renderer, most_samples};
 
 use crate::args::Args;
-use crate::camera::View;
+use crate::camera::{View, base_fov};
 use crate::dash;
 use crate::hud::{Hud, Mode, Viewpoint};
 use crate::loader::{Content, Result, open_gpu, start_rig};
 use crate::ui::settings::Settings;
 use crate::ui::{Screen, Ui};
+use crate::window::arrow;
 
 const SIZE: (u32, u32) = (1280, 720);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 pub fn run(args: &Args, output: &Path) -> Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let (_, device, queue) = pollster::block_on(open_gpu(&instance, None))?;
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), FORMAT);
+    let (adapter, device, queue) = pollster::block_on(open_gpu(&instance, None))?;
+    let mut renderer = Renderer::new(
+        device.clone(),
+        queue.clone(),
+        FORMAT,
+        most_samples(&adapter, &device, FORMAT),
+    );
+    if let Some(level) = args.antialiasing {
+        renderer.set_antialiasing(Antialiasing::of_level(level));
+    }
     let (mut content, mut camera) = Content::load(args, &mut renderer)?;
-    let mut rig = start_rig(args, camera);
+    camera.fov = base_fov(args.set_fov, SIZE);
+    let mut rig = start_rig(args, camera, camera.fov);
     // `--time` runs the train too.
     run_for(args, &mut content);
     // A camera given on the command line stays exactly there.
     if args.camera.is_none() || args.view.is_some() {
         camera = content.camera(&mut rig, args.time, Default::default());
+        // Arrows among the `--keys` go to the camera, each with time to finish what it starts.
+        for key in &args.keys {
+            if let Some(arrow) = arrow(key.key) {
+                rig.press(arrow, key.modifiers.control);
+                rig.release(arrow);
+                camera = content.camera(&mut rig, 1.0, Default::default());
+            }
+        }
     }
     if let Some(status) = content.status() {
         println!("{status}");
@@ -61,6 +81,7 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         Some("pause") => Screen::Pause,
         Some("settings") => Screen::Settings,
         Some("controls") => Screen::Controls,
+        Some("map") => Screen::Closed,
         Some(_) => Screen::Setup,
         None if args.loco.is_none()
             && args.consist.is_none()
@@ -85,6 +106,22 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         ui.open(screen);
         ui.wait();
         ui.draw(&mut overlay, &renderer, SIZE);
+    } else if args.ui.as_deref() == Some("map") {
+        let route = content.route_mut().ok_or("the map needs a route")?;
+        let map = route.load_map(&mut overlay, &renderer);
+        let (Some(mut map), Some(live)) = (map, route.on_map()) else {
+            return Err("the map needs a train on the route".into());
+        };
+        map.open(&live, SIZE);
+        // `MAP_ZOOM` turns the wheel that many notches at the middle, down if below 0.
+        let notches = std::env::var("MAP_ZOOM").ok().and_then(|n| n.parse().ok());
+        let notches: i32 = notches.unwrap_or(0);
+        map.point([SIZE.0, SIZE.1].map(|side| f64::from(side) / 2.0), SIZE);
+        for _ in 0..notches.abs() {
+            map.wheel(notches as f32);
+        }
+        map.update(2.0, &live, SIZE);
+        map.draw(&mut overlay, &live, SIZE);
     } else if let Some(situation) = content.situation()
         && let Some(route) = content.route_mut()
     {
@@ -94,10 +131,17 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
             let view_point = Viewpoint::of(rig.view());
             hud.draw(&mut overlay, SIZE, args.hud, view_point, &situation);
         } else if args.hud != Mode::Off {
-            dash::draw(&mut overlay, SIZE, Ui::scale(SIZE.1), args.hud, &situation);
+            dash::draw(
+                &mut overlay,
+                SIZE,
+                Ui::hud_scale(SIZE.1),
+                args.hud,
+                &situation,
+            );
         }
     }
     if screen == Screen::Closed
+        && args.ui.is_none()
         && let Some(route) = content.route_mut()
     {
         route.draw_scenario(&mut overlay, &renderer, SIZE, args.hud != Mode::Off);
@@ -178,7 +222,7 @@ fn run_for(args: &Args, content: &mut Content) {
                     drive.key(key.key, key.modifiers);
                 } else if *down == 1 && now >= key.start + key.hold {
                     *down = 2;
-                    drive.key_up(key.key);
+                    drive.key_up(key.key, key.modifiers);
                 }
             }
         }

@@ -3,7 +3,7 @@
 
 use render::Overlay;
 
-use crate::hud::{Lever, Mark, Mode, Situation};
+use crate::hud::{self, Lever, Mark, MarkerKind, Mode, Situation};
 
 type Colour = [f32; 4];
 
@@ -40,6 +40,11 @@ impl Pen<'_> {
         let [left, top] = self.at;
         self.overlay
             .text(left + x * s, top + y * s, size * s, colour, text);
+    }
+
+    /// How wide `text` is in layout units.
+    fn width(&self, size: f32, text: &str) -> f32 {
+        self.overlay.text_width(size * self.scale, text) / self.scale
     }
 
     fn bold(&mut self, x: f32, y: f32, size: f32, colour: Colour, text: &str) {
@@ -91,7 +96,7 @@ fn ahead(situation: &Situation) -> (Option<(f32, i32)>, Option<f32>) {
     let marks = &situation.track.marks;
     let limit = marks.iter().find_map(|&(at, mark)| match mark {
         Mark::Limit(limit) => Some((at, limit)),
-        Mark::Signal(_) => None,
+        Mark::Signal(_) | Mark::Marker { .. } => None,
     });
     let signal = marks
         .iter()
@@ -243,18 +248,64 @@ fn lever(pen: &mut Pen, x: f32, name: &str, lever: Option<Lever>) {
     pen.middle(x + 17.0, 77.0, 13.0, TEXT, &percent);
 }
 
-/// The signals and limit changes ahead, placed by distance along a strip above the bar.
+/// The track profile as in the game: the train at the left, its leading end after it,
+/// the line ahead to the right, signals and limits above, and the names of markers under the
+/// line behind their distance, a marker's stretch drawn in its colour.
 fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
-    let reach = situation.track.reach;
+    let track = &situation.track;
+    let reach = track.reach;
     if reach <= 0.0 {
         return;
     }
-    pen.card([0.0, -40.0, wide, 34.0], PANEL);
-    let (start, length) = (16.0, wide - 90.0);
-    pen.card([start, -14.0, length, 2.0], TRACK);
-    pen.card([start - 6.0, -19.0, 6.0, 12.0], ACCENT);
-    for &(at, mark) in &situation.track.marks {
-        let x = start + length * (at / reach).clamp(0.0, 1.0);
+    pen.card([0.0, -70.0, wide, 66.0], PANEL);
+    let (start, span) = (14.0, wide - 28.0);
+    let per_metre = span / (track.length + reach).max(1.0);
+    let front = start + track.length * per_metre;
+    let x_of = |distance: f32| (front + distance * per_metre).clamp(start, start + span);
+    let fractions = track.profile_fractions();
+    let (base, tall) = (-18.0, 12.0);
+    let point = |distance: f32, fraction: f32| [x_of(distance), base - fraction * tall];
+    let line = |distance: f32| base - hud::fraction_at(&fractions, distance) * tall;
+    if fractions.len() < 2 {
+        pen.card([start, base - 2.0, span, 1.5], [0.95, 0.95, 0.95, 1.0]);
+    } else {
+        let all: Vec<[f32; 2]> = fractions
+            .iter()
+            .filter(|p| p.0 >= -track.length && p.0 <= reach)
+            .map(|&(d, f)| point(d, f))
+            .collect();
+        hud::trace(&all, 1.5, |r| pen.card(r, [0.95, 0.95, 0.95, 1.0]));
+        for &(distance, mark) in &track.marks {
+            if let Mark::Marker { kind, length, .. } = mark {
+                let end = (distance + length.max(10.0)).min(reach);
+                let mut part = vec![point(distance, hud::fraction_at(&fractions, distance))];
+                part.extend(
+                    fractions
+                        .iter()
+                        .filter(|p| p.0 > distance && p.0 < end)
+                        .map(|&(d, f)| point(d, f)),
+                );
+                part.push(point(end, hud::fraction_at(&fractions, end)));
+                hud::trace(&part, 2.5, |r| pen.card(r, kind.colour()));
+            }
+        }
+    }
+    // The train, a block per vehicle sitting on the line.
+    for car in &track.cars {
+        let left = x_of(-(car.behind + car.length));
+        let width = (car.length * per_metre - 1.5).max(2.0);
+        let colour = if car.driven {
+            [0.8, 0.22, 0.25, 1.0]
+        } else {
+            [0.52, 0.6, 0.25, 1.0]
+        };
+        let y = line(-(car.behind + car.length / 2.0)) - 9.0;
+        pen.card([left, y, width, 7.0], colour);
+    }
+    pen.card([front - 0.5, -66.0, 1.0, 46.0], [0.85, 0.85, 0.85, 0.7]);
+    let mut free = 0.0_f32;
+    for &(at, mark) in &track.marks {
+        let x = x_of(at);
         match mark {
             Mark::Signal(aspect) => {
                 let lamp = match aspect {
@@ -263,17 +314,37 @@ fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
                     Some(2) => [1.0, 0.15, 0.1, 1.0],
                     _ => TEXT,
                 };
-                pen.card([x - 1.0, -30.0, 2.0, 18.0], DIM);
-                pen.card([x - 4.0, -35.0, 8.0, 8.0], lamp);
+                pen.card([x - 1.0, -52.0, 2.0, 24.0], DIM);
+                pen.card([x - 4.0, -58.0, 8.0, 8.0], lamp);
+            }
+            Mark::Marker { name, kind, .. } => {
+                if x < free {
+                    continue;
+                }
+                let label = track.names.get(name).map_or("", String::as_str);
+                // No distance once the front of the train is past its start, as in the game.
+                let text = if at < 0.0 {
+                    label.to_owned()
+                } else {
+                    format!("{} {label}", distance(at, situation.metric))
+                };
+                let mut left = x + 2.0;
+                if kind == MarkerKind::Platform {
+                    // The station icon of the profile: a roof on two posts.
+                    pen.card([left, -16.0, 10.0, 2.0], ACCENT);
+                    pen.card([left + 1.0, -14.0, 2.0, 5.0], ACCENT);
+                    pen.card([left + 7.0, -14.0, 2.0, 5.0], ACCENT);
+                    left += 13.0;
+                }
+                pen.text(left, -15.0, 11.0, TEXT, &text);
+                free = left + pen.width(11.0, &text) + 10.0;
             }
             Mark::Limit(limit) => {
-                pen.card([x - 0.5, -20.0, 1.0, 8.0], BAD);
-                pen.middle(x, -37.0, 13.0, ACCENT, &limit.to_string());
+                pen.card([x - 0.5, -40.0, 1.0, 12.0], BAD);
+                pen.middle(x, -58.0, 13.0, ACCENT, &limit.to_string());
             }
         }
     }
-    let end = distance(reach, situation.metric);
-    pen.text(wide - 60.0, -31.0, 13.0, DIM, &end);
 }
 
 #[cfg(test)]

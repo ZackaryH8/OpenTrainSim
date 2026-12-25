@@ -1,0 +1,44 @@
+//! Tests of scenery: sounds on children, clock hands, and shared values.
+
+use super::sounds::sound_offset;
+use super::*;
+
+#[test]
+fn a_sound_on_a_child_moves_as_the_route_moves_the_child() {
+    let quarter = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
+    let mount = Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0)) * quarter;
+    let sound = KindSound {
+        mount: Some((0, mount)),
+        to_object: mount * Mat4::from_translation(Vec3::new(1.0, 2.0, 0.0)),
+        child: "bell".to_owned(),
+        proxy: String::new(),
+        place: SoundPlace::Ambient,
+    };
+    let near = |a: Vec3, b: Vec3| assert!(a.distance(b) < 1e-5, "{a} is not {b}");
+    near(sound_offset(&sound, &[]), Vec3::new(5.0, 2.0, -1.0));
+    // Three metres along the child's own X.
+    let moved = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0)).to_cols_array();
+    near(sound_offset(&sound, &[moved]), Vec3::new(5.0, 2.0, -4.0));
+}
+
+#[test]
+fn hands_turn_with_the_time_of_day() {
+    // 15:30:45 is three and a half hours round a twelve hour face.
+    let [hours, minutes, seconds] = turns(15 * 3600 + 30 * 60 + 45);
+    assert!((hours * 12.0 - 3.5125).abs() < 1e-3);
+    assert!((minutes * 60.0 - 30.75).abs() < 1e-3);
+    assert!((seconds - 0.75).abs() < 1e-6);
+}
+
+#[test]
+fn shared_values_are_made_once_and_dropped_when_unused() {
+    let shared = Shared::<u8, Arc<u8>>::default();
+    let first = shared.get(1, || Arc::new(5));
+    let again = shared.get(1, || unreachable!());
+    assert!(Arc::ptr_eq(&first, &again));
+    shared.retain(|value| Arc::strong_count(value) > 1);
+    assert_eq!(shared.lock().len(), 1);
+    drop((first, again));
+    shared.retain(|value| Arc::strong_count(value) > 1);
+    assert_eq!(shared.lock().len(), 0);
+}

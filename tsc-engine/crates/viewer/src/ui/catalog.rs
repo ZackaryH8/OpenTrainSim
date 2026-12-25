@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use assets::Library;
-use world::{ConsistBlueprint, Route, Scenario, SpawnPoint};
+use world::{BlueprintId, ConsistBlueprint, Route, Scenario, SpawnPoint};
 
 use crate::fleet::{self, Choice};
 
@@ -19,10 +19,35 @@ pub struct RouteItem {
     pub scenarios: bool,
 }
 
+/// Which tab of the drive screen lists a scenario, from its `ScenarioClass`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kind {
+    Career,
+    #[default]
+    Standard,
+    FreeRoam,
+    /// Made by Quick Drive from a template.
+    QuickDrive,
+}
+
+impl Kind {
+    /// Timetable, tutorial and unknown classes go with Standard.
+    // ASSUMPTION(Q97): the original's Standard list (scenario type 1) is not read for them.
+    pub fn from_class(class: &str) -> Self {
+        match class {
+            "eCareerScenarioClass" => Self::Career,
+            "eFreeRoamScenarioClass" => Self::FreeRoam,
+            "eTemplateScenarioClass" => Self::QuickDrive,
+            _ => Self::Standard,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ScenarioItem {
     pub folder: PathBuf,
     pub name: String,
+    pub kind: Kind,
     /// Seconds since midnight.
     pub start_time: f32,
     /// Such as `SEASON_SUMMER`.
@@ -31,6 +56,12 @@ pub struct ScenarioItem {
     /// has no name.
     pub player: Option<String>,
     pub spawns: Vec<SpawnPoint>,
+    pub description: String,
+    /// What the scenario expects the drive to take; 0 if it does not say.
+    pub minutes: i32,
+    /// The engine of the player's train, as the menu names it; empty if not listed.
+    pub engine_name: String,
+    pub engine: Option<BlueprintId>,
 }
 
 impl ScenarioItem {
@@ -130,6 +161,20 @@ impl Catalog {
         self.scenarios.get(folder)?.as_deref()
     }
 
+    /// Asks for the scenarios of every route, so a tab can tell which routes have any.
+    pub fn scenarios_of_all(&mut self) {
+        let folders: Vec<PathBuf> = self
+            .routes
+            .iter()
+            .flatten()
+            .filter(|route| route.scenarios)
+            .map(|route| route.folder.clone())
+            .collect();
+        for folder in folders {
+            self.scenarios(&folder);
+        }
+    }
+
     /// [`scenarios`](Self::scenarios) without asking.
     pub fn known_scenarios(&self, folder: &Path) -> Option<&[ScenarioItem]> {
         self.scenarios.get(folder)?.as_deref()
@@ -170,12 +215,21 @@ pub fn read_scenarios(route: &Path) -> Vec<ScenarioItem> {
                 .and_then(|consist| consist.driver.as_ref())
                 .map(|driver| driver.service.any().to_owned());
             let spawns = scenario.network.spawn_points;
+            let properties = &scenario.properties;
+            let listed = properties.trains.iter().find(|train| train.player);
             (player.is_some() || !spawns.is_empty()).then(|| ScenarioItem {
                 folder,
                 player,
-                name: scenario.properties.name.any().to_owned(),
-                start_time: scenario.properties.start_time,
-                season: scenario.properties.season,
+                kind: Kind::from_class(&scenario.properties.class),
+                name: properties.name.any().to_owned(),
+                start_time: properties.start_time,
+                season: properties.season.clone(),
+                description: properties.description.any().trim().to_owned(),
+                minutes: properties.duration_minutes,
+                engine_name: listed.map_or_else(String::new, |train| {
+                    train.engine_name.any().trim().to_owned()
+                }),
+                engine: listed.and_then(|train| train.engine.clone()),
                 spawns,
             })
         })
@@ -186,8 +240,15 @@ pub fn read_scenarios(route: &Path) -> Vec<ScenarioItem> {
 
 /// The picture a pack has of the engine of a train.
 pub fn engine_picture(library: &Library, consist: &Path) -> Option<PathBuf> {
-    let consist = ConsistBlueprint::read(&std::fs::read(consist).ok()?).ok()?;
-    let id = &consist.entries.get(consist.driving_engine)?.blueprint;
+    let consist = ConsistBlueprint::read(&assets::read_file(consist).ok()?).ok()?;
+    blueprint_picture(
+        library,
+        &consist.entries.get(consist.driving_engine)?.blueprint,
+    )
+}
+
+/// The `LocoInformation/image.png` near a vehicle's blueprint.
+pub fn blueprint_picture(library: &Library, id: &BlueprintId) -> Option<PathBuf> {
     let file = library.find_blueprint(&id.provider, &id.product, &id.path)?;
     file.ancestors()
         .skip(1)

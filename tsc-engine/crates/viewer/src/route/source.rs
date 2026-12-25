@@ -1,0 +1,515 @@
+//! The ground, scenery and track of a tile, read from the library on a worker thread.
+
+use super::*;
+
+impl Source {
+    /// The height of the ground.
+    pub(super) fn height(&self, position: DVec3) -> Option<f64> {
+        let terrain = self.terrain(tile_at(position))?;
+        let sample = |metres: f64| {
+            let inside = metres.rem_euclid(f64::from(TILE_SIZE)) as f32;
+            ((inside / Terrain::SPACING) as usize).min(Terrain::SIZE - 1)
+        };
+        Some(
+            terrain
+                .height(sample(position.x), sample(position.z))
+                .into(),
+        )
+    }
+
+    pub(super) fn ground(&self, [x, z]: Tile) -> Option<GroundTileData> {
+        let around: Vec<_> = (-1..=1)
+            .flat_map(|north| (-1..=1).map(move |east| [x + east, z + north]))
+            .map(|tile| self.terrain(tile))
+            .collect();
+        let heights =
+            HeightGrid::new(|[east, north]| around[(4 + east + 3 * north) as usize].as_deref())?;
+        let mixes = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[east, north]| {
+            cached(&self.mixes, [x + east, z + north], |tile| {
+                self.route.ground_mix(tile)
+            })
+        });
+        let cells = GroundCells::new(&self.style, &heights, |[east, north]| {
+            mixes[east + 2 * north].as_deref()
+        });
+        let size = Terrain::SIZE as i32;
+        let points = (0..=size)
+            .flat_map(|north| (0..=size).map(move |east| (east, north)))
+            .map(|(east, north)| GroundPoint {
+                height: heights.height(east, north),
+                slope: heights
+                    .slope(east, north)
+                    .map(|rise| rise / Terrain::SPACING),
+            })
+            .collect();
+        let layers = cells.layers.iter().map(|layer| GroundTileLayer {
+            texture: layer.texture.into(),
+            strengths: layer.strengths,
+        });
+        Some(GroundTileData {
+            points,
+            layers: layers.collect(),
+            cells: cells.cells,
+        })
+    }
+
+    pub(super) fn scenery(
+        &self,
+        tile: Tile,
+    ) -> (Vec<Object>, Vec<Blade>, Vec<SceneSound>, Vec<lamps::Placed>) {
+        let placed = self.route.scenery(tile);
+        let placed = placed
+            .inspect_err(|error| eprintln!("{error}"))
+            .unwrap_or_default();
+        let trackside = self.trackside.get_or_init(|| self.read_trackside());
+        let texts = &trackside.texts;
+        let trackside = trackside.tiles.get(&tile).into_iter().flatten();
+        let mut objects = Vec::new();
+        let mut sounds = Vec::new();
+        let mut lights = Vec::new();
+        for entity in placed.iter().chain(trackside) {
+            let object = self.loader.object(entity);
+            objects.extend(match (object, texts.get(&entity.id)) {
+                (Some(object), Some((primary, secondary))) => {
+                    Some(self.loader.written(object, primary, secondary))
+                }
+                (object, _) => object,
+            });
+            sounds.extend(self.loader.sounds(entity));
+            lights.extend(self.lamps.placed(entity));
+        }
+        let (track, blades) = self.track(tile);
+        objects.extend(track);
+        (objects, blades, sounds, lights)
+    }
+
+    /// The track, roads and lofts whose curves are in the tile.
+    pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>) {
+        let (ribbons, graph, motors) = self.ribbons.get_or_init(|| {
+            let network = self.route.track();
+            let network = network
+                .inspect_err(|error| eprintln!("{error}"))
+                .unwrap_or_default();
+            let graph = TrackGraph::new(&network);
+            let motors = network
+                .junctions
+                .iter()
+                .map(|j| (j.manual, j.transition_time))
+                .collect();
+            let ribbons = network.ribbons.into_iter().map(|r| (r.id, r)).collect();
+            (ribbons, graph, motors)
+        });
+        let junctions = self
+            .junctions
+            .get_or_init(|| self.find_junctions(ribbons, graph, motors));
+        let curves = self.route.track_curves(tile);
+        let curves = curves
+            .inspect_err(|error| eprintln!("{error}"))
+            .unwrap_or_default();
+        let roads = self.route.roads(tile).unwrap_or_default();
+        let lofts = self.route.lofts(tile).unwrap_or_default();
+        let track = curves.iter().filter_map(|(id, curves)| {
+            let mut piece = Piece::new(ribbons.get(id)?, curves);
+            piece.overlap = junctions.overlaps.get(id);
+            Some(piece)
+        });
+        let others = roads
+            .ribbons
+            .iter()
+            .chain(&lofts.ribbons)
+            .map(|ribbon| Piece::new(ribbon, &ribbon.curves));
+        track::tile_objects(&self.loader, tile, junctions, graph, track.chain(others))
+    }
+
+    /// Where the track of the whole route runs into itself. A junction can cross tiles.
+    pub(super) fn find_junctions(
+        &self,
+        ribbons: &HashMap<Guid, Ribbon>,
+        graph: &TrackGraph,
+        motors: &[Motor],
+    ) -> Junctions {
+        let tiles = self.route.tiles(Layer::Track);
+        let tiles = tiles
+            .inspect_err(|error| eprintln!("{error}"))
+            .unwrap_or_default();
+        let mut curves = Vec::new();
+        for tile in tiles {
+            match self.route.track_curves(tile) {
+                Ok(found) => curves.extend(found),
+                Err(error) => eprintln!("{error}"),
+            }
+        }
+        // Which line draws what depends on the order, so keep it the same every time.
+        curves.sort_by_key(|&(id, _)| id);
+        let (ids, lines): (Vec<_>, Vec<_>) = curves
+            .iter()
+            .filter_map(|(id, curves)| {
+                let ribbon = ribbons.get(id)?;
+                let kit = ribbon.properties.iter().find_map(|property| {
+                    let PropertyKind::Section { blueprint, .. } = &property.kind else {
+                        return None;
+                    };
+                    let section = self.loader.section(blueprint.as_ref()?)?;
+                    section.junction.is_some().then_some(section)
+                })?;
+                let kit = kit.junction.as_ref()?;
+                let rules = &kit.properties;
+                let line = TrackLine {
+                    curves,
+                    heights: &ribbon.heights,
+                    half: kit.half,
+                    rail_width: rules.rail_width,
+                    timbers: TimberRules {
+                        pitch: rules.sleeper_pitch,
+                        max_length: rules.sleeper_max_length,
+                        overhang: rules.sleeper_overhang,
+                    },
+                    guard: GuardRules {
+                        indent: rules.check_rail_indent,
+                        length: rules.guard_rail_length,
+                        ext_length: rules.guard_rail_ext_length,
+                        ext_offset: rules.guard_rail_ext_offset,
+                    },
+                };
+                Some((*id, line))
+            })
+            .unzip();
+        let numbers: HashMap<Guid, usize> = ids.iter().copied().zip(0..).collect();
+        let network = self.route.track().ok();
+        let mut points: Vec<_> = graph.points().collect();
+        points.sort_by_key(|&(_, (ribbon, end), _)| (ribbon, end == End::Finish));
+        let mut rules: HashMap<BlueprintId, Option<TrackRules>> = HashMap::new();
+        let (switches, found): (Vec<_>, Vec<_>) = points
+            .into_iter()
+            .filter_map(|(junction, toe, exits)| {
+                // Slips name a way out once for each state that takes it.
+                let mut ways: Vec<(Guid, End)> = Vec::new();
+                for &exit in exits {
+                    if numbers.contains_key(&exit.0) && !ways.contains(&exit) {
+                        ways.push(exit);
+                    }
+                }
+                let exits = ways
+                    .iter()
+                    .map(|&(ribbon, end)| (numbers[&ribbon], end == End::Start))
+                    .collect();
+                let (manual, own) = motors.get(junction).copied().unwrap_or_default();
+                let seconds = if own > 0.0 {
+                    own
+                } else {
+                    let ribbon = ribbons.get(&toe.0).into_iter();
+                    let id = ribbon
+                        .flat_map(|ribbon| &ribbon.properties)
+                        .find_map(|property| match &property.kind {
+                            PropertyKind::TrackRule(id) => id.as_ref(),
+                            _ => None,
+                        });
+                    let read = id.and_then(|id| {
+                        *rules.entry(id.clone()).or_insert_with(|| {
+                            let bytes = self.loader.library().read_blueprint(
+                                &id.provider,
+                                &id.product,
+                                &id.path,
+                            )?;
+                            TrackRules::read(&bytes.ok()?).ok()
+                        })
+                    });
+                    read.map_or(0.0, |rules| {
+                        if manual {
+                            rules.manual_seconds
+                        } else {
+                            rules.automatic_seconds
+                        }
+                    })
+                };
+                let turnout = ways.len() == 2
+                    && network
+                        .as_ref()
+                        .and_then(|network| network.junctions.get(junction))
+                        .is_some_and(|found| found.kind == "cTurnoutPattern");
+                (ways.len() > 1)
+                    .then_some((Switch { exits, turnout }, (Points { toe, seconds }, ways)))
+            })
+            .unzip();
+        // The four arms of a diamond crossing all end at its middle.
+        let crossings: Vec<world::Crossing> = network
+            .as_ref()
+            .map(|network| {
+                network
+                    .nodes
+                    .iter()
+                    .filter(|node| {
+                        node.junction
+                            .and_then(|(index, _)| network.junctions.get(index))
+                            .is_some_and(|found| found.kind == "cCrossingPattern")
+                    })
+                    .filter_map(|node| {
+                        let arms: Vec<_> = node
+                            .connections
+                            .iter()
+                            .filter_map(|c| Some((*numbers.get(&c.ribbon)?, c.end == End::Start)))
+                            .collect();
+                        Some(world::Crossing {
+                            arms: arms.try_into().ok()?,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Its exits are the connections after the one that comes in: straight on, left and right.
+        let three_ways: Vec<world::ThreeWay> = network
+            .as_ref()
+            .map(|network| {
+                network
+                    .nodes
+                    .iter()
+                    .filter(|node| {
+                        node.junction
+                            .and_then(|(index, _)| network.junctions.get(index))
+                            .is_some_and(|found| found.kind == "c3WayPattern")
+                    })
+                    .filter_map(|node| {
+                        let arm = |at: usize| {
+                            let c = node.connections.get(at)?;
+                            Some((*numbers.get(&c.ribbon)?, c.end == End::Start))
+                        };
+                        Some(world::ThreeWay {
+                            arms: [arm(2)?, arm(3)?, arm(1)?],
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Each of its four outer nodes has an outer ribbon, an inner one to the middle node and a
+        // through one to a neighbour.
+        let double_slips: Vec<world::DoubleSlip> = network
+            .as_ref()
+            .map(|network| {
+                let mut found: HashMap<usize, [Option<&world::Node>; 5]> = HashMap::new();
+                for node in &network.nodes {
+                    let Some((index, at)) = node.junction else {
+                        continue;
+                    };
+                    let is_slip = network
+                        .junctions
+                        .get(index)
+                        .is_some_and(|found| found.kind == "cDoubleSlipPattern");
+                    if let (true, Ok(at)) = (is_slip, usize::try_from(at))
+                        && at < 5
+                    {
+                        found.entry(index).or_default()[at] = Some(node);
+                    }
+                }
+                found
+                    .into_values()
+                    .filter_map(|nodes| {
+                        let arm = |node: usize, at: usize| {
+                            let c = nodes[node]?.connections.get(at)?;
+                            Some((*numbers.get(&c.ribbon)?, c.end == End::Start))
+                        };
+                        Some(world::DoubleSlip {
+                            ribbons: [
+                                arm(0, 0)?,
+                                arm(0, 1)?,
+                                arm(1, 0)?,
+                                arm(1, 1)?,
+                                arm(2, 0)?,
+                                arm(2, 1)?,
+                                arm(3, 0)?,
+                                arm(3, 1)?,
+                                arm(0, 2)?,
+                                arm(3, 2)?,
+                            ],
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Node 0 and node 1 are the switches, node 2 the middle. Node 0 and node 1 each have an outer
+        // ribbon, an inner one to the middle and (node 0 only here) a through one; the middle node's
+        // other two connections leave without a switch.
+        let single_slips: Vec<world::SingleSlip> = network
+            .as_ref()
+            .map(|network| {
+                let mut found: HashMap<usize, [Option<&world::Node>; 3]> = HashMap::new();
+                for node in &network.nodes {
+                    let Some((index, at)) = node.junction else {
+                        continue;
+                    };
+                    let is_slip = network
+                        .junctions
+                        .get(index)
+                        .is_some_and(|found| found.kind == "cSingleSlipPattern");
+                    if let (true, Ok(at)) = (is_slip, usize::try_from(at))
+                        && at < 3
+                    {
+                        found.entry(index).or_default()[at] = Some(node);
+                    }
+                }
+                found
+                    .into_values()
+                    .filter_map(|nodes| {
+                        let arm = |node: usize, at: usize| {
+                            let c = nodes[node]?.connections.get(at)?;
+                            Some((*numbers.get(&c.ribbon)?, c.end == End::Start))
+                        };
+                        Some(world::SingleSlip {
+                            ribbons: [
+                                arm(0, 0)?,
+                                arm(0, 1)?,
+                                arm(2, 2)?,
+                                arm(2, 3)?,
+                                arm(1, 1)?,
+                                arm(1, 0)?,
+                                arm(0, 2)?,
+                            ],
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let overlaps = ids
+            .into_iter()
+            .zip(world::overlaps(
+                &lines,
+                &switches,
+                &crossings,
+                &three_ways,
+                &double_slips,
+                &single_slips,
+            ))
+            .filter(|(_, overlap)| !overlap.ranges.is_empty())
+            .collect();
+        Junctions {
+            overlaps,
+            switches: found,
+        }
+    }
+
+    /// Signals, signs, junction parts and so on are in the track network.
+    pub(super) fn read_trackside(&self) -> Trackside {
+        let network = self.route.track();
+        let network = network
+            .inspect_err(|error| eprintln!("{error}"))
+            .unwrap_or_default();
+        let properties: Properties = network
+            .ribbons
+            .into_iter()
+            .map(|ribbon| (ribbon.id, ribbon.properties))
+            .collect();
+        let rules = read_rules(&properties, self.loader.library());
+        let texts = sign_texts(&properties, &rules);
+        let items = properties
+            .into_values()
+            .flatten()
+            .filter_map(|property| match property.kind {
+                PropertyKind::Item { entity, .. } => Some(entity),
+                _ => None,
+            });
+        let junctions = network.junctions.into_iter().flat_map(|j| j.entities);
+        let mut tiles = HashMap::<_, Vec<_>>::new();
+        for entity in without_copies(items.chain(junctions)) {
+            if let Some(placement) = entity.placement {
+                let tile = placement.position.tile;
+                tiles.entry(tile).or_default().push(entity);
+            }
+        }
+        Trackside { tiles, texts }
+    }
+
+    pub(super) fn terrain(&self, tile: Tile) -> Option<Arc<Terrain>> {
+        cached(&self.terrain, tile, |tile| self.route.terrain(tile))
+    }
+
+    pub(super) fn forget(&self, keep: impl Fn(Tile) -> bool) {
+        lock(&self.terrain).retain(|&tile, _| keep(tile));
+        lock(&self.mixes).retain(|&tile, _| keep(tile));
+        self.loader.forget_unused();
+    }
+}
+
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // Nothing is left half done in what these protect.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Two threads may load the same tile at once, which is wasteful but does no harm.
+pub(super) fn cached<T>(
+    cache: &Cache<T>,
+    tile: Tile,
+    load: impl FnOnce(Tile) -> std::result::Result<Option<T>, Error>,
+) -> Option<Arc<T>> {
+    if let Some(known) = lock(cache).get(&tile) {
+        return known.clone();
+    }
+    let loaded = load(tile)
+        .inspect_err(|error| eprintln!("{error}"))
+        .ok()
+        .flatten()
+        .map(Arc::new);
+    lock(cache).insert(tile, loaded.clone());
+    loaded
+}
+
+/// The route's terrain blueprint, or the game's plain one if the route's is not installed.
+pub(super) fn ground_style(library: &Library, id: Option<&BlueprintId>) -> Result<GroundStyle> {
+    let own = id.and_then(|id| {
+        let found = library.read_blueprint(&id.provider, &id.product, &id.path);
+        if found.is_none() {
+            eprintln!("not installed: {}/{}/{}", id.provider, id.product, id.path);
+        }
+        found
+    });
+    let default = || {
+        library.read_blueprint(
+            "Kuju",
+            "RailSimulatorCore",
+            r"Environment\Terrain\Default.xml",
+        )
+    };
+    match own.or_else(default) {
+        Some(bytes) => Ok(
+            GroundStyle::read(&bytes?).map_err(|error| format!("terrain blueprint: {error}"))?
+        ),
+        None => Ok(GroundStyle::default()),
+    }
+}
+
+pub(super) fn ground_pictures(library: &Library, style: &GroundStyle) -> Vec<GroundPictures> {
+    let load = |name: &str| {
+        read_texture(library, name)
+            .inspect_err(|error| eprintln!("texture {name}: {error}"))
+            .ok()
+    };
+    style
+        .textures
+        .iter()
+        .map(|texture| {
+            if texture.wang {
+                ('A'..='H')
+                    .map(|letter| load(&format!("{}_{letter}", texture.name)))
+                    .collect()
+            } else {
+                vec![load(&texture.name)]
+            }
+        })
+        .collect()
+}
+
+pub(super) fn read_texture(library: &Library, name: &str) -> Result<Texture> {
+    let path = library.find_texture("", name).ok_or("not found")?;
+    Ok(assets::read_texture(&assets::read_file(path)?)?)
+}
+
+pub(super) fn tile_at(position: DVec3) -> Tile {
+    [position.x, position.z].map(|metres| (metres / f64::from(TILE_SIZE)).floor() as i32)
+}
+
+pub(super) fn is_within(tile: Tile, here: Tile, tiles: f64) -> bool {
+    distance_squared(tile, here) as f64 <= tiles * tiles
+}
+
+pub(super) fn distance_squared(a: Tile, b: Tile) -> i64 {
+    let axis = |i: usize| i64::from(a[i] - b[i]).pow(2);
+    axis(0) + axis(1)
+}

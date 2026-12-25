@@ -27,6 +27,17 @@ pub enum Hit {
     /// A column's list, for the wheel; clicking between rows does nothing.
     List(usize),
     Drive,
+    Tab(super::setup::Tab),
+    /// Earlier or later in the list of engine types.
+    TrainType(i32),
+    /// Flips the trains between A-Z and Z-A.
+    TrainSort,
+    /// Opens or closes the loco group of this train.
+    Group(usize),
+    /// The next or previous order for the scenarios.
+    ScenarioSort(i32),
+    /// Flips the scenarios between ascending and descending.
+    ScenarioOrder,
     /// Earlier or later.
     Time(i32),
     Season(i32),
@@ -97,6 +108,31 @@ impl Canvas<'_> {
         while short.pop().is_some() && self.width(size, &short) > room {}
         short.truncate(short.trim_end().len());
         short + "..."
+    }
+
+    /// `text` broken into lines no wider than `room` pixels, at spaces and its own line ends.
+    pub fn wrap(&self, size: f32, room: f32, text: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        for paragraph in text.lines() {
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                let longer = if line.is_empty() {
+                    word.to_owned()
+                } else {
+                    format!("{line} {word}")
+                };
+                if self.width(size, &longer) <= room || line.is_empty() {
+                    line = longer;
+                } else {
+                    lines.push(std::mem::replace(&mut line, word.to_owned()));
+                }
+            }
+            lines.push(line);
+        }
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines
     }
 
     /// Layout units as pixels.

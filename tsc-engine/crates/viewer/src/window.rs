@@ -1,9 +1,11 @@
+//! The window and its event loop: input, the frame, and the screens around a drive.
+
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use render::{Camera, Overlay, Renderer};
+use render::{Antialiasing, Camera, Overlay, Renderer, most_samples};
 use winit::application::ApplicationHandler;
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
@@ -13,7 +15,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Cursor, CursorIcon, CustomCursor, Fullscreen, Window, WindowId};
 
 use crate::args::Args;
-use crate::camera::{Arrow, Held, Rig, View as Seen};
+use crate::camera::{Arrow, Held, Rig, View as Seen, base_fov};
 use crate::cursor;
 use crate::dash;
 use crate::fleet;
@@ -21,8 +23,11 @@ use crate::hud::{Hud, Mode, Viewpoint};
 use crate::loader::{Content, Result, open_gpu, start_rig};
 use crate::panel::Panel;
 use crate::route::RouteView;
+use crate::route_map::RouteMap;
 use crate::ui::settings::Settings;
 use crate::ui::{From, Request, Screen, Start, Ui};
+
+mod map;
 
 pub fn run(args: &Args) -> Result<()> {
     let event_loop = EventLoop::new()?;
@@ -50,6 +55,8 @@ struct View {
     overlay: Overlay,
     /// Only on a route.
     hud: Option<Hud>,
+    /// The route map, once it has been opened.
+    map: Option<RouteMap>,
     ui: Ui,
     /// What the command line said, for opening another route.
     args: Args,
@@ -59,6 +66,8 @@ struct View {
     dirty: bool,
     content: Content,
     camera: Camera,
+    /// The size of the screen at the start, which the field of view goes by.
+    screen: (u32, u32),
     /// The cameras of the game, one of which is in use.
     rig: Rig,
     keys: HashSet<KeyCode>,
@@ -150,17 +159,24 @@ impl ApplicationHandler for App<'_> {
                     view.keys.insert(key);
                 } else {
                     view.keys.remove(&key);
+                    let modifiers = view.modifiers();
                     if let Some(arrow) = arrow(key) {
                         view.rig.release(arrow);
                     } else if camera_key(key, false).is_none()
                         && let Some(drive) = view.content.drive_mut()
                     {
-                        drive.key_up(key);
+                        drive.key_up(key, modifiers);
                     }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if view.ui.screen == Screen::Closed {
+                if view.ui.screen == Screen::Closed && view.map_open() {
+                    let pressed = state == ElementState::Pressed;
+                    let message = pressed && view.click_message(button);
+                    if !message {
+                        view.click_map(button, pressed);
+                    }
+                } else if view.ui.screen == Screen::Closed {
                     view.click(button, state == ElementState::Pressed);
                 } else if button == MouseButton::Left
                     && state == ElementState::Pressed
@@ -173,7 +189,9 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::CursorMoved { position, .. } => {
                 view.pointer = [position.x, position.y];
                 view.ui.pointer(view.pointer);
-                if view.ui.screen == Screen::Closed {
+                if view.map_open() {
+                    view.point_map();
+                } else if view.ui.screen == Screen::Closed {
                     view.point();
                 }
             }
@@ -189,6 +207,10 @@ impl ApplicationHandler for App<'_> {
                 };
                 if view.ui.screen != Screen::Closed {
                     view.ui.wheel(units / 120.0);
+                } else if view.map_open() {
+                    if let Some(map) = &mut view.map {
+                        map.wheel(units);
+                    }
                 } else {
                     view.rig.wheel(units);
                 }
@@ -261,6 +283,12 @@ impl View {
         if args.hud_given {
             settings.hud = args.hud;
         }
+        if args.set_fov.is_some() {
+            settings.fov = args.set_fov;
+        }
+        if let Some(level) = args.antialiasing {
+            settings.antialiasing = level;
+        }
         if args.distance_given {
             settings.distance = (args.distance / 1000.0).round().max(1.0) as u32;
         }
@@ -297,9 +325,18 @@ impl View {
         if settings.fullscreen {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
-        let mut renderer = Renderer::new(device, queue, config.format);
+        let samples = most_samples(&adapter, &device, config.format);
+        let mut renderer = Renderer::new(device, queue, config.format, samples);
+        renderer.set_antialiasing(Antialiasing::of_level(settings.antialiasing));
         let (mut content, camera) = Content::load(&args, &mut renderer)?;
-        let mut rig = start_rig(&args, camera);
+        // From the screen at the start only, as in the game: a window resized later keeps it.
+        let screen = window
+            .current_monitor()
+            .filter(|_| settings.fullscreen)
+            .map_or(size, |monitor| monitor.size());
+        let screen = (screen.width, screen.height);
+        let base_fov = base_fov(settings.fov, screen);
+        let mut rig = start_rig(&args, camera, base_fov);
         let camera = content.camera(&mut rig, 0.0, Held::default());
         let mut overlay = Overlay::new(&renderer);
         let hud = content
@@ -332,11 +369,13 @@ impl View {
             renderer,
             overlay,
             hud,
+            map: None,
             ui,
             pending: None,
             dirty: true,
             content,
             camera,
+            screen,
             rig,
             keys: HashSet::new(),
             looking: false,
@@ -386,9 +425,17 @@ impl View {
         }
         self.window
             .set_fullscreen(settings.fullscreen.then_some(Fullscreen::Borderless(None)));
+        self.renderer
+            .set_antialiasing(Antialiasing::of_level(settings.antialiasing));
         self.args.distance = f64::from(settings.distance) * 1000.0;
+        let base_fov = base_fov(settings.fov, self.screen);
+        // The paused picture changes at once too.
+        self.camera.fov *= base_fov / self.rig.base_fov();
+        self.rig.set_base_fov(base_fov);
+        let exit_on_spad = self.ui.settings.exit_on_spad;
         if let Some(route) = self.content.route_mut() {
             route.set_distance(self.args.distance);
+            route.set_exit_on_spad(exit_on_spad);
         }
         self.dirty = true;
     }
@@ -404,6 +451,7 @@ impl View {
             args.loco = None;
             let mut route = RouteView::open(&args, &mut self.renderer)?;
             let hud = Hud::load(route.game_folder(), &mut self.overlay, &self.renderer);
+            self.map = None;
             // The old route goes only once the new one has opened.
             route.set_distance(args.distance);
             self.content = Content::Route(Box::new(route));
@@ -413,6 +461,9 @@ impl View {
         let Some(route) = self.content.route_mut() else {
             return Ok(());
         };
+        route.set_exit_on_spad(self.ui.settings.exit_on_spad);
+        // It shows the drive before.
+        self.map = None;
         route.start_scenario(&start.scenario, start.season)?;
         if let Some(seconds) = start.time {
             route.set_time_of_day(seconds);
@@ -422,10 +473,10 @@ impl View {
                 let train = fleet::open(route.library(), train)?;
                 route.spawn(&mut self.renderer, &train, spawn, 0.0)?;
             }
-            From::Placed { .. } => route.drive_placed(&mut self.renderer, 0.0)?,
+            From::Placed => route.drive_placed(&mut self.renderer, 0.0)?,
         }
         // In the driver's seat. A train with no cab is seen from outside.
-        self.rig = Rig::new(self.camera);
+        self.rig = Rig::new(self.camera, self.rig.base_fov());
         self.rig.select(Seen::Front);
         self.rig.select(Seen::Cab);
         self.camera = self.content.camera(&mut self.rig, 0.0, Held::default());
@@ -450,15 +501,16 @@ impl View {
         )
     }
 
+    /// Whether a click closed the message shown.
+    fn click_message(&mut self, button: MouseButton) -> bool {
+        let at = [self.pointer[0] as f32, self.pointer[1] as f32];
+        let route = self.content.route_mut();
+        button == MouseButton::Left && route.is_some_and(|route| route.click_message(at))
+    }
+
     fn click(&mut self, button: MouseButton, pressed: bool) {
         if button == MouseButton::Left {
-            let at = [self.pointer[0] as f32, self.pointer[1] as f32];
-            if pressed
-                && self
-                    .content
-                    .route_mut()
-                    .is_some_and(|route| route.click_message(at))
-            {
+            if pressed && self.click_message(button) {
                 return;
             }
             if !pressed {
@@ -532,6 +584,9 @@ impl View {
     /// A key goes down.
     fn press(&mut self, key: KeyCode) {
         match key {
+            KeyCode::Digit9 => return self.toggle_map(),
+            // The HUD's key only closes the map while that is open.
+            KeyCode::F5 if self.map_open() => return self.close_map(),
             KeyCode::F3 | KeyCode::F4 => {
                 let wanted = if key == KeyCode::F3 {
                     Mode::Minimal
@@ -562,6 +617,14 @@ impl View {
             }
             return;
         }
+        // The game's door key.
+        if key == KeyCode::KeyT
+            && !self.held().ctrl
+            && !self.held().fast
+            && let Some(route) = self.content.route_mut()
+        {
+            route.toggle_doors();
+        }
         // The game's keys for the points ahead and behind.
         if key == KeyCode::KeyG && !self.held().ctrl {
             let behind = self.held().fast;
@@ -572,16 +635,22 @@ impl View {
             }
             return;
         }
-        let modifiers = world::Modifiers {
-            shift: self.held().fast,
-            control: self.held().ctrl,
-        };
+        let modifiers = self.modifiers();
         if let Some(drive) = self.content.drive_mut() {
             drive.key(key, modifiers);
         }
     }
 
     /// The keys held that move the camera.
+    /// The modifier keys held now, as the input mappers know them.
+    fn modifiers(&self) -> world::Modifiers {
+        let held = self.held();
+        world::Modifiers {
+            shift: held.fast,
+            control: held.ctrl,
+        }
+    }
+
     fn held(&self) -> Held {
         let held = |key| self.keys.contains(&key);
         Held {
@@ -616,6 +685,7 @@ impl View {
         // The interface pauses the drive.
         if self.ui.screen == Screen::Closed {
             self.run(seconds);
+            self.run_map(seconds);
         }
         let shows_the_drive = self.ui.shows_the_drive();
         if shows_the_drive {
@@ -635,12 +705,16 @@ impl View {
         };
         let view = target.texture.create_view(&Default::default());
         let size = (self.config.width, self.config.height);
-        if shows_the_drive {
+        // The map covers all of it.
+        if shows_the_drive && !self.map_open() {
             self.content
                 .draw(&mut self.renderer, &view, size, &self.camera, self.time);
         }
         self.overlay.clear();
-        if shows_the_drive
+        let map_open = self.map_open();
+        if shows_the_drive && map_open {
+            self.draw_map();
+        } else if shows_the_drive
             && self.ui.settings.hud != Mode::Off
             && let Some(situation) = self.content.situation()
         {
@@ -658,20 +732,21 @@ impl View {
                     _ => dash::draw(
                         &mut self.overlay,
                         size,
-                        Ui::scale(size.1),
+                        Ui::hud_scale(size.1),
                         self.ui.settings.hud,
                         &situation,
                     ),
                 }
             }
         }
-        let hud_shown = self.ui.settings.hud != Mode::Off;
+        let hud_shown = self.ui.settings.hud != Mode::Off && !map_open;
         if self.ui.screen == Screen::Closed
             && let Some(route) = self.content.route_mut()
         {
             route.draw_scenario(&mut self.overlay, &self.renderer, size, hud_shown);
         }
         if self.debug
+            && !map_open
             && self.ui.screen == Screen::Closed
             && self.ui.settings.hud == Mode::Off
             && let Some(lines) = self.content.debug_lines()
@@ -783,7 +858,8 @@ impl View {
     }
 }
 
-fn arrow(key: KeyCode) -> Option<Arrow> {
+/// The camera's arrow for a key.
+pub fn arrow(key: KeyCode) -> Option<Arrow> {
     Some(match key {
         KeyCode::ArrowUp => Arrow::Up,
         KeyCode::ArrowDown => Arrow::Down,
@@ -815,9 +891,14 @@ enum Shape {
     Arrow,
     Open,
     Closed,
+    /// The route map's: points that can be switched, and a place to go to.
+    Lever,
+    Cross,
 }
 
 struct Cursors {
+    lever: Cursor,
+    cross: Cursor,
     open: Cursor,
     closed: Cursor,
     shown: Shape,
@@ -837,6 +918,8 @@ impl Cursors {
                 })
         };
         Self {
+            lever: hand("cursor_junctionlever.ani", CursorIcon::Pointer),
+            cross: hand("cursor_ctrlr_crosshair.ani", CursorIcon::Crosshair),
             open: hand("cursor_handopen.ani", CursorIcon::Grab),
             closed: hand("cursor_handclose.ani", CursorIcon::Grabbing),
             shown: Shape::Arrow,
@@ -852,6 +935,8 @@ impl Cursors {
             Shape::Arrow => Cursor::default(),
             Shape::Open => self.open.clone(),
             Shape::Closed => self.closed.clone(),
+            Shape::Lever => self.lever.clone(),
+            Shape::Cross => self.cross.clone(),
         });
     }
 }

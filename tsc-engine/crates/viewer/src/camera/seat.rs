@@ -2,21 +2,34 @@
 
 use std::f32::consts::{PI, TAU};
 
+use glam::Vec3;
 use render::Camera;
-use world::CabCamera;
+use world::{CabCamera, Viewpoint};
 
-use super::{BASE_FOV, Held, Lens, Scene, Vehicle, mounted};
+use super::{BASE_FOV, Held, Lens, Scene, Vehicle, blueprint_angles, mounted};
 
 /// The most a seated head pitches, radians.
 const PITCH_MOST: f32 = 1.47;
+/// Seconds the head takes from one viewpoint to the next.
+const GLIDE: f32 = 0.6;
 
-type Which = fn(&Vehicle) -> Option<CabCamera>;
+type Which = fn(&Vehicle) -> Option<&CabCamera>;
+
+/// On the way to another viewpoint.
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+    to: usize,
+    seconds: f32,
+    /// The lens when it set off. It ends all the way out.
+    lens: f32,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Seat {
     pub vehicle: usize,
-    /// At the window rather than in the seat.
-    window: bool,
+    /// The viewpoint, in the order of the camera's list.
+    at: usize,
+    glide: Option<Glide>,
     /// Radians from the viewpoint's direction, right and down.
     yaw: f32,
     pitch: f32,
@@ -38,6 +51,9 @@ impl Seat {
     }
 
     pub fn look(&mut self, x: f32, y: f32) {
+        if self.glide.is_some() {
+            return;
+        }
         let scale = self.lens.scale(self.fov);
         let [sideways, vertical] = self.turn;
         self.yaw += x * scale;
@@ -50,19 +66,44 @@ impl Seat {
         self.pitch = (self.pitch + y * scale).clamp(-limit, limit);
     }
 
-    /// Goes to the next viewpoint of the ring: the seat and, if there is one, the window.
-    // Extra viewpoints are not read from the blueprint yet.
-    pub fn change_viewpoint(&mut self, scene: &Scene, which: Which) {
-        let has_window = scene
-            .vehicles
-            .get(self.vehicle)
-            .and_then(which)
-            .is_some_and(|camera| camera.window.is_some());
-        if has_window {
-            self.window = !self.window;
-            (self.yaw, self.pitch) = (0.0, 0.0);
-            self.lens = Lens::default();
+    /// Sets off for the next viewpoint of the ring (1) or the one before (-1). Does nothing on
+    /// the way to one.
+    pub fn change_viewpoint(&mut self, by: isize, scene: &Scene, which: Which) {
+        let Some(camera) = scene.vehicles.get(self.vehicle).and_then(which) else {
+            return;
+        };
+        let count = camera.viewpoints.len();
+        if count < 2 || self.glide.is_some() {
+            return;
         }
+        let from = self.at.min(count - 1);
+        let to = (from as isize + by).rem_euclid(count as isize) as usize;
+        let ([into, _], [_, out]) = if by > 0 {
+            (camera.viewpoints[to].glides, camera.viewpoints[from].glides)
+        } else {
+            (camera.viewpoints[from].glides, camera.viewpoints[to].glides)
+        };
+        self.at = from;
+        if into || out {
+            self.glide = Some(Glide {
+                to,
+                seconds: 0.0,
+                lens: self.lens.shown,
+            });
+        } else {
+            self.arrive(to);
+        }
+    }
+
+    /// At a viewpoint, looking its own way.
+    fn arrive(&mut self, at: usize) {
+        *self = Self {
+            at,
+            vehicle: self.vehicle,
+            turn: self.turn,
+            fov: self.fov,
+            ..Self::default()
+        };
     }
 
     /// Moves to the next vehicle with a passenger view, towards the front (-1) or rear (1).
@@ -88,22 +129,58 @@ impl Seat {
         which: Which,
     ) -> Option<Camera> {
         let vehicle = scene.vehicles.get(self.vehicle)?;
-        let camera = which(vehicle)?;
-        let (offset, direction, fov) = match camera.window.filter(|_| self.window) {
-            Some(window) => (window.offset, window.direction, window.fov),
-            None => (camera.offset, camera.direction, camera.fov),
-        };
-        (self.turn, self.fov) = (camera.turn, fov);
+        let viewpoints = &which(vehicle)?.viewpoints;
+        let viewpoint = |at: usize| viewpoints.get(at).or(viewpoints.last());
+        if let Some(glide) = &mut self.glide {
+            glide.seconds += seconds;
+            if glide.seconds >= GLIDE {
+                let to = glide.to;
+                self.arrive(to);
+            }
+        }
+        let from = viewpoint(self.at)?;
+        if let Some(glide) = self.glide {
+            let to = viewpoint(glide.to)?;
+            return Some(self.on_the_way(vehicle, from, to, glide));
+        }
+        (self.turn, self.fov) = (from.turn, from.fov);
         self.lens.turn(Held::axis(held.up, held.down) * seconds);
         self.lens.advance(seconds, 1.0);
         Some(mounted(
             vehicle,
-            offset,
-            direction,
+            from.offset,
+            from.direction,
             self.yaw,
             self.pitch,
-            BASE_FOV * self.lens.scale(fov),
+            BASE_FOV * self.lens.scale(from.fov),
         ))
+    }
+
+    /// The camera part of the way between two viewpoints, starting and stopping gently.
+    fn on_the_way(
+        &self,
+        vehicle: &Vehicle,
+        from: &Viewpoint,
+        to: &Viewpoint,
+        glide: Glide,
+    ) -> Camera {
+        let share = 0.5 - 0.5 * (glide.seconds / GLIDE * PI).cos();
+        let mix = |a: f32, b: f32| a + (b - a) * share;
+        let (from_yaw, from_pitch) = blueprint_angles(Vec3::from(from.direction));
+        let (to_yaw, to_pitch) = blueprint_angles(Vec3::from(to.direction));
+        let zoom = mix(glide.lens, 0.0);
+        let lens = Lens {
+            wanted: zoom,
+            shown: zoom,
+        };
+        mounted(
+            vehicle,
+            std::array::from_fn(|axis| mix(from.offset[axis], to.offset[axis])),
+            [0.0, 0.0, 1.0],
+            mix(from_yaw + self.yaw, to_yaw),
+            -mix(from_pitch - self.pitch, to_pitch),
+            BASE_FOV * lens.scale([mix(from.fov[0], to.fov[0]), mix(from.fov[1], to.fov[1])]),
+        )
     }
 }
 
@@ -112,26 +189,29 @@ mod tests {
     use super::*;
     use crate::camera::test::{scene, vehicle};
     use glam::Mat3;
-    use world::Viewpoint;
 
-    fn cab(vehicle: &Vehicle) -> Option<CabCamera> {
-        vehicle.cab
+    fn cab(vehicle: &Vehicle) -> Option<&CabCamera> {
+        vehicle.cab.as_ref()
     }
 
-    fn train() -> [Vehicle; 1] {
-        let mut car = vehicle(0.0, Mat3::IDENTITY);
-        car.cab = Some(CabCamera {
-            offset: [-0.5, 2.5, 8.0],
+    fn at(x: f32, glides: bool) -> Viewpoint {
+        Viewpoint {
+            offset: [x, 2.5, 8.0],
             direction: [0.0, 0.0, 1.0],
             turn: [1.75, 0.95],
             fov: [0.4, 1.0],
-            window: Some(Viewpoint {
-                offset: [-1.5, 2.5, 8.0],
-                direction: [0.0, 0.0, 1.0],
-                fov: [0.4, 1.0],
-            }),
-        });
+            glides: [glides; 2],
+        }
+    }
+
+    fn train_with(viewpoints: Vec<Viewpoint>) -> [Vehicle; 1] {
+        let mut car = vehicle(0.0, Mat3::IDENTITY);
+        car.cab = Some(CabCamera { viewpoints });
         [car]
+    }
+
+    fn train() -> [Vehicle; 1] {
+        train_with(vec![at(-0.5, false), at(-1.5, true)])
     }
 
     #[test]
@@ -147,17 +227,63 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_go_to_the_window_and_back() {
-        let train = train();
+    fn left_and_right_go_round_every_viewpoint() {
+        let train = train_with(vec![at(0.0, false), at(1.0, true), at(2.0, true)]);
         let scene = scene(&train);
         let mut seat = Seat::default();
-        let x = |seat: &mut Seat| {
-            seat.change_viewpoint(&scene, cab);
-            let camera = seat.update(0.0, Held::default(), &scene, cab).unwrap();
+        let mut go = |by| {
+            seat.change_viewpoint(by, &scene, cab);
+            let camera = seat.update(GLIDE, Held::default(), &scene, cab).unwrap();
             camera.position.x
         };
-        assert_eq!(x(&mut seat), -1.5);
-        assert_eq!(x(&mut seat), -0.5);
+        assert_eq!([go(1), go(1), go(1)], [1.0, 2.0, 0.0]);
+        assert_eq!([go(-1), go(-1), go(-1)], [2.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn the_head_glides_and_takes_no_other_key_on_the_way() {
+        let mut there = at(1.0, true);
+        there.direction = [1.0, 0.0, 0.0];
+        let train = train_with(vec![at(0.0, false), there]);
+        let scene = scene(&train);
+        let mut seat = Seat::default();
+        let wait =
+            |seat: &mut Seat, seconds| seat.update(seconds, Held::default(), &scene, cab).unwrap();
+        wait(&mut seat, 0.0);
+        seat.look(0.5, 0.0);
+        seat.change_viewpoint(1, &scene, cab);
+        let start = wait(&mut seat, 0.0);
+        assert!(start.position.x.abs() < 1e-6 && (start.yaw - 0.5).abs() < 1e-5);
+        let middle = wait(&mut seat, GLIDE / 2.0);
+        assert!((middle.position.x - 0.5).abs() < 1e-5);
+        seat.change_viewpoint(1, &scene, cab);
+        seat.look(1.0, 0.0);
+        let end = wait(&mut seat, GLIDE);
+        assert!((end.position.x - 1.0).abs() < 1e-5);
+        assert!((end.yaw - PI / 2.0).abs() < 1e-5, "{}", end.yaw);
+    }
+
+    #[test]
+    fn it_jumps_where_the_file_has_no_glide() {
+        let train = train_with(vec![at(0.0, false), at(1.0, false)]);
+        let scene = scene(&train);
+        let mut seat = Seat::default();
+        seat.change_viewpoint(1, &scene, cab);
+        let camera = seat.update(0.0, Held::default(), &scene, cab).unwrap();
+        assert_eq!(camera.position.x, 1.0);
+    }
+
+    #[test]
+    fn a_direction_straight_back_still_looks_forwards() {
+        // The Class 365's passenger camera: the game gives no yaw to a direction with X = 0.
+        let train = train_with(vec![Viewpoint {
+            direction: [0.0, 0.0, -1.0],
+            ..at(0.0, false)
+        }]);
+        let camera = Seat::default()
+            .update(0.0, Held::default(), &scene(&train), cab)
+            .unwrap();
+        assert!(camera.yaw.abs() < 1e-6 && camera.pitch.abs() < 1e-6);
     }
 
     #[test]

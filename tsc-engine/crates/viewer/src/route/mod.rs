@@ -1,0 +1,1094 @@
+//! Shows a route, loading what is near the camera.
+//!
+//! This file holds the types and the per-frame `update` and `draw`. The work is in the children:
+//! `source` reads tiles on a worker thread, `loading` reads track and rules, `build` and `cars`
+//! put a train on the track, `motion` moves it, `ahead` looks down the line from it, `cab` loads
+//! the cab, and `scenario` runs a scenario's tasks.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use assets::{Library, Texture};
+use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
+use render::{
+    Batch, Camera, GpuModel, Ground, GroundPictures, GroundPoint, GroundTile, GroundTileData,
+    GroundTileLayer, NodePose, PickMesh, Placement, Renderer, Scene,
+};
+use script::TrackProfile;
+use world::{
+    BlueprintId, BogieBlueprint, CabCamera, Consist, Curve, Direction, End, Entity, Error,
+    GroundCells, GroundMix, GroundStyle, GuardRules, Guid, HeadOutCamera, HeightGrid, JunctionSave,
+    Layer, Property, PropertyKind, Ribbon, Route, SpawnPoint, Switch, TILE_SIZE, Terrain,
+    TimberRules, TrackFollower, TrackGraph, TrackLine, TrackRules, VehicleBlueprint,
+};
+
+use crate::animate;
+use crate::args::Args;
+use crate::audio::Under;
+use crate::camera::{self, Rig};
+use crate::coupler::{self, Couplers};
+use crate::dash;
+use crate::drive::{Drive, Places, Vehicle};
+use crate::fleet;
+use crate::hud;
+use crate::lamps;
+use crate::loader::{Result, Text, open_model};
+use crate::place;
+use crate::points::{Blade, Points};
+use crate::popup::{Next, Popups, Words};
+use crate::route_map::Chart;
+use crate::scenery::{Crowd, Loader, Object, SceneSound, without_copies};
+use crate::signals::{self, Signals};
+use crate::surroundings::Surroundings;
+use crate::timetable::{Observation, Outcome, Timetable};
+use crate::track::{self, Junctions, Piece};
+use crate::track_ahead::Line;
+use crate::track_sound::TrackSounds;
+use crate::ui::Ui;
+use crate::work::Workers;
+use render::Overlay;
+use script::MessageKind;
+
+mod ahead;
+mod build;
+mod cab;
+mod cars;
+mod loading;
+mod map;
+mod motion;
+mod scenario;
+mod signs;
+mod source;
+use ahead::*;
+pub(crate) use ahead::{marker_kind, pick};
+use cab::*;
+use loading::*;
+use signs::*;
+use source::*;
+
+type Tile = [i32; 2];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Job {
+    Ground(Tile),
+    Scenery(Tile),
+}
+
+enum Done {
+    Ground(Option<GroundTileData>),
+    Scenery(Vec<Object>, Vec<Blade>, Vec<SceneSound>, Vec<lamps::Placed>),
+}
+
+/// The scenario started: what a train of it needs.
+struct Started {
+    /// For its script.
+    folder: std::path::PathBuf,
+    /// A career scenario, in which a signal passed at danger ends it.
+    career: bool,
+    /// A free roam scenario, in which the route map switches all points.
+    free_roam: bool,
+    /// How it sets the points.
+    junctions: Vec<JunctionSave>,
+    /// The train it has placed for the player.
+    player: Option<Consist>,
+    /// What it adds to the track.
+    added: Vec<(Guid, Property)>,
+    words: Words,
+}
+
+/// The stretches of each named marker: ribbon, from and to.
+type Markers = HashMap<String, Vec<(Guid, f32, f32)>>;
+
+/// A platform marker: where it stands on the ribbon and in the world.
+struct Platform {
+    ribbon: Guid,
+    from: f32,
+    to: f32,
+    /// X and Z, metres.
+    at: [f64; 2],
+}
+
+/// What the player is doing in the scenario's own train.
+struct Task {
+    timetable: Timetable,
+    markers: Markers,
+    /// Every platform marker of the route.
+    platforms: Vec<Platform>,
+}
+
+/// How far ahead the next stop is looked for, metres.
+const STOP_REACH: f32 = 30_000.0;
+
+/// Where a new train goes.
+#[derive(Clone, Copy)]
+enum Stand<'a> {
+    Spawn(&'a SpawnPoint),
+    /// Where the scenario has the player's train.
+    Placed(&'a Consist),
+}
+
+pub struct RouteView {
+    ground: Ground,
+    ground_tiles: HashMap<Tile, Option<GroundTile>>,
+    scenery_tiles: HashMap<Tile, Vec<Object>>,
+    /// The lights of the tiles in `scenery_tiles`.
+    lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
+    /// The switch blades of the tiles in `scenery_tiles`.
+    blades: HashMap<Tile, Vec<Blade>>,
+    /// All of `scenery_tiles`.
+    crowd: Crowd,
+    /// Seconds the route has run.
+    clock: f64,
+    workers: Workers<Job, Done>,
+    source: Arc<Source>,
+    /// How far to see, in metres.
+    distance: f64,
+    /// Where the camera was when the wanted tiles were last chosen.
+    chosen_at: Option<Tile>,
+    train: Option<Train>,
+    /// The vehicle the camera is inside, and whether in its cab.
+    inside: Option<(usize, bool)>,
+    /// The time of day when `clock` read 0, seconds since midnight.
+    midnight_offset: f64,
+    scenario: Option<Started>,
+    /// The player's `GameplayExitOnSPAD` option.
+    exit_on_spad: bool,
+    task: Option<Task>,
+    popups: Popups,
+    /// The route shows kilometres.
+    metric: bool,
+    surroundings: Surroundings,
+    library: Arc<Library>,
+}
+
+/// Gives the renderer the picture that shiny surfaces reflect, from the game's folder.
+pub fn load_reflection(renderer: &mut Renderer, game: &Path) {
+    let path = game.join("dev/cubemap.dds");
+    let map = assets::read_file(&path)
+        .map_err(Box::<dyn std::error::Error>::from)
+        .and_then(|bytes| Ok(assets::read_cube_map(&bytes)?));
+    match map {
+        Ok(map) => renderer.set_reflection(&map),
+        Err(error) => eprintln!("{}: {error}", path.display()),
+    }
+}
+
+/// The picture that is added to the ground near the camera, from the game's folder.
+fn load_detail(game: &Path) -> Option<assets::Texture> {
+    let path = game.join("dev/textures/detaillow.dds");
+    let picture = assets::read_file(&path)
+        .map_err(Box::<dyn std::error::Error>::from)
+        .and_then(|bytes| Ok(assets::read_dds(&bytes)?));
+    picture
+        .inspect_err(|error| eprintln!("{}: {error}", path.display()))
+        .ok()
+}
+
+/// The shape of each ribbon that has curves.
+type Shapes = crate::route_map::Shapes;
+
+/// One vehicle of a train.
+/// Where `stand` put a car, and what that says about its bogies.
+struct Stood {
+    place: Placement,
+    /// How far each bogie is turned.
+    yaws: Vec<f32>,
+    frames: Vec<Option<place::Frame>>,
+    slopes: Vec<f32>,
+}
+
+struct TrainCar {
+    /// An engine, not a wagon or a tender.
+    engine: bool,
+    /// Index into `Train::models`; `None` if the pack has no model for it.
+    model: Option<usize>,
+    /// Faces the back of the train.
+    flipped: bool,
+    /// Metres from the front of the train to the middle of this vehicle.
+    behind: f32,
+    /// Metres.
+    length: f32,
+    /// Metres from the front of the train to the model's origin.
+    origin: f32,
+    /// Where its nodes are once animations have moved them. `None` until they do.
+    pose: Option<NodePose>,
+    /// Its couplers.
+    ends: coupler::Ends,
+    /// Per-car procedural text surfaces attached to the vehicle blueprint.
+    text_models: Vec<TextModel>,
+    /// The primary named texture set on the vehicle itself.
+    root_digits: HashMap<String, String>,
+    /// Last root text uploaded, so the base model is rebuilt only when scripts change it.
+    root_text: Option<String>,
+    /// Path needed to rebuild the vehicle's own procedural text.
+    model_path: Option<std::path::PathBuf>,
+    gear: RunningGear,
+    /// Each bogie's last pose, kept for a bogie that has fewer than two axles.
+    frames: Vec<Option<place::Frame>>,
+    /// The slope under each bogie, rise per metre in the direction the train runs.
+    slopes: Vec<f32>,
+    /// Where it stands, from the last time the train was put on the track.
+    place: Option<Placement>,
+    views: Views,
+    /// Its lamps, with the children that hold them.
+    lamps: Vec<lamps::Mount>,
+}
+
+/// What a vehicle's blueprint says about looking from it, besides the cab.
+#[derive(Default)]
+struct Views {
+    passenger: Option<CabCamera>,
+    /// The inside of the vehicle, drawn for the passenger view.
+    interior: Option<std::path::PathBuf>,
+    head_out: Option<HeadOutCamera>,
+}
+
+struct CabPart {
+    /// The name scripts address it by.
+    name: String,
+    matrix: Mat4,
+    path: std::path::PathBuf,
+    primary: HashMap<String, String>,
+    secondary: HashMap<String, String>,
+    /// The primary and secondary text the model shows.
+    texts: [Option<String>; 2],
+    model: GpuModel,
+    pose: NodePose,
+}
+
+struct TextModel {
+    name: String,
+    matrix: Mat4,
+    path: std::path::PathBuf,
+    digits: HashMap<String, String>,
+    text: Option<String>,
+    model: Option<usize>,
+    /// A child that shows no text, such as the lights: loaded once.
+    plain: bool,
+    /// Where its nodes are once scripts have shown and hidden them.
+    pose: Option<NodePose>,
+}
+
+/// What a vehicle's blueprints say about how it stands on the track.
+#[derive(Default)]
+struct RunningGear {
+    /// Front first. Empty if the vehicle has none that can be placed.
+    bogies: Vec<place::Bogie>,
+    /// The collision box: metres up to its middle, across and along.
+    collision: [f32; 3],
+    /// The front and back end of the vehicle: metres along it and up from its origin.
+    ends: [[f32; 2]; 2],
+}
+
+/// Models running along the track, one behind the other.
+struct Train {
+    models: Vec<GpuModel>,
+    /// The coupler models of the cars.
+    couplers: Couplers,
+    cars: Vec<TrainCar>,
+    /// The player's car.
+    driver: usize,
+    graph: TrackGraph,
+    shapes: Shapes,
+    /// What holds along each ribbon, or stands beside it.
+    properties: Properties,
+    /// The front of the train.
+    follower: TrackFollower,
+    /// The ribbons the front has been over lately, so cars behind it take the same branches.
+    trail: Vec<Guid>,
+    /// Metres per second, in the direction the follower faces. Used without `drive`.
+    speed: f64,
+    /// The speed limits where the track has none laid on it.
+    rules: Rules,
+    /// The route shows kilometres.
+    metric: bool,
+    /// The driver's `ServiceClass` is freight (4 to 7): the secondary speed limits apply.
+    secondary: bool,
+    /// The line read for the scripts, and the metres moved since.
+    line: Option<(Rc<TrackProfile>, f32)>,
+    /// Which track sounds are where, for the driven train.
+    track_sounds: TrackSounds,
+    /// Physics and levers, when the train is driven.
+    drive: Option<Drive>,
+    /// The driven car's cab seen from inside, and its surfaces for the mouse to hit.
+    cab: Option<(GpuModel, PickMesh)>,
+    cab_pose: Option<NodePose>,
+    /// The driven vehicle's other models that are only seen from inside, such as the AP
+    /// Class 365's `CabChild` with its clock and lamps.
+    cab_parts: Vec<CabPart>,
+    /// The passenger interiors looked from so far, by their file.
+    interiors: HashMap<std::path::PathBuf, Option<GpuModel>>,
+    /// The route's signals, started once the train stands on it.
+    signals: Option<Signals>,
+    /// What the route map shows of the route.
+    chart: Chart,
+}
+
+type Properties = HashMap<Guid, Vec<Property>>;
+type Rules = HashMap<BlueprintId, TrackRules>;
+/// Of a junction: whether it is worked by hand, and its own time to move over.
+type Motor = (bool, f32);
+
+/// Metres the train moves before the line is read again for its scripts.
+const LINE_STALE: f32 = 10.0;
+
+/// The signals as the track network has them, and each junction's own time to move.
+type SignalSetups = (signalling::Setups, Vec<f32>);
+
+/// What lies ahead of the train for the HUD.
+struct Ahead {
+    marks: Vec<(f32, hud::Mark)>,
+    /// Height of the line at distances from the leading end.
+    profile: Vec<(f32, f32)>,
+}
+
+/// The part of a marker's stretch on the HUD's track profile, metres from the leading end.
+struct Stretch {
+    /// Negative under the train.
+    start: f32,
+    end: f32,
+    name: String,
+    kind: hud::MarkerKind,
+}
+
+/// The ribbon in the middle of the route's track tiles that has curves, and its first curve.
+fn start_ribbon(route: &Route) -> Result<(Guid, Curve)> {
+    let mut tiles = route.tiles(Layer::Track)?;
+    let middle = tiles.len() / 2;
+    tiles.rotate_left(middle);
+    for tile in tiles {
+        let ribbons = route.track_curves(tile)?;
+        if let Some((id, curves)) = ribbons.into_iter().find(|(_, curves)| !curves.is_empty()) {
+            return Ok((id, curves[0]));
+        }
+    }
+    Err("the route has no track".into())
+}
+
+pub(crate) fn named_texture_set(
+    library: &Library,
+    blueprint_bytes: &[u8],
+    field: &str,
+) -> Option<HashMap<String, String>> {
+    use serz::lookup::{Ids, list, text};
+
+    let document = serz::read(blueprint_bytes).ok()??;
+    let ids = Ids::new(&document.root);
+    let blueprint = ids.object(&document.root, "Blueprint")?;
+    // A digital clock keeps its sets with the component that updates it; a signal's render
+    // blueprint is its `_object`.
+    let render = ids
+        .object(blueprint, "RenderComponent")
+        .or_else(|| ids.object(blueprint, "UpdateComponent"))
+        .or_else(|| ids.object(blueprint, "_object"))?;
+    let named = ids.object(render, field)?;
+    let set = ids.object(named, "BlueprintSetID")?;
+    let provider = text(set, "Provider")?;
+    let product = text(set, "Product")?;
+    let path = text(named, "BlueprintID")?;
+    if provider.is_empty() || product.is_empty() || path.is_empty() {
+        return None;
+    }
+    let bytes = library.read_blueprint(provider, product, path)?.ok()?;
+    let document = serz::read(&bytes).ok()??;
+    let ids = Ids::new(&document.root);
+    let blueprint = ids.object(&document.root, "Blueprint")?;
+    let entries = list(blueprint, "TextureEntry")?;
+    Some(
+        ids.objects(entries)
+            .filter_map(|entry| {
+                Some((
+                    text(entry, "TextureName")?.to_owned(),
+                    text(entry, "TextureID")?.to_owned(),
+                ))
+            })
+            .collect(),
+    )
+}
+
+fn route_metric(route: &Route) -> bool {
+    route.properties.origin.is_some_and(|at| !uses_miles(at))
+}
+
+/// Whether a route at this latitude and longitude signs its speeds in miles per hour: Great
+/// Britain and the contiguous United States. ASSUMPTION(Q63): the files do not say.
+fn uses_miles([latitude, longitude]: [f32; 2]) -> bool {
+    let within = |south: f32, north: f32, west: f32, east: f32| {
+        (south..north).contains(&latitude) && (west..east).contains(&longitude)
+    };
+    within(49.8, 61.0, -8.7, 1.8) || within(24.0, 49.5, -125.0, -66.0)
+}
+
+/// What the workers read from.
+struct Source {
+    route: Route,
+    style: GroundStyle,
+    loader: Loader,
+    lamps: lamps::Kit,
+    /// What stands beside the track.
+    trackside: OnceLock<Trackside>,
+    /// The ribbons of the track network, by id.
+    ribbons: OnceLock<(HashMap<Guid, Ribbon>, TrackGraph, Vec<Motor>)>,
+    /// Where track lines run into each other.
+    junctions: OnceLock<Junctions>,
+    terrain: Cache<Terrain>,
+    mixes: Cache<GroundMix>,
+}
+
+/// What stands beside the track, by tile, and what each speed sign among it shows.
+struct Trackside {
+    tiles: HashMap<Tile, Vec<Entity>>,
+    texts: HashMap<Guid, (String, String)>,
+}
+
+/// Files of one kind by tile. `None` where there is none.
+type Cache<T> = Mutex<HashMap<Tile, Option<Arc<T>>>>;
+
+impl RouteView {
+    /// Tiles handed to the GPU in one frame at most, so that frames stay short.
+    const UPLOADS: usize = 2;
+
+    pub fn open(args: &Args, renderer: &mut Renderer) -> Result<Self> {
+        let (folder, distance) = (std::path::absolute(&args.path)?, args.distance);
+        // <RailWorks>/Content/Routes/<id>
+        let root = folder
+            .ancestors()
+            .nth(3)
+            .ok_or("the route is not in a game folder")?;
+        let library = Arc::new(Library::new(root.join("Assets")));
+        let route = Route::open(&folder)?;
+        println!("{}", route.properties.name.any());
+        let metric = route_metric(&route);
+        let style = ground_style(&library, route.properties.terrain.as_ref())?;
+        let pictures = ground_pictures(&library, &style);
+        let train = args
+            .train
+            .as_deref()
+            .map(|path| Train::new(args, path, &route, &library, renderer))
+            .transpose()?;
+        let source = Arc::new(Source {
+            route,
+            style,
+            loader: Loader::new(library.clone(), renderer.uploader().clone()),
+            lamps: lamps::Kit::new(library.clone(), renderer.uploader().clone()),
+            trackside: OnceLock::new(),
+            ribbons: OnceLock::new(),
+            junctions: OnceLock::new(),
+            terrain: Mutex::default(),
+            mixes: Mutex::default(),
+        });
+        let workers = {
+            let source = source.clone();
+            Workers::new(move |job| match job {
+                Job::Ground(tile) => Done::Ground(source.ground(tile)),
+                Job::Scenery(tile) => {
+                    let (objects, blades, sounds, lamps) = source.scenery(tile);
+                    Done::Scenery(objects, blades, sounds, lamps)
+                }
+            })
+        };
+        let surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
+        load_reflection(renderer, root);
+        Ok(Self {
+            ground: Ground::new(renderer, &pictures, load_detail(root).as_ref()),
+            ground_tiles: HashMap::new(),
+            scenery_tiles: HashMap::new(),
+            lamp_tiles: HashMap::new(),
+            blades: HashMap::new(),
+            crowd: Crowd::default(),
+            clock: 0.0,
+            workers,
+            source,
+            distance,
+            chosen_at: None,
+            train,
+            inside: None,
+            midnight_offset: 12.0 * 3600.0,
+            scenario: None,
+            exit_on_spad: false,
+            task: None,
+            popups: Popups::default(),
+            metric,
+            surroundings,
+            library,
+        })
+    }
+
+    pub fn library(&self) -> &Library {
+        &self.library
+    }
+
+    /// Whether the player's `GameplayExitOnSPAD` option is on.
+    pub fn set_exit_on_spad(&mut self, on: bool) {
+        self.exit_on_spad = on;
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.exit_on_spad = on;
+        }
+    }
+
+    /// How far to see, metres.
+    pub fn set_distance(&mut self, distance: f64) {
+        if self.distance != distance {
+            self.distance = distance;
+            self.chosen_at = None;
+        }
+    }
+
+    /// The game's folder, which holds `Assets`.
+    pub fn game_folder(&self) -> &Path {
+        self.library.root().parent().unwrap_or(Path::new(""))
+    }
+
+    /// Makes the time of day now `seconds` after midnight.
+    pub fn set_time_of_day(&mut self, seconds: u32) {
+        self.midnight_offset = f64::from(seconds) - self.clock;
+    }
+
+    /// Lets the train's scripts and sounds know about the time and weather `seconds` ago, and
+    /// passes on what the scripts ask of the weather.
+    fn tell_train(&mut self, seconds: f64) {
+        let time = self.midnight_offset + self.clock - seconds;
+        let season = self.surroundings.season();
+        let conditions = *self.surroundings.conditions();
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut())
+            && let Some(chain) = drive.set_surroundings(time, season, &conditions)
+        {
+            self.surroundings.set_chain(&chain);
+        }
+    }
+
+    /// What the HUD shows, if a train is driven.
+    pub fn situation(&self) -> Option<hud::Situation> {
+        let train = self.train.as_ref()?;
+        Some(hud::Situation {
+            clock: self.midnight_offset + self.clock,
+            metric: self.metric,
+            reading: train.drive.as_ref()?.reading(),
+            track: train.line(),
+        })
+    }
+
+    /// Puts a train on the spawn point, replacing any there, and drives it.
+    pub fn spawn(
+        &mut self,
+        renderer: &mut Renderer,
+        train: &fleet::Train,
+        spawn: &SpawnPoint,
+        throttle: f32,
+    ) -> Result<()> {
+        self.put(renderer, train, Stand::Spawn(spawn), throttle)
+    }
+
+    /// Drives the train the scenario started has placed for the player.
+    pub fn drive_placed(&mut self, renderer: &mut Renderer, throttle: f32) -> Result<()> {
+        let consist = self
+            .scenario
+            .as_ref()
+            .and_then(|scenario| scenario.player.clone())
+            .ok_or("the scenario has no train for the player")?;
+        let train = fleet::placed(&self.library, &consist)?;
+        self.put(renderer, &train, Stand::Placed(&consist), throttle)?;
+        // ASSUMPTION(Q79): in neutral, so that the vehicle's script sees the driver choose a
+        // direction; some give no power for a reverser that was never moved.
+        if let Some(drive) = self.drive_mut() {
+            drive.set_control("Reverser", 0.0);
+        }
+        self.task = self.task_of(&consist);
+        Ok(())
+    }
+
+    fn put(
+        &mut self,
+        renderer: &mut Renderer,
+        train: &fleet::Train,
+        stand: Stand<'_>,
+        throttle: f32,
+    ) -> Result<()> {
+        self.task = None;
+        self.popups.clear();
+        // The scenery is gathered again, so that the new signals can dress theirs.
+        self.chosen_at = None;
+        let saves = self
+            .scenario
+            .as_ref()
+            .map_or(&[][..], |scenario| &scenario.junctions);
+        self.train = Some(Train::standing(
+            &self.source.route,
+            &self.library,
+            renderer,
+            train,
+            stand,
+            saves,
+            throttle,
+        )?);
+        // The route map shows what the scenario puts beside the track too.
+        if let (Some(train), Some(scenario)) = (&mut self.train, &self.scenario) {
+            let added = scenario.added.iter();
+            let added = added.map(|(ribbon, property)| (*ribbon, property));
+            train.chart.include(added, &self.library);
+        }
+        // Freight drivers (`ServiceClass` 4 to 7) are held to the secondary limits.
+        if let Some(train) = &mut self.train {
+            train.secondary = match stand {
+                Stand::Placed(consist) => consist
+                    .driver
+                    .as_ref()
+                    .is_some_and(|driver| (4..=7).contains(&driver.service_class)),
+                Stand::Spawn(_) => false,
+            };
+        }
+        // Told the time and weather first, so that the scenario script sees them as it starts.
+        self.tell_train(0.0);
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.exit_on_spad = self.exit_on_spad;
+        }
+        if let Some(scenario) = &self.scenario
+            && let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut())
+        {
+            drive.career = scenario.career;
+            drive.load_scenario_script(&scenario.folder);
+        }
+        Ok(())
+    }
+
+    /// A place to start: above the track in the middle of the route.
+    pub fn start(&self) -> Result<(DVec3, f32)> {
+        let (_, curve) = start_ribbon(&self.source.route)?;
+        let [x, z] = curve.start.metres();
+        let mut position = DVec3::new(x, 0.0, z);
+        let yaw = curve.direction[0].atan2(curve.direction[1]);
+        position.y = self.height(position).unwrap_or(0.0) + 30.0;
+        Ok((position, yaw))
+    }
+
+    /// Throws the next points ahead of the driven train, or behind it, as the driver sees it.
+    /// Returns what to tell the player, if anything was done.
+    pub fn throw_points(&mut self, behind: bool) -> Option<String> {
+        self.train.as_mut()?.throw_points(behind)
+    }
+
+    /// Asks to pass the next signal at danger. Returns what to tell the player.
+    pub fn request_pass(&mut self) -> Option<String> {
+        self.train.as_mut()?.request_pass()
+    }
+
+    /// The height of the ground.
+    pub fn height(&self, position: DVec3) -> Option<f64> {
+        self.source.height(position)
+    }
+
+    pub fn advance(&mut self, seconds: f64) {
+        self.popups.advance(seconds);
+        // A message may hold the game until it is closed.
+        if self.popups.pausing() {
+            return;
+        }
+        self.clock += seconds;
+        let time = self.midnight_offset + self.clock;
+        self.surroundings.update(time.rem_euclid(86400.0) as f32);
+        self.tell_train(seconds);
+        self.crowd.advance(seconds as f32);
+        self.crowd.set_time(time, &self.source.loader);
+        if let Some(train) = &mut self.train {
+            train.advance(seconds);
+            if let Some(signals) = &mut train.signals {
+                signals.dress_changed(&mut self.crowd, &self.source.loader);
+            }
+            for blade in self.blades.values_mut().flatten() {
+                blade.advance(&train.graph, seconds as f32);
+            }
+        }
+        self.run_scenario(seconds);
+    }
+
+    /// The driver's controls and instruments, if the train is driven.
+    pub fn drive_mut(&mut self) -> Option<&mut Drive> {
+        self.train.as_mut()?.drive.as_mut()
+    }
+
+    /// Speed and levers, if the train is driven.
+    pub fn status(&self) -> Option<String> {
+        Some(self.train.as_ref()?.drive.as_ref()?.status())
+    }
+
+    pub fn debug_lines(&self) -> Option<Vec<String>> {
+        Some(self.train.as_ref()?.drive.as_ref()?.debug_lines())
+    }
+
+    /// Where the camera in use is after `seconds`. The vehicle it is inside, if any, is drawn
+    /// from there.
+    pub fn camera(&mut self, rig: &mut Rig, seconds: f32, held: camera::Held) -> Camera {
+        let speed = self.train.as_mut().map_or(0.0, Train::signed_speed);
+        let source = &self.source;
+        let ground = |at| source.height(at);
+        let train = self.train.as_ref();
+        let vehicles = train.map(Train::camera_vehicles).unwrap_or_default();
+        let driver = train.map_or(0, |train| train.driver);
+        let track = |front: bool, beyond: f32| {
+            let train = train?;
+            let behind = if front {
+                -beyond
+            } else {
+                train.length() + beyond
+            };
+            train.on_track(behind, false)
+        };
+        let crowd = &self.crowd;
+        let sees = |from: DVec3, to: DVec3| {
+            // The land first, looked at every few metres, then what stands on it.
+            let steps = (from.distance(to) / 5.0).ceil().max(1.0) as u32;
+            let clear = (1..steps).all(|step| {
+                let at = from.lerp(to, f64::from(step) / f64::from(steps));
+                ground(at).is_none_or(|height| height <= at.y)
+            });
+            clear && !crowd.blocks(from, to)
+        };
+        let scene = camera::Scene {
+            vehicles: &vehicles,
+            driver,
+            speed,
+            ground: &ground,
+            track: &track,
+            sees: &sees,
+        };
+        let camera = rig.update(seconds, held, Some(&scene));
+        self.inside = rig.inside(driver);
+        camera
+    }
+
+    /// The node of the cab model at the point `at` of the picture from `camera` (0 to 1 from
+    /// the left and from the bottom), with the cab posed as it is drawn.
+    pub fn cab_node(&self, camera: &Camera, at: [f32; 2], aspect: f32) -> Option<&str> {
+        /// How far the game's pointing ray reaches.
+        const REACH: f32 = 50.0;
+        let train = self.train.as_ref()?;
+        let (model, mesh) = train.cab.as_ref()?;
+        let place = train.driver_placement()?;
+        let into = place.axes.inverse();
+        let origin = into * (camera.position - place.position).as_vec3();
+        let direction = (into * camera.ray(at[0], at[1], aspect)).normalize();
+        let pose = train.cab_pose.as_ref();
+        mesh.pick(origin, direction, REACH, |node| {
+            model.node_matrix(node, pose)
+        })
+    }
+
+    /// Loads what the camera needs. With `wait`, only returns when all of it is there.
+    pub fn update(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
+        let here = tile_at(camera.position);
+        let mut scenery_changed = false;
+        if self.chosen_at != Some(here) {
+            self.choose(here);
+            scenery_changed = true;
+        }
+        let mut uploads = 0;
+        while wait || uploads < Self::UPLOADS {
+            let done = if wait {
+                self.workers.wait()
+            } else {
+                self.workers.take()
+            };
+            let Some((job, done)) = done else { break };
+            uploads += 1;
+            let (Job::Ground(tile) | Job::Scenery(tile)) = job;
+            if !self.is_near(tile, here, 1.0) {
+                continue;
+            }
+            match done {
+                Done::Ground(data) => {
+                    let uploaded = data.map(|data| self.ground.tile(renderer, tile, &data));
+                    self.ground_tiles.insert(tile, uploaded);
+                }
+                Done::Scenery(objects, mut blades, sounds, lamps) => {
+                    self.lamp_tiles.insert(tile, lamps);
+                    self.place_sounds(tile, &sounds);
+                    for blade in &mut blades {
+                        renderer.prepare(&blade.model);
+                        // The train's track knows how the points are set now.
+                        if let Some(train) = &self.train {
+                            blade.snap(&train.graph);
+                        }
+                    }
+                    self.blades.insert(tile, blades);
+                    self.scenery_tiles.insert(tile, objects);
+                    scenery_changed = true;
+                }
+            }
+        }
+        if scenery_changed {
+            let none = HashMap::new();
+            let signals = self.train.as_mut().and_then(|train| train.signals.as_mut());
+            self.crowd = Crowd::new(
+                self.scenery_tiles.values().flatten(),
+                self.clock as f32,
+                signals.as_ref().map_or(&none, |signals| signals.objects()),
+            );
+            if let Some(signals) = signals {
+                signals.dress_all(&mut self.crowd, &self.source.loader);
+            }
+            self.crowd
+                .set_time(self.midnight_offset + self.clock, &self.source.loader);
+            for (model, _) in &self.crowd.models {
+                renderer.prepare(model);
+            }
+        }
+    }
+
+    /// Asks for the tiles around one, and drops those far away.
+    fn choose(&mut self, here: Tile) {
+        self.chosen_at = Some(here);
+        // A little further than needed, so that going back and forth loads nothing.
+        let reach = self.distance / f64::from(TILE_SIZE);
+        let near = |tile: Tile, spare: f64| is_within(tile, here, reach + spare);
+        self.ground_tiles.retain(|&tile, _| near(tile, 2.0));
+        self.scenery_tiles.retain(|&tile, _| near(tile, 2.0));
+        self.lamp_tiles.retain(|&tile, _| near(tile, 2.0));
+        self.blades.retain(|&tile, _| near(tile, 2.0));
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.keep_sound_tiles(|tile| near(tile, 2.0));
+        }
+        self.source.forget(|tile| near(tile, 3.0));
+
+        let steps = reach.ceil() as i32 + 1;
+        let mut wanted: Vec<Job> = (-steps..=steps)
+            .flat_map(|x| (-steps..=steps).map(move |z| [here[0] + x, here[1] + z]))
+            .filter(|&tile| near(tile, 1.0))
+            .flat_map(|tile| {
+                let ground = !self.ground_tiles.contains_key(&tile);
+                let scenery = !self.scenery_tiles.contains_key(&tile);
+                let ground = ground.then_some(Job::Ground(tile));
+                ground
+                    .into_iter()
+                    .chain(scenery.then_some(Job::Scenery(tile)))
+            })
+            .collect();
+        wanted.sort_by_key(|&job| match job {
+            // Ground comes sooner, as if it were nearer, because it is seen first.
+            Job::Ground(tile) => distance_squared(tile, here) / 4,
+            Job::Scenery(tile) => distance_squared(tile, here),
+        });
+        self.workers.want(wanted.into_iter());
+    }
+
+    /// Gives the driven train's sound those of a scenery tile.
+    fn place_sounds(&mut self, tile: Tile, sounds: &[SceneSound]) {
+        let clock = self.clock as f32;
+        let Some(train) = &mut self.train else { return };
+        let signals = train.signals.as_ref();
+        let Some(drive) = &mut train.drive else {
+            return;
+        };
+        let sounds = sounds
+            .iter()
+            // What signalling runs was placed with its script's names.
+            .filter(|found| !signals.is_some_and(|s| s.is_crossing(found.sound.object)))
+            .map(|found| {
+                let mut cycle = found.cycle.clone();
+                if let Some(cycle) = &mut cycle {
+                    // As far on as what is drawn.
+                    cycle.time = (cycle.time + clock) % cycle.length;
+                }
+                (&found.sound, cycle)
+            });
+        drive.place_sounds(&self.library, Some(tile), sounds);
+    }
+
+    /// Whether a tile can be seen from anywhere on `here`, with `spare` tiles more.
+    fn is_near(&self, tile: Tile, here: Tile, spare: f64) -> bool {
+        is_within(tile, here, self.distance / f64::from(TILE_SIZE) + spare)
+    }
+
+    pub fn draw(
+        &mut self,
+        renderer: &mut Renderer,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        camera: &Camera,
+        time: f64,
+    ) {
+        self.ground
+            .set_distant(self.source.style.distant_colour(self.surroundings.season()));
+        if let Some(train) = &mut self.train {
+            train.update_text_models(renderer);
+            if let Some((car, false)) = self.inside {
+                train.load_interior(car, renderer);
+            }
+        }
+        for (model, _) in &self.crowd.models {
+            renderer.prepare(model);
+        }
+        renderer.set_environment(self.surroundings.environment());
+        let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
+        let crowd_poses = self.crowd.poses();
+        let mut batches: Vec<_> = self
+            .crowd
+            .models
+            .iter()
+            .zip(&crowd_poses)
+            .map(|((model, placements), poses)| Batch {
+                model,
+                placements,
+                poses,
+            })
+            .collect();
+        let (train_places, train_poses) = self
+            .train
+            .as_ref()
+            .map(|train| train.placements(self.inside))
+            .unwrap_or_default();
+        let cab_place: Vec<_> = self
+            .train
+            .as_ref()
+            .filter(|_| matches!(self.inside, Some((_, true))))
+            .and_then(Train::driver_placement)
+            .into_iter()
+            .collect();
+        let passenger = self
+            .train
+            .as_ref()
+            .zip(self.inside)
+            .and_then(|(train, at)| {
+                let model = train.interior(at).filter(|_| !at.1)?;
+                Some((model, train.cars.get(at.0)?.place?))
+            });
+        let passenger_place: Vec<_> = passenger.iter().map(|&(_, place)| place).collect();
+        let coupler_places = self
+            .train
+            .as_ref()
+            .map(Train::coupler_places)
+            .unwrap_or_default();
+        let coupler_poses: Vec<Vec<Option<&NodePose>>> = coupler_places
+            .iter()
+            .map(|places| vec![None; places.len()])
+            .collect();
+        let cab_poses = [self
+            .train
+            .as_ref()
+            .and_then(|train| train.cab_pose.as_ref())];
+        if let Some(train) = &self.train {
+            for ((model, placements), poses) in
+                train.models.iter().zip(&train_places).zip(&train_poses)
+            {
+                batches.push(Batch {
+                    model,
+                    placements,
+                    poses,
+                });
+            }
+            for ((model, placements), poses) in train
+                .couplers
+                .models
+                .iter()
+                .zip(&coupler_places)
+                .zip(&coupler_poses)
+            {
+                batches.push(Batch {
+                    model,
+                    placements,
+                    poses,
+                });
+            }
+            if let Some((model, _)) = &train.cab {
+                batches.push(Batch {
+                    model,
+                    placements: &cab_place,
+                    poses: &cab_poses,
+                });
+            }
+            if let Some((model, _)) = passenger {
+                batches.push(Batch {
+                    model,
+                    placements: &passenger_place,
+                    poses: &[None],
+                });
+            }
+        }
+        let part_places: Vec<Vec<Placement>> = self
+            .train
+            .iter()
+            .flat_map(|train| &train.cab_parts)
+            .map(|part| {
+                cab_place
+                    .iter()
+                    .map(|car| Placement {
+                        position: car.position
+                            + DVec3::from(car.axes * part.matrix.w_axis.truncate()),
+                        axes: car.axes * Mat3::from_mat4(part.matrix),
+                    })
+                    .collect()
+            })
+            .collect();
+        let part_poses: Vec<_> = self
+            .train
+            .iter()
+            .flat_map(|train| &train.cab_parts)
+            .map(|part| [Some(&part.pose)])
+            .collect();
+        let parts = self.train.iter().flat_map(|train| &train.cab_parts);
+        for ((part, placements), poses) in parts.zip(&part_places).zip(&part_poses) {
+            batches.push(Batch {
+                model: &part.model,
+                placements,
+                poses,
+            });
+        }
+        batches.extend(self.blades.values().flatten().map(|blade| Batch {
+            model: &blade.model,
+            placements: std::slice::from_ref(&blade.placed),
+            poses: &[],
+        }));
+        let eye = camera.position;
+        let darkness = self.surroundings.darkness();
+        let seconds = self.surroundings.seconds();
+        let mut lamp_list = Vec::new();
+        let mut flares = Vec::new();
+        for lamp in self.lamp_tiles.values().flatten() {
+            lamp.add(eye, darkness, seconds, &mut lamp_list, &mut flares);
+        }
+        if let Some(train) = &self.train {
+            train.add_lamps(eye, darkness, seconds, &mut lamp_list, &mut flares);
+        }
+        let scene = Scene {
+            batches: &batches,
+            ground: Some((&self.ground, &tiles)),
+            lamps: &lamp_list,
+            flares: &flares,
+        };
+        renderer.render(target, size, camera, time, &scene);
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use world::{Guid, Property, PropertyKind, TrackFollower};
+
+    use super::*;
+
+    #[test]
+    fn freight_gets_the_secondary_limit() {
+        let ribbon = Guid([1, 2]);
+        let properties: Properties = HashMap::from([(
+            ribbon,
+            vec![Property {
+                from: 0.0,
+                to: 100.0,
+                kind: PropertyKind::SpeedLimit {
+                    primary: 60,
+                    secondary: 45,
+                },
+            }],
+        )]);
+        let rules = Rules::new();
+        let place = TrackFollower {
+            ribbon,
+            at: 50.0,
+            forward: true,
+        };
+        assert_eq!(limit_at(&properties, &rules, &place, false), Some(60));
+        assert_eq!(limit_at(&properties, &rules, &place, true), Some(45));
+        // With no secondary value the primary one holds.
+        assert_eq!(pick(60, 0, true), 60);
+    }
+}

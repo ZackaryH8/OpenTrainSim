@@ -10,7 +10,7 @@ mod setup;
 use std::path::Path;
 
 use assets::Library;
-use render::{Overlay, Renderer};
+use render::{Antialiasing, Overlay, Renderer};
 use winit::keyboard::KeyCode;
 
 use catalog::Catalog;
@@ -187,6 +187,16 @@ impl Ui {
             Hit::Search(column) => self.setup.focus(column),
             Hit::List(_) => {}
             Hit::Drive => return self.drive(),
+            Hit::Tab(tab) => {
+                self.setup.set_tab(tab, &mut self.catalog);
+                self.setup
+                    .choose_defaults(&mut self.catalog, &self.settings);
+            }
+            Hit::TrainType(step) => self.setup.change_type(step),
+            Hit::TrainSort => self.setup.flip_trains(),
+            Hit::Group(id) => self.setup.toggle_group(id, &self.catalog),
+            Hit::ScenarioSort(step) => self.setup.change_sort(step),
+            Hit::ScenarioOrder => self.setup.flip_scenarios(),
             Hit::Time(step) => self.setup.change_time(step),
             Hit::Season(step) => self.setup.change_season(step),
             Hit::Resume => return Some(Request::Resume),
@@ -273,9 +283,16 @@ impl Ui {
             }
             1 => settings.classic_hud = !settings.classic_hud,
             2 => settings.distance = settings.distance.saturating_add_signed(step).clamp(1, 16),
-            3 => settings.fullscreen = !settings.fullscreen,
-            4 => settings.vsync = !settings.vsync,
-            _ => settings.show_fps = !settings.show_fps,
+            3 => settings.step_fov(step),
+            4 => {
+                let levels = Antialiasing::LEVELS.len() as i32;
+                let level = settings.antialiasing as i32 + step;
+                settings.antialiasing = level.rem_euclid(levels) as usize;
+            }
+            5 => settings.fullscreen = !settings.fullscreen,
+            6 => settings.vsync = !settings.vsync,
+            7 => settings.show_fps = !settings.show_fps,
+            _ => settings.exit_on_spad = !settings.exit_on_spad,
         }
         settings.save();
     }
@@ -283,6 +300,11 @@ impl Ui {
     /// The layout scale for a window `height` pixels tall.
     pub fn scale(height: u32) -> f32 {
         (height as f32 / 800.0).clamp(0.85, 2.5)
+    }
+
+    /// The scale of the in-drive HUD: 1 at 1080p, so it stays small over the view.
+    pub fn hud_scale(height: u32) -> f32 {
+        (height as f32 / 1080.0).clamp(0.85, 2.5)
     }
 
     pub fn draw(&mut self, overlay: &mut Overlay, renderer: &Renderer, size: (u32, u32)) {
@@ -368,7 +390,7 @@ impl Ui {
 }
 
 /// Rows of the settings page.
-const ROWS: usize = 6;
+const ROWS: usize = 9;
 
 /// A page's card in the middle of the window, with its title and a Done button. Returns the
 /// left, top and width of the room inside.
@@ -390,7 +412,7 @@ fn page(canvas: &mut Canvas, size: (u32, u32), title: &str, wide: f32, tall: f32
 }
 
 fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: (u32, u32)) {
-    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 414.0);
+    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 546.0);
     let on = |value: bool| if value { "On" } else { "Off" }.to_owned();
     let rows: [(&str, String); ROWS] = [
         (
@@ -412,9 +434,20 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
             .to_owned(),
         ),
         ("View distance", format!("{} km", settings.distance)),
+        (
+            "Field of view",
+            settings
+                .fov
+                .map_or("Default".to_owned(), |degrees| format!("{degrees}°")),
+        ),
+        (
+            "Antialiasing",
+            Antialiasing::LEVELS[settings.antialiasing].0.to_owned(),
+        ),
         ("Full screen  (F11)", on(settings.fullscreen)),
         ("Vertical sync", on(settings.vsync)),
         ("Frame rate counter", on(settings.show_fps)),
+        ("Exit on signal passed at danger", on(settings.exit_on_spad)),
     ];
     for (index, (label, value)) in rows.into_iter().enumerate() {
         if index == cursor {

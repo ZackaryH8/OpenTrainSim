@@ -1,0 +1,66 @@
+//! Models that show text or a clock: the digits are written into a model each time they change.
+
+use super::*;
+
+impl Loader {
+    pub(super) fn digits(&self, geometry: &str, blueprint: &[u8]) -> Result<Digits> {
+        let (path, folder) = self.library.find_model(geometry).ok_or("not found")?;
+        let key = self.library.model_key(geometry);
+        let set =
+            |field| named_texture_set(&self.library, blueprint, field).ok_or("no digit textures");
+        Ok(Digits {
+            model: assets::read_model_with_key(&assets::read_file(path)?, key.as_deref())?,
+            folder: folder.to_owned(),
+            primary: set("PrimaryNamedTextureSet")?,
+            secondary: set("SecondaryNamedTextureSet").unwrap_or_default(),
+        })
+    }
+
+    /// The characters a model can be written with, from its blueprint.
+    pub(super) fn text_face(&self, source: &(String, Vec<u8>)) -> Option<Digits> {
+        self.digits(&source.0, &source.1).ok()
+    }
+
+    /// The model with `primary` and `secondary` written on it.
+    pub(super) fn write(&self, digits: &Digits, primary: &str, secondary: &str) -> GpuModel {
+        let mut model = digits.model.clone();
+        set_text(&mut model, primary, false, &digits.primary);
+        set_text(&mut model, secondary, true, &digits.secondary);
+        GpuModel::new(&self.uploader, &model, |texture| {
+            self.texture(&digits.folder, texture)
+        })
+    }
+
+    /// The object with `primary` and `secondary` written on its own model for good, as the
+    /// game writes a speed sign's limits at load.
+    pub fn written(&self, mut object: Object, primary: &str, secondary: &str) -> Object {
+        let parts = object.parts.iter().map(|part| {
+            let mut part = part.clone();
+            if let Some(source) = part.text.as_ref().filter(|_| part.child.is_empty()) {
+                let key = (source.0.clone(), primary.to_owned(), secondary.to_owned());
+                let model = self.written.get(key, || {
+                    let face = self.text_face(source)?;
+                    Some(Arc::new(self.write(&face, primary, secondary)))
+                });
+                if let Some(model) = model {
+                    part.model = model;
+                }
+            }
+            part
+        });
+        object.parts = Arc::new(parts.collect());
+        object
+    }
+
+    /// The clock's model showing `second` of the day (bin-blueprint.md "Clocks").
+    pub(super) fn show(&self, digits: &Digits, second: u32) -> GpuModel {
+        let mut model = digits.model.clone();
+        let text = format!("{:02}{:02}", second / 3600, second / 60 % 60);
+        set_text(&mut model, &text, false, &digits.primary);
+        let text = format!("{:02}", second % 60);
+        set_text(&mut model, &text, true, &digits.secondary);
+        GpuModel::new(&self.uploader, &model, |texture| {
+            self.texture(&digits.folder, texture)
+        })
+    }
+}

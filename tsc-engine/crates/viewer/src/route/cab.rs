@@ -1,0 +1,91 @@
+//! The cab model and its parts, and text drawn on models.
+
+use super::*;
+
+/// The inside of the driven vehicle's cab, if it has one.
+pub(super) fn load_cab(
+    drive: Option<&Drive>,
+    renderer: &mut Renderer,
+) -> Option<(GpuModel, PickMesh)> {
+    let path = drive?.cab_model()?;
+    open_model(path, &[], renderer)
+        .map(|(gpu, model)| (gpu, PickMesh::new(&model)))
+        .inspect_err(|error| eprintln!("{error}"))
+        .ok()
+}
+
+/// The vehicle's children that are only seen from inside.
+pub(super) fn load_cab_parts(
+    library: &Library,
+    bytes: &[u8],
+    renderer: &mut Renderer,
+) -> Vec<CabPart> {
+    crate::drive::cab_children(library, bytes)
+        .into_iter()
+        .filter_map(|(child, bytes, part)| {
+            let (path, _) = library.find_model(part.geometry.as_deref()?)?;
+            let model = crate::loader::open_text_model(&path, &[], renderer)
+                .inspect_err(|error| eprintln!("{}: {error}", child.name))
+                .ok()?;
+            let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
+            Some(CabPart {
+                name: child.name,
+                matrix: Mat4::from_cols_array(&child.matrix),
+                path,
+                primary: set("PrimaryNamedTextureSet"),
+                secondary: set("SecondaryNamedTextureSet"),
+                texts: [None, None],
+                pose: model.rest_pose(),
+                model,
+            })
+        })
+        .collect()
+}
+
+/// Reads the digit-to-texture map from a blueprint's named texture set.
+pub(super) fn text_geometry(
+    library: &Library,
+    blueprint_bytes: &[u8],
+) -> (HashMap<String, String>, Vec<TextModel>) {
+    let object = world::ObjectBlueprint::read(blueprint_bytes).ok();
+    let root_digits =
+        named_texture_set(library, blueprint_bytes, "PrimaryNamedTextureSet").unwrap_or_default();
+    let text_models = object
+        .into_iter()
+        .flat_map(|blueprint| blueprint.children)
+        .filter_map(|child| {
+            let child_bytes = library
+                .read_blueprint(
+                    &child.blueprint.provider,
+                    &child.blueprint.product,
+                    &child.blueprint.path,
+                )?
+                .ok()?;
+            let child_blueprint = world::ObjectBlueprint::read(&child_bytes).ok()?;
+            let geometry = child_blueprint.geometry.as_deref()?;
+            let is_text = child.name.to_ascii_lowercase().contains("number")
+                || geometry.to_ascii_lowercase().contains("number");
+            // Any other child seen from outside is drawn as it is, with nodes scripts move.
+            if !is_text && (child_blueprint.internal_view || child_blueprint.is_editor_only()) {
+                return None;
+            }
+            let digits = if is_text {
+                named_texture_set(library, &child_bytes, "PrimaryNamedTextureSet")?
+            } else {
+                HashMap::new()
+            };
+            let (path, _) = library.find_model(geometry)?;
+            Some(TextModel {
+                name: child.name,
+                matrix: Mat4::from_cols_array(&child.matrix),
+                path,
+                digits,
+                text: None,
+                model: None,
+                plain: !is_text,
+                pose: None,
+            })
+        })
+        .collect();
+    (root_digits, text_models)
+}

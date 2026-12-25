@@ -1,0 +1,334 @@
+//! What lies ahead of a train on the line: speed limits, and the signs and signals it will pass.
+
+use super::*;
+
+/// Metres between the places looked at along the line.
+pub(super) const SAMPLE: f32 = 10.0;
+
+/// The primary or the secondary value of a limit; the primary one where there is no secondary.
+pub(crate) fn pick(primary: i32, secondary: i32, slow: bool) -> i32 {
+    if slow && secondary > 0 {
+        secondary
+    } else {
+        primary
+    }
+}
+
+/// The speed limit at `place` in the route's unit: one laid on the track, or else the default
+/// of its track rules. `secondary` picks the value for freight (`ServiceClass` 4 to 7), falling
+/// back to the primary one where there is no secondary.
+pub(super) fn limit_at(
+    properties: &Properties,
+    rules: &Rules,
+    place: &TrackFollower,
+    secondary: bool,
+) -> Option<i32> {
+    let covering = || {
+        let properties = properties.get(&place.ribbon).into_iter().flatten();
+        properties.filter(|p| p.from <= place.at && place.at <= p.to)
+    };
+    let laid = covering().find_map(|property| match property.kind {
+        PropertyKind::SpeedLimit {
+            primary,
+            secondary: slow,
+        } => Some(pick(primary, slow, secondary)).filter(|&v| v > 0),
+        _ => None,
+    });
+    laid.or_else(|| {
+        covering().find_map(|property| match &property.kind {
+            PropertyKind::TrackRule(Some(id)) => rules
+                .get(id)
+                .map(|rules| pick(rules.primary, rules.secondary, secondary))
+                .filter(|&v| v > 0),
+            _ => None,
+        })
+    })
+}
+
+/// Goes `reach` metres from `from` the way it faces, handing each stretch of ribbon gone
+/// over to `visit`: the ribbon, where on it from and to, and the metres gone before it.
+/// Ribbons `wanted` accepts are taken where the track branches, else the points are followed.
+pub(super) fn walk(
+    graph: &TrackGraph,
+    from: TrackFollower,
+    reach: f32,
+    wanted: impl Fn(Guid) -> bool,
+    mut visit: impl FnMut(Guid, f32, f32, f32),
+) {
+    let mut place = from;
+    let mut travelled = 0.0;
+    while travelled < reach {
+        let step = SAMPLE.min(reach - travelled);
+        let before = place;
+        let left = place.advance_preferring(graph, step, &wanted);
+        let end = |forward, ribbon| {
+            if forward {
+                graph.length(ribbon).unwrap_or(0.0)
+            } else {
+                0.0
+            }
+        };
+        if before.ribbon == place.ribbon {
+            visit(place.ribbon, before.at, place.at, travelled);
+        } else {
+            let first = end(before.forward, before.ribbon);
+            visit(before.ribbon, before.at, first, travelled);
+            let entry = if place.forward {
+                0.0
+            } else {
+                graph.length(place.ribbon).unwrap_or(0.0)
+            };
+            let covered = travelled + (first - before.at).abs();
+            visit(place.ribbon, entry, place.at, covered);
+        }
+        if left > 0.0 {
+            break;
+        }
+        travelled += step;
+    }
+}
+
+/// How many metres of line the track profile shows: the game's four zoom steps by speed, the
+/// next one up when the train and a margin would not fit (0x180F073C0).
+pub(super) fn profile_reach(speed: f32, length: f32) -> f32 {
+    const REACH: [f32; 4] = [800.0, 1200.0, 1800.0, 3000.0];
+    const SPEEDS: [f32; 4] = [0.0, 5.0, 10.0, 20.0];
+    const MARGIN: [f32; 4] = [200.0, 400.0, 600.0, 1000.0];
+    let mut step = SPEEDS.iter().rposition(|&from| speed >= from).unwrap_or(0);
+    while step < 3 && length + MARGIN[step] > REACH[step] {
+        step += 1;
+    }
+    REACH[step]
+}
+
+/// The signals and changes of speed limit within `reach` metres ahead of `from`, taking the
+/// points as they are set.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn marks_ahead(
+    graph: &TrackGraph,
+    properties: &Properties,
+    rules: &Rules,
+    from: TrackFollower,
+    mut limit: Option<i32>,
+    secondary: bool,
+    reach: f32,
+    aspect: impl Fn(Guid) -> Option<i32>,
+    height: impl Fn(&TrackFollower) -> Option<f32>,
+) -> Ahead {
+    let mut marks = Vec::new();
+    let mut profile = vec![(0.0, height(&from))]
+        .into_iter()
+        .filter_map(|(at, h)| h.map(|h| (at, h)))
+        .collect::<Vec<_>>();
+    let mut place = from;
+    let mut travelled = 0.0;
+    while travelled < reach {
+        let before = place;
+        if place.advance(graph, SAMPLE) > 0.0 {
+            break;
+        }
+        // The stretches of ribbon the step went over: (ribbon, from, to, facing forward).
+        let end = |forward, ribbon| {
+            if forward {
+                graph.length(ribbon).unwrap_or(0.0)
+            } else {
+                0.0
+            }
+        };
+        let stretches = if before.ribbon == place.ribbon {
+            vec![(place.ribbon, before.at, place.at, place.forward)]
+        } else {
+            let entry = if place.forward {
+                0.0
+            } else {
+                graph.length(place.ribbon).unwrap_or(0.0)
+            };
+            vec![
+                (
+                    before.ribbon,
+                    before.at,
+                    end(before.forward, before.ribbon),
+                    before.forward,
+                ),
+                (place.ribbon, entry, place.at, place.forward),
+            ]
+        };
+        let mut covered = travelled;
+        for (ribbon, a, b, forward) in stretches {
+            // Each signal that applies this way, where its head (link 0) is.
+            for property in properties.get(&ribbon).into_iter().flatten() {
+                let PropertyKind::Item {
+                    class,
+                    entity,
+                    link,
+                    forward: applies,
+                    ..
+                } = &property.kind
+                else {
+                    continue;
+                };
+                let passed = if forward {
+                    a < property.from && property.from <= b
+                } else {
+                    b <= property.from && property.from < a
+                };
+                if class == "Signal" && *link == Some(0) && *applies == forward && passed {
+                    let mark = hud::Mark::Signal(aspect(entity.id));
+                    marks.push((covered + (property.from - a).abs(), mark));
+                }
+            }
+            covered += (b - a).abs();
+        }
+        travelled += SAMPLE;
+        if let Some(h) = height(&place) {
+            profile.push((travelled, h));
+        }
+        let here = limit_at(properties, rules, &place, secondary);
+        if here.is_some() && here != limit {
+            marks.extend(here.map(|here| (travelled, hud::Mark::Limit(here))));
+            limit = here;
+        }
+    }
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ahead { marks, profile }
+}
+
+/// The markers from the rear of the train to `reach` metres ahead of it: where each stretch
+/// starts from the leading end, negative under the train, and how long it is. The game measures
+/// its profile from the rear too, so a train standing at a platform is inside its stretch
+/// (`kWin::cTrackProfile::AddTrackMarker` 0x180F0B840).
+pub(super) fn markers_along(
+    graph: &TrackGraph,
+    properties: &Properties,
+    lead: TrackFollower,
+    length: f32,
+    reach: f32,
+    under: impl Fn(Guid) -> bool,
+) -> Vec<Stretch> {
+    let mut found: HashMap<(Guid, u32), Stretch> = HashMap::new();
+    let mut look = |ribbon: Guid, a: f32, b: f32, covered: f32| {
+        for property in properties.get(&ribbon).into_iter().flatten() {
+            let PropertyKind::Item {
+                entity,
+                label: Some(name),
+                ..
+            } = &property.kind
+            else {
+                continue;
+            };
+            let Some(kind) = marker_kind(entity) else {
+                continue;
+            };
+            let low = property.from.min(property.to);
+            let high = property.from.max(property.to);
+            let (over_low, over_high) = (low.max(a.min(b)), high.min(a.max(b)));
+            if over_low > over_high {
+                continue;
+            }
+            let (one, other) = ((over_low - a).abs(), (over_high - a).abs());
+            let (start, end) = (covered + one.min(other), covered + one.max(other));
+            let stretch = found
+                .entry((entity.id, low.to_bits()))
+                .or_insert_with(|| Stretch {
+                    start,
+                    end,
+                    name: name.clone(),
+                    kind,
+                });
+            stretch.start = stretch.start.min(start);
+            stretch.end = stretch.end.max(end);
+        }
+    };
+    // Under the train the way it came, past its front as the points are set.
+    let mut rear = lead;
+    let missing = rear.advance_preferring(graph, -length, &under).abs();
+    let length = length - missing;
+    walk(graph, rear, length, &under, |ribbon, a, b, covered| {
+        look(ribbon, a, b, covered - length);
+    });
+    walk(graph, lead, reach, |_| false, &mut look);
+    let mut found: Vec<Stretch> = found.into_values().collect();
+    found.sort_by(|a, b| a.start.total_cmp(&b.start));
+    found
+}
+
+/// What a marker is for the track profile; `None` for the others (spawn points, portals).
+pub(crate) fn marker_kind(entity: &world::Entity) -> Option<hud::MarkerKind> {
+    let path = entity.blueprint.as_ref()?.path.to_ascii_lowercase();
+    match path.rsplit('\\').next()? {
+        "platform marker.xml" => Some(hud::MarkerKind::Platform),
+        "siding marker.xml" => Some(hud::MarkerKind::Siding),
+        "destination marker.xml" => Some(hud::MarkerKind::Destination),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_train_moves_through_a_platform_stretch() {
+        let ribbon = Guid([1, 0]);
+        let graph = TrackGraph::new(&world::Network {
+            ribbons: vec![world::Ribbon {
+                id: ribbon,
+                length: 1000.0,
+                heights: vec![],
+                properties: vec![],
+                curves: vec![],
+                superelevated: false,
+            }],
+            ..Default::default()
+        });
+        let entity = world::Entity {
+            id: Guid([2, 0]),
+            name: String::new(),
+            blueprint: Some(BlueprintId {
+                path: "System\\Platform Marker.xml".into(),
+                ..Default::default()
+            }),
+            reskin: None,
+            placement: None,
+            child_matrices: vec![],
+            saved_light: None,
+        };
+        let platform = Property {
+            from: 400.0,
+            to: 600.0,
+            kind: PropertyKind::Item {
+                class: "TrackMarker".into(),
+                entity,
+                link: None,
+                label: Some("Platform 1".into()),
+                title: Default::default(),
+                distance: None,
+                wait_time: 0,
+                forward: true,
+                signal: None,
+            },
+        };
+        let properties = Properties::from([(ribbon, vec![platform])]);
+        // A train 100 m long, by where its leading end is.
+        let seen = |at: f32, forward: bool| {
+            let lead = TrackFollower {
+                ribbon,
+                at,
+                forward,
+            };
+            markers_along(&graph, &properties, lead, 100.0, 300.0, |_| true)
+                .iter()
+                .map(|s| (s.start.round(), s.end.round()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(350.0, true), [(50.0, 250.0)]);
+        // Part of the way in, then wholly inside, where only the rear of the train cuts it off.
+        assert_eq!(seen(450.0, true), [(-50.0, 150.0)]);
+        assert_eq!(seen(550.0, true), [(-100.0, 50.0)]);
+        // The front is past the end, then the rear is too.
+        assert_eq!(seen(650.0, true), [(-100.0, -50.0)]);
+        assert_eq!(seen(750.0, true), []);
+        // The same going the other way.
+        assert_eq!(seen(550.0, false), [(-50.0, 150.0)]);
+    }
+}

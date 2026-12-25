@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, HashMap};
 use assets::{AlphaBlend, LodRange, Material, Model, Outline};
 use glam::{DVec3, Vec3};
 use world::{
-    Curve, End, Guid, HeightPoint, Overlap, PathPoint, Property, PropertyKind, Ribbon, TILE_SIZE,
-    TrackGraph, path_points, point_at,
+    Curve, CurveShape, End, Guid, HeightPoint, Overlap, PathPoint, Property, PropertyKind, Ribbon,
+    TILE_SIZE, TrackGraph, WireKind, height_at, path_points, path_points_of, point_at,
 };
 
 use crate::points::{Blade, Points};
 use crate::scenery::{JunctionKit, Loader, Object, Section};
+use crate::timbers;
+use crate::wires::{self, Wire};
 
 /// How far the straight lines of the sweep may stray from the curve close up, as in the original,
 /// and in levels of detail that only show from further off. Metres.
@@ -97,6 +99,7 @@ pub fn tile_objects<'a>(
         cells: BTreeMap::new(),
         junctions,
         blades: Vec::new(),
+        wire: WireKind::Hanging,
     };
     for piece in pieces {
         for property in piece.properties {
@@ -110,10 +113,21 @@ pub fn tile_objects<'a>(
                 continue;
             };
             if let Some(section) = blueprint.as_ref().and_then(|id| loader.section(id)) {
+                track.wire = section.wire;
                 track.primary(&section, &piece, [property.from, property.to]);
+                if section.wire == WireKind::Contact {
+                    // The hanging wire and its droppers belong to the contact wire's section.
+                    track.wire = WireKind::OverContact;
+                    for outline in &section.outlines {
+                        let span = [property.from, property.to];
+                        track.sweep(outline, &section.folder, &piece, span, Shift::NONE);
+                        track.droppers(outline, &section.folder, &piece, span);
+                    }
+                }
             }
             for id in [secondary, electrification].into_iter().flatten() {
                 if let Some(section) = loader.section(id) {
+                    track.wire = section.wire;
                     for outline in &section.outlines {
                         let span = [property.from, property.to];
                         track.sweep(outline, &section.folder, &piece, span, Shift::NONE);
@@ -170,6 +184,8 @@ struct Track<'a> {
     corner: DVec3,
     /// The meshes, by square.
     cells: BTreeMap<[i32; 2], Mesh>,
+    /// What the wires of the section being built are.
+    wire: WireKind,
 }
 
 impl Track<'_> {
@@ -184,14 +200,14 @@ impl Track<'_> {
     /// A ribbon's own section, which junctions change.
     fn primary(&mut self, section: &Section, piece: &Piece, [from, to]: [f32; 2]) {
         let overlap = section.junction.as_ref().zip(piece.overlap);
+        // Inside a junction the dressed junction is drawn instead of the whole plain section.
+        let spans = match overlap {
+            Some((_, overlap)) => without([from, to], &overlap.ranges),
+            None => vec![[from, to]],
+        };
         for outline in &section.outlines {
-            match overlap {
-                Some((kit, overlap)) if kit.replaces(outline) => {
-                    for span in without([from, to], &overlap.ranges) {
-                        self.sweep(outline, &section.folder, piece, span, Shift::NONE);
-                    }
-                }
-                _ => self.sweep(outline, &section.folder, piece, [from, to], Shift::NONE),
+            for &span in &spans {
+                self.sweep(outline, &section.folder, piece, span, Shift::NONE);
             }
         }
         if let Some((kit, overlap)) = overlap {
@@ -202,7 +218,8 @@ impl Track<'_> {
     /// What stands in for the plain track where lines run into each other.
     fn junction(&mut self, kit: &JunctionKit, overlap: &Overlap, piece: &Piece, span: [f32; 2]) {
         let within = |[a, b]: [f32; 2]| [a.max(span[0]), b.min(span[1])];
-        // Surfaces of lines that share a junction must not be level with each other.
+        // Surfaces of lines that share a junction must not be level with each other: ballast, rails
+        // and timbers all sink with the rank.
         let sunk = Shift {
             right: 0.0,
             up: -0.003 * f32::from(overlap.rank),
@@ -215,7 +232,7 @@ impl Track<'_> {
             for (side, right) in [(0, -kit.half), (1, kit.half)] {
                 for part in without(range, &overlap.cuts[side]) {
                     for outline in &kit.rail {
-                        let shift = Shift { right, up: 0.0 };
+                        let shift = Shift { right, ..sunk };
                         self.sweep(outline, &kit.folder, piece, part, shift);
                     }
                 }
@@ -228,8 +245,24 @@ impl Track<'_> {
                     let [[from, start], [to, end]] = [leg[0], leg[1]];
                     let across =
                         |at: f32, x: f32| x + start + (end - start) * (at - from) / (to - from);
-                    self.strip(outline, &kit.folder, piece, [from, to], across, 0.0);
+                    self.strip(outline, &kit.folder, piece, [from, to], across, sunk.up);
                 }
+            }
+        }
+        for leg in overlap.legs.iter().filter(|l| inside(l.from)) {
+            for outline in &kit.rail {
+                let [start, end] = leg.across;
+                let across = |at: f32, x: f32| {
+                    x + start + (end - start) * (at - leg.from) / (leg.to - leg.from)
+                };
+                self.strip(
+                    outline,
+                    &kit.folder,
+                    piece,
+                    [leg.from, leg.to],
+                    across,
+                    sunk.up,
+                );
             }
         }
         for blade in overlap
@@ -240,7 +273,7 @@ impl Track<'_> {
             self.blade(kit, piece, blade);
         }
         for timber in overlap.timbers.iter().filter(|t| inside(t.at)) {
-            self.timber(kit, piece, *timber);
+            self.timber(kit, piece, *timber, sunk.up);
         }
     }
 
@@ -305,7 +338,7 @@ impl Track<'_> {
         });
     }
 
-    fn timber(&mut self, kit: &JunctionKit, piece: &Piece, timber: world::Timber) {
+    fn timber(&mut self, kit: &JunctionKit, piece: &Piece, timber: world::Timber, up: f32) {
         let Some(point) = point_at(piece.curves, piece.heights, timber.at) else {
             return;
         };
@@ -315,7 +348,7 @@ impl Track<'_> {
         let right = Vec3::new(dz, 0.0, -dx);
         let ahead = Vec3::new(dx, 0.0, dz);
         let [x, y, z] = point.position;
-        let centre = (DVec3::new(x, y, z) - origin).as_vec3() + Vec3::Y * kit.timber_top;
+        let centre = (DVec3::new(x, y, z) - origin).as_vec3() + Vec3::Y * (kit.timber_top + up);
         let rules = &kit.properties;
         let part =
             self.cells
@@ -323,10 +356,15 @@ impl Track<'_> {
                 .or_default()
                 .part(&kit.timber, "", [0.0, TIMBERS_SEEN], centre);
         let first = part.vertices.len() as u32;
-        for (across, u) in [
-            (timber.left, rules.sleeper_u[0]),
-            (timber.right, rules.sleeper_u[1]),
-        ] {
+        let u = rules.sleeper_u;
+        let rungs = timbers::rungs(
+            timber.left,
+            timber.right,
+            kit.half,
+            rules.sleeper_overhang,
+            u,
+        );
+        for &(across, u) in &rungs {
             for (along, v) in [
                 (-rules.sleeper_width, rules.sleeper_v[0]),
                 (rules.sleeper_width, rules.sleeper_v[1]),
@@ -335,8 +373,11 @@ impl Track<'_> {
                 part.vertices.push(vertex(position, Vec3::Y, [u, v], right));
             }
         }
-        part.indices
-            .extend([0, 2, 1, 1, 2, 3].map(|corner| first + corner));
+        for rung in 0..rungs.len() as u32 - 1 {
+            let corner = first + 2 * rung;
+            part.indices
+                .extend([0, 2, 1, 1, 2, 3].map(|offset| corner + offset));
+        }
     }
 
     fn sweep(
@@ -349,6 +390,74 @@ impl Track<'_> {
     ) {
         let across = |_, x| x + shift.right;
         self.strip(outline, folder, piece, span, across, shift.up);
+    }
+
+    /// The wires that hold a hanging wire up from a contact wire, drawn as the outline swept
+    /// upwards, across the line and along it.
+    fn droppers(&mut self, outline: &Outline, folder: &str, piece: &Piece, [from, to]: [f32; 2]) {
+        let wires = wires::wires(outline);
+        let outline = &match wires {
+            Some(_) => wires::as_wire(outline),
+            None => outline.clone(),
+        };
+        let mut start = 0.0;
+        for curve in piece.curves {
+            let end = start + curve.length;
+            if matches!(curve.shape, CurveShape::Catenary { .. }) {
+                for dropper in curve.droppers() {
+                    let at = start + dropper.at;
+                    if at < from || at >= to {
+                        continue;
+                    }
+                    let point = curve.at(dropper.at);
+                    let ground = f64::from(height_at(piece.heights, at));
+                    let [dx, dz] = point.direction;
+                    let (side, ahead) = (Vec3::new(dz, 0.0, -dx), Vec3::new(dx, 0.0, dz));
+                    let [x, z] = point.position;
+                    let [ox, oy, oz] = dropper.bottom;
+                    let foot =
+                        DVec3::new(x + f64::from(ox), ground + f64::from(oy), z + f64::from(oz));
+                    let cell = self.cell([foot.x, foot.y, foot.z]);
+                    let origin = self.origin(cell);
+                    let near = (foot - origin).as_vec3();
+                    let rise = dropper.top - oy;
+                    let part = self.cells.entry(cell).or_default().part(
+                        outline,
+                        folder,
+                        outline.visible,
+                        near,
+                    );
+                    if let Some(wires) = &wires {
+                        for wire in wires {
+                            let [across, height] = wire.middle;
+                            let bottom = near + side * across + ahead * height;
+                            let points = [(bottom, 0.0), (bottom + Vec3::Y * rise, rise)];
+                            wires::string(&mut part.vertices, &mut part.indices, wire, &points);
+                        }
+                        continue;
+                    }
+                    for segment in &outline.segments {
+                        let first = part.vertices.len() as u32;
+                        for end in 0..2 {
+                            let [across, height] = segment.points[end];
+                            let [normal_across, normal_up] = segment.normals[end];
+                            // The outline lies flat, so that it can be seen from every side.
+                            let bottom = near + side * across + ahead * height;
+                            let normal = side * normal_across + ahead * normal_up;
+                            for (rise, v) in [(0.0, 0.0), (rise, rise)] {
+                                let uv = [segment.u[end], v];
+                                let position = bottom + Vec3::Y * rise;
+                                part.vertices.push(vertex(position, normal, uv, Vec3::Y));
+                            }
+                        }
+                        // Vertices go bottom, top for the first end, then for the second.
+                        part.indices
+                            .extend([0, 2, 1, 1, 2, 3].map(|corner| first + corner));
+                    }
+                }
+            }
+            start = end;
+        }
     }
 
     /// One level of detail of an outline, swept from `from` to `to`. `across(at, x)` says how
@@ -367,7 +476,16 @@ impl Track<'_> {
         } else {
             NEAR_TOLERANCE
         };
-        let points = path_points(piece.curves, piece.heights, from, to, tolerance);
+        let hangs = |curve: &Curve| matches!(curve.shape, CurveShape::Catenary { .. });
+        let wires = Some(outline)
+            .filter(|_| piece.curves.iter().all(hangs))
+            .and_then(wires::wires);
+        let outline = &match wires {
+            Some(_) => wires::as_wire(outline),
+            None => outline.clone(),
+        };
+        let wire = self.wire;
+        let points = path_points_of(piece.curves, piece.heights, from, to, tolerance, wire);
         let mut start = 0;
         while start + 1 < points.len() {
             // The run of steps that start in one square.
@@ -382,10 +500,45 @@ impl Track<'_> {
             let near = (DVec3::new(x, y, z) - origin).as_vec3();
             let mesh = self.cells.entry(cell).or_default();
             let part = mesh.part(outline, folder, outline.visible, near);
-            extrude(part, outline, run, origin, &across, up);
+            match &wires {
+                Some(wires) => {
+                    for wire in wires {
+                        let points = middle(outline, wire, run, origin, &across, up);
+                        wires::string(&mut part.vertices, &mut part.indices, wire, &points);
+                    }
+                }
+                None => extrude(part, outline, run, origin, &across, up),
+            }
             start = end;
         }
     }
+}
+
+/// Where a wire of the outline runs, relative to `origin`, and how far along its texture.
+fn middle(
+    outline: &Outline,
+    wire: &Wire,
+    points: &[PathPoint],
+    origin: DVec3,
+    across: impl Fn(f32, f32) -> f32,
+    up: f32,
+) -> Vec<(Vec3, f32)> {
+    let [right, height] = wire.middle;
+    let place = |point: &PathPoint| {
+        let [x, y, z] = point.position;
+        let [dx, dz] = point.direction;
+        let side = Vec3::new(dz, 0.0, -dx);
+        let place = (DVec3::new(x, y, z) - origin).as_vec3()
+            + side * across(point.at, right)
+            + Vec3::Y * (height + up);
+        let v = if outline.stride > 0.0 {
+            point.at / outline.stride
+        } else {
+            0.0
+        };
+        (place, v)
+    };
+    points.iter().map(place).collect()
 }
 
 /// Adds the outline swept through `points`, with vertices relative to `origin`.
@@ -456,8 +609,8 @@ fn without([mut from, to]: [f32; 2], holes: &[[f32; 2]]) -> Vec<[f32; 2]> {
 /// Triangles by material and distance.
 #[derive(Default)]
 struct Mesh {
-    /// Shader, textures and distances, to the index in `parts`.
-    index: HashMap<(String, Vec<String>, [u32; 2]), usize>,
+    /// Shader, textures, whether it shows from behind and distances, to the index in `parts`.
+    index: HashMap<(String, Vec<String>, bool, [u32; 2]), usize>,
     parts: Vec<Part>,
 }
 
@@ -483,6 +636,7 @@ impl Mesh {
         let key = (
             outline.shader.clone(),
             outline.textures.clone(),
+            outline.two_sided,
             visible.map(f32::to_bits),
         );
         let next = self.parts.len();
@@ -570,8 +724,7 @@ fn material(outline: &Outline) -> Material {
             AlphaBlend::None
         },
         alpha_test: see_through.then_some(8),
-        // Which way round the strips face depends on the section, so show both.
-        two_sided: true,
+        two_sided: outline.two_sided,
         depth_write: true,
         visible: true,
         specular_power: 0.0,
@@ -584,6 +737,39 @@ fn material(outline: &Outline) -> Material {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swept_strips_are_wound_towards_their_normal() {
+        let fence = assets::Segment {
+            points: [[0.0, 0.0], [0.0, 2.0]],
+            normals: [[1.0, 0.0]; 2],
+            u: [0.0, 1.0],
+        };
+        let points = [0.0, 10.0].map(|at| PathPoint {
+            at,
+            position: [0.0, 0.0, f64::from(at)],
+            direction: [0.0, 1.0],
+        });
+        let outline = Outline {
+            name: String::new(),
+            shader: "LoftTexDiffTrans.fx".to_owned(),
+            textures: Vec::new(),
+            stride: 1.0,
+            visible: [0.0, 100.0],
+            two_sided: false,
+            segments: vec![fence],
+        };
+        let mut mesh = Mesh::default();
+        let part = mesh.part(&outline, "", outline.visible, Vec3::ZERO);
+        extrude(part, &outline, &points, DVec3::ZERO, |_, x| x, 0.0);
+        assert!(!part.material.two_sided);
+        for corners in part.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| part.vertices[corners[i] as usize]);
+            let [p, q, r] = [a, b, c].map(|v| Vec3::from(v.position));
+            // Anticlockwise from the front, in a left-handed space.
+            assert!((r - p).cross(q - p).dot(Vec3::from(a.normal)) > 0.0);
+        }
+    }
 
     #[test]
     fn holes_are_left_out() {

@@ -1,0 +1,271 @@
+//! All the scenery on screen: moving parts, scripted objects, blocking tests and the poses to draw.
+
+use super::*;
+
+impl Crowd {
+    /// `elapsed` is how long the route has been running, so that what was already moving does
+    /// not start again when the objects are chosen anew.
+    ///
+    /// The objects named in `scripted` can be [dressed](Self::dress).
+    pub fn new<'a>(
+        objects: impl Iterator<Item = &'a Object>,
+        elapsed: f32,
+        scripted: &HashMap<Guid, usize>,
+    ) -> Self {
+        let mut known: HashMap<Guid, Vec<_>> = HashMap::new();
+        let mut index = HashMap::new();
+        let mut models: Vec<(Arc<GpuModel>, Vec<Placement>)> = Vec::new();
+        let mut moving: Vec<Vec<Option<Moving>>> = Vec::new();
+        let mut clocks = Vec::new();
+        let mut surfaces = Vec::new();
+        let mut texted = HashMap::new();
+        for Object { parts, place, id } in objects {
+            for part in parts.iter() {
+                let mut add = |models: &mut Vec<(Arc<GpuModel>, Vec<Placement>)>| {
+                    models.push((part.model.clone(), Vec::new()));
+                    moving.push(Vec::new());
+                    surfaces.push(part.surfaces.clone());
+                    if let Some(face) = &part.clock {
+                        clocks.push((models.len() - 1, face.clone()));
+                    }
+                    models.len() - 1
+                };
+                let at = match &part.text {
+                    // A script writes on this one, so the object has a model of its own.
+                    Some(source) if scripted.contains_key(id) => {
+                        let at = add(&mut models);
+                        texted.insert(
+                            at,
+                            TextModel {
+                                source: source.clone(),
+                                face: None,
+                                shown: None,
+                            },
+                        );
+                        at
+                    }
+                    _ => *index
+                        .entry(Arc::as_ptr(&part.model))
+                        .or_insert_with(|| add(&mut models)),
+                };
+                let offset = place.axes * part.to_object.w_axis.truncate();
+                let placement = Placement {
+                    position: place.position + offset.as_dvec3(),
+                    axes: place.axes * Mat3::from_mat4(part.to_object),
+                };
+                if scripted.contains_key(id) {
+                    let copy = (at, models[at].1.len(), part.child.clone());
+                    known.entry(*id).or_default().push(copy);
+                }
+                models[at].1.push(placement);
+                moving[at].push(part.animation.as_ref().map(|animation| Moving {
+                    animation: animation.clone(),
+                    time: start_time(&placement, animation.duration) + elapsed,
+                    pose: part.model.rest_pose(),
+                }));
+            }
+        }
+        let mut crowd = Self {
+            models,
+            surfaces,
+            moving,
+            clocks,
+            known,
+            texted,
+            ..Self::default()
+        };
+        crowd.advance(0.0);
+        crowd
+    }
+
+    /// The objects here that scripts may dress.
+    pub fn scripted(&self) -> impl Iterator<Item = Guid> + '_ {
+        self.known.keys().copied()
+    }
+
+    /// Shows the object as its script has it: the nodes it hid or showed and moved, on the
+    /// whole object (child "" for its own model, `*` for every part) or one child.
+    ///
+    /// `texts` are what scripts wrote, by (child, set), which are written on the models that
+    /// show text.
+    pub fn dress(
+        &mut self,
+        id: Guid,
+        shown: &std::collections::BTreeMap<(String, String), bool>,
+        moved: &HashMap<(String, String), animation::NodePose>,
+        texts: &std::collections::BTreeMap<(String, i32), String>,
+        loader: &Loader,
+    ) {
+        for (at, placement, child) in self.known.get(&id).into_iter().flatten() {
+            let here = |of: &str| of == "*" || of == &**child;
+            if let Some(text) = self.texted.get_mut(at) {
+                let written = |wanted: i32| {
+                    texts
+                        .iter()
+                        .find(|((of, set), _)| here(of) && *set == wanted)
+                        .map(|(_, text)| text.clone())
+                };
+                let wanted = (written(0), written(1));
+                if wanted != (None, None) {
+                    let wanted = (wanted.0.unwrap_or_default(), wanted.1.unwrap_or_default());
+                    if text.shown.as_ref() != Some(&wanted) {
+                        if text.face.is_none() {
+                            text.face = loader.text_face(&text.source).map(Arc::new);
+                        }
+                        if let Some(face) = &text.face {
+                            self.models[*at].0 = Arc::new(loader.write(face, &wanted.0, &wanted.1));
+                        }
+                        text.shown = Some(wanted);
+                    }
+                }
+            }
+            let Some((model, _)) = self.models.get(*at) else {
+                continue;
+            };
+            let mut pose = model.rest_pose();
+            // "all" sorts where its name falls, so it goes first by hand.
+            for ((_, _), &visible) in shown
+                .iter()
+                .filter(|((of, node), _)| here(of) && node == "all")
+            {
+                model.show_all(&mut pose, visible);
+            }
+            for ((of, node), &visible) in shown {
+                if here(of) && node != "all" {
+                    model.show_node(&mut pose, node, visible);
+                }
+            }
+            for ((of, node), at) in moved {
+                if here(of) {
+                    model.pose_node(
+                        &mut pose,
+                        node,
+                        at.translation.map(Vec3::from),
+                        at.rotation.map(glam::Quat::from_array),
+                        Some(Vec3::splat(if at.mirrored { -1.0 } else { 1.0 })),
+                    );
+                }
+            }
+            model.solve(&mut pose);
+            self.dressed.insert((*at, *placement), pose);
+        }
+    }
+
+    /// Whether anything stands between two places.
+    pub fn blocks(&self, from: glam::DVec3, to: glam::DVec3) -> bool {
+        let line = (to - from).as_vec3();
+        let length_squared = line.length_squared().max(1e-6);
+        self.models
+            .iter()
+            .zip(&self.surfaces)
+            .any(|((model, placements), surfaces)| {
+                placements.iter().any(|place| {
+                    // Objects nowhere near the line are passed over before their triangles.
+                    let offset = (place.position - from).as_vec3();
+                    let along = (offset.dot(line) / length_squared).clamp(0.0, 1.0);
+                    let scale = [place.axes.x_axis, place.axes.y_axis, place.axes.z_axis]
+                        .into_iter()
+                        .fold(0.0_f32, |most, axis| most.max(axis.length()));
+                    if offset.distance(line * along) > model.reach() * scale {
+                        return false;
+                    }
+                    let into = place.axes.inverse();
+                    surfaces.blocks(into * -offset, into * line, 1.0, |node| {
+                        model.node_matrix(node, None)
+                    })
+                })
+            })
+    }
+
+    /// Lets time pass for everything that plays an animation.
+    pub fn advance(&mut self, seconds: f32) {
+        for ((model, _), moving) in self.models.iter().zip(&mut self.moving) {
+            for moving in moving.iter_mut().flatten() {
+                let length = moving.animation.duration;
+                if length <= 0.0 {
+                    continue;
+                }
+                moving.time = (moving.time + seconds) % length;
+                apply(model, &mut moving.pose, &moving.animation, moving.time);
+                model.solve(&mut moving.pose);
+            }
+        }
+    }
+
+    /// Moves the clocks to `time`, seconds since midnight. They step once a second.
+    pub fn set_time(&mut self, time: f64, loader: &Loader) {
+        let second = time.rem_euclid(86400.0) as u32;
+        if self.second.replace(second) == Some(second) {
+            return;
+        }
+        for (at, face) in &self.clocks {
+            let model = &mut self.models[*at].0;
+            match face {
+                Face::Digits(digits) => *model = Arc::new(loader.show(digits, second)),
+                Face::Hands(hands) => {
+                    let pose = self.hands.entry(*at).or_insert_with(|| model.rest_pose());
+                    for (animation, turn) in hands.iter().zip(turns(second)) {
+                        let Some(animation) = animation else { continue };
+                        apply(model, pose, animation, turn * animation.duration);
+                    }
+                    model.solve(pose);
+                }
+            }
+        }
+    }
+
+    /// Where the nodes of each placement of each model are, in the order of `models`.
+    pub fn poses(&self) -> Vec<Vec<Option<&NodePose>>> {
+        self.moving
+            .iter()
+            .enumerate()
+            .map(|(at, row)| {
+                let hands = self.hands.get(&at);
+                row.iter()
+                    .enumerate()
+                    .map(|(placement, moving)| {
+                        let dressed = self.dressed.get(&(at, placement));
+                        dressed.or(moving.as_ref().map(|moving| &moving.pose))
+                    })
+                    .map(|pose| pose.or(hands))
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+/// How far round the hour, minute and second hands are, 0 to 1.
+/// Whether `needle` is somewhere in `bytes`.
+pub(super) fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|window| window == needle)
+}
+
+pub(super) fn turns(second: u32) -> [f32; 3] {
+    [43200, 3600, 60].map(|round| (second % round) as f32 / round as f32)
+}
+
+/// Puts a model's nodes where an animation has them at `time`.
+pub(super) fn apply(model: &GpuModel, nodes: &mut NodePose, animation: &Animation, time: f32) {
+    for pose in animation.sample(time) {
+        model.pose_node(
+            nodes,
+            pose.node,
+            pose.translation.map(Vec3::from),
+            pose.rotation.map(glam::Quat::from_array),
+            Some(Vec3::splat(if pose.mirrored { -1.0 } else { 1.0 })),
+        );
+    }
+}
+
+/// Where in its animation an object starts: anywhere in the first minute, as the game chooses
+/// (a random number to a minute, wrapped), here from the object's place.
+pub(super) fn start_time(placement: &Placement, length: f32) -> f32 {
+    let mut seed = placement.position.x.to_bits() ^ placement.position.z.to_bits().rotate_left(21);
+    seed = seed.wrapping_mul(0x343FD).wrapping_add(0x26_9EC3);
+    let fraction = ((seed >> 16) & 0x7fff) as f32 / 32768.0;
+    if length > 0.0 {
+        fraction * 60.0 % length
+    } else {
+        0.0
+    }
+}

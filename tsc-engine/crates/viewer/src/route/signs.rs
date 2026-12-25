@@ -1,0 +1,119 @@
+//! What speed signs show: the limits of the track where they stand (signalling.md "Plate text").
+
+use super::*;
+
+/// Metres either side of a place that still count as at it.
+const NEAR: f32 = 1e-4;
+
+/// The primary and secondary limit, in the route's unit and unchanged, that a sign `at` metres
+/// along a ribbon with these properties shows. The ribbon's track rules are those at its start;
+/// a ribbon without them shows 0 and 0. A limit laid on the track gives both of its values,
+/// either of which may be 0; else the rules' defaults do.
+pub(super) fn sign_limits(properties: &[Property], rules: &Rules, at: f32) -> (i32, i32) {
+    let covering = |place: f32| {
+        properties
+            .iter()
+            .filter(move |p| p.from - NEAR <= place && place <= p.to + NEAR)
+    };
+    let rule = covering(0.0).find_map(|property| match &property.kind {
+        PropertyKind::TrackRule(id) => Some(id.as_ref().and_then(|id| rules.get(id))),
+        _ => None,
+    });
+    let Some(Some(rule)) = rule else {
+        return (0, 0);
+    };
+    covering(at)
+        .find_map(|property| match property.kind {
+            PropertyKind::SpeedLimit { primary, secondary } => Some((primary, secondary)),
+            _ => None,
+        })
+        .unwrap_or((rule.primary, rule.secondary))
+}
+
+/// The primary and secondary text of every speed sign on the track, by the sign's object.
+pub(super) fn sign_texts(
+    properties: &Properties,
+    rules: &Rules,
+) -> HashMap<Guid, (String, String)> {
+    let mut texts = HashMap::new();
+    for ribbon in properties.values() {
+        for property in ribbon {
+            if let PropertyKind::Item { class, entity, .. } = &property.kind
+                && class == "SpeedLimitSign"
+            {
+                let (primary, secondary) = sign_limits(ribbon, rules, property.from);
+                texts.insert(entity.id, (primary.to_string(), secondary.to_string()));
+            }
+        }
+    }
+    texts
+}
+
+#[cfg(test)]
+mod tests {
+    use world::{BlueprintId, TrackRules};
+
+    use super::*;
+
+    fn rule() -> BlueprintId {
+        BlueprintId {
+            provider: "P".into(),
+            product: "Q".into(),
+            path: "rules.xml".into(),
+        }
+    }
+
+    fn rules() -> Rules {
+        let defaults = TrackRules {
+            primary: 75,
+            secondary: 50,
+            metric: false,
+            manual_seconds: 0.0,
+            automatic_seconds: 0.0,
+        };
+        HashMap::from([(rule(), defaults)])
+    }
+
+    fn range(from: f32, to: f32, kind: PropertyKind) -> Property {
+        Property { from, to, kind }
+    }
+
+    fn limit(primary: i32, secondary: i32) -> PropertyKind {
+        PropertyKind::SpeedLimit { primary, secondary }
+    }
+
+    #[test]
+    fn a_sign_shows_the_limit_laid_where_it_stands() {
+        let ribbon = [
+            range(0.0, 200.0, PropertyKind::TrackRule(Some(rule()))),
+            range(0.0, 100.0, limit(60, 0)),
+            range(100.0, 200.0, limit(90, 45)),
+        ];
+        assert_eq!(sign_limits(&ribbon, &rules(), 50.0), (60, 0));
+        assert_eq!(sign_limits(&ribbon, &rules(), 150.0), (90, 45));
+        // At the meeting point the first range in the file wins, as do places just past its end.
+        assert_eq!(sign_limits(&ribbon, &rules(), 100.0), (60, 0));
+        assert_eq!(sign_limits(&ribbon, &rules(), 100.000_05), (60, 0));
+    }
+
+    #[test]
+    fn without_a_laid_limit_the_rules_defaults_show() {
+        let ribbon = [
+            range(0.0, 200.0, PropertyKind::TrackRule(Some(rule()))),
+            range(150.0, 200.0, limit(30, 30)),
+        ];
+        assert_eq!(sign_limits(&ribbon, &rules(), 20.0), (75, 50));
+    }
+
+    #[test]
+    fn without_track_rules_a_sign_shows_zero() {
+        let ribbon = [range(0.0, 200.0, limit(60, 0))];
+        assert_eq!(sign_limits(&ribbon, &rules(), 20.0), (0, 0));
+        // Rules that start further along do not count: they are looked for at the start.
+        let ribbon = [
+            range(10.0, 200.0, PropertyKind::TrackRule(Some(rule()))),
+            range(0.0, 200.0, limit(60, 0)),
+        ];
+        assert_eq!(sign_limits(&ribbon, &rules(), 20.0), (0, 0));
+    }
+}

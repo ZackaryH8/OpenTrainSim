@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use assets::Library;
-use world::{BlueprintId, ConsistBlueprint, Error, VehicleBlueprint};
+use world::{BlueprintId, ConsistBlueprint, EngineSimBlueprint, Error, Traction, VehicleBlueprint};
 
 use crate::loader::Result;
 
@@ -13,7 +13,8 @@ pub struct Choice {
     pub name: String,
     /// The loco group TSC lists it under (the consist's `LocoName`); the name if it has none.
     pub group: String,
-    /// `Electric`, `Diesel` or `Steam`.
+    /// `Electric`, `Diesel` or `Steam`: the consist's `EngineType`, unless that says steam and
+    /// the engine is not.
     pub engine_type: String,
     /// The consist's `.bin`.
     pub file: PathBuf,
@@ -22,6 +23,8 @@ pub struct Choice {
 /// One vehicle of an expanded train.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
+    /// An engine, not a wagon or a tender.
+    pub engine: bool,
     pub blueprint: PathBuf,
     /// The model to draw, if the pack has it.
     pub model: Option<PathBuf>,
@@ -55,15 +58,21 @@ pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
                 {
                     continue;
                 }
-                let Ok(bytes) = std::fs::read(&file) else {
+                let Ok(bytes) = assets::read_file(&file) else {
                     continue;
                 };
-                let Ok(consist) = ConsistBlueprint::read(&bytes) else {
+                let Ok(mut consist) = ConsistBlueprint::read(&bytes) else {
                     continue;
                 };
                 // Pieces of trains have no name or power of their own.
                 if consist.name.is_empty() || consist.entries.is_empty() {
                     continue;
+                }
+                // Some packs leave the label at `Steam` (all the AP Class 317's trains).
+                if consist.engine_type == "Steam"
+                    && let Some(real) = driven_engine_type(library, &file)
+                {
+                    consist.engine_type = real.to_owned();
                 }
                 if leave_out.contains(&consist.engine_type.as_str()) {
                     continue;
@@ -84,6 +93,21 @@ pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
     }
     choices.sort_by_key(|choice| (choice.group.to_lowercase(), choice.name.to_lowercase()));
     choices
+}
+
+/// What the engine simulation of a train's driven vehicle runs on, if it is electric or diesel.
+fn driven_engine_type(library: &Library, file: &Path) -> Option<&'static str> {
+    let train = open(library, file).ok()?;
+    let bytes = assets::read_file(&train.vehicles[train.driver].blueprint).ok()?;
+    let id = VehicleBlueprint::read(&bytes).ok()?.engine_simulation?;
+    let bytes = library
+        .read_blueprint(&id.provider, &id.product, &id.path)?
+        .ok()?;
+    match EngineSimBlueprint::read(&bytes).ok()?.traction {
+        Traction::Electric { .. } => Some("Electric"),
+        Traction::Diesel { .. } | Traction::Geared { .. } => Some("Diesel"),
+        Traction::Other(_) => None,
+    }
 }
 
 fn folders(library: &Library, of: &str) -> Vec<PathBuf> {
@@ -137,7 +161,7 @@ pub fn placed(library: &Library, consist: &world::Consist) -> Result<Train> {
 }
 
 fn read_consist(file: &Path) -> Result<ConsistBlueprint> {
-    let bytes = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let bytes = assets::read_file(file).map_err(|error| format!("{}: {error}", file.display()))?;
     Ok(ConsistBlueprint::read(&bytes).map_err(|error| format!("{}: {error}", file.display()))?)
 }
 
@@ -157,7 +181,7 @@ fn expand(
                 id.provider, id.product, id.path
             )
         })?;
-    let bytes = std::fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let bytes = assets::read_file(&file).map_err(|error| format!("{}: {error}", file.display()))?;
     match ConsistBlueprint::read(&bytes) {
         Ok(fragment) if depth < 4 => {
             let mut inner = Vec::new();
@@ -186,6 +210,7 @@ fn expand(
                 .map_err(|error| format!("{}: {error}", file.display()))?;
             let model = library.find_model(&vehicle.geometry).map(|(path, _)| path);
             into.push(Placed {
+                engine: vehicle.engine,
                 blueprint: file,
                 model,
                 flipped,
@@ -205,6 +230,33 @@ mod tests {
 
     fn assets() -> String {
         world::install_dir().join("Assets").display().to_string()
+    }
+
+    /// The AP Class 317's trains say `Steam` but are electric. Needs the game.
+    #[test]
+    #[ignore = "needs the game's files"]
+    fn trains_wrongly_marked_steam_are_offered() {
+        let started = std::time::Instant::now();
+        let library = Library::new(assets());
+        let all = list(&library, &[]);
+        println!("{} trains in {:?}", all.len(), started.elapsed());
+        for kind in ["Electric", "Diesel", "Steam"] {
+            let mut groups: Vec<_> = all
+                .iter()
+                .filter(|t| t.engine_type == kind)
+                .map(|t| t.group.as_str())
+                .collect();
+            groups.dedup();
+            println!("{kind}: {groups:?}");
+        }
+        let offered = list(&library, &["Steam"]);
+        let units: Vec<_> = offered
+            .iter()
+            .filter(|t| t.group == "AP Class 317")
+            .collect();
+        assert!(!units.is_empty());
+        assert!(units.iter().all(|t| t.engine_type == "Electric"));
+        println!("{} Class 317 trains", units.len());
     }
 
     /// Needs the game: `cargo test -p viewer -- --ignored`.

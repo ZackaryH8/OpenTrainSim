@@ -318,6 +318,11 @@ pub fn apply_cab(model: &GpuModel, pose: &mut render::NodePose, update: &Update)
 /// visibility objects may name its nodes too.
 pub fn apply_part(model: &GpuModel, pose: &mut render::NodePose, name: &str, update: &Update) {
     show(model, pose, &update.cab_shown);
+    apply_child(model, pose, name, update);
+}
+
+/// As [`apply`], for a child of a vehicle that is seen from outside (the AP Class 365's `lights`).
+pub fn apply_child(model: &GpuModel, pose: &mut render::NodePose, name: &str, update: &Update) {
     for part in update
         .parts
         .iter()

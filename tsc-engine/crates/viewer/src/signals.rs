@@ -10,7 +10,7 @@ use signalling::{Output, Setups, Signalling, Train};
 use world::{Guid, TrackFollower, TrackGraph};
 
 use crate::drive::{Drive, in_assets};
-use crate::scenery::Crowd;
+use crate::scenery::{Crowd, Loader};
 
 /// How far the vehicles' scripts can ask about signals, metres.
 const REACH: f32 = 10_000.0;
@@ -20,6 +20,17 @@ const LOG_LIMIT: usize = 100;
 
 /// Seconds points take to move over where the route gives no time of their own.
 const POINTS_SECONDS: f32 = 3.0;
+
+/// What the route map needs of a signal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OnMap {
+    pub state: i32,
+    /// -1 if its script never gave one.
+    pub pro_state: i32,
+    /// 0 automatic, 1 controlled, 2 controlled with call on.
+    pub mode: i32,
+    pub current_mode: i32,
+}
 
 pub struct Signals {
     sim: Signalling,
@@ -144,10 +155,24 @@ impl Signals {
         }
     }
 
+    /// What the signal that is this object last gave the route map (basic and pro state), and
+    /// its control modes: its blueprint's and its own.
+    pub fn on_map(&self, object: Guid) -> Option<OnMap> {
+        let number = *self.numbers.get(&object)?;
+        let (state, pro_state, _) = self.sim.map_states(number)?;
+        let (mode, current_mode) = self.sim.control_modes(number)?;
+        Some(OnMap {
+            state,
+            pro_state,
+            mode,
+            current_mode,
+        })
+    }
+
     /// What the signal that is this object shows a train: 0 clear, 1 warning, 2 stop.
     pub fn aspect(&self, object: Guid) -> Option<i32> {
         let number = *self.numbers.get(&object)?;
-        Some(self.sim.map_states(number)?.0)
+        Some(self.sim.map_states(number)?.0.max(0))
     }
 
     /// The signals by the ids of their objects, for the scenery to know which to keep.
@@ -156,19 +181,20 @@ impl Signals {
     }
 
     /// Draws every signal in the crowd as it is now; after the crowd is made anew.
-    pub fn dress_all(&mut self, crowd: &mut Crowd) {
+    pub fn dress_all(&mut self, crowd: &mut Crowd, loader: &Loader) {
         let here: Vec<Guid> = crowd.scripted().collect();
         for object in here {
             if let Some(&number) = self.numbers.get(&object) {
-                self.sim
-                    .look(number, |look| crowd.dress(object, &look.nodes, &look.moved));
+                self.sim.look(number, |look| {
+                    crowd.dress(object, &look.nodes, &look.moved, &look.texts, loader)
+                });
             }
         }
         self.changed.clear();
     }
 
     /// Draws the signals that changed.
-    pub fn dress_changed(&mut self, crowd: &mut Crowd) {
+    pub fn dress_changed(&mut self, crowd: &mut Crowd, loader: &Loader) {
         if self.changed.is_empty() {
             return;
         }
@@ -177,8 +203,9 @@ impl Signals {
             let Some(&object) = objects.get(number) else {
                 continue;
             };
-            self.sim
-                .look(number, |look| crowd.dress(object, &look.nodes, &look.moved));
+            self.sim.look(number, |look| {
+                crowd.dress(object, &look.nodes, &look.moved, &look.texts, loader)
+            });
         }
     }
 }

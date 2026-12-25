@@ -1,0 +1,563 @@
+//! Tests of driving a train: doors, AWS, sounds, the cab mouse, scripts and animations.
+
+use world::VehicleBlueprint;
+
+#[test]
+fn the_doors_open_on_the_platform_side() {
+    // Facing +Z the right hand is +X.
+    let right = glam::Vec3::X;
+    let side = |platforms: &[[f64; 2]]| super::doors::platform_side([0.0, 0.0], right, platforms);
+    assert_eq!(side(&[]), None);
+    assert_eq!(side(&[[3.0, 20.0]]), Some(true));
+    assert_eq!(side(&[[-3.0, 20.0]]), Some(false));
+    // The nearest wins.
+    assert_eq!(side(&[[-30.0, 0.0], [4.0, 1.0]]), Some(true));
+    // Turned round, the same platform is on the left.
+    let back = glam::Vec3::NEG_X;
+    assert_eq!(
+        super::doors::platform_side([0.0, 0.0], back, &[[3.0, 0.0]]),
+        Some(false)
+    );
+}
+
+#[test]
+fn the_aws_warning_brakes_after_3_7_seconds_unless_reset() {
+    let mut aws = super::Aws::Warning(super::AWS_TIME);
+    for _ in 0..36 {
+        aws = aws.step(0.1, false);
+    }
+    assert!(matches!(aws, super::Aws::Warning(_)));
+    aws = aws.step(0.2, false);
+    assert_eq!(aws, super::Aws::Braking);
+    // The brake stays on until the driver resets.
+    assert_eq!(aws.step(1.0, false), super::Aws::Braking);
+    assert_eq!(aws.step(0.016, true), super::Aws::Idle);
+    let early = super::Aws::Warning(2.0);
+    assert_eq!(early.step(0.016, true), super::Aws::Idle);
+}
+
+use super::*;
+use crate::fleet;
+
+fn assets() -> String {
+    world::install_dir().join("Assets").display().to_string()
+}
+
+/// A mapper that holds `entries` of button, modifier, button state, action and control.
+fn mapper_xml(name: &str, entries: &[[&str; 5]]) -> String {
+    let entries: String = entries
+        .iter()
+        .map(|[button, shift, state, action, control]| {
+            format!(
+                r#"<iInputMapper-cInputMapEntry><State d:type="sInt32">0</State>
+                <Device d:type="cDeltaString">Keyboard</Device>
+                <ButtonState d:type="cDeltaString">{state}</ButtonState>
+                <Button d:type="cDeltaString">{button}</Button>
+                <ShiftButton d:type="cDeltaString">{shift}</ShiftButton>
+                <Axis d:type="cDeltaString">NoAxis</Axis>
+                <Name d:type="cDeltaString">{action}</Name>
+                <Parameter d:type="cDeltaString">{control}</Parameter>
+                </iInputMapper-cInputMapEntry>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+        <cInputMapperBlueprint><RemapperName d:type="cDeltaString">{name}</RemapperName>
+        <Map>{entries}</Map></cInputMapperBlueprint></Blueprint></cBlueprintLoader>"#
+    )
+}
+
+/// The Class 317 asks for `317_AP`, which is in `Common/InputMappers/317.bin`.
+#[test]
+fn a_mapper_is_found_by_the_name_inside_it() {
+    let root = std::env::temp_dir().join(format!("viewer-mapper-{}", std::process::id()));
+    let pack = root.join("Maker/Pack/RailVehicles/Unit");
+    let mappers = pack.join("Common/InputMappers");
+    std::fs::create_dir_all(&mappers).unwrap();
+    std::fs::write(mappers.join("other.bin"), mapper_xml("Other", &[])).unwrap();
+    std::fs::write(mappers.join("unit.bin"), mapper_xml("Unit_Keys", &[])).unwrap();
+    let library = Library::new(&root);
+    let blueprint = pack.join("Liveries/Blue/unit_cab.bin");
+    let find = |name: &str| {
+        let names = [String::new(), String::new(), name.to_owned()];
+        find_mapper(&library, &blueprint, &names).map(|mapper| mapper.name)
+    };
+    let found = (find("Unit_Keys"), find("other"), find("Missing"));
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(found.0.as_deref(), Some("Unit_Keys"));
+    // By its file's name, whatever the case.
+    assert_eq!(found.1.as_deref(), Some("Other"));
+    assert_eq!(found.2, None);
+}
+
+/// A button that springs back does so with the entry for the modifiers held.
+#[test]
+fn letting_go_of_a_key_counts_the_modifiers() {
+    let xml = mapper_xml(
+        "Unit",
+        &[
+            ["Key_P", "NoShift", "ButtonUp", "DecreaseControlStart", "Up"],
+            ["Key_P", "Shift", "ButtonUp", "DecreaseControlStart", "Down"],
+            [
+                "Key_A",
+                "NoShift",
+                "ButtonUp",
+                "IncreaseControlStop",
+                "Lever",
+            ],
+        ],
+    );
+    let mapper = InputMapper::read(xml.as_bytes()).unwrap();
+    let shift = Modifiers {
+        shift: true,
+        control: false,
+    };
+    let acts = |button, modifiers| -> Vec<_> {
+        super::input::acting(&mapper, button, modifiers, false)
+            .map(|entry| entry.control.as_str())
+            .collect()
+    };
+    assert_eq!(acts("Key_P", Modifiers::default()), ["Up"]);
+    assert_eq!(acts("Key_P", shift), ["Down"]);
+    // A lever stops moving whatever is held.
+    assert_eq!(acts("Key_A", shift), ["Lever"]);
+}
+
+/// Drives the Class 166 for a few seconds: its own script has to turn `ThrottleAndBrake`
+/// into `Regulator`. `LOCO=file.bin` or `TRAIN=name` (a menu name) try other vehicles, with
+/// `SET=Control=1,...` to move levers first and `CONTROLS=1` to print them. Needs the game:
+/// The Class 156 sets `InCab` when told the camera came into its cab, and clears it when told
+/// it left; its sounds pick cab or outside samples by it.
+/// Cab sounds exist only with the camera in that cab, and the bogies count rail joints.
+#[test]
+#[ignore = "needs the game's files"]
+fn the_156_sounds_follow_the_camera() {
+    let library = Arc::new(Library::new(assets()));
+    let choices = fleet::list(&library, &["Steam"]);
+    let choice = choices
+        .iter()
+        .find(|choice| choice.file.to_string_lossy().contains("Class156Pack01"))
+        .expect("no Class 156 installed");
+    let train = fleet::open(&library, &choice.file).unwrap();
+    let vehicles: Vec<_> = train
+        .vehicles
+        .iter()
+        .map(|vehicle| Vehicle {
+            blueprint: vehicle.blueprint.clone(),
+            flipped: vehicle.flipped,
+            number: None,
+        })
+        .collect();
+    let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 1.0).unwrap();
+    let places = drive.bogie_places().to_vec();
+    println!("bogies at {places:?} of {} m", drive.length());
+    let end = crate::consist_sound::TrackEnd {
+        sound: Some(0),
+        joint_distance: 18.0,
+        ..Default::default()
+    };
+    let camera = render::Camera {
+        position: glam::DVec3::new(9.0, 3.0, 0.0),
+        yaw: 0.0,
+        pitch: 0.0,
+        fov: 1.0,
+    };
+    for frame in 0..1200 {
+        drive.set_track(crate::audio::Under {
+            ends: [end.clone(), end.clone()],
+            curvatures: vec![0.0; places.len()],
+        });
+        drive.advance(1.0 / 60.0, 0.0);
+        // As if it ran at 10 m/s: 200 m in all.
+        drive.audio.as_mut().unwrap().feed(0.0, 10.0);
+        let in_cab = frame >= 600;
+        drive.listen(&camera, in_cab);
+        // Forwards and full power, as the driver would: moving the levers, so that the
+        // script hears of it.
+        let mut levers = drive.controls_mut();
+        if frame == 30 {
+            levers.set_target("MasterKey", 1.0);
+        }
+        if frame == 60 {
+            levers.set_target("VirtualReverser", 3.0);
+            levers.set_target("VirtualBrake", 0.0);
+            levers.set_target("DRA", 0.0);
+        }
+        // The AWS self-test sounds after the reverser leaves off, and brakes unless answered.
+        if frame == 150 {
+            levers.set_target("MyAWSReset", 1.0);
+        }
+        if frame == 165 {
+            levers.set_target("MyAWSReset", 0.0);
+        }
+        if frame == 180 {
+            levers.set_target("VirtualThrottle", 1.0);
+        }
+        drop(levers);
+        if frame == 1199 {
+            let rpm = |index: usize| drive.fleet[index].borrow().controls.value("AudioRPM");
+            println!("AudioRPM front {:?}, rear {:?}", rpm(0), rpm(1));
+            assert!(rpm(0).unwrap() > 1000.0, "front {:?}", rpm(0));
+            assert!(rpm(1).unwrap() > 1000.0, "rear {:?}", rpm(1));
+        }
+        if frame == 599 || frame == 1199 {
+            let (components, bogies) = drive.audio.as_ref().unwrap().running();
+            let cab_sounds = components
+                .iter()
+                .filter(|(_, name)| name.contains("Cab"))
+                .count();
+            assert_eq!(cab_sounds > 0, in_cab, "{components:?}");
+            println!("in cab {in_cab}: {bogies:?}");
+            // Joints 18 m apart: 100 m is about five of them over each of two axles.
+            let joints = bogies[0].expect("the first bogie is heard");
+            assert!(joints >= 8.0, "{bogies:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the game's files"]
+fn the_156_knows_when_the_camera_is_in_its_cab() {
+    let library = Arc::new(Library::new(assets()));
+    let choices = fleet::list(&library, &["Steam"]);
+    let choice = choices
+        .iter()
+        .find(|choice| choice.file.to_string_lossy().contains("Class156Pack01"))
+        .expect("no Class 156 installed");
+    let train = fleet::open(&library, &choice.file).unwrap();
+    let vehicles: Vec<_> = train
+        .vehicles
+        .iter()
+        .map(|vehicle| Vehicle {
+            blueprint: vehicle.blueprint.clone(),
+            flipped: vehicle.flipped,
+            number: None,
+        })
+        .collect();
+    let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap();
+    let in_cab = |drive: &Drive| drive.controls().value("InCab");
+    drive.advance(0.1, 0.0);
+    assert_eq!(in_cab(&drive), Some(0.0));
+    drive.tell_camera(true);
+    drive.advance(0.1, 0.0);
+    assert_eq!(in_cab(&drive), Some(1.0));
+    drive.tell_camera(false);
+    drive.advance(0.1, 0.0);
+    assert_eq!(in_cab(&drive), Some(0.0));
+}
+
+/// Points from the driver's seat of the Class 166 at each of its levers and buttons, then
+/// works what is hit. `cargo test -p viewer cab_mouse -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the game's files"]
+fn cab_mouse_works_the_166() {
+    use glam::{Mat4, Vec3};
+
+    let library = Arc::new(Library::new(assets()));
+    let loco = format!(
+        "{}/Kuju/RailSimulator/RailVehicles/Diesel/Class166/Default/DMOS/class166_dmos.bin",
+        assets()
+    );
+    let mut drive = Drive::open(&library, Path::new(&loco), 0.0).unwrap();
+    let model = assets::read_model(&std::fs::read(drive.cab_model().unwrap()).unwrap()).unwrap();
+    let mesh = render::PickMesh::new(&model);
+    let to_model = |mut node: Option<usize>| {
+        let mut matrix = Mat4::IDENTITY;
+        while let Some(index) = node {
+            matrix = Mat4::from_cols_array(&model.transforms[index].local) * matrix;
+            node = model.transforms[index].parent;
+        }
+        matrix
+    };
+    let eye = Vec3::from(drive.cab().unwrap().viewpoints[0].offset);
+    let blueprint = VehicleBlueprint::read(&std::fs::read(&loco).unwrap()).unwrap();
+    let mut hit = std::collections::BTreeSet::new();
+    for element in &blueprint.cab_elements {
+        // Aim at the corners and middles of the node's triangles until one is in sight.
+        let found = model.draws.iter().any(|draw| {
+            let Some(node) = draw.transform else {
+                return false;
+            };
+            if model.transforms[node].name != element.node {
+                return false;
+            }
+            let vertices = &model.vertex_buffers[draw.vertex_buffer].vertices;
+            let range = draw.first_index as usize..;
+            model.indices[range][..draw.index_count as usize]
+                .chunks(3)
+                .any(|corners| {
+                    let middle = corners
+                        .iter()
+                        .map(|&i| Vec3::from(vertices[(draw.base_vertex + i) as usize].position))
+                        .sum::<Vec3>()
+                        / 3.0;
+                    let target = to_model(draw.transform).transform_point3(middle);
+                    let direction = (target - eye).normalize();
+                    mesh.pick(eye, direction, 50.0, to_model) == Some(element.node.as_str())
+                })
+        });
+        println!(
+            "{:16} {:20} {:?} {:?} {}",
+            element.node,
+            element.control,
+            element.movement,
+            element.difficulty,
+            if found { "in sight" } else { "NOT HIT" }
+        );
+        if found {
+            hit.insert(element.node.clone());
+        }
+    }
+    assert!(hit.contains("throttle_brake") && hit.contains("reverser") && hit.contains("horn"));
+
+    drive.advance(0.05, 0.0);
+    let value = |drive: &Drive, name: &str| drive.controls().value(name).unwrap();
+    // Pull the combined lever back (towards power), a little at a time.
+    let start = value(&drive, "ThrottleAndBrake");
+    assert!(drive.cab_press(Some("throttle_brake"), [0.5, 0.5]));
+    assert!(drive.cab_grabbed());
+    for step in 1..=12 {
+        drive.cab_drag([0.5, 0.5 - 0.0006 * step.min(11) as f32]);
+        drive.advance(0.05, 0.0);
+    }
+    let dragged = value(&drive, "ThrottleAndBrake");
+    drive.cab_release();
+    for _ in 0..60 {
+        drive.advance(0.05, 0.0);
+    }
+    let settled = value(&drive, "ThrottleAndBrake");
+    println!("lever {start} -> {dragged} -> {settled}");
+    assert!(dragged != start, "the drag did nothing");
+    assert!(settled != start, "it went back");
+    assert!(settled != dragged, "it did not settle in a notch");
+    println!(
+        "tooltip: {:?}",
+        drive.cab_hover("throttle_brake").expect("no tooltip")
+    );
+
+    // Held buttons rise while held and spring back.
+    assert!(drive.cab_press(Some("aws_reset"), [0.5, 0.5]));
+    for _ in 0..30 {
+        drive.advance(0.05, 0.0);
+    }
+    assert_eq!(value(&drive, "AWSReset"), 1.0);
+    drive.cab_release();
+    for _ in 0..30 {
+        drive.advance(0.05, 0.0);
+    }
+    assert_eq!(value(&drive, "AWSReset"), 0.0);
+}
+
+/// `cargo test -p viewer scripts_drive -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the game's files"]
+fn scripts_drive_the_train() {
+    let library = Arc::new(Library::new(assets()));
+    let default = format!(
+        "{}/Kuju/RailSimulator/RailVehicles/Diesel/Class166/Default/DMOS/class166_dmos.bin",
+        assets()
+    );
+    let mut drive = if let Ok(wanted) = std::env::var("TRAIN") {
+        let choices = fleet::list(&library, &["Steam"]);
+        let choice = choices
+            .iter()
+            .find(|choice| choice.name.contains(&wanted))
+            .expect("no such train");
+        println!("{}", choice.name);
+        let train = fleet::open(&library, &choice.file).unwrap();
+        let vehicles: Vec<_> = train
+            .vehicles
+            .iter()
+            .map(|vehicle| Vehicle {
+                blueprint: vehicle.blueprint.clone(),
+                flipped: vehicle.flipped,
+                number: None,
+            })
+            .collect();
+        Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap()
+    } else {
+        let loco = std::env::var("LOCO").unwrap_or(default);
+        Drive::open(&library, Path::new(&loco), 0.0).unwrap()
+    };
+    assert!(drive.scripted, "the driven vehicle has no script");
+    for name in std::env::var("SET").unwrap_or_default().split(',') {
+        if let Some((name, value)) = name.split_once('=') {
+            drive
+                .controls_mut()
+                .set_target(name, value.parse().unwrap());
+        }
+    }
+    if std::env::var("NOKEY").is_err() {
+        drive.key(KeyCode::KeyA, Modifiers::default());
+    }
+    for frame in 0..1800 {
+        // KEYS=frame:Q,frame:-Q,...: a letter key goes down, or up with a `-`.
+        for item in std::env::var("KEYS").unwrap_or_default().split(',') {
+            if let Some((at, key)) = item.split_once(':')
+                && at.parse() == Ok(frame)
+            {
+                let (up, letter) = key.strip_prefix('-').map_or((false, key), |k| (true, k));
+                let code = match letter {
+                    "A" => KeyCode::KeyA,
+                    "D" => KeyCode::KeyD,
+                    "E" => KeyCode::KeyE,
+                    "Q" => KeyCode::KeyQ,
+                    "R" => KeyCode::KeyR,
+                    _ => panic!("KEYS: unknown key {letter}"),
+                };
+                if up {
+                    drive.key_up(code, Modifiers::default());
+                } else {
+                    drive.key(code, Modifiers::default());
+                }
+            }
+        }
+        drive.advance(1.0 / 30.0, 0.0);
+        if std::env::var("LEVER").is_ok() && frame < 6 {
+            let controls = drive.controls();
+            println!(
+                "frame {frame}: value {:?} target {:?}",
+                controls.value("ThrottleAndBrake"),
+                controls.target("ThrottleAndBrake")
+            );
+        }
+        if frame
+            == std::env::var("HOLD")
+                .ok()
+                .and_then(|h| h.parse().ok())
+                .unwrap_or(60)
+        {
+            drive.key_up(KeyCode::KeyA, Modifiers::default());
+        }
+        if frame % 300 == 0
+            || frame < 40 && frame % 5 == 0
+            || std::env::var("DENSE").is_ok() && frame % 20 == 0 && frame < 400
+        {
+            println!("{frame:5} {}", drive.status());
+            if std::env::var("CONTROLS").is_ok() {
+                let controls = drive.controls();
+                let list: Vec<_> = controls
+                    .names()
+                    .filter_map(|name| Some(format!("{name}={:.2}", controls.value(name)?)))
+                    .collect();
+                println!("      {}", list.join(" "));
+            }
+        }
+    }
+    if std::env::var("CONTROLS").is_ok() {
+        let mut driven: Vec<_> = drive
+            .vehicle
+            .borrow()
+            .driven_by_script
+            .iter()
+            .cloned()
+            .collect();
+        driven.sort();
+        println!("controls the script wrote: {}", driven.join(" "));
+    }
+    if std::env::var("TRAIN").is_err() {
+        let regulator = drive.controls().value("Regulator").unwrap_or(0.0);
+        assert!(regulator > 0.9, "the script left Regulator at {regulator}");
+    }
+}
+
+/// The Class 375 opens its left doors when the control goes to 1, shows its lamps by the
+/// headlight switch and moves its cab needles; needs the game's files.
+#[test]
+#[ignore = "needs the game's files"]
+fn animations_follow_controls() {
+    let library = Arc::new(Library::new(assets()));
+    let blueprint = format!(
+        "{}/DTG/Class375Pack01/RailVehicles/Electric/Class375/SE-Grey-8/Class375_DMOC.bin",
+        assets()
+    );
+    let mut drive = Drive::open(&library, Path::new(&blueprint), 0.0).unwrap();
+    drive.advance(1.0 / 30.0, 0.0);
+    let first = drive.take_updates();
+    let (_, start) = first.iter().find(|(vehicle, _)| *vehicle == 0).unwrap();
+    println!(
+        "at the start: {} poses, {} shown",
+        start.poses.len(),
+        start.shown.len()
+    );
+    for (name, _) in &start.shown {
+        println!("  node {name}");
+    }
+    drive.controls_mut().set_value("DoorsOpenCloseLeft", 1.0);
+    let mut moved = Vec::new();
+    for _ in 0..90 {
+        drive.advance(1.0 / 30.0, 0.0);
+        for (_, update) in drive.take_updates() {
+            moved.extend(
+                update
+                    .poses
+                    .into_iter()
+                    .map(|pose| (pose.node, pose.translation)),
+            );
+        }
+    }
+    let door = moved
+        .iter()
+        .filter(|(node, _)| node.starts_with("door"))
+        .count();
+    println!(
+        "{} poses after the doors opened, {door} on door nodes",
+        moved.len()
+    );
+    assert!(door > 0, "no door node moved");
+    let last = moved
+        .iter()
+        .rev()
+        .find(|(node, _)| node.starts_with("door"))
+        .unwrap();
+    println!("last door pose: {last:?}");
+}
+
+/// The Class 375's bogies name wheel nodes, which turn with the distance run; needs the
+/// game's files.
+#[test]
+#[ignore = "needs the game's files"]
+fn wheels_follow_distance() {
+    let library = Arc::new(Library::new(assets()));
+    let blueprint = format!(
+        "{}/DTG/Class375Pack01/RailVehicles/Electric/Class375/SE-Grey-8/Class375_DMOC.bin",
+        assets()
+    );
+    let bytes = std::fs::read(&blueprint).unwrap();
+    let vehicle = VehicleBlueprint::read(&bytes).unwrap();
+    let wheels = wheels_of(&library, &vehicle);
+    println!("{wheels:?}");
+    assert!(wheels.len() >= 4, "{wheels:?}");
+    let (node, radius) = wheels[0].clone();
+    let mut object = VehicleObject::new(ControlSet::new(vehicle.controls.clone()));
+    let mut animator = Animator::new(&library, &vehicle.animations, wheels, &mut object);
+    let update = animator.step(
+        0.1,
+        std::f32::consts::PI as f64 * f64::from(radius),
+        LEVEL,
+        &mut object,
+    );
+    let spin = update.spins.iter().find(|(n, _)| *n == node).unwrap().1;
+    assert!((spin - std::f32::consts::PI).abs() < 1e-3, "{spin}");
+}
+
+/// All the AP Class 317's cars have the engine, but only the MSO has powered bogies; needs the
+/// game's files.
+#[test]
+#[ignore = "needs the game's files"]
+fn only_the_motor_car_of_a_class_317_pulls() {
+    let library = Library::new(assets());
+    let pulls = |file: &str| {
+        let path = format!(
+            "{}/AP/Class317Pack01/RailVehicles/Class317_1/Liveries/WAGN/{file}.bin",
+            assets()
+        );
+        let (car, ..) = open_car(&library, path.as_ref()).unwrap();
+        (car.engine.is_some(), car.powered)
+    };
+    assert_eq!(pulls("DTSO/Class317_DTSOA"), (true, false));
+    assert_eq!(pulls("MSO/Class317_MSO"), (true, true));
+    assert_eq!(pulls("TCO/Class317_TCO"), (true, false));
+    assert_eq!(pulls("DTSO/Class317_DTSOB"), (true, false));
+}
