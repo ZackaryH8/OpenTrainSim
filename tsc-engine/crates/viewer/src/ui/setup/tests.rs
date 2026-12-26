@@ -24,15 +24,15 @@ fn season_steps_through_the_scenarios_own() {
 }
 
 #[test]
-fn train_type_steps_through_all_and_each_type() {
+fn train_filters_step_through_all_and_each_value() {
     let mut setup = Setup::new();
-    setup.change_type(1);
-    assert_eq!(setup.train_type, Some(0));
-    setup.change_type(1);
-    setup.change_type(1);
-    assert_eq!(setup.train_type, None);
-    setup.change_type(-1);
-    assert_eq!(setup.train_type, Some(1));
+    setup.change_filter(0, 1);
+    assert_eq!(setup.filters, [Some(0), None, None]);
+    setup.change_filter(0, 1);
+    setup.change_filter(0, 1);
+    assert_eq!(setup.filters[0], None);
+    setup.change_filter(2, -1);
+    assert_eq!(setup.filters, [None, None, Some(2)]);
 }
 
 #[test]
@@ -51,6 +51,9 @@ fn tabs_take_scenarios_by_class() {
     assert_eq!(Kind::from_class("eTemplateScenarioClass"), Kind::QuickDrive);
     assert_eq!(Kind::from_class("eStandardScenarioClass"), Kind::Standard);
     assert_eq!(Kind::from_class("eTimetableScenarioClass"), Kind::Standard);
+    for class in ["eTutorialScenarioClass", "eRelayScenarioClass", ""] {
+        assert_eq!(Kind::from_class(class), Kind::Hidden);
+    }
 }
 
 #[test]

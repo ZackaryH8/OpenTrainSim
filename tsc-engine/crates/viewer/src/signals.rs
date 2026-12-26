@@ -46,14 +46,14 @@ pub struct Signals {
 }
 
 impl Signals {
-    /// Starts the signals with the train where it is. `motors` are the junctions' own times.
+    /// Starts the signals with the trains where they are, the driven one first. `motors` are the junctions' own times.
     pub fn start(
         setups: Setups,
         graph: TrackGraph,
         motors: Vec<f32>,
         library: &Arc<Library>,
         scenario: Option<ScenarioRef>,
-        train: &Train,
+        trains: &[Train],
     ) -> Self {
         let reader = library.clone();
         let scenario: ScenarioRef =
@@ -62,7 +62,7 @@ impl Signals {
             reader.read(&in_assets(path))?.ok()
         });
         sim.load(setups.signals);
-        sim.start(Some(train));
+        sim.start(trains);
         let crossings = sim.crossing_count();
         println!(
             "{} signals, {crossings} level crossings",
@@ -99,7 +99,27 @@ impl Signals {
         answer
     }
 
-    /// A frame with the train here. `places` are what [`Drive::set_line`] was given for the
+    /// Whether the next signal going on from `front` within `reach` metres is at danger.
+    pub fn is_at_danger(&mut self, front: TrackFollower, reach: f32) -> bool {
+        self.sim.is_at_danger(front, reach) == Some(true)
+    }
+
+    /// Another train has moved. `number` is its own, from 1.
+    pub fn pass_other(&mut self, number: usize, train: &Train) {
+        self.sim.pass_train(number, train);
+    }
+
+    /// Trains are about to couple or part: this one leaves the signals it stands at.
+    pub fn vacate(&mut self, number: usize, train: &Train) {
+        self.sim.vacate(number, train);
+    }
+
+    /// This train has come of it.
+    pub fn occupy(&mut self, train: &Train) {
+        self.sim.occupy(train);
+    }
+
+    /// A frame with the driven train here. `places` are what [`Drive::set_line`] was given for the
     /// whole train.
     pub fn frame(
         &mut self,
@@ -108,7 +128,7 @@ impl Signals {
         mut drive: Option<&mut Drive>,
         stretch: Option<(f32, f32)>,
     ) {
-        self.sim.pass_train(train);
+        self.sim.pass_train(0, train);
         self.sim.frame(seconds);
         for Output::Consist { message, argument } in self.sim.take_outputs() {
             if let Some(drive) = drive.as_mut() {

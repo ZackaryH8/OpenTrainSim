@@ -28,17 +28,19 @@ pub enum Kind {
     FreeRoam,
     /// Made by Quick Drive from a template.
     QuickDrive,
+    /// Tutorial, relay and unknown classes: on no tab.
+    Hidden,
 }
 
 impl Kind {
-    /// Timetable, tutorial and unknown classes go with Standard.
-    // ASSUMPTION(Q97): the original's Standard list (scenario type 1) is not read for them.
+    /// Timetable scenarios go with Standard.
     pub fn from_class(class: &str) -> Self {
         match class {
             "eCareerScenarioClass" => Self::Career,
+            "eStandardScenarioClass" | "eTimetableScenarioClass" => Self::Standard,
             "eFreeRoamScenarioClass" => Self::FreeRoam,
             "eTemplateScenarioClass" => Self::QuickDrive,
-            _ => Self::Standard,
+            _ => Self::Hidden,
         }
     }
 }

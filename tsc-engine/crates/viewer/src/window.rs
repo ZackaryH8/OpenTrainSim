@@ -22,12 +22,15 @@ use crate::fleet;
 use crate::hud::{Hud, Mode, Viewpoint};
 use crate::loader::{Content, Result, open_gpu, start_rig};
 use crate::panel::Panel;
-use crate::route::RouteView;
+use crate::route::{CouplingPick, RouteView};
 use crate::route_map::RouteMap;
+use crate::task_list::TaskList;
 use crate::ui::settings::Settings;
 use crate::ui::{From, Request, Screen, Start, Ui};
 
+mod couplings;
 mod map;
+mod task_list;
 
 pub fn run(args: &Args) -> Result<()> {
     let event_loop = EventLoop::new()?;
@@ -38,6 +41,14 @@ pub fn run(args: &Args) -> Result<()> {
     };
     event_loop.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
+}
+
+/// Runs the program afresh, without the command line, which may name the old game folder.
+fn restart() -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .env_remove("RAILWORKS_DIR")
+        .spawn()
+        .map(drop)
 }
 
 struct App<'a> {
@@ -57,6 +68,8 @@ struct View {
     hud: Option<Hud>,
     /// The route map, once it has been opened.
     map: Option<RouteMap>,
+    /// The task list, once it has been opened.
+    tasks: Option<TaskList>,
     ui: Ui,
     /// What the command line said, for opening another route.
     args: Args,
@@ -177,7 +190,12 @@ impl ApplicationHandler for App<'_> {
                         view.click_map(button, pressed);
                     }
                 } else if view.ui.screen == Screen::Closed {
-                    view.click(button, state == ElementState::Pressed);
+                    let pressed = state == ElementState::Pressed;
+                    // Messages are over the task list.
+                    let message = pressed && view.click_message(button);
+                    if !message && !view.click_tasks(button, pressed) {
+                        view.click(button, pressed);
+                    }
                 } else if button == MouseButton::Left
                     && state == ElementState::Pressed
                     && let Some(request) = view.ui.click()
@@ -189,6 +207,9 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::CursorMoved { position, .. } => {
                 view.pointer = [position.x, position.y];
                 view.ui.pointer(view.pointer);
+                if let Some(tasks) = &mut view.tasks {
+                    tasks.point(view.pointer);
+                }
                 if view.map_open() {
                     view.point_map();
                 } else if view.ui.screen == Screen::Closed {
@@ -210,6 +231,10 @@ impl ApplicationHandler for App<'_> {
                 } else if view.map_open() {
                     if let Some(map) = &mut view.map {
                         map.wheel(units);
+                    }
+                } else if view.on_tasks() {
+                    if let Some(tasks) = &mut view.tasks {
+                        tasks.wheel(units / 120.0);
                     }
                 } else {
                     view.rig.wheel(units);
@@ -327,6 +352,7 @@ impl View {
         }
         let samples = most_samples(&adapter, &device, config.format);
         let mut renderer = Renderer::new(device, queue, config.format, samples);
+        crate::route::load_named_shaders(&mut renderer, &world::install_dir());
         renderer.set_antialiasing(Antialiasing::of_level(settings.antialiasing));
         let (mut content, camera) = Content::load(&args, &mut renderer)?;
         // From the screen at the start only, as in the game: a window resized later keeps it.
@@ -352,7 +378,9 @@ impl View {
             && args.consist.is_none()
             && args.scenario.is_none()
             && matches!(content, Content::Empty | Content::Route(_));
-        if ask {
+        if !world::is_game_dir(&game) && args.path.as_os_str().is_empty() {
+            ui.ask_folder(true);
+        } else if ask {
             if content.route_mut().is_some() {
                 ui.show_route(&std::path::absolute(&args.path)?);
             }
@@ -370,6 +398,7 @@ impl View {
             overlay,
             hud,
             map: None,
+            tasks: None,
             ui,
             pending: None,
             dirty: true,
@@ -412,6 +441,22 @@ impl View {
             }
             Request::Apply => self.apply_settings(),
             Request::Drive(start) => self.pending = Some(start),
+            Request::Browse => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Train Simulator Classic's RailWorks folder")
+                    .set_parent(&*self.window)
+                    .pick_folder();
+                if let Some(folder) = picked
+                    && let Some(request) = self.ui.folder_picked(&folder)
+                {
+                    return self.obey(request);
+                }
+            }
+            // Too much has been read from the old folder to change it in place.
+            Request::Restart => match restart() {
+                Ok(()) => return true,
+                Err(error) => eprintln!("cannot start again: {error}"),
+            },
         }
         false
     }
@@ -433,9 +478,13 @@ impl View {
         self.camera.fov *= base_fov / self.rig.base_fov();
         self.rig.set_base_fov(base_fov);
         let exit_on_spad = self.ui.settings.exit_on_spad;
+        let volumes = self.ui.settings.volumes();
+        let coupling = self.ui.settings.coupling();
         if let Some(route) = self.content.route_mut() {
             route.set_distance(self.args.distance);
             route.set_exit_on_spad(exit_on_spad);
+            route.set_coupling(coupling);
+            route.set_volumes(volumes);
         }
         self.dirty = true;
     }
@@ -462,9 +511,12 @@ impl View {
             return Ok(());
         };
         route.set_exit_on_spad(self.ui.settings.exit_on_spad);
-        // It shows the drive before.
+        route.set_coupling(self.ui.settings.coupling());
+        route.set_volumes(self.ui.settings.volumes());
+        // They show the drive before.
         self.map = None;
-        route.start_scenario(&start.scenario, start.season)?;
+        self.tasks = None;
+        route.start_scenario(&start.scenario, start.season, None)?;
         if let Some(seconds) = start.time {
             route.set_time_of_day(seconds);
         }
@@ -510,11 +562,10 @@ impl View {
 
     fn click(&mut self, button: MouseButton, pressed: bool) {
         if button == MouseButton::Left {
-            if pressed && self.click_message(button) {
-                return;
-            }
             if !pressed {
                 self.release_cab();
+            } else if self.click_coupling() {
+                return;
             } else if !self.looking && self.works_cab() {
                 let (at, aspect) = self.pointer_at();
                 let node = self.content.cab_node(&self.camera, at, aspect);
@@ -544,14 +595,29 @@ impl View {
 
     /// The pointer has moved: drags what is held, or says what it is over.
     fn point(&mut self) {
-        if self.looking || !self.works_cab() {
+        if self.looking {
             return;
         }
-        let (at, aspect) = self.pointer_at();
+        if !self.works_cab() {
+            let shape = match self.coupling_at() {
+                Some(CouplingPick::Couple) => Shape::Couple,
+                Some(CouplingPick::Uncouple(_)) => Shape::Uncouple,
+                None => Shape::Arrow,
+            };
+            self.cursors.show(&self.window, shape);
+            return;
+        }
         let held = self
             .content
             .drive_mut()
             .is_some_and(|drive| drive.cab_grabbed());
+        // What is behind the task list is out of reach, but a lever held stays in hand.
+        if !held && self.on_tasks() {
+            self.tooltip = None;
+            self.cursors.show(&self.window, Shape::Arrow);
+            return;
+        }
+        let (at, aspect) = self.pointer_at();
         if held {
             if let Some(drive) = self.content.drive_mut() {
                 drive.cab_drag(at);
@@ -585,6 +651,7 @@ impl View {
     fn press(&mut self, key: KeyCode) {
         match key {
             KeyCode::Digit9 => return self.toggle_map(),
+            KeyCode::F1 => return self.toggle_tasks(),
             // The HUD's key only closes the map while that is open.
             KeyCode::F5 if self.map_open() => return self.close_map(),
             KeyCode::F3 | KeyCode::F4 => {
@@ -611,7 +678,7 @@ impl View {
         // The game's key for asking to pass a signal at danger.
         if key == KeyCode::Tab && !self.held().ctrl {
             if let Some(route) = self.content.route_mut()
-                && let Some(said) = route.request_pass()
+                && let Some(said) = route.request_pass(false)
             {
                 println!("{said}");
             }
@@ -624,6 +691,15 @@ impl View {
             && let Some(route) = self.content.route_mut()
         {
             route.toggle_doors();
+        }
+        // The game's key to couple by hand (`ManualCouple`).
+        if key == KeyCode::KeyC && self.held().ctrl && self.held().fast {
+            if let Some(route) = self.content.route_mut()
+                && let Some(said) = route.couple()
+            {
+                println!("{said}");
+            }
+            return;
         }
         // The game's keys for the points ahead and behind.
         if key == KeyCode::KeyG && !self.held().ctrl {
@@ -686,6 +762,7 @@ impl View {
         if self.ui.screen == Screen::Closed {
             self.run(seconds);
             self.run_map(seconds);
+            self.run_tasks(seconds);
         }
         let shows_the_drive = self.ui.shows_the_drive();
         if shows_the_drive {
@@ -740,10 +817,12 @@ impl View {
             }
         }
         let hud_shown = self.ui.settings.hud != Mode::Off && !map_open;
+        self.draw_tasks();
+        let beside = self.beside_tasks();
         if self.ui.screen == Screen::Closed
             && let Some(route) = self.content.route_mut()
         {
-            route.draw_scenario(&mut self.overlay, &self.renderer, size, hud_shown);
+            route.draw_scenario(&mut self.overlay, &self.renderer, size, hud_shown, beside);
         }
         if self.debug
             && !map_open
@@ -894,6 +973,8 @@ enum Shape {
     /// The route map's: points that can be switched, and a place to go to.
     Lever,
     Cross,
+    Couple,
+    Uncouple,
 }
 
 struct Cursors {
@@ -901,6 +982,8 @@ struct Cursors {
     cross: Cursor,
     open: Cursor,
     closed: Cursor,
+    couple: Cursor,
+    uncouple: Cursor,
     shown: Shape,
 }
 
@@ -922,6 +1005,8 @@ impl Cursors {
             cross: hand("cursor_ctrlr_crosshair.ani", CursorIcon::Crosshair),
             open: hand("cursor_handopen.ani", CursorIcon::Grab),
             closed: hand("cursor_handclose.ani", CursorIcon::Grabbing),
+            couple: hand("cursor_couple.ani", CursorIcon::Pointer),
+            uncouple: hand("cursor_uncouple.ani", CursorIcon::Pointer),
             shown: Shape::Arrow,
         }
     }
@@ -937,6 +1022,8 @@ impl Cursors {
             Shape::Closed => self.closed.clone(),
             Shape::Lever => self.lever.clone(),
             Shape::Cross => self.cross.clone(),
+            Shape::Couple => self.couple.clone(),
+            Shape::Uncouple => self.uncouple.clone(),
         });
     }
 }

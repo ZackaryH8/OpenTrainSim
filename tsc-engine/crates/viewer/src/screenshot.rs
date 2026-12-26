@@ -4,13 +4,15 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 
-use render::{Antialiasing, Renderer, most_samples};
+use render::{Antialiasing, Camera, Renderer, most_samples};
+use winit::keyboard::KeyCode;
 
 use crate::args::Args;
-use crate::camera::{View, base_fov};
+use crate::camera::{Rig, View, base_fov};
 use crate::dash;
 use crate::hud::{Hud, Mode, Viewpoint};
 use crate::loader::{Content, Result, open_gpu, start_rig};
+use crate::task_list::{TaskList, WIDTH};
 use crate::ui::settings::Settings;
 use crate::ui::{Screen, Ui};
 use crate::window::arrow;
@@ -27,24 +29,26 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         FORMAT,
         most_samples(&adapter, &device, FORMAT),
     );
+    crate::route::load_named_shaders(&mut renderer, &world::install_dir());
     if let Some(level) = args.antialiasing {
         renderer.set_antialiasing(Antialiasing::of_level(level));
     }
     let (mut content, mut camera) = Content::load(args, &mut renderer)?;
     camera.fov = base_fov(args.set_fov, SIZE);
     let mut rig = start_rig(args, camera, camera.fov);
+    // Clicks land where the seat chosen shows them.
+    let seated = !args.clicks.is_empty();
+    if seated {
+        press_arrows(args, &mut content, &mut rig);
+    }
     // `--time` runs the train too.
-    run_for(args, &mut content);
+    run_for(args, &mut content, &mut rig);
     // A camera given on the command line stays exactly there.
     if args.camera.is_none() || args.view.is_some() {
         camera = content.camera(&mut rig, args.time, Default::default());
         // Arrows among the `--keys` go to the camera, each with time to finish what it starts.
-        for key in &args.keys {
-            if let Some(arrow) = arrow(key.key) {
-                rig.press(arrow, key.modifiers.control);
-                rig.release(arrow);
-                camera = content.camera(&mut rig, 1.0, Default::default());
-            }
+        if !seated && let Some(moved) = press_arrows(args, &mut content, &mut rig) {
+            camera = moved;
         }
     }
     if let Some(status) = content.status() {
@@ -81,7 +85,7 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         Some("pause") => Screen::Pause,
         Some("settings") => Screen::Settings,
         Some("controls") => Screen::Controls,
-        Some("map") => Screen::Closed,
+        Some("map" | "tasks") => Screen::Closed,
         Some(_) => Screen::Setup,
         None if args.loco.is_none()
             && args.consist.is_none()
@@ -141,10 +145,21 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         }
     }
     if screen == Screen::Closed
-        && args.ui.is_none()
+        && args.ui.as_deref() != Some("map")
         && let Some(route) = content.route_mut()
     {
-        route.draw_scenario(&mut overlay, &renderer, SIZE, args.hud != Mode::Off);
+        let mut beside = 0.0;
+        if args.ui.is_some() {
+            let mut tasks = TaskList::new(route.game_folder(), &mut overlay, &renderer);
+            tasks.toggle();
+            let live = route.on_map().ok_or("the task list needs a train")?;
+            tasks.update(0.0, &live);
+            tasks.set_offers(route.offers());
+            let about = route.about().ok_or("the task list needs a scenario")?;
+            tasks.draw(&mut overlay, &about, SIZE, Ui::hud_scale(SIZE.1));
+            beside = WIDTH * Ui::hud_scale(SIZE.1);
+        }
+        route.draw_scenario(&mut overlay, &renderer, SIZE, args.hud != Mode::Off, beside);
     }
     overlay.draw(&renderer, &view, SIZE);
 
@@ -204,17 +219,41 @@ fn read_back(
     Ok(buffer.get_mapped_range(..)?.to_vec())
 }
 
-/// Runs the train for `--time`, pressing the `--keys` as it goes.
-fn run_for(args: &Args, content: &mut Content) {
-    if args.keys.is_empty() {
+/// Gives the camera the arrows among the `--keys`. Where it ends up, if there are any.
+fn press_arrows(args: &Args, content: &mut Content, rig: &mut Rig) -> Option<Camera> {
+    let mut camera = None;
+    for key in &args.keys {
+        if let Some(arrow) = arrow(key.key) {
+            // The first look sits the rig down.
+            content.camera(rig, 0.0, Default::default());
+            rig.press(arrow, key.modifiers.control);
+            rig.release(arrow);
+            camera = Some(content.camera(rig, 1.0, Default::default()));
+        }
+    }
+    camera
+}
+
+/// Runs the train for `--time`, pressing the `--keys` and `--clicks` as it goes.
+fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
+    if args.keys.is_empty() && args.clicks.is_empty() {
         content.advance(args.time);
         return;
     }
     const STEP: f64 = 1.0 / 30.0;
     let steps = (args.time / STEP).ceil() as usize;
     let mut down = vec![0u8; args.keys.len()];
+    let mut clicked = vec![0u8; args.clicks.len()];
     for step in 0..steps {
         let now = step as f64 * STEP;
+        // The key to couple is the route's, not the train's.
+        let couples = args.keys.iter().zip(&down).any(|(key, down)| {
+            let held = key.modifiers.control && key.modifiers.shift;
+            *down == 0 && now >= key.start && held && key.key == KeyCode::KeyC
+        });
+        if couples && let Some(said) = content.route_mut().and_then(|route| route.couple()) {
+            println!("{said}");
+        }
         if let Some(drive) = content.drive_mut() {
             for (key, down) in args.keys.iter().zip(&mut down) {
                 if *down == 0 && now >= key.start {
@@ -223,6 +262,23 @@ fn run_for(args: &Args, content: &mut Content) {
                 } else if *down == 1 && now >= key.start + key.hold {
                     *down = 2;
                     drive.key_up(key.key, key.modifiers);
+                }
+            }
+        }
+        for (click, down) in args.clicks.iter().zip(&mut clicked) {
+            if *down == 0 && now >= click.start {
+                *down = 1;
+                let (width, height) = (SIZE.0 as f32, SIZE.1 as f32);
+                let at = [click.at[0] / width, 1.0 - click.at[1] / height];
+                let camera = content.camera(rig, 0.0, Default::default());
+                let node = content.cab_node(&camera, at, width / height);
+                let drive = content.drive_mut();
+                let taken = drive.is_some_and(|drive| drive.cab_press(node.as_deref(), at));
+                println!("{now:.1}s click on {node:?}, taken: {taken}");
+            } else if *down == 1 && now >= click.start + click.hold {
+                *down = 2;
+                if let Some(drive) = content.drive_mut() {
+                    drive.cab_release();
                 }
             }
         }

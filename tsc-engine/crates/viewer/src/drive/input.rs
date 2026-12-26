@@ -51,6 +51,11 @@ impl Drive {
             .press(node, at, &mut self.vehicle.borrow_mut())
     }
 
+    /// Whether `node` is one of the cab's inputs.
+    pub fn cab_takes(&self, node: &str) -> bool {
+        self.cab_input.takes(node)
+    }
+
     /// The mouse moves to `at` while something in the cab is held.
     pub fn cab_drag(&mut self, at: [f32; 2]) {
         self.cab_input.drag(at, &mut self.vehicle.borrow_mut());

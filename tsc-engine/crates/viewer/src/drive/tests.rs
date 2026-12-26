@@ -170,7 +170,7 @@ fn the_156_sounds_follow_the_camera() {
         });
         drive.advance(1.0 / 60.0, 0.0);
         // As if it ran at 10 m/s: 200 m in all.
-        drive.audio.as_mut().unwrap().feed(0.0, 10.0);
+        drive.audio.as_mut().unwrap().feed(0.0, 10.0, &[10.0]);
         let in_cab = frame >= 600;
         drive.listen(&camera, in_cab);
         // Forwards and full power, as the driver would: moving the levers, so that the
@@ -196,7 +196,13 @@ fn the_156_sounds_follow_the_camera() {
         }
         drop(levers);
         if frame == 1199 {
-            let rpm = |index: usize| drive.fleet[index].borrow().controls.value("AudioRPM");
+            let rpm = |index: usize| {
+                drive.fleet[index]
+                    .object
+                    .borrow()
+                    .controls
+                    .value("AudioRPM")
+            };
             println!("AudioRPM front {:?}, rear {:?}", rpm(0), rpm(1));
             assert!(rpm(0).unwrap() > 1000.0, "front {:?}", rpm(0));
             assert!(rpm(1).unwrap() > 1000.0, "rear {:?}", rpm(1));
@@ -475,7 +481,7 @@ fn animations_follow_controls() {
     let mut drive = Drive::open(&library, Path::new(&blueprint), 0.0).unwrap();
     drive.advance(1.0 / 30.0, 0.0);
     let first = drive.take_updates();
-    let (_, start) = first.iter().find(|(vehicle, _)| *vehicle == 0).unwrap();
+    let (_, _, start) = first.iter().find(|(_, vehicle, _)| *vehicle == 0).unwrap();
     println!(
         "at the start: {} poses, {} shown",
         start.poses.len(),
@@ -488,7 +494,7 @@ fn animations_follow_controls() {
     let mut moved = Vec::new();
     for _ in 0..90 {
         drive.advance(1.0 / 30.0, 0.0);
-        for (_, update) in drive.take_updates() {
+        for (_, _, update) in drive.take_updates() {
             moved.extend(
                 update
                     .poses
@@ -560,4 +566,94 @@ fn only_the_motor_car_of_a_class_317_pulls() {
     assert_eq!(pulls("MSO/Class317_MSO"), (true, true));
     assert_eq!(pulls("TCO/Class317_TCO"), (true, false));
     assert_eq!(pulls("DTSO/Class317_DTSOB"), (true, false));
+}
+
+/// Pulls away, brakes to a stand and waits, with the couplings the vehicles really have.
+#[test]
+#[ignore = "needs the game's files"]
+fn hauled_trains_run_smoothly_on_their_couplers() {
+    for name in [
+        "OxfoPadd/Class 47 TTA Rake",
+        "OxfoPadd/HST FGW",
+        "NewcYork/Class 37 PCA Rake",
+        "NewcYork/Class 37 4 Blue Mk2s",
+    ] {
+        let assets = PathBuf::from(assets());
+        let library = Arc::new(Library::new(&assets));
+        let file = assets.join(format!("Kuju/RailSimulator/PreLoad/{name}.bin"));
+        let train = fleet::open(&library, &file).unwrap();
+        let vehicles: Vec<_> = train
+            .vehicles
+            .iter()
+            .map(|vehicle| Vehicle {
+                blueprint: vehicle.blueprint.clone(),
+                flipped: vehicle.flipped,
+                number: None,
+            })
+            .collect();
+        let mut consist = Drive::open_consist(&library, &vehicles, train.driver, 0.0)
+            .unwrap()
+            .consist;
+        let closed = consist.gaps().to_vec();
+        let mut levers = Controls {
+            reverser: 1.0,
+            ..Controls::default()
+        };
+        // How far any gap moves in a frame, at most, over the last ten seconds of a phase.
+        let mut run = |levers: Controls, hand: f32, seconds: usize| {
+            for car in 0..consist.cars.len() {
+                consist.set_hand_brake(car, hand);
+            }
+            let mut most = 0.0f64;
+            for frame in 0..seconds * 60 {
+                let before = consist.gaps().to_vec();
+                consist.advance(1.0 / 60.0, levers, 0.0);
+                if frame >= (seconds - 10) * 60 {
+                    for (now, before) in consist.gaps().iter().zip(before) {
+                        most = most.max((now - before).abs());
+                    }
+                }
+            }
+            (consist.speed(), consist.gaps().to_vec(), most)
+        };
+        let (speed, gaps, _) = run(levers, 0.0, 10);
+        assert_eq!((speed, &gaps), (0.0, &closed), "{name}: creeps");
+        levers.throttle = 1.0;
+        let (speed, gaps, most) = run(levers, 0.0, 60);
+        println!("{name}: {speed:.2} m/s, gaps {gaps:.3?}, moving {most:.6} m a frame");
+        assert!(speed > 1.0, "{name}: {speed}");
+        assert!(most < 1e-3, "{name}: {most}");
+        levers.throttle = 0.0;
+        levers.brake = 1.0;
+        let (speed, gaps, most) = run(levers, 1.0, 240);
+        println!("{name}: {speed:.2} m/s, gaps {gaps:.3?}, moving {most:.6} m a frame");
+        assert_eq!((speed, most), (0.0, 0.0), "{name}: does not stay put");
+    }
+}
+
+#[test]
+fn a_vacuum_brake_works_in_psi_with_the_rates_as_written() {
+    let blueprint = world::AirBrakeBlueprint {
+        is_vacuum: true,
+        max_release_rate: 2.0,
+        max_application_rate: 5.0,
+        max_cylinder_pressure: 21.0,
+        max_system_pressure: 21.0,
+        control: Some(world::BrakeControlBlueprint {
+            full_service_pressure_drop: 10.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let gear = super::brakes::brake_gear(None, Some(&blueprint), None, true).unwrap();
+    let data = gear.vacuum.as_ref().unwrap().data;
+    assert!((data.max_cylinder_pressure - 10.314).abs() < 0.001);
+    assert_eq!(
+        (data.max_release_rate, data.max_application_rate),
+        (2.0, 5.0)
+    );
+    let valve = gear.valve.unwrap();
+    assert!((valve.handle.max_usable - 10.314).abs() < 0.001);
+    assert!((valve.rates.application - 2.4558).abs() < 0.001);
+    assert_eq!(valve.handle.control.full_service_drop, 10.0);
 }

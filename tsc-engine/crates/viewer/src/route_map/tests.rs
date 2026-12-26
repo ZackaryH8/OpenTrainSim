@@ -39,6 +39,7 @@ fn live<'a>(chart: &'a Chart, graph: &'a TrackGraph) -> Live<'a> {
             length: 20.0,
             engine: true,
         }],
+        others: Vec::new(),
         driver: 0,
         front: TrackFollower {
             ribbon: Guid([1, 0]),

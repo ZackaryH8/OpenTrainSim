@@ -37,20 +37,14 @@ impl Drive {
         let mut object = self.vehicle.borrow_mut();
         let controls = &mut object.controls;
         for (name, psi) in air_gauges {
-            apply_pressure(controls, name, psi, Units::Psi);
+            apply_pressure(controls, name, psi);
         }
-        let units = if vacuum { Units::Inches } else { Units::Psi };
-        apply_pressure(controls, "TrainBrakeCylinderPressure", cylinder, units);
+        apply_pressure(controls, "TrainBrakeCylinderPressure", cylinder);
         if let Some(pipe) = vacuum_pipe {
-            apply_pressure(controls, "VacuumBrakePipePressure", pipe, Units::Inches);
+            apply_pressure(controls, "VacuumBrakePipePressure", pipe);
         }
         if vacuum {
-            apply_pressure(
-                controls,
-                "VacuumBrakeChamberPressure",
-                cylinder,
-                Units::Inches,
-            );
+            apply_pressure(controls, "VacuumBrakeChamberPressure", cylinder);
         }
     }
 
@@ -115,10 +109,20 @@ impl Drive {
         self.last_throttle = throttle;
     }
 
+    /// Passes each vehicle's own `HandBrake` to its brakes. One without the control keeps its
+    /// setting (IDA 0x180bea860).
+    pub(super) fn apply_hand_brakes(&mut self) {
+        for (index, unit) in self.fleet.iter().enumerate() {
+            if let Some(setting) = unit.object.borrow().controls.value("HandBrake") {
+                self.consist.set_hand_brake(index, setting);
+            }
+        }
+    }
+
     /// Passes the failure values a script set with `SetBrakeFailureValue` to the train brakes.
     pub(super) fn apply_brake_failures(&mut self) {
-        for (index, object) in self.fleet.iter().enumerate() {
-            let object = object.borrow();
+        for (index, unit) in self.fleet.iter().enumerate() {
+            let object = unit.object.borrow();
             let value = |name: &str| {
                 object
                     .failures
@@ -144,11 +148,11 @@ impl Drive {
                 continue;
             }
             let value = controls.value(name).unwrap_or(0.0);
-            for (index, object) in self.fleet.iter().enumerate() {
+            for (index, unit) in self.fleet.iter().enumerate() {
                 if index == self.driver {
                     continue;
                 }
-                object.borrow_mut().controls.apply(name, value);
+                unit.object.borrow_mut().controls.apply(name, value);
             }
         }
     }
@@ -191,14 +195,16 @@ pub(super) fn air_data(blueprint: &world::AirBrakeBlueprint) -> physics::AirBrak
     }
 }
 
+/// The data of a vacuum brake: its pressures go from inches of mercury to psi, its rates do not.
 pub(super) fn vacuum_data(blueprint: &world::AirBrakeBlueprint) -> physics::VacuumData {
+    use physics::PSI_PER_INCH;
     physics::VacuumData {
         max_release_rate: blueprint.max_release_rate,
         max_application_rate: blueprint.max_application_rate,
-        max_cylinder_pressure: blueprint.max_cylinder_pressure,
-        pressure_for_max_force: blueprint.pressure_for_max_force,
-        max_system_pressure: blueprint.max_system_pressure,
-        min_system_pressure: blueprint.min_system_pressure,
+        max_cylinder_pressure: blueprint.max_cylinder_pressure * PSI_PER_INCH,
+        pressure_for_max_force: blueprint.pressure_for_max_force * PSI_PER_INCH,
+        max_system_pressure: blueprint.max_system_pressure * PSI_PER_INCH,
+        min_system_pressure: blueprint.min_system_pressure * PSI_PER_INCH,
     }
 }
 
@@ -223,13 +229,19 @@ pub(super) fn brake_gear(
         }
         (None, _) => BrakeGear::new_vacuum(vacuum_data(first), per_tonne),
     };
-    gear.hand_brake_force = first
-        .hand_brake_force
-        .max(vacuum.map_or(0.0, |v| v.hand_brake_force));
+    gear.hand_brake_force = first.hand_brake_force;
+    gear.vacuum_hand_brake_force = vacuum.map_or(0.0, |v| v.hand_brake_force);
+    gear.vacuum_has_control = vacuum.is_some_and(|v| v.control.is_some());
     gear.proportional = first.proportional;
     if let Some(control) = first.control.as_ref().filter(|_| valves) {
+        // The control's own pressures and rates are psi on a vacuum brake too.
+        let system_pressure = if air.is_some() {
+            first.max_system_pressure
+        } else {
+            first.max_system_pressure * physics::PSI_PER_INCH
+        };
         let handle = HandleValve::new(
-            first.max_system_pressure,
+            system_pressure,
             ControlData {
                 max_quick_release_rate: control.max_quick_release_rate,
                 emergency_application_rate: control.emergency_application_rate,
@@ -239,9 +251,7 @@ pub(super) fn brake_gear(
                 min_continuous_release_rate: control.min_continuous_service_release_rate,
             },
         );
-        let reservoir = air_system.map_or(first.max_system_pressure, |air| {
-            air.main_res_max_air_pressure
-        });
+        let reservoir = air_system.map_or(system_pressure, |air| air.main_res_max_air_pressure);
         let system = air_system.map(|air| physics::AirSystem {
             volume: air.reservoir_volume,
             restart_pressure: air.restart_pressure,
@@ -268,11 +278,14 @@ pub(super) fn fit_brakes(
         valves,
     );
     let loco = brakes.loco.as_ref();
-    let is_vacuum = loco.is_some_and(|l| matches!(l.equipment_type, 4 | 5 | 9));
+    let is_vacuum = loco.is_some_and(|l| l.is_vacuum);
     car.loco_gear = brake_gear(
         loco.filter(|_| !is_vacuum),
         loco.filter(|_| is_vacuum),
         None,
         valves,
     );
+    if let Some(gear) = &mut car.loco_gear {
+        gear.is_loco = true;
+    }
 }

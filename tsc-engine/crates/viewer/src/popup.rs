@@ -91,6 +91,11 @@ impl Words {
         }
     }
 
+    /// The paragraphs `text` stands for.
+    pub fn paragraphs(&self, text: &str) -> Vec<String> {
+        paragraphs(&self.look_up(text))
+    }
+
     /// A UUID is a key into the tables; anything else stands for itself. Empty for a key
     /// that is in neither.
     fn look_up(&self, text: &str) -> String {
@@ -179,8 +184,8 @@ pub struct Next {
     pub doing: Option<String>,
     /// As written for the route's units.
     pub distance: Option<String>,
-    /// Seconds since midnight; 0 if not timed.
-    pub due: i32,
+    /// Seconds since midnight, if it is timed.
+    pub due: Option<u32>,
 }
 
 /// The messages waiting to be read.
@@ -251,12 +256,12 @@ impl Popups {
             .is_some_and(|[left, top, w, h]| x >= left && x < left + w && y >= top && y < top + h)
     }
 
-    /// The card in the top left corner.
-    pub fn draw_next(overlay: &mut Overlay, scale: f32, next: &Next) {
+    /// The card in the top left corner, `beside` pixels from the edge.
+    pub fn draw_next(overlay: &mut Overlay, scale: f32, beside: f32, next: &Next) {
         let s = scale;
         let detail = [
             next.distance.clone(),
-            (next.due > 0).then(|| format!("due {}", clock(next.due as u32))),
+            next.due.map(|due| format!("due {}", clock(due))),
         ]
         .into_iter()
         .flatten()
@@ -272,7 +277,7 @@ impl Popups {
             .filter(|&row| row)
             .count();
         let tall = (58.0 + 19.0 * rows as f32) * s;
-        let [x, y] = [12.0 * s, 12.0 * s];
+        let [x, y] = [beside + 12.0 * s, 12.0 * s];
         overlay.round_rect(x, y, wide, tall, 4.0 * s, PANEL);
         overlay.rect(x, y + 4.0 * s, 3.0 * s, tall - 8.0 * s, ACCENT);
         let left = x + 17.0 * s;
@@ -403,7 +408,7 @@ impl Popups {
 }
 
 /// `text` in lines no wider than `room`; a single wider word has a line to itself.
-fn wrap(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
+pub fn wrap(text: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let Some(line) = lines.last_mut() else {

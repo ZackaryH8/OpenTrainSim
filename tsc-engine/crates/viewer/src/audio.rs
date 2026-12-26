@@ -74,6 +74,9 @@ impl Component {
 
 struct Car {
     components: Vec<Component>,
+    /// Its own speed, positive towards the front of the train.
+    speed: f32,
+    flipped: bool,
     /// Set when the vehicle is one of the three, and cleared when it stops being unless
     /// `keep_on`.
     switched_on: bool,
@@ -84,9 +87,18 @@ struct Car {
     length: f32,
     /// Metres from the front of the train to its middle.
     behind: f32,
+    /// What its couplings sound like.
+    coupling: Option<Arc<ProxyControl>>,
     /// The names of its animations.
     animations: Vec<String>,
     previous: Option<DVec3>,
+}
+
+impl Car {
+    /// 1 if forwards on the vehicle is towards the back of the train, else -1.
+    fn backwards(&self) -> f32 {
+        if self.flipped { 1.0 } else { -1.0 }
+    }
 }
 
 struct Bogie {
@@ -95,19 +107,103 @@ struct Bogie {
     control: Arc<ProxyControl>,
     /// From the middle of the vehicle, in the vehicle's axes.
     offset: Vec3,
+    /// Metres it is forwards of the middle of its vehicle's length, the way the vehicle faces.
+    forward: f32,
     /// Metres from the front of the train.
     behind: f32,
-    /// The same for each axle.
+    /// Its axles, metres forwards of it.
     axles: Vec<f32>,
     proxy: Option<ProxyId>,
     joint_count: f32,
     curvature: f32,
 }
 
+/// A coupling heard as it joins or parts.
+struct Joint {
+    proxy: ProxyId,
+    /// The vehicle it is on, and metres along it from its middle.
+    car: usize,
+    along: f32,
+    /// What `CouplingState` is to become: 1 joined, -1 parted.
+    state: f32,
+}
+
+impl Car {
+    fn new(library: &Library, vehicle: &AudioVehicle, controls: &mut Controls) -> Self {
+        let blueprint = vehicle.blueprint;
+        Self {
+            components: components(library, vehicle.path, controls),
+            switched_on: false,
+            keep_on: blueprint.engine_simulation.is_some(),
+            length: (blueprint.front_pivot - blueprint.back_pivot).abs(),
+            behind: 0.0,
+            speed: 0.0,
+            flipped: vehicle.flipped,
+            coupling: controls.load(&blueprint.coupling_audio),
+            animations: blueprint
+                .animations
+                .named
+                .iter()
+                .map(|named| named.id.clone())
+                .collect(),
+            previous: None,
+        }
+    }
+}
+
+/// The bogies of a vehicle that make a sound.
+fn bogies_of(
+    library: &Library,
+    car: usize,
+    vehicle: &AudioVehicle,
+    controls: &mut Controls,
+) -> Vec<Bogie> {
+    let blueprint = vehicle.blueprint;
+    let name = &blueprint.bogie_audio;
+    let Some(control) = controls.load(name) else {
+        return Vec::new();
+    };
+    let bogies = blueprint.bogies.iter().filter_map(|bogie| {
+        let axles = axle_offsets(library, &bogie.blueprint);
+        (!axles.is_empty()).then(|| Bogie {
+            car,
+            name: name.clone(),
+            control: control.clone(),
+            offset: Vec3::new(0.0, bogie.up, bogie.forward),
+            forward: bogie.forward - blueprint.origin_behind_middle(),
+            behind: 0.0,
+            axles,
+            proxy: None,
+            joint_count: 0.0,
+            curvature: 0.0,
+        })
+    });
+    bogies.collect()
+}
+
+/// Works out where the vehicles and bogies are from the front of the train, and puts the bogies in
+/// that order.
+fn lay_out(cars: &mut [Car], bogies: &mut Vec<Bogie>) {
+    let mut front = 0.0;
+    for car in cars.iter_mut() {
+        car.behind = front + car.length / 2.0;
+        front += car.length;
+    }
+    bogies.retain(|bogie| bogie.car < cars.len());
+    for bogie in bogies.iter_mut() {
+        let car = &cars[bogie.car];
+        bogie.behind = car.behind + car.backwards() * bogie.forward;
+    }
+    // By vehicle first: the bogies of two vehicles may overlap.
+    bogies.sort_by(|a, b| a.car.cmp(&b.car).then(a.behind.total_cmp(&b.behind)));
+}
+
 pub struct Audio {
     system: SoundSystem,
     cars: Vec<Car>,
     bogies: Vec<Bogie>,
+    /// The sound of the coupling that was joined or undone last, and where it is.
+    joint: Option<Joint>,
     /// The sounds by the line.
     placed: PlacedSounds,
     /// Their sound control files read so far.
@@ -115,14 +211,16 @@ pub struct Audio {
     bogie_places: Vec<f32>,
     joints: Joints,
     under: Under,
-    /// Metres per second, positive towards the front of the train.
+    /// The train's, metres per second, positive towards the front of the train.
     speed: f32,
-    /// `speed` as the last frame had it, for `Acceleration`.
+    /// The speed of the vehicle nearest the camera at the last frame, for `Acceleration`.
     last_speed: f32,
     /// Seconds run since the last frame of sound.
     seconds: f32,
     /// Samples owed from earlier frames, so the output keeps real time.
     owed: f64,
+    /// Of everything, 0 to 1.
+    volume: f32,
     output: Option<SyncSender<Vec<f32>>>,
     /// With `SOUND_REPORT` set, the controllers each sound control read but never got.
     unset: Option<BTreeMap<(usize, String), BTreeSet<String>>>,
@@ -147,60 +245,11 @@ impl Audio {
         };
         let mut cars = Vec::new();
         let mut bogies = Vec::new();
-        let mut front = 0.0;
         for (index, vehicle) in vehicles.iter().enumerate() {
-            let blueprint = vehicle.blueprint;
-            let length = (blueprint.front_pivot - blueprint.back_pivot).abs();
-            let behind = front + length / 2.0;
-            front += length;
-            cars.push(Car {
-                components: components(library, vehicle.path, &mut controls),
-                switched_on: false,
-                keep_on: blueprint.engine_simulation.is_some(),
-                length,
-                behind,
-                animations: blueprint
-                    .animations
-                    .named
-                    .iter()
-                    .map(|named| named.id.clone())
-                    .collect(),
-                previous: None,
-            });
-            let name = &blueprint.bogie_audio;
-            if name.is_empty() {
-                continue;
-            }
-            let Some(control) = controls.load(name) else {
-                continue;
-            };
-            // Forwards on the vehicle is towards the back of the train if it is flipped, and
-            // its bogies then come in the other order.
-            let back = if vehicle.flipped { 1.0 } else { -1.0 };
-            let mut found: Vec<_> = blueprint
-                .bogies
-                .iter()
-                .filter_map(|bogie| {
-                    let axles = axle_offsets(library, &bogie.blueprint);
-                    let place = behind + back * (bogie.forward - blueprint.origin_behind_middle());
-                    (!axles.is_empty()).then(|| Bogie {
-                        car: index,
-                        name: name.clone(),
-                        control: control.clone(),
-                        offset: Vec3::new(0.0, bogie.up, bogie.forward),
-                        behind: place,
-                        axles: axles.iter().map(|axle| place + back * axle).collect(),
-                        proxy: None,
-                        joint_count: 0.0,
-                        curvature: 0.0,
-                    })
-                })
-                .collect();
-            if vehicle.flipped {
-                found.reverse();
-            }
-            bogies.append(&mut found);
+            cars.push(Car::new(library, vehicle, &mut controls));
+            bogies.append(&mut bogies_of(library, index, vehicle, &mut controls));
         }
+        lay_out(&mut cars, &mut bogies);
         let count: usize = cars.iter().map(|car| car.components.len()).sum();
         if count + bogies.len() == 0 {
             return None;
@@ -238,6 +287,7 @@ impl Audio {
             cars,
             bogie_places: bogies.iter().map(|bogie| bogie.behind).collect(),
             bogies,
+            joint: None,
             placed: PlacedSounds::default(),
             placed_controls: BTreeMap::new(),
             joints: Joints::default(),
@@ -246,9 +296,86 @@ impl Audio {
             last_speed: 0.0,
             seconds: 0.0,
             owed: 0.0,
+            volume: 1.0,
             output,
             unset: std::env::var_os("SOUND_REPORT").map(|_| BTreeMap::new()),
         })
+    }
+
+    /// The train is made up of other vehicles now: `kept` has for each its place before, if it was
+    /// in the train. Those go on sounding without a break.
+    pub fn regroup(
+        &mut self,
+        library: &Library,
+        vehicles: &[AudioVehicle],
+        kept: &[Option<usize>],
+    ) {
+        let mut controls = Controls {
+            library,
+            read: std::mem::take(&mut self.placed_controls),
+        };
+        let mut before: Vec<_> = std::mem::take(&mut self.cars)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut wheels = std::mem::take(&mut self.bogies);
+        for (index, vehicle) in vehicles.iter().enumerate() {
+            let place = kept.get(index).copied().flatten();
+            let found = place.and_then(|place| Some((place, before.get_mut(place)?.take()?)));
+            let Some((place, mut car)) = found else {
+                self.cars.push(Car::new(library, vehicle, &mut controls));
+                let mut bogies = bogies_of(library, index, vehicle, &mut controls);
+                self.bogies.append(&mut bogies);
+                continue;
+            };
+            car.flipped = vehicle.flipped;
+            self.cars.push(car);
+            for mut bogie in wheels.extract_if(.., |bogie| bogie.car == place) {
+                bogie.car = index;
+                self.bogies.push(bogie);
+            }
+        }
+        let components = before.into_iter().flatten().flat_map(|car| car.components);
+        let gone = components.filter_map(|component| component.proxy);
+        let joint = self.joint.take().map(|joint| joint.proxy);
+        for proxy in gone
+            .chain(wheels.into_iter().filter_map(|bogie| bogie.proxy))
+            .chain(joint)
+        {
+            self.system.remove_proxy(proxy);
+        }
+        lay_out(&mut self.cars, &mut self.bogies);
+        self.bogie_places = self.bogies.iter().map(|bogie| bogie.behind).collect();
+        // Joints counted from the old front mean nothing now.
+        self.joints = Joints::default();
+        self.placed_controls = controls.read;
+    }
+
+    /// The coupling in front of vehicle `at` has been joined, or undone if not `joined`; one more
+    /// than the last is the coupling at the back of the train.
+    pub fn coupling(&mut self, at: usize, joined: bool) {
+        let Some(last) = self.cars.len().checked_sub(1) else {
+            return;
+        };
+        // The game's couplings after the first take the sound of the vehicle before them.
+        let index = at.saturating_sub(1).min(last);
+        let car = &self.cars[index];
+        let Some(control) = car.coupling.clone() else {
+            return;
+        };
+        let end = if at == 0 { -1.0 } else { 1.0 };
+        let along = end * car.backwards() * car.length / 2.0;
+        if let Some(old) = self.joint.take() {
+            self.system.remove_proxy(old.proxy);
+        }
+        let proxy = self.system.add_proxy(control, SourceState::default());
+        self.system.set_controller_both(proxy, "CouplingState", 0.0);
+        self.joint = Some(Joint {
+            proxy,
+            car: index,
+            along,
+            state: if joined { 1.0 } else { -1.0 },
+        });
     }
 
     /// Metres from the front of the train to each bogie that makes a sound.
@@ -299,6 +426,14 @@ impl Audio {
         self.placed.set(object, child, name, value);
     }
 
+    /// The volume of everything and of ambient sounds, 0 to 1.
+    pub fn set_volumes(&mut self, [all, ambient]: [f32; 2]) {
+        // The game only tells its sounds the first, and none of them listen to it.
+        self.system.set_master_volume(all);
+        self.volume = all;
+        self.system.set_ambient_volume(ambient);
+    }
+
     /// What ambient sounds depend on: the time of day in seconds, the season and the weather.
     pub fn set_surroundings(&mut self, time: f64, season: i32, weather: i32) {
         self.system.set_time_of_day(time);
@@ -306,10 +441,14 @@ impl Audio {
         self.system.set_weather_type(weather);
     }
 
-    /// Notes that the train ran for `seconds` and now goes at `speed`, metres per second.
-    pub fn feed(&mut self, seconds: f64, speed: f32) {
+    /// Notes that the train ran for `seconds` and now goes at `speed`, metres per second, and
+    /// each vehicle at its own speed in `cars`.
+    pub fn feed(&mut self, seconds: f64, speed: f32, cars: &[f32]) {
         self.seconds += seconds as f32;
         self.speed = speed;
+        for (car, &own) in self.cars.iter_mut().zip(cars) {
+            car.speed = own;
+        }
     }
 
     /// Brings the sound up to date with the train as it is heard from the camera, and sends it
@@ -372,12 +511,27 @@ impl Audio {
             }
         }
 
+        // The nearest vehicle's speed, by the way it faces (spec: consist.md, "Speeds").
+        let nearest = self
+            .cars
+            .iter()
+            .zip(&places)
+            .min_by(|(_, a), (_, b)| {
+                let distance = |p: &DVec3| p.distance_squared(camera.position);
+                distance(a).total_cmp(&distance(b))
+            })
+            .map_or(
+                0.0,
+                |(car, _)| {
+                    if car.flipped { -car.speed } else { car.speed }
+                },
+            );
         let acceleration = if seconds > 0.0 {
-            (self.speed - self.last_speed) / seconds
+            (nearest - self.last_speed) / seconds
         } else {
             0.0
         };
-        self.last_speed = self.speed;
+        self.last_speed = nearest;
         let chosen = choose(self.bogies.iter().map(|bogie| bogie.behind), along);
         for (index, bogie) in self.bogies.iter_mut().enumerate() {
             let track = self.under.curvatures.get(index).copied().unwrap_or(0.0);
@@ -405,7 +559,7 @@ impl Audio {
                     alive: true,
                     position: ((position - camera.position).as_vec3() + axes * bogie.offset).into(),
                     velocity: velocities[bogie.car],
-                    speed: self.speed.abs(),
+                    speed: self.cars.get(bogie.car).map_or(0.0, |car| car.speed.abs()),
                 },
             );
             self.system
@@ -424,7 +578,11 @@ impl Audio {
             .iter()
             .enumerate()
             .filter(|(_, bogie)| bogie.proxy.is_some())
-            .flat_map(|(index, bogie)| bogie.axles.iter().map(move |&at| (index, at)))
+            .flat_map(|(index, bogie)| {
+                let back = self.cars[bogie.car].backwards();
+                let axles = bogie.axles.iter();
+                axles.map(move |axle| (index, bogie.behind + back * axle))
+            })
             .collect();
         let [front, rear] = &self.under.ends;
         let bogies = &mut self.bogies;
@@ -481,7 +639,7 @@ impl Audio {
                         alive: true,
                         position: position.into(),
                         velocity: velocities[index],
-                        speed: self.speed.abs(),
+                        speed: car.speed.abs(),
                     },
                 );
                 for name in object.controls.names() {
@@ -498,16 +656,32 @@ impl Audio {
                 for (name, value) in parameters_for(&object.sound_parameters, &component.child) {
                     self.system.set_controller(proxy, name, value);
                 }
-                if self.speed.abs() > 0.01 {
+                if car.speed.abs() > 0.01 {
                     self.system.add_to_controller(
                         proxy,
                         "DistanceTravelled",
-                        self.speed.abs() * seconds,
+                        car.speed.abs() * seconds,
                     );
                 }
             }
         }
 
+        if let Some(joint) = &self.joint
+            && let (Some(&position), Some(&(_, axes))) =
+                (places.get(joint.car), vehicles.get(joint.car))
+        {
+            let relative = (position - camera.position).as_vec3();
+            let source = SourceState {
+                alive: true,
+                position: (relative + axes * Vec3::new(0.0, 0.0, joint.along)).into(),
+                velocity: velocities[joint.car],
+                speed: self.cars[joint.car].speed.abs(),
+            };
+            self.system.set_source(joint.proxy, source);
+            let state = joint.state;
+            self.system
+                .set_controller(joint.proxy, "CouplingState", state);
+        }
         self.placed
             .update(&mut self.system, camera.position, seconds);
         self.system.update(seconds);
@@ -517,6 +691,9 @@ impl Audio {
         self.owed -= self.owed.floor();
         let mut block = vec![0.0; frames * 2];
         self.system.render(&mut block);
+        for sample in &mut block {
+            *sample *= self.volume;
+        }
         if let Some(output) = &self.output {
             // Dropped when the player has not caught up.
             let _ = output.try_send(block);
@@ -599,6 +776,9 @@ struct Controls<'a> {
 
 impl Controls<'_> {
     fn load(&mut self, name: &str) -> Option<Arc<ProxyControl>> {
+        if name.is_empty() {
+            return None;
+        }
         let library = self.library;
         self.read
             .entry(name.to_owned())

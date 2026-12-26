@@ -24,7 +24,7 @@ pub(super) fn load_cab_parts(
         .into_iter()
         .filter_map(|(child, bytes, part)| {
             let (path, _) = library.find_model(part.geometry.as_deref()?)?;
-            let model = crate::loader::open_text_model(&path, &[], renderer)
+            let (model, source) = open_model(&path, &[], renderer)
                 .inspect_err(|error| eprintln!("{}: {error}", child.name))
                 .ok()?;
             let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
@@ -36,16 +36,19 @@ pub(super) fn load_cab_parts(
                 secondary: set("SecondaryNamedTextureSet"),
                 texts: [None, None],
                 pose: model.rest_pose(),
+                mesh: PickMesh::new(&source),
                 model,
             })
         })
         .collect()
 }
 
-/// Reads the digit-to-texture map from a blueprint's named texture set.
+/// Reads the digit-to-texture map from a blueprint's named texture set, and the vehicle's children
+/// that have models; those only seen from inside too if `with_internal`.
 pub(super) fn text_geometry(
     library: &Library,
     blueprint_bytes: &[u8],
+    with_internal: bool,
 ) -> (HashMap<String, String>, Vec<TextModel>) {
     let object = world::ObjectBlueprint::read(blueprint_bytes).ok();
     let root_digits =
@@ -65,8 +68,9 @@ pub(super) fn text_geometry(
             let geometry = child_blueprint.geometry.as_deref()?;
             let is_text = child.name.to_ascii_lowercase().contains("number")
                 || geometry.to_ascii_lowercase().contains("number");
-            // Any other child seen from outside is drawn as it is, with nodes scripts move.
-            if !is_text && (child_blueprint.internal_view || child_blueprint.is_editor_only()) {
+            // Any other child is drawn as it is, with nodes scripts move.
+            let internal = !is_text && child_blueprint.internal_view;
+            if !is_text && child_blueprint.is_editor_only() || internal && !with_internal {
                 return None;
             }
             let digits = if is_text {
@@ -83,6 +87,7 @@ pub(super) fn text_geometry(
                 text: None,
                 model: None,
                 plain: !is_text,
+                internal,
                 pose: None,
             })
         })

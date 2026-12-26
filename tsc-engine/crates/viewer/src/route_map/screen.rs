@@ -2,13 +2,11 @@
 
 use render::Overlay;
 
-use super::art::{Art, Face, Sheet};
-use super::layout::{BUTTONS, Button, Layout, Part, Rect};
+use super::layout::{BUTTONS, Button, Layout, Part};
 use super::tasks::{Row, State};
 use super::{Live, RouteMap};
+use crate::frontend::{Face, Pen, Rect, Sheet, Uv};
 
-/// The black behind the list and texts.
-const SHADE: [f32; 4] = [0.0, 0.0, 0.0, 70.0 / 128.0];
 const WHITE: [f32; 4] = [1.0; 4];
 const BUTTON_TEXT: [f32; 4] = [117.0 / 255.0, 114.0 / 255.0, 109.0 / 255.0, 1.0];
 /// Of the place of a task still to do, and of both texts of one that is over.
@@ -20,8 +18,6 @@ const NAME_SPEED: f64 = 90.0;
 const NAME_WAIT: f32 = 120.0;
 const NAME_GAP: f32 = 60.0;
 
-/// Parts of the game's pictures: left, top, right and bottom as shares of the picture.
-type Uv = [f32; 4];
 const BUTTON: [Uv; 2] = [[0.507, 0.001, 0.78, 0.073], [0.507, 0.075, 0.78, 0.146]];
 const BACK: Uv = [0.162_11, 0.758_79, 0.201_17, 0.797_85];
 const SHOW_TASK: Uv = [0.162_11, 0.798_83, 0.201_17, 0.837_89];
@@ -43,86 +39,6 @@ const ZOOM_UP: Uv = [0.585_94, 0.015_62, 0.718_75, 0.149_09];
 const ZOOM_DOWN: Uv = [0.444_01, 0.014_97, 0.578_78, 0.150_39];
 const ZOOM_THUMB: Uv = [0.839_84, 0.031_25, 0.941_41, 0.133_46];
 
-struct Pen<'a> {
-    overlay: &'a mut Overlay,
-    art: &'a Art,
-}
-
-impl Pen<'_> {
-    fn sprite(&mut self, sheet: Sheet, uv: Uv, to: Rect, tint: [f32; 4]) {
-        if let Some(image) = self.art.sheet(sheet) {
-            // All of the game's pictures here are square.
-            let side = sheet.side();
-            let [l, t, r, b] = uv.map(|share| share * side);
-            self.overlay.sprite(image, [l, t, r - l, b - t], to, tint);
-        }
-    }
-
-    fn shade(&mut self, [x, y, w, h]: Rect) {
-        self.overlay.rect(x, y, w, h, SHADE);
-    }
-
-    fn width(&mut self, (font, height): Face, text: &str) -> f32 {
-        let size = self.overlay.size_for_height(font, height);
-        self.overlay.width_in(font, size, text)
-    }
-
-    /// A line of text half way down `area`, its left end `across` of the space left over.
-    fn text(&mut self, face: Face, area: Rect, across: f32, colour: [f32; 4], text: &str) {
-        let (font, height) = face;
-        let size = self.overlay.size_for_height(font, height);
-        let x = (area[0] + (area[2] - self.width(face, text)) * across).round();
-        let y = (area[1] + (area[3] - height) / 2.0).round();
-        self.overlay.text_in(font, x, y, size, colour, text);
-    }
-
-    /// `text`, ended early with dots if it is wider than `width`.
-    fn shortened(&mut self, face: Face, width: f32, text: &str) -> String {
-        if self.width(face, text) <= width {
-            return text.to_owned();
-        }
-        let mut short = text.to_owned();
-        while short.pop().is_some() {
-            let dotted = format!("{}...", short.trim_end());
-            if self.width(face, &dotted) <= width {
-                return dotted;
-            }
-        }
-        String::new()
-    }
-
-    /// Only what falls in `area` is drawn by `draw`.
-    fn clipped(&mut self, area: Rect, draw: impl FnOnce(&mut Self)) {
-        let before = self.overlay.set_clip(Some(area));
-        // Inside what already holds.
-        if let Some([x, y, w, h]) = before {
-            let (l, t) = (area[0].max(x), area[1].max(y));
-            let r = (area[0] + area[2]).min(x + w);
-            let b = (area[1] + area[3]).min(y + h);
-            self.overlay
-                .set_clip(Some([l, t, (r - l).max(0.0), (b - t).max(0.0)]));
-        }
-        draw(self);
-        self.overlay.set_clip(before);
-    }
-
-    /// The picture behind the selected row: its corners keep their size.
-    fn highlight(&mut self, [x, y, w, h]: Rect, alpha: f32) {
-        const EDGE: f32 = 16.0;
-        let edge = EDGE.min(w / 2.0).min(h / 2.0);
-        let cuts = [0.0, 0.25, 0.75, 1.0];
-        let columns = [x, x + edge, x + w - edge, x + w];
-        let lines = [y, y + edge, y + h - edge, y + h];
-        for (column, across) in columns.windows(2).enumerate() {
-            for (line, down) in lines.windows(2).enumerate() {
-                let uv = [cuts[column], cuts[line], cuts[column + 1], cuts[line + 1]];
-                let to = [across[0], down[0], across[1] - across[0], down[1] - down[0]];
-                self.sprite(Sheet::Highlight, uv, to, [1.0, 1.0, 1.0, alpha]);
-            }
-        }
-    }
-}
-
 impl RouteMap {
     /// The map and everything round it.
     pub fn draw(&self, overlay: &mut Overlay, live: &Live, size: (u32, u32)) {
@@ -136,7 +52,7 @@ impl RouteMap {
 
         let mut pen = Pen {
             overlay,
-            art: &self.art,
+            front: &self.art.front,
         };
         if !self.rows.is_empty() {
             pen.shade(layout.tasks);

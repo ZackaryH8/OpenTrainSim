@@ -423,12 +423,18 @@ fn start_from_args(route: &mut RouteView, args: &Args, renderer: &mut Renderer) 
             Ok::<_, String>((spawn, crate::fleet::open(route.library(), consist)))
         })
         .transpose()?;
-    route.start_scenario(&scenario.folder, None)?;
+    route.start_scenario(&scenario.folder, args.season, args.weather)?;
     if let Some(seconds) = args.clock {
         route.set_time_of_day(seconds);
     }
     match spawn {
-        Some((spawn, train)) => route.spawn(renderer, &train?, spawn, args.throttle),
+        Some((spawn, train)) => {
+            let mut train = train?;
+            if args.number.is_some() {
+                train.vehicles[train.driver].number.clone_from(&args.number);
+            }
+            route.spawn(renderer, &train, spawn, args.throttle)
+        }
         None => {
             println!("starting the train of {}", scenario.name);
             route.drive_placed(renderer, args.throttle)

@@ -28,8 +28,8 @@ pub enum Hit {
     List(usize),
     Drive,
     Tab(super::setup::Tab),
-    /// Earlier or later in the list of engine types.
-    TrainType(i32),
+    /// Earlier or later in one of the train filters.
+    TrainFilter(usize, i32),
     /// Flips the trains between A-Z and Z-A.
     TrainSort,
     /// Opens or closes the loco group of this train.
@@ -47,6 +47,12 @@ pub enum Hit {
     Controls,
     Quit,
     Back,
+    /// Opens the screen that asks for the game's folder.
+    Folder,
+    Browse,
+    UseFolder,
+    /// Leaves the folder screen.
+    Leave,
     /// A settings row, one step down or up.
     Change(usize, i32),
 }

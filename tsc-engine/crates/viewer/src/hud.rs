@@ -214,6 +214,8 @@ pub struct Situation {
     pub metric: bool,
     pub reading: Reading,
     pub track: Track,
+    /// The player is choosing on the train where to uncouple.
+    pub uncoupling: bool,
 }
 
 /// The pictures; one that is missing from the install is left out.

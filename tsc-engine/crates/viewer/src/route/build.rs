@@ -3,82 +3,21 @@
 use super::*;
 
 impl Train {
-    /// Applies script text to the train's own number materials and named text children.
-    pub(super) fn update_text_models(&mut self, renderer: &mut Renderer) {
+    /// Applies script text to the vehicles' own number materials and named text children, of the
+    /// driven train and of those by `eye`.
+    pub(super) fn update_text_models(&mut self, renderer: &mut Renderer, eye: DVec3) {
+        /// Letters further off than this cannot be read, metres.
+        const LEGIBLE: f64 = 400.0;
         let Some(drive) = &self.drive else { return };
-        for (vehicle, car) in self.cars.iter_mut().enumerate() {
-            let texts = drive.texts(vehicle);
-            if let (Some(path), Some(digits), Some(text)) = (
-                car.model_path.as_deref(),
-                (!car.root_digits.is_empty()).then_some(&car.root_digits),
-                texts.get(&(String::new(), 0)),
-            ) && car.root_text.as_ref() != Some(text)
-            {
-                match crate::loader::open_text_model(
-                    path,
-                    &[Text {
-                        text,
-                        secondary: false,
-                        digits,
-                    }],
-                    renderer,
-                ) {
-                    Ok(model) => {
-                        let index = self.models.len();
-                        self.models.push(model);
-                        car.model = Some(index);
-                        car.pose = self.models.last().map(GpuModel::rest_pose);
-                        car.root_text = Some(text.clone());
-                    }
-                    Err(error) => eprintln!("vehicle text {}: {error}", vehicle),
-                }
-            }
-            for text_model in &mut car.text_models {
-                // The lights and the like were loaded with the train.
-                if text_model.plain {
-                    continue;
-                }
-                let text = texts
-                    .get(&(text_model.name.clone(), 0))
-                    .or_else(|| {
-                        texts.iter().find_map(|((name, set), text)| {
-                            (*set == 0 && name.eq_ignore_ascii_case(&text_model.name))
-                                .then_some(text)
-                        })
-                    })
-                    .or_else(|| {
-                        (text_model.name.eq_ignore_ascii_case("ExtNumbers"))
-                            .then(|| texts.get(&("ExtNumbers-new".to_owned(), 0)))
-                            .flatten()
-                    });
-                let Some(text) = text else {
-                    continue;
-                };
-                if text_model.text.as_ref() == Some(text) {
-                    continue;
-                }
-                match crate::loader::open_text_model(
-                    &text_model.path,
-                    &[Text {
-                        text,
-                        secondary: false,
-                        digits: &text_model.digits,
-                    }],
-                    renderer,
-                ) {
-                    Ok(model) => {
-                        let index = self.models.len();
-                        self.models.push(model);
-                        text_model.model = Some(index);
-                        text_model.text = Some(text.clone());
-                    }
-                    Err(error) => {
-                        eprintln!("{} text on vehicle {vehicle}: {error}", text_model.name)
-                    }
-                }
+        let others = self.others.iter_mut().enumerate();
+        let near = others.filter(|(_, other)| other.awake && other.is_near(eye, LEGIBLE));
+        let near = near.map(|(index, other)| (Some(index), other));
+        for (train, stock) in std::iter::once((None, &mut self.stock)).chain(near) {
+            for (vehicle, car) in stock.cars.iter_mut().enumerate() {
+                car.write(&drive.texts(train, vehicle), &mut self.models, renderer);
             }
         }
-        let texts = drive.texts(self.driver);
+        let texts = drive.texts(None, self.driver);
         for part in &mut self.cab_parts {
             let wanted = [0, 1].map(|set| {
                 texts.iter().find_map(|((name, at), text)| {
@@ -100,9 +39,11 @@ impl Train {
                     })
                 })
                 .collect();
-            // The nodes are the same whatever the text, so the pose still fits.
             match crate::loader::open_text_model(&part.path, &written, renderer) {
-                Ok(model) => part.model = model,
+                Ok(model) => {
+                    part.pose = model.take_pose(&part.model, part.pose.clone());
+                    part.model = model;
+                }
                 Err(error) => eprintln!("{} text: {error}", part.name),
             }
             part.texts = wanted;
@@ -131,41 +72,57 @@ impl Train {
             .loco
             .as_deref()
             .and_then(|loco| assets::read_file(loco).ok())
-            .map(|bytes| text_geometry(library, &bytes))
+            .map(|bytes| text_geometry(library, &bytes, false))
             .unwrap_or_default();
         let kit = lamps::Kit::new(library.clone(), renderer.uploader().clone());
+        let follower = TrackFollower {
+            ribbon,
+            at: 0.0,
+            forward: true,
+        };
         let mut train = Self {
             models: vec![model],
             couplers: Couplers::default(),
-            cars: vec![TrainCar {
-                engine: true,
-                model: Some(0),
-                flipped: false,
-                behind: 0.0,
-                length: 20.0,
-                origin: 0.0,
-                pose: None,
-                ends: [None, None],
-                text_models,
-                root_digits,
-                root_text: None,
-                model_path: Some(path.to_owned()),
-                gear: RunningGear::default(),
-                frames: Vec::new(),
-                slopes: Vec::new(),
-                place: None,
-                views: args
-                    .loco
-                    .as_deref()
-                    .map(|loco| read_views(library, loco))
-                    .unwrap_or_default(),
-                lamps: args
-                    .loco
-                    .as_deref()
-                    .and_then(|loco| assets::read_file(loco).ok())
-                    .map(|bytes| kit.in_blueprint(&bytes))
-                    .unwrap_or_default(),
-            }],
+            stock: Stock {
+                number: 0,
+                ends: [follower; 2],
+                awake: true,
+                trail: vec![ribbon],
+                follower,
+                cars: vec![TrainCar {
+                    engine: true,
+                    model: Some(0),
+                    flipped: false,
+                    behind: 0.0,
+                    length: 20.0,
+                    origin: 0.0,
+                    closed: [0.0; 2],
+                    pose: None,
+                    ends: [None, None],
+                    text_models,
+                    root_digits,
+                    root_text: None,
+                    model_path: Some(path.to_owned()),
+                    gear: RunningGear::default(),
+                    frames: Vec::new(),
+                    slopes: Vec::new(),
+                    place: None,
+                    views: args
+                        .loco
+                        .as_deref()
+                        .map(|loco| read_views(library, loco))
+                        .unwrap_or_default(),
+                    lamps: args
+                        .loco
+                        .as_deref()
+                        .and_then(|loco| assets::read_file(loco).ok())
+                        .map(|bytes| kit.in_blueprint(&bytes))
+                        .unwrap_or_default(),
+                }],
+            },
+            others: Vec::new(),
+            last_number: 0,
+            shunting: Shunting::default(),
             driver: 0,
             graph,
             shapes,
@@ -175,12 +132,6 @@ impl Train {
             secondary: false,
             line: None,
             track_sounds,
-            trail: vec![ribbon],
-            follower: TrackFollower {
-                ribbon,
-                at: 0.0,
-                forward: true,
-            },
             speed: args.speed,
             cab: load_cab(drive.as_ref(), renderer),
             cab_pose: None,
@@ -201,101 +152,32 @@ impl Train {
     }
 
     /// A train standing on the route, ready to drive.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn standing(
         route: &Route,
         library: &Arc<Library>,
         renderer: &mut Renderer,
         train: &fleet::Train,
         stand: Stand<'_>,
+        others: &[(Consist, fleet::Train)],
         saves: &[JunctionSave],
         throttle: f32,
     ) -> Result<Self> {
         let (graph, shapes, properties, rules, track_sounds, signals, chart) =
             read_track(route, library, saves)?;
-        let mut models: Vec<GpuModel> = Vec::new();
-        let mut loaded: HashMap<&Path, usize> = HashMap::new();
-        let mut plain: HashMap<std::path::PathBuf, usize> = HashMap::new();
-        let mut cars = Vec::new();
-        let kit = lamps::Kit::new(library.clone(), renderer.uploader().clone());
-        let mut couplers = Couplers::default();
-        let mut behind = 0.0;
-        for vehicle in &train.vehicles {
-            let blueprint_bytes = assets::read_file(&vehicle.blueprint).ok();
-            let (root_digits, text_models) = blueprint_bytes
-                .as_deref()
-                .map(|bytes| text_geometry(library, bytes))
-                .unwrap_or_default();
-            let mut text_models = text_models;
-            for child in text_models.iter_mut().filter(|child| child.plain) {
-                // Before the first update, which carries what the scripts showed and hid.
-                let index = match plain.get(&child.path) {
-                    Some(&index) => Some(index),
-                    None => match crate::loader::open_text_model(&child.path, &[], renderer) {
-                        Ok(model) => {
-                            models.push(model);
-                            plain.insert(child.path.clone(), models.len() - 1);
-                            Some(models.len() - 1)
-                        }
-                        Err(error) => {
-                            eprintln!("{}: {error}", child.name);
-                            None
-                        }
-                    },
-                };
-                if let Some(index) = index {
-                    child.pose = Some(models[index].rest_pose());
-                    child.model = Some(index);
-                }
-            }
-            let model = match vehicle.model.as_deref() {
-                Some(path) => match loaded.get(path) {
-                    Some(&index) => Some(index),
-                    None => match open_model(path, &[], renderer) {
-                        Ok((model, _)) => {
-                            models.push(model);
-                            loaded.insert(path, models.len() - 1);
-                            Some(models.len() - 1)
-                        }
-                        Err(error) => {
-                            eprintln!("{error}");
-                            None
-                        }
-                    },
-                },
-                None => None,
-            };
-            cars.push(TrainCar {
-                engine: vehicle.engine,
-                model,
-                flipped: vehicle.flipped,
-                behind: behind + vehicle.length / 2.0,
-                length: vehicle.length,
-                origin: behind
-                    + vehicle.length / 2.0
-                    + if vehicle.flipped {
-                        -vehicle.origin
-                    } else {
-                        vehicle.origin
-                    },
-                pose: None,
-                ends: couplers.ends(library, &vehicle.blueprint, renderer),
-                text_models,
-                root_digits,
-                root_text: None,
-                model_path: vehicle.model.clone(),
-                gear: RunningGear::read(library, &vehicle.blueprint),
-                frames: Vec::new(),
-                slopes: Vec::new(),
-                place: None,
-                views: read_views(library, &vehicle.blueprint),
-                lamps: blueprint_bytes
-                    .as_deref()
-                    .map(|bytes| kit.in_blueprint(bytes))
-                    .unwrap_or_default(),
-            });
-            behind += vehicle.length;
-        }
+        let mut builder = Builder {
+            library,
+            kit: lamps::Kit::new(library.clone(), renderer.uploader().clone()),
+            renderer,
+            models: Vec::new(),
+            loaded: HashMap::new(),
+            plain: HashMap::new(),
+            couplers: Couplers::default(),
+            known: HashMap::new(),
+        };
+        let cars = builder.cars(&train.vehicles);
         // The front of the train, and the ribbons it stands on, back to front.
+        let behind = cars.last().map_or(0.0, |car| car.behind + car.length / 2.0);
         let (follower, trail) = match stand {
             Stand::Spawn(spawn) => {
                 let mut follower = TrackFollower {
@@ -309,32 +191,29 @@ impl Train {
                 (follower, trail)
             }
             Stand::Placed(consist) => {
-                let front = consist.front.ok_or("the train is not on the track")?;
-                let follower = TrackFollower {
-                    ribbon: front.ribbon,
-                    at: front.at,
-                    forward: front.direction != Direction::Backwards,
-                };
-                let rear = consist.rear.map_or(front.ribbon, |rear| rear.ribbon);
-                // Some room past the train's length, as the rear may be just over a node.
-                let trail = graph.way_behind(follower, rear, behind + 100.0);
-                (follower, trail)
+                placed(&graph, consist, behind).ok_or("the train is not on the track")?
             }
         };
-        let vehicles: Vec<_> = train
-            .vehicles
-            .iter()
-            .map(|vehicle| Vehicle {
-                blueprint: vehicle.blueprint.clone(),
-                flipped: vehicle.flipped,
-                number: vehicle.number.clone(),
-            })
-            .collect();
-        let drive = Drive::open_consist(library, &vehicles, train.driver, throttle)?;
+        let vehicles = driven_as(train);
+        let mut drive = Drive::open_consist(library, &vehicles, train.driver, throttle)?;
+        let others = builder.others(others, &graph, &mut drive);
+        let Builder {
+            models, couplers, ..
+        } = builder;
         let mut train = Self {
             models,
             couplers,
-            cars,
+            stock: Stock {
+                number: 0,
+                cars,
+                ends: [follower; 2],
+                follower,
+                trail,
+                awake: true,
+            },
+            last_number: others.len(),
+            others,
+            shunting: Shunting::default(),
             driver: train.driver,
             graph,
             shapes,
@@ -344,8 +223,6 @@ impl Train {
             secondary: false,
             line: None,
             track_sounds,
-            trail,
-            follower,
             speed: 0.0,
             cab: load_cab(Some(&drive), renderer),
             cab_pose: None,
@@ -361,6 +238,20 @@ impl Train {
             chart,
         };
         train.place_cars();
+        for other in 0..train.others.len() {
+            train.settle(other);
+        }
+        // A train the player puts on a spawn point takes the place of what stood there.
+        if matches!(stand, Stand::Spawn(_)) {
+            for other in (0..train.others.len()).rev() {
+                if train.stock.overlaps(&train.others[other], train.rails()) {
+                    train.others.remove(other);
+                    if let Some(drive) = &mut train.drive {
+                        drive.remove_train(other);
+                    }
+                }
+            }
+        }
         train.start_signals(signals, library);
         Ok(train)
     }
@@ -370,9 +261,278 @@ impl Train {
         match &self.drive {
             Some(drive) => (drive.length(), drive.gauges().speed as f32),
             None => (
-                self.cars.iter().map(|car| car.length).sum(),
+                self.stock.cars.iter().map(|car| car.length).sum(),
                 self.speed as f32,
             ),
         }
+    }
+}
+
+impl TrainCar {
+    /// Applies the text its scripts gave it.
+    fn write(
+        &mut self,
+        texts: &HashMap<(String, i32), String>,
+        models: &mut Vec<GpuModel>,
+        renderer: &mut Renderer,
+    ) {
+        let car = self;
+        if let (Some(path), Some(digits), Some(text)) = (
+            car.model_path.as_deref(),
+            (!car.root_digits.is_empty()).then_some(&car.root_digits),
+            texts.get(&(String::new(), 0)),
+        ) && car.root_text.as_ref() != Some(text)
+        {
+            match crate::loader::open_text_model(
+                path,
+                &[Text {
+                    text,
+                    secondary: false,
+                    digits,
+                }],
+                renderer,
+            ) {
+                Ok(model) => {
+                    // Scripts report a change once, so what they hid must stay hidden.
+                    let old = car.model.and_then(|index| models.get(index));
+                    car.pose = old
+                        .zip(car.pose.take())
+                        .map(|(old, pose)| model.take_pose(old, pose));
+                    car.model = Some(models.len());
+                    models.push(model);
+                    car.root_text = Some(text.clone());
+                }
+                Err(error) => eprintln!("vehicle text: {error}"),
+            }
+        }
+        for text_model in &mut car.text_models {
+            // The lights and the like were loaded with the train.
+            if text_model.plain {
+                continue;
+            }
+            let text = texts
+                .get(&(text_model.name.clone(), 0))
+                .or_else(|| {
+                    texts.iter().find_map(|((name, set), text)| {
+                        (*set == 0 && name.eq_ignore_ascii_case(&text_model.name)).then_some(text)
+                    })
+                })
+                .or_else(|| {
+                    (text_model.name.eq_ignore_ascii_case("ExtNumbers"))
+                        .then(|| texts.get(&("ExtNumbers-new".to_owned(), 0)))
+                        .flatten()
+                });
+            let Some(text) = text else {
+                continue;
+            };
+            if text_model.text.as_ref() == Some(text) {
+                continue;
+            }
+            match crate::loader::open_text_model(
+                &text_model.path,
+                &[Text {
+                    text,
+                    secondary: false,
+                    digits: &text_model.digits,
+                }],
+                renderer,
+            ) {
+                Ok(model) => {
+                    let index = models.len();
+                    models.push(model);
+                    text_model.model = Some(index);
+                    text_model.text = Some(text.clone());
+                }
+                Err(error) => {
+                    eprintln!("{} text: {error}", text_model.name)
+                }
+            }
+        }
+    }
+}
+
+/// Where a scenario has a train of this length: its front, and the ribbons under it.
+fn placed(
+    graph: &TrackGraph,
+    consist: &Consist,
+    length: f32,
+) -> Option<(TrackFollower, Vec<Guid>)> {
+    let front = consist.front.as_ref()?;
+    let follower = TrackFollower {
+        ribbon: front.ribbon,
+        at: front.at,
+        forward: front.direction != Direction::Backwards,
+    };
+    graph.length(front.ribbon)?;
+    let rear = consist
+        .rear
+        .as_ref()
+        .map_or(front.ribbon, |rear| rear.ribbon);
+    // Some room past the train's length, as the rear may be just over a node.
+    let trail = graph.way_behind(follower, rear, length + 100.0);
+    Some((follower, trail))
+}
+
+fn driven_as(train: &fleet::Train) -> Vec<Vehicle> {
+    let vehicles = train.vehicles.iter().map(|vehicle| Vehicle {
+        blueprint: vehicle.blueprint.clone(),
+        flipped: vehicle.flipped,
+        number: vehicle.number.clone(),
+    });
+    vehicles.collect()
+}
+
+/// Loads the vehicles of trains, each kind and model once.
+struct Builder<'a> {
+    library: &'a Arc<Library>,
+    renderer: &'a mut Renderer,
+    kit: lamps::Kit,
+    models: Vec<GpuModel>,
+    loaded: HashMap<std::path::PathBuf, Option<usize>>,
+    plain: HashMap<std::path::PathBuf, Option<usize>>,
+    couplers: Couplers,
+    /// A car of each blueprint, facing forwards.
+    known: HashMap<std::path::PathBuf, TrainCar>,
+}
+
+impl Builder<'_> {
+    /// The cars of a train, one behind the other.
+    fn cars(&mut self, vehicles: &[fleet::Placed]) -> Vec<TrainCar> {
+        let mut behind = 0.0;
+        let cars = vehicles.iter().map(|vehicle| {
+            let mut car = match self.known.get(&vehicle.blueprint) {
+                Some(car) => car.clone(),
+                None => {
+                    let car = self.car(vehicle);
+                    self.known.insert(vehicle.blueprint.clone(), car.clone());
+                    car
+                }
+            };
+            let middle = behind + vehicle.length / 2.0;
+            let origin = middle
+                + if vehicle.flipped {
+                    -vehicle.origin
+                } else {
+                    vehicle.origin
+                };
+            car.flipped = vehicle.flipped;
+            (car.behind, car.origin) = (middle, origin);
+            car.closed = [middle, origin];
+            behind += vehicle.length;
+            car
+        });
+        cars.collect()
+    }
+
+    fn car(&mut self, vehicle: &fleet::Placed) -> TrainCar {
+        let library = self.library;
+        let bytes = assets::read_file(&vehicle.blueprint).ok();
+        let (root_digits, mut text_models) = bytes
+            .as_deref()
+            .map(|bytes| {
+                let seated = VehicleBlueprint::read(bytes)
+                    .is_ok_and(|car| library.find_model(&car.passenger_interior).is_some());
+                text_geometry(library, bytes, seated)
+            })
+            .unwrap_or_default();
+        for child in text_models.iter_mut().filter(|child| child.plain) {
+            // Before the first update, which carries what the scripts showed and hid.
+            let index = match self.plain.get(&child.path) {
+                Some(&index) => index,
+                None => {
+                    let model = crate::loader::open_text_model(&child.path, &[], self.renderer);
+                    let index = model
+                        .inspect_err(|error| eprintln!("{}: {error}", child.name))
+                        .ok()
+                        .map(|model| {
+                            self.models.push(model);
+                            self.models.len() - 1
+                        });
+                    self.plain.insert(child.path.clone(), index);
+                    index
+                }
+            };
+            if let Some(index) = index {
+                child.pose = Some(self.models[index].rest_pose());
+                child.model = Some(index);
+            }
+        }
+        let model = vehicle.model.as_ref().and_then(|path| {
+            if let Some(&index) = self.loaded.get(path) {
+                return index;
+            }
+            let index = open_model(path, &[], self.renderer)
+                .inspect_err(|error| eprintln!("{error}"))
+                .ok()
+                .map(|(model, _)| {
+                    self.models.push(model);
+                    self.models.len() - 1
+                });
+            self.loaded.insert(path.clone(), index);
+            index
+        });
+        TrainCar {
+            engine: vehicle.engine,
+            model,
+            flipped: false,
+            behind: 0.0,
+            length: vehicle.length,
+            origin: 0.0,
+            closed: [0.0; 2],
+            pose: None,
+            ends: self
+                .couplers
+                .ends(library, &vehicle.blueprint, self.renderer),
+            text_models,
+            root_digits,
+            root_text: None,
+            model_path: vehicle.model.clone(),
+            gear: RunningGear::read(library, &vehicle.blueprint),
+            frames: Vec::new(),
+            slopes: Vec::new(),
+            place: None,
+            views: read_views(library, &vehicle.blueprint),
+            lamps: bytes
+                .as_deref()
+                .map(|bytes| self.kit.in_blueprint(bytes))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The scenario's other trains, given to the drive too. Those not on the track are left out.
+    fn others(
+        &mut self,
+        trains: &[(Consist, fleet::Train)],
+        graph: &TrackGraph,
+        drive: &mut Drive,
+    ) -> Vec<Stock> {
+        let vehicles: Vec<_> = trains.iter().map(|(_, train)| driven_as(train)).collect();
+        let on_track: Vec<_> = trains
+            .iter()
+            .zip(vehicles)
+            .filter_map(|((consist, train), vehicles)| {
+                let length = train.vehicles.iter().map(|vehicle| vehicle.length).sum();
+                let place = placed(graph, consist, length);
+                if place.is_none() {
+                    eprintln!("a train is left out: it is not on the track");
+                }
+                Some((train, vehicles, place?))
+            })
+            .collect();
+        let (vehicles, places): (Vec<_>, Vec<_>) = on_track
+            .into_iter()
+            .map(|(train, vehicles, place)| (vehicles, (train, place)))
+            .unzip();
+        let there = drive.add_trains(&vehicles);
+        let opened = places.into_iter().zip(there).filter(|(_, there)| *there);
+        let stocks = opened.zip(1..).map(|(((train, place), _), number)| Stock {
+            number,
+            cars: self.cars(&train.vehicles),
+            ends: [place.0; 2],
+            follower: place.0,
+            trail: place.1,
+            awake: false,
+        });
+        stocks.collect()
     }
 }

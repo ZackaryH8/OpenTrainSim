@@ -33,21 +33,29 @@ usage: viewer [options]                    choose a route and train in the windo
   --consist TRAIN.bin        on a route, start this ready-made train (from a pack's PreLoad folder)
                              at a spawn point, and drive it. Without --consist, --scenario and
                              --loco, a menu in the window picks a scenario, a start and a train
+  --number NUMBER            with --consist: the running number of the vehicle driven, with any options its
+                             script reads from it (e.g. \"365533;D=KGX;GSMR=1\")
   --scenario NAME            on a route, the scenario, by the start of its folder name (the
                              first that fits). Without --consist, drive the train it has placed
                              for the player
   --spawn N                  with --consist: which spawn point of the scenario, from 0 (0)
   --clock HH:MM              with --consist or --scenario: the time of day to start at, not the scenario's
+  --season NAME              with --scenario: spring, summer, autumn or winter, not the scenario's
+  --weather NAME             with --scenario: clear, overcast, rain, storm, cloudy, foggy or snow, not
+                             the scenario's
   --view NAME                the camera to start with: cab, front, headout, rear, trackside,
                              passenger, coupling, yard or free. A driven train starts in the cab
   --keys KEY@START+HOLD,...  with --screenshot: press these keys (A, Shift+W, Ctrl+D, Space...) START seconds
                              in and hold them HOLD seconds (0.2); --time is how long it runs
+  --clicks X,Y@START+HOLD;... with --screenshot: hold the mouse on these points of the cab in the picture
+                             (pixels from the top left), as --keys does keys. Arrows among the --keys
+                             are pressed first, to change seat
   --throttle 0..1            the throttle to start with when driving (0)
   --time SECONDS             start animated textures this far in
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
   --hud full|minimal|off     which HUD a driven train starts with (full)
   --screenshot FILE.png      save one picture instead of opening a window
-  --ui setup|pause|settings|controls|map
+  --ui setup|pause|settings|controls|map|tasks
                              with --screenshot: the screen of the interface to show
 
 Cameras, with the game's keys: 1 cab, 2 outside the front, Shift+2 head out of the window,
@@ -60,7 +68,8 @@ Right / Up pick the side, Down zooms away, Control steps along the train; overhe
 fly, with Control Up / Down rise and sink.
 G switches the next points ahead of the train, Shift+G the next behind it. Tab asks to pass the
 signal ahead at danger. 9 opens and closes the route map: drag to move it, the wheel zooms, a
-click on points switches them, a right click closes it.
+click on points switches them, a right click closes it. F1 opens and closes the list of stops
+and other tasks, with the briefing and buttons for what can be done.
 Driving: the keys of the train's own input mapper, such as A / D for the throttle and brake and
 W / S for the reverser. In the cab, point at a lever or switch to see its name, click a button or
 switch, and drag a lever with the left button.
@@ -85,6 +94,8 @@ pub struct Args {
     pub set: Vec<(String, f32)>,
     /// Keys to press while a screenshot's time runs: (key, modifiers, start, hold) in seconds.
     pub keys: Vec<ScriptedKey>,
+    /// Points of the picture to click while a screenshot's time runs.
+    pub clicks: Vec<ScriptedClick>,
     pub time: f64,
     pub train: Option<PathBuf>,
     /// Metres per second.
@@ -97,10 +108,16 @@ pub struct Args {
     pub consist: Option<PathBuf>,
     /// The start of a scenario folder's name.
     pub scenario: Option<String>,
+    /// The running number of the vehicle driven in `consist`.
+    pub number: Option<String>,
     /// Which spawn point of the scenario.
     pub spawn: usize,
     /// The time of day to start at, seconds since midnight.
     pub clock: Option<u32>,
+    /// `SEASON_...`, instead of the scenario's.
+    pub season: Option<&'static str>,
+    /// Blueprint path of the weather, in the game's core pack.
+    pub weather: Option<&'static str>,
     pub screenshot: Option<PathBuf>,
     /// The camera to start with.
     pub view: Option<View>,
@@ -122,6 +139,28 @@ pub struct ScriptedKey {
     pub modifiers: world::Modifiers,
     pub start: f64,
     pub hold: f64,
+}
+
+/// A point of the picture held with the mouse at a set time of a screenshot run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptedClick {
+    /// Pixels from the top left.
+    pub at: [f32; 2],
+    pub start: f64,
+    pub hold: f64,
+}
+
+fn parse_click(text: &str) -> Result<ScriptedClick, String> {
+    let wrong = || format!("--clicks needs X,Y@START+HOLD, not {text:?}");
+    let (at, timing) = text.split_once('@').ok_or_else(wrong)?;
+    let (x, y) = at.split_once(',').ok_or_else(wrong)?;
+    let (start, hold) = timing.split_once('+').unwrap_or((timing, "0.2"));
+    let number = |text| parse_number("--clicks", text);
+    Ok(ScriptedClick {
+        at: [number(x)? as f32, number(y)? as f32],
+        start: number(start)?,
+        hold: number(hold)?,
+    })
 }
 
 fn parse_key(text: &str) -> Result<ScriptedKey, String> {
@@ -190,11 +229,15 @@ pub const FOV: f32 = BASE_FOV;
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
     let (mut poses, mut set, mut keys) = (Vec::new(), Vec::new(), Vec::new());
+    let mut clicks = Vec::new();
+    let mut number = None;
     let (mut panel, mut view, mut hud) = (8787, None, Mode::Full);
     let (mut time, mut distance) = (0.0, 4000.0);
     let (mut train, mut speed, mut loco, mut throttle) = (None, 20.0, None, 0.0);
     let (mut consist, mut scenario, mut spawn) = (None, None, 0);
     let (mut clock, mut ui) = (None, None);
+    let mut season = None;
+    let mut weather = None;
     let (mut hud_given, mut distance_given) = (false, false);
     let (mut set_fov, mut antialiasing) = (None, None);
     while let Some(arg) = args.next() {
@@ -224,6 +267,11 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                     keys.push(parse_key(text)?);
                 }
             }
+            "--clicks" => {
+                for text in value()?.split(';') {
+                    clicks.push(parse_click(text)?);
+                }
+            }
             "--anim" => {
                 let text = value()?;
                 let (file, seconds) = match text.rsplit_once('@') {
@@ -248,6 +296,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                 throttle = parse_number("--throttle", &value()?)?.clamp(0.0, 1.0) as f32
             }
             "--clock" => clock = Some(parse_clock(&value()?)?),
+            "--season" => season = Some(parse_season(&value()?)?),
+            "--weather" => weather = Some(parse_weather(&value()?)?),
             "--view" => {
                 let text = value()?;
                 view = Some(
@@ -260,6 +310,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             }
             "--loco" => loco = Some(value()?.into()),
             "--consist" => consist = Some(value()?.into()),
+            "--number" => number = Some(value()?),
             "--scenario" => scenario = Some(value()?),
             "--spawn" => spawn = parse_number("--spawn", &value()?)?.max(0.0) as usize,
             "--panel" => {
@@ -270,7 +321,9 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             }
             "--ui" => {
                 let text = value()?;
-                if !["setup", "pause", "settings", "controls", "map"].contains(&text.as_str()) {
+                if !["setup", "pause", "settings", "controls", "map", "tasks"]
+                    .contains(&text.as_str())
+                {
                     return Err(format!("--ui does not have a screen called {text:?}"));
                 }
                 ui = Some(text);
@@ -319,6 +372,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         poses,
         set,
         keys,
+        clicks,
+        number,
         time,
         train,
         speed,
@@ -328,6 +383,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         scenario,
         spawn,
         clock,
+        season,
+        weather,
         screenshot,
         view,
         hud,
@@ -351,6 +408,34 @@ pub fn parse_fov(text: &str) -> Option<f32> {
         .filter_map(|end| text.get(..end)?.parse::<f32>().ok())
         .next()?;
     (number > 0.0 && number < 180.0).then_some(number)
+}
+
+fn parse_season(text: &str) -> Result<&'static str, String> {
+    match text {
+        "spring" => Ok("SEASON_SPRING"),
+        "summer" => Ok("SEASON_SUMMER"),
+        "autumn" => Ok("SEASON_AUTUMN"),
+        "winter" => Ok("SEASON_WINTER"),
+        _ => Err(format!(
+            "--season is spring, summer, autumn or winter, not {text:?}"
+        )),
+    }
+}
+
+/// The weathers the game's menus offer.
+fn parse_weather(text: &str) -> Result<&'static str, String> {
+    match text {
+        "clear" => Ok(r"Weather\SL_Clear.xml"),
+        "overcast" => Ok(r"Weather\SL_Overcast.xml"),
+        "rain" => Ok(r"Weather\SL_Raining.xml"),
+        "storm" => Ok(r"Weather\SL_Stormy.xml"),
+        "cloudy" => Ok(r"Weather\SL_Cloudy.xml"),
+        "foggy" => Ok(r"Weather\SL_Foggy.xml"),
+        "snow" => Ok(r"Weather\SL_Snowing.xml"),
+        _ => Err(format!(
+            "--weather is clear, overcast, rain, storm, cloudy, foggy or snow, not {text:?}"
+        )),
+    }
 }
 
 /// `HH:MM` as seconds since midnight.
@@ -400,6 +485,20 @@ mod tests {
 
     fn parsed(line: &str) -> Result<Option<Args>, String> {
         parse(line.split(' ').map(str::to_owned))
+    }
+
+    #[test]
+    fn reads_clicks() {
+        let args = parsed("a.GeoPcDx --clicks 640,360@2+0.5;10,20@3")
+            .unwrap()
+            .unwrap();
+        let click = |at, start, hold| ScriptedClick { at, start, hold };
+        let wanted = [
+            click([640.0, 360.0], 2.0, 0.5),
+            click([10.0, 20.0], 3.0, 0.2),
+        ];
+        assert_eq!(args.clicks, wanted);
+        assert!(parsed("a.GeoPcDx --clicks 640@2").is_err());
     }
 
     #[test]
@@ -475,5 +574,21 @@ mod tests {
         let to_centre = DVec3::new(0.0, 2.0, 0.0) - camera.position;
         assert!(to_centre.normalize().dot(camera.forward().as_dvec3()) > 0.999);
         assert!(camera.position.x > 0.0 && camera.position.z > 0.0);
+    }
+
+    #[test]
+    fn reads_a_weather() {
+        let weather = |line: &str| parsed(line).unwrap().unwrap().weather;
+        assert_eq!(weather("a --weather rain"), Some(r"Weather\SL_Raining.xml"));
+        assert_eq!(weather("a"), None);
+        assert!(parsed("a --weather mud").is_err());
+    }
+
+    #[test]
+    fn reads_a_season() {
+        let season = |line: &str| parsed(line).unwrap().unwrap().season;
+        assert_eq!(season("a --season winter"), Some("SEASON_WINTER"));
+        assert_eq!(season("a"), None);
+        assert!(parsed("a --season mud").is_err());
     }
 }

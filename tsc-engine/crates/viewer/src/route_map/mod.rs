@@ -9,7 +9,7 @@ mod chart;
 mod layout;
 mod scene;
 mod screen;
-mod tasks;
+pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -44,7 +44,7 @@ const HELD_HALF_LIFE: f64 = 0.7;
 const LET_GO_LOSS: f64 = 100.0;
 const FRAMES: f64 = 60.0;
 
-/// A vehicle of the player's train.
+/// A vehicle of a train.
 #[derive(Debug, Clone, Copy)]
 pub struct Vehicle {
     pub at: [f64; 2],
@@ -60,6 +60,8 @@ pub struct Live<'a> {
     pub graph: &'a TrackGraph,
     pub signals: Option<&'a Signals>,
     pub vehicles: Vec<Vehicle>,
+    /// The vehicles of the other trains.
+    pub others: Vec<Vehicle>,
     /// Which of the vehicles the player drives.
     pub driver: usize,
     pub front: TrackFollower,
@@ -210,7 +212,13 @@ impl RouteMap {
         self.view.set_size(size);
         self.rows = live.timetable.map_or_else(Vec::new, |timetable| {
             let places = &live.chart.places;
-            tasks::rows(timetable.progress(), places, &live.service, &self.words)
+            tasks::rows(
+                timetable.progress(),
+                places,
+                &live.service,
+                &self.words,
+                false,
+            )
         });
         let pending = |row: &Row| row.state == State::Pending;
         self.selected = self.rows.iter().position(pending);

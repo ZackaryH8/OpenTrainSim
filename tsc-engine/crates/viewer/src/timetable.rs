@@ -12,11 +12,18 @@
 //! one, else [`LOADING`].
 //! ASSUMPTION(Q78): the entity time of fuel and freight stops, which ignore `Duration`, is not
 //! read: they take [`LOADING`].
+//!
+//! Coupling jobs are done when the vehicles have been in the right trains at the right place for
+//! [`SETTLED`] ([`crate::marshalling`]), in any order unless the job sets one.
 //! ASSUMPTION(Q92): arriving late does not fail a stop, and doors left open do not end it.
 
 use std::collections::HashMap;
 
+use crate::marshalling::Progress;
 use world::{Instruction, InstructionKind, LocalisedText, Target};
+
+/// Seconds the vehicles of a coupling job have to be as asked before it counts.
+const SETTLED: f64 = 1.0;
 
 /// Seconds passenger loading takes at least.
 const LOADING: f64 = 35.0;
@@ -28,6 +35,8 @@ pub struct Observation<'a> {
     pub on: &'a dyn Fn(&str) -> bool,
     /// Whether a door is open; `None` if the driver has no door control.
     pub doors_open: Option<bool>,
+    /// How far a coupling job has got, given those of the same instruction that are done.
+    pub coupled: &'a dyn Fn(&Target, &[&Target]) -> Progress,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,17 +57,17 @@ pub struct Objective {
     pub entity: String,
     /// What to do once there.
     pub doing: Option<String>,
-    /// Seconds since midnight; 0 if not timed.
-    pub due: i32,
+    /// When to be there, seconds after the scenario's start, if it is timed.
+    pub due: Option<f32>,
 }
 
 fn must_stop(target: &Target) -> bool {
     !target.waypoint && target.min_speed == 0
 }
 
-/// How far a passenger stop has got.
+/// How far a stop has got.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Stage {
+pub enum Stage {
     /// Not on the marker yet.
     Approaching,
     /// On the marker, still moving.
@@ -84,6 +93,8 @@ pub struct Timetable {
     /// Seconds a trigger has waited, or loading has taken.
     waited: f64,
     stage: Stage,
+    /// Seconds each target of a coupling job has been as asked.
+    settled: Vec<f64>,
     /// The wait time of each marker, seconds.
     waits: HashMap<String, i32>,
     /// How each target of each instruction went. `None` until it is over.
@@ -104,6 +115,7 @@ impl Timetable {
             target: 0,
             waited: 0.0,
             stage: Stage::Approaching,
+            settled: Vec::new(),
             waits,
         }
     }
@@ -112,6 +124,12 @@ impl Timetable {
     pub fn progress(&self) -> impl Iterator<Item = (&Instruction, &[Option<bool>])> {
         let results = self.results.iter().map(Vec::as_slice);
         self.instructions.iter().zip(results)
+    }
+
+    /// Whether the instruction being worked on is a coupling job.
+    pub fn is_shunting(&self) -> bool {
+        let instruction = self.instructions.get(self.current);
+        instruction.is_some_and(|i| i.kind == InstructionKind::ConsistOperations)
     }
 
     fn loading_time(&self) -> f64 {
@@ -137,20 +155,29 @@ impl Timetable {
         let Some(instruction) = self.instructions.get(self.current) else {
             return Vec::new();
         };
+        if instruction.kind == InstructionKind::ConsistOperations {
+            return self.shunting(seconds, see);
+        }
         let target = instruction.targets.get(self.target);
         let there = |stop: bool| {
             target.is_none_or(|target| (see.on)(&target.entity) && (see.stopped || !stop))
         };
+        // Passenger stops go through theirs below.
+        if instruction.kind != InstructionKind::PickUpPassengers {
+            self.stage = match target {
+                Some(target) if (see.on)(&target.entity) && see.stopped => Stage::Stopped,
+                Some(target) if (see.on)(&target.entity) => Stage::Arrived,
+                _ => Stage::Approaching,
+            };
+        }
         let reached = match instruction.kind {
             InstructionKind::Trigger { .. } => {
                 self.waited += seconds;
                 self.waited > f64::from(instruction.delay_seconds)
             }
-            // ASSUMPTION(Q80): coupling work is done by stopping, as coupling is not
-            // simulated.
-            InstructionKind::StopAt | InstructionKind::ConsistOperations => {
-                there(target.is_some_and(must_stop))
-            }
+            InstructionKind::StopAt => there(target.is_some_and(must_stop)),
+            // Above.
+            InstructionKind::ConsistOperations => return Vec::new(),
             InstructionKind::PickUpPassengers => {
                 let here = target.is_none_or(|target| (see.on)(&target.entity));
                 match self.passengers(seconds, here, see, loading_time) {
@@ -171,6 +198,72 @@ impl Timetable {
             return Vec::new();
         }
         self.finish(true)
+    }
+
+    /// One tick of a coupling job.
+    fn shunting(&mut self, seconds: f64, see: &Observation<'_>) -> Vec<Outcome> {
+        let Some(instruction) = self.instructions.get(self.current) else {
+            return Vec::new();
+        };
+        let targets = &instruction.targets;
+        self.settled.resize(targets.len(), 0.0);
+        let over: Vec<bool> = (0..targets.len()).map(|at| self.is_over(at)).collect();
+        let done = targets.iter().zip(&over).filter(|(_, over)| **over);
+        let done: Vec<&Target> = done.map(|(target, _)| target).collect();
+        let mut finished = None;
+        let mut stage = Stage::Approaching;
+        // The game goes through them from the last.
+        for at in (0..targets.len()).rev() {
+            if over[at] || instruction.in_order && at != self.target {
+                continue;
+            }
+            let progress = (see.coupled)(&targets[at], &done);
+            if progress == Progress::Done {
+                self.settled[at] += seconds;
+                if self.settled[at] > SETTLED {
+                    finished = finished.or(Some(at));
+                }
+            } else {
+                self.settled[at] = 0.0;
+            }
+            if at == self.target {
+                stage = match progress {
+                    Progress::NotYet if !(see.on)(&targets[at].entity) => Stage::Approaching,
+                    Progress::NotYet => Stage::Arrived,
+                    Progress::Reached | Progress::Done => Stage::Stopped,
+                };
+            }
+        }
+        // An instruction with nothing to do is done.
+        if targets.is_empty() {
+            return self.finish(true);
+        }
+        self.stage = stage;
+        let Some(at) = finished else {
+            return Vec::new();
+        };
+        if let Some(result) = self.results[self.current].get_mut(at) {
+            *result = Some(true);
+        }
+        // On to the first that is left, or the next instruction.
+        let left = (0..targets.len()).find(|&at| !self.is_over(at));
+        match left {
+            Some(left) => {
+                self.target = left;
+                self.stage = Stage::Approaching;
+                Vec::new()
+            }
+            None => {
+                self.target = targets.len() - 1;
+                self.finish(true)
+            }
+        }
+    }
+
+    /// Whether this target of the current instruction is over.
+    fn is_over(&self, target: usize) -> bool {
+        let results = self.results.get(self.current);
+        results.and_then(|results| results.get(target)) != Some(&None)
     }
 
     /// One tick of a passenger stop.
@@ -217,6 +310,7 @@ impl Timetable {
             return Vec::new();
         };
         self.waited = 0.0;
+        self.settled.clear();
         self.stage = Stage::Approaching;
         if let Some(results) = self.results.get_mut(self.current) {
             // ASSUMPTION(Q107): what a failed instruction had left to do fails with it.
@@ -246,37 +340,83 @@ impl Timetable {
         outcomes
     }
 
-    /// The next place to go, looking past triggers. `doors` is the key that works them.
+    /// The target being worked on, and how far that has got.
+    pub fn current(&self) -> Option<(&Instruction, &Target, Stage)> {
+        let instruction = self.instructions.get(self.current)?;
+        Some((
+            instruction,
+            instruction.targets.get(self.target)?,
+            self.stage,
+        ))
+    }
+
+    /// The next target to go to, looking past triggers: its instruction, and which of its targets.
+    pub fn next(&self) -> Option<(usize, usize)> {
+        let left = self.instructions.iter().enumerate().skip(self.current);
+        left.map(|(index, instruction)| {
+            let at = if index == self.current {
+                self.target
+            } else {
+                0
+            };
+            (index, at, instruction.targets.len())
+        })
+        .find_map(|(index, at, count)| (at < count).then_some((index, at)))
+    }
+
+    /// Whether this target is still to do.
+    pub fn is_pending(&self, (instruction, target): (usize, usize)) -> bool {
+        let results = self.results.get(instruction);
+        results.and_then(|results| results.get(target)) == Some(&None)
+    }
+
+    /// The next place to go. `doors` is the key that works them.
     pub fn objective(&self, doors: Option<&str>) -> Option<Objective> {
-        let (instruction, target) = self
-            .instructions
-            .iter()
-            .enumerate()
-            .skip(self.current)
-            .find_map(|(index, instruction)| {
-                let at = if index == self.current {
-                    self.target
-                } else {
-                    0
-                };
-                Some((instruction, instruction.targets.get(at)?))
-            })?;
-        let (action, doing, due) = match instruction.kind {
+        self.objective_at(self.next()?, doors)
+    }
+
+    /// The same for any of the targets.
+    pub fn objective_at(
+        &self,
+        (index, at): (usize, usize),
+        doors: Option<&str>,
+    ) -> Option<Objective> {
+        let instruction = self.instructions.get(index)?;
+        let target = instruction.targets.get(at)?;
+        let current = (index, at) == (self.current, self.target);
+        let (action, doing) = match instruction.kind {
             InstructionKind::PickUpPassengers => {
                 let left = (self.loading_time() - self.waited).max(0.0);
-                let loading = self.stage == Stage::Loading;
+                let loading = current && self.stage == Stage::Loading;
                 let doing = match doors {
                     _ if loading && left > 0.0 => format!("Loading: {left:.0} s"),
                     Some(key) if loading => format!("Close the doors ({key})"),
                     Some(key) => format!("Stop and open the doors ({key})"),
                     None => "Stop to load passengers".to_owned(),
                 };
-                ("Call at", Some(doing), instruction.arrive)
+                ("Call at", Some(doing))
             }
-            InstructionKind::PickUpFuelOrFreight => ("Load at", None, instruction.arrive),
-            _ if !must_stop(target) => ("Pass", None, instruction.arrive),
-            _ => ("Stop at", None, instruction.arrive),
+            InstructionKind::PickUpFuelOrFreight => ("Load at", None),
+            InstructionKind::ConsistOperations => {
+                let count = target.vehicles.len();
+                let doing = |what: &str| {
+                    let vehicles = if count == 1 { "vehicle" } else { "vehicles" };
+                    Some(format!("{what} {count} {vehicles}"))
+                };
+                match target.operation.as_str() {
+                    "AddToFront" => ("Couple at", doing("Add to the front:")),
+                    "AddToBack" => ("Couple at", doing("Add to the back:")),
+                    "DropOffRailVehicle" => ("Uncouple at", doing("Drop off")),
+                    "Marshall" => ("Marshall at", doing("Make one train of")),
+                    _ => ("Stop at", None),
+                }
+            }
+            _ if !must_stop(target) => ("Pass", None),
+            _ => ("Stop at", None),
         };
+        let due = target
+            .timetabled
+            .then_some(target.due - target.duration as f32);
         Some(Objective {
             action,
             place: target.name.clone(),
@@ -332,6 +472,7 @@ mod tests {
             success_event: event.into(),
             failure_event: String::new(),
             delay_seconds: 2,
+            in_order: true,
             active: true,
             arrive: 0,
             depart: 0,
@@ -345,6 +486,7 @@ mod tests {
                 stopped,
                 on: &|name| name == on,
                 doors_open: doors,
+                coupled: &|_, _| Progress::NotYet,
             },
         )
     }
@@ -400,6 +542,65 @@ mod tests {
         assert_eq!(stop(90).loading_time(), 90.0);
     }
 
+    /// Runs a second and a half with these targets as asked.
+    fn couple(t: &mut Timetable, done: &[&str]) -> Vec<Outcome> {
+        let coupled = |target: &Target, _: &[&Target]| {
+            if done.contains(&target.entity.as_str()) {
+                Progress::Done
+            } else {
+                Progress::NotYet
+            }
+        };
+        let see = Observation {
+            stopped: true,
+            on: &|_| true,
+            doors_open: None,
+            coupled: &coupled,
+        };
+        let mut outcomes = t.update(0.75, &see);
+        outcomes.extend(t.update(0.75, &see));
+        outcomes
+    }
+
+    #[test]
+    fn coupling_jobs_need_the_vehicles_where_they_belong() {
+        let targets = vec![target("A", false), target("B", false)];
+        let mut job = instruction(InstructionKind::ConsistOperations, "end", targets);
+        let mut t = Timetable::new(std::slice::from_ref(&job), HashMap::new());
+        // Standing there is not enough, and B has to wait for A.
+        assert!(couple(&mut t, &[]).is_empty());
+        assert!(couple(&mut t, &["B"]).is_empty());
+        assert!(t.is_pending((0, 1)));
+        assert!(couple(&mut t, &["A"]).is_empty());
+        assert!(!t.is_pending((0, 0)));
+        assert_eq!(couple(&mut t, &["B"]), vec![Outcome::Event("end".into())]);
+        // In any order.
+        job.in_order = false;
+        let mut t = Timetable::new(&[job], HashMap::new());
+        assert!(couple(&mut t, &["B"]).is_empty());
+        assert!(!t.is_pending((0, 1)));
+        assert_eq!(t.next(), Some((0, 0)));
+        assert_eq!(couple(&mut t, &["A"]), vec![Outcome::Event("end".into())]);
+        assert_eq!(t.next(), None);
+    }
+
+    #[test]
+    fn vehicles_have_to_stay_a_second() {
+        let targets = vec![target("A", false)];
+        let job = instruction(InstructionKind::ConsistOperations, "end", targets);
+        let mut t = Timetable::new(&[job], HashMap::new());
+        for progress in [Progress::Done, Progress::Reached, Progress::Done] {
+            let see = Observation {
+                stopped: true,
+                on: &|_| false,
+                doors_open: None,
+                coupled: &|_, _| progress,
+            };
+            assert!(t.update(0.9, &see).is_empty());
+            assert_eq!(t.current().unwrap().2, Stage::Stopped);
+        }
+    }
+
     #[test]
     fn loading_starts_when_a_door_opens() {
         let mut t = stop(0);
@@ -415,6 +616,39 @@ mod tests {
             see(&mut t, true, "B", Some(false)),
             vec![Outcome::Event("end".into())]
         );
+    }
+
+    #[test]
+    fn only_a_timed_stop_is_due() {
+        let mut timed = target("A", true);
+        (timed.timetabled, timed.due, timed.duration) = (true, 300.0, 60);
+        let mut plain = target("B", true);
+        plain.due = 300.0;
+        let stops = instruction(InstructionKind::StopAt, "", vec![timed, plain]);
+        let t = Timetable::new(&[stops], HashMap::new());
+        assert_eq!(t.objective_at((0, 0), None).unwrap().due, Some(240.0));
+        assert_eq!(t.objective_at((0, 1), None).unwrap().due, None);
+    }
+
+    #[test]
+    fn any_target_can_be_asked_about() {
+        let mut t = Timetable::new(
+            &[
+                instruction(InstructionKind::StopAt, "", vec![target("A", true)]),
+                instruction(InstructionKind::StopAt, "", vec![target("B", false)]),
+            ],
+            HashMap::new(),
+        );
+        assert_eq!(t.next(), Some((0, 0)));
+        assert_eq!(t.objective_at((1, 0), None).unwrap().place, "B");
+        see(&mut t, false, "A", None);
+        assert_eq!(t.next(), Some((1, 0)));
+        assert!(!t.is_pending((0, 0)));
+        assert!(t.is_pending((1, 0)));
+        assert!(!t.is_pending((7, 0)));
+        // At the marker and still moving.
+        see(&mut t, false, "B", None);
+        assert_eq!(t.current().unwrap().2, Stage::Arrived);
     }
 
     #[test]

@@ -11,9 +11,11 @@ mod cursor;
 mod dash;
 mod drive;
 mod fleet;
+mod frontend;
 mod hud;
 mod lamps;
 mod loader;
+mod marshalling;
 mod panel;
 mod place;
 mod placed_sound;
@@ -25,6 +27,7 @@ mod scenery;
 mod screenshot;
 mod signals;
 mod surroundings;
+mod task_list;
 mod timbers;
 mod timetable;
 mod track;
@@ -46,8 +49,31 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Err(message) => return Err(format!("{message}\n\n{}", args::USAGE).into()),
     };
+    use_chosen_game_dir();
     match &args.screenshot {
         Some(output) => screenshot::run(&args, output),
-        None => window::run(&args),
+        None => window::run(&args).inspect_err(|error| report(&error.to_string())),
+    }
+}
+
+/// The folder chosen in the program, unless `RAILWORKS_DIR` says otherwise or it has gone.
+fn use_chosen_game_dir() {
+    if std::env::var_os("RAILWORKS_DIR").is_some() {
+        return;
+    }
+    let chosen = std::path::PathBuf::from(ui::settings::Settings::load().game);
+    if world::is_game_dir(&chosen) {
+        world::set_install_dir(chosen);
+    }
+}
+
+/// On Windows the console closes with the program, so a failure is also shown in a box.
+fn report(message: &str) {
+    if cfg!(windows) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("OpenTrainSim")
+            .set_description(message)
+            .show();
     }
 }

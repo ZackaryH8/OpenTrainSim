@@ -3,6 +3,7 @@
 
 mod catalog;
 mod draw;
+mod folder;
 mod pictures;
 pub mod settings;
 mod setup;
@@ -16,6 +17,7 @@ use winit::keyboard::KeyCode;
 use catalog::Catalog;
 pub use catalog::{ScenarioItem, read_scenarios};
 use draw::*;
+use folder::Folder;
 pub use pictures::Pictures;
 use settings::Settings;
 use setup::Setup;
@@ -33,6 +35,8 @@ pub enum Screen {
     Settings,
     Controls,
     Loading,
+    /// Asking where the game is.
+    Folder,
 }
 
 /// What the program has to do for the interface.
@@ -43,6 +47,10 @@ pub enum Request {
     Quit,
     /// The settings changed.
     Apply,
+    /// Show the system's folder chooser.
+    Browse,
+    /// Start again, on the game folder just chosen.
+    Restart,
 }
 
 pub struct Ui {
@@ -64,6 +72,7 @@ pub struct Ui {
     wheel: f32,
     /// The route being loaded.
     loading: String,
+    folder: Folder,
 }
 
 const PAUSE: [(&str, Hit); 5] = [
@@ -91,12 +100,51 @@ impl Ui {
             cursor: 0,
             wheel: 0.0,
             loading: String::new(),
+            folder: Folder::default(),
         }
+    }
+
+    /// Asks for the game's folder. `first` when there is none to go back to.
+    pub fn ask_folder(&mut self, first: bool) {
+        self.folder = Folder {
+            text: if first {
+                String::new()
+            } else {
+                world::install_dir().display().to_string()
+            },
+            message: String::new(),
+            first,
+        };
+        self.open(Screen::Folder);
+    }
+
+    /// Takes what the system's folder chooser returned.
+    pub fn folder_picked(&mut self, folder: &Path) -> Option<Request> {
+        self.folder.text = folder.display().to_string();
+        self.use_folder()
+    }
+
+    fn use_folder(&mut self) -> Option<Request> {
+        let game = self.folder.accept()?;
+        self.settings.game = game.display().to_string();
+        self.settings.save();
+        Some(Request::Restart)
+    }
+
+    fn leave_folder(&mut self) -> Option<Request> {
+        if self.folder.first {
+            return Some(Request::Quit);
+        }
+        self.open(Screen::Settings);
+        None
     }
 
     pub fn open(&mut self, screen: Screen) {
         if matches!(screen, Screen::Settings | Screen::Controls)
-            && !matches!(self.screen, Screen::Settings | Screen::Controls)
+            && !matches!(
+                self.screen,
+                Screen::Settings | Screen::Controls | Screen::Folder
+            )
         {
             self.back = self.screen;
         }
@@ -110,7 +158,7 @@ impl Ui {
         match self.screen {
             Screen::Closed | Screen::Pause => true,
             Screen::Settings | Screen::Controls => self.back == Screen::Pause,
-            Screen::Setup | Screen::Loading => false,
+            Screen::Setup | Screen::Loading | Screen::Folder => false,
         }
     }
 
@@ -192,7 +240,7 @@ impl Ui {
                 self.setup
                     .choose_defaults(&mut self.catalog, &self.settings);
             }
-            Hit::TrainType(step) => self.setup.change_type(step),
+            Hit::TrainFilter(filter, step) => self.setup.change_filter(filter, step),
             Hit::TrainSort => self.setup.flip_trains(),
             Hit::Group(id) => self.setup.toggle_group(id, &self.catalog),
             Hit::ScenarioSort(step) => self.setup.change_sort(step),
@@ -205,6 +253,10 @@ impl Ui {
             Hit::Controls => self.open(Screen::Controls),
             Hit::Quit => return Some(Request::Quit),
             Hit::Back => self.open(self.back),
+            Hit::Folder => self.ask_folder(false),
+            Hit::Browse => return Some(Request::Browse),
+            Hit::UseFolder => return self.use_folder(),
+            Hit::Leave => return self.leave_folder(),
             Hit::Change(row, step) => {
                 self.change(row, step);
                 return Some(Request::Apply);
@@ -257,6 +309,11 @@ impl Ui {
                 KeyCode::Escape | KeyCode::Backspace => self.open(self.back),
                 KeyCode::ArrowUp => self.cursor = (self.cursor + ROWS - 1) % ROWS,
                 KeyCode::ArrowDown => self.cursor = (self.cursor + 1) % ROWS,
+                KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Enter | KeyCode::Space
+                    if self.cursor == FOLDER_ROW =>
+                {
+                    self.ask_folder(false);
+                }
                 KeyCode::ArrowLeft => return self.act(Hit::Change(self.cursor, -1)),
                 KeyCode::ArrowRight | KeyCode::Enter | KeyCode::Space => {
                     return self.act(Hit::Change(self.cursor, 1));
@@ -268,6 +325,11 @@ impl Ui {
                     self.open(self.back);
                 }
             }
+            Screen::Folder => match key {
+                KeyCode::Escape => return self.leave_folder(),
+                KeyCode::Enter | KeyCode::NumpadEnter => return self.use_folder(),
+                _ => self.folder.key(key, text),
+            },
             Screen::Closed | Screen::Loading => {}
         }
         None
@@ -292,7 +354,17 @@ impl Ui {
             5 => settings.fullscreen = !settings.fullscreen,
             6 => settings.vsync = !settings.vsync,
             7 => settings.show_fps = !settings.show_fps,
-            _ => settings.exit_on_spad = !settings.exit_on_spad,
+            8 => settings.exit_on_spad = !settings.exit_on_spad,
+            9 => settings.couple_on_contact = !settings.couple_on_contact,
+            10 => settings.couple_any_type = !settings.couple_any_type,
+            _ => {
+                let volume = if row == 11 {
+                    &mut settings.volume
+                } else {
+                    &mut settings.ambient_volume
+                };
+                *volume = volume.saturating_add_signed(step * 10).min(100);
+            }
         }
         settings.save();
     }
@@ -375,6 +447,7 @@ impl Ui {
             }
             Screen::Settings => settings_page(&mut canvas, &self.settings, self.cursor, size),
             Screen::Controls => controls_page(&mut canvas, size),
+            Screen::Folder => self.folder.draw(&mut canvas, size),
             Screen::Loading => {
                 let text = format!("Loading {}", self.loading);
                 let wide = canvas.bold_width(22.0, &text);
@@ -389,8 +462,9 @@ impl Ui {
     }
 }
 
-/// Rows of the settings page.
-const ROWS: usize = 9;
+/// Rows of the settings page; the last is the game's folder.
+const ROWS: usize = FOLDER_ROW + 1;
+const FOLDER_ROW: usize = 13;
 
 /// A page's card in the middle of the window, with its title and a Done button. Returns the
 /// left, top and width of the room inside.
@@ -412,9 +486,9 @@ fn page(canvas: &mut Canvas, size: (u32, u32), title: &str, wide: f32, tall: f32
 }
 
 fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: (u32, u32)) {
-    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 546.0);
+    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 736.0);
     let on = |value: bool| if value { "On" } else { "Off" }.to_owned();
-    let rows: [(&str, String); ROWS] = [
+    let rows: [(&str, String); FOLDER_ROW] = [
         (
             "HUD  (F3, F4)",
             match settings.hud {
@@ -448,6 +522,13 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
         ("Vertical sync", on(settings.vsync)),
         ("Frame rate counter", on(settings.show_fps)),
         ("Exit on signal passed at danger", on(settings.exit_on_spad)),
+        (
+            "Couple by hand types on contact",
+            on(settings.couple_on_contact),
+        ),
+        ("Couple any types", on(settings.couple_any_type)),
+        ("Volume", format!("{}%", settings.volume)),
+        ("Ambient volume", format!("{}%", settings.ambient_volume)),
     ];
     for (index, (label, value)) in rows.into_iter().enumerate() {
         if index == cursor {
@@ -472,8 +553,27 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
             Hit::Change(index, -1),
             Hit::Change(index, 1),
         );
-        top += canvas.s(44.0);
+        top += canvas.s(40.0);
     }
+    if cursor == FOLDER_ROW {
+        let mark = [
+            left - canvas.s(12.0),
+            top + canvas.s(6.0),
+            canvas.s(3.0),
+            canvas.s(22.0),
+        ];
+        canvas.fill(mark, ACCENT);
+    }
+    canvas.text(left, top + canvas.s(8.0), 15.0, TEXT, "Game folder");
+    let change = [
+        left + wide - canvas.s(200.0),
+        top,
+        canvas.s(200.0),
+        canvas.s(34.0),
+    ];
+    canvas.button(change, "Change...", Hit::Folder, false);
+    let path = canvas.fit(13.0, wide, &world::install_dir().display().to_string());
+    canvas.text(left, top + canvas.s(40.0), 13.0, DIM, &path);
 }
 
 /// Keys and what they do, in two columns.
@@ -496,6 +596,8 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         &[
             ("A / D", "Throttle and brake"),
             ("W / S", "Reverser"),
+            ("Ctrl + Shift + C", "Couple"),
+            ("Click coupling", "Couple, uncouple"),
             ("Mouse", "Work the cab's controls"),
         ],
     ),
@@ -514,6 +616,8 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         &[
             ("Esc", "Pause"),
             ("Ctrl + Q", "Quit"),
+            ("F1", "Briefing and stops"),
+            ("9", "Route map"),
             ("F3 / F4", "Minimal / full HUD"),
             ("F5", "Engine data (HUD off)"),
             ("F11", "Full screen"),

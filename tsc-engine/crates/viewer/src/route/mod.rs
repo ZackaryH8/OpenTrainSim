@@ -3,7 +3,8 @@
 //! This file holds the types and the per-frame `update` and `draw`. The work is in the children:
 //! `source` reads tiles on a worker thread, `loading` reads track and rules, `build` and `cars`
 //! put a train on the track, `motion` moves it, `ahead` looks down the line from it, `cab` loads
-//! the cab, and `scenario` runs a scenario's tasks.
+//! the cab, `stock` is what one train is on the track, `shunting` what comes of trains meeting, and
+//! `scenario` runs a scenario's tasks.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -59,14 +60,20 @@ mod loading;
 mod map;
 mod motion;
 mod scenario;
+mod shunting;
 mod signs;
 mod source;
+mod stock;
+mod task_list;
 use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
 use loading::*;
+pub use shunting::CouplingPick;
+use shunting::Shunting;
 use signs::*;
 use source::*;
+use stock::Stock;
 
 type Tile = [i32; 2];
 
@@ -93,9 +100,24 @@ struct Started {
     junctions: Vec<JunctionSave>,
     /// The train it has placed for the player.
     player: Option<Consist>,
+    /// The other trains it starts with on the track.
+    others: Vec<Consist>,
     /// What it adds to the track.
     added: Vec<(Guid, Property)>,
     words: Words,
+    /// Its name, its briefing by paragraphs, and when it starts, seconds since midnight.
+    name: String,
+    briefing: Vec<String>,
+    start: f64,
+}
+
+/// The player's choices about coupling.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CouplingOptions {
+    /// The game's `GameplayAutoCoupling`: couplings joined by hand join on contact too.
+    pub on_contact: bool,
+    /// The game's `GameplayCouplingOverride`: any two types of coupling can be joined.
+    pub any_type: bool,
 }
 
 /// The stretches of each named marker: ribbon, from and to.
@@ -116,6 +138,8 @@ struct Task {
     markers: Markers,
     /// Every platform marker of the route.
     platforms: Vec<Platform>,
+    /// The target picked in the task list: its instruction, and which of its targets.
+    picked: Option<(usize, usize)>,
 }
 
 /// How far ahead the next stop is looked for, metres.
@@ -155,6 +179,11 @@ pub struct RouteView {
     scenario: Option<Started>,
     /// The player's `GameplayExitOnSPAD` option.
     exit_on_spad: bool,
+    coupling: CouplingOptions,
+    /// A click between two vehicles on the HUD's train uncouples them there.
+    uncoupling: bool,
+    /// Of everything and of ambient sounds, 0 to 1.
+    volumes: [f32; 2],
     task: Option<Task>,
     popups: Popups,
     /// The route shows kilometres.
@@ -172,6 +201,15 @@ pub fn load_reflection(renderer: &mut Renderer, game: &Path) {
     match map {
         Ok(map) => renderer.set_reflection(&map),
         Err(error) => eprintln!("{}: {error}", path.display()),
+    }
+}
+
+/// Gives the renderer the game's named shaders, as the game reads them when its display starts.
+/// Without them, older blended materials are drawn by their names alone.
+pub fn load_named_shaders(renderer: &mut Renderer, game: &Path) {
+    match assets::NamedShaders::of_game(game) {
+        Ok(shaders) => renderer.set_named_shaders(shaders),
+        Err(error) => eprintln!("{}: {error}", game.join(assets::SHADER_FILE).display()),
     }
 }
 
@@ -199,6 +237,7 @@ struct Stood {
     slopes: Vec<f32>,
 }
 
+#[derive(Clone, Default)]
 struct TrainCar {
     /// An engine, not a wagon or a tender.
     engine: bool,
@@ -212,6 +251,8 @@ struct TrainCar {
     length: f32,
     /// Metres from the front of the train to the model's origin.
     origin: f32,
+    /// `behind` and `origin` with every coupler ahead of it closed.
+    closed: [f32; 2],
     /// Where its nodes are once animations have moved them. `None` until they do.
     pose: Option<NodePose>,
     /// Its couplers.
@@ -237,7 +278,7 @@ struct TrainCar {
 }
 
 /// What a vehicle's blueprint says about looking from it, besides the cab.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Views {
     passenger: Option<CabCamera>,
     /// The inside of the vehicle, drawn for the passenger view.
@@ -255,9 +296,11 @@ struct CabPart {
     /// The primary and secondary text the model shows.
     texts: [Option<String>; 2],
     model: GpuModel,
+    mesh: PickMesh,
     pose: NodePose,
 }
 
+#[derive(Clone)]
 struct TextModel {
     name: String,
     matrix: Mat4,
@@ -267,12 +310,14 @@ struct TextModel {
     model: Option<usize>,
     /// A child that shows no text, such as the lights: loaded once.
     plain: bool,
+    /// Only seen from inside, such as the screens of a saloon.
+    internal: bool,
     /// Where its nodes are once scripts have shown and hidden them.
     pose: Option<NodePose>,
 }
 
 /// What a vehicle's blueprints say about how it stands on the track.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct RunningGear {
     /// Front first. Empty if the vehicle has none that can be placed.
     bogies: Vec<place::Bogie>,
@@ -287,17 +332,19 @@ struct Train {
     models: Vec<GpuModel>,
     /// The coupler models of the cars.
     couplers: Couplers,
-    cars: Vec<TrainCar>,
+    /// The driven train's vehicles.
+    stock: Stock,
+    /// The trains nobody drives, in the order the drive has them.
+    others: Vec<Stock>,
+    /// The highest `Stock::number` given.
+    last_number: usize,
+    shunting: Shunting,
     /// The player's car.
     driver: usize,
     graph: TrackGraph,
     shapes: Shapes,
     /// What holds along each ribbon, or stands beside it.
     properties: Properties,
-    /// The front of the train.
-    follower: TrackFollower,
-    /// The ribbons the front has been over lately, so cars behind it take the same branches.
-    trail: Vec<Guid>,
     /// Metres per second, in the direction the follower faces. Used without `drive`.
     speed: f64,
     /// The speed limits where the track has none laid on it.
@@ -508,6 +555,9 @@ impl RouteView {
             midnight_offset: 12.0 * 3600.0,
             scenario: None,
             exit_on_spad: false,
+            coupling: CouplingOptions::default(),
+            uncoupling: false,
+            volumes: [1.0, 0.5],
             task: None,
             popups: Popups::default(),
             metric,
@@ -525,6 +575,60 @@ impl RouteView {
         self.exit_on_spad = on;
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
             drive.exit_on_spad = on;
+        }
+    }
+
+    /// How the player's train couples to others.
+    pub fn set_coupling(&mut self, options: CouplingOptions) {
+        self.coupling = options;
+        if let Some(train) = &mut self.train {
+            train.shunting.auto = options.on_contact;
+            if let Some(drive) = &mut train.drive {
+                drive.couple_any = options.any_type;
+            }
+        }
+    }
+
+    /// Couples the driven train to the one by its end. Returns what to tell the player.
+    pub fn couple(&mut self) -> Option<String> {
+        let ready = self.train.as_mut()?.request_coupling();
+        (!ready).then(|| "there is no train to couple to".to_owned())
+    }
+
+    /// The coupling at the point `at` of the picture from `camera`, as for
+    /// [`cab_node`](Self::cab_node).
+    pub fn pick_coupling(
+        &self,
+        camera: &Camera,
+        at: [f32; 2],
+        aspect: f32,
+    ) -> Option<CouplingPick> {
+        let ray = camera.ray(at[0], at[1], aspect);
+        self.train.as_ref()?.pick_coupling(camera.position, ray)
+    }
+
+    /// Whether the player is choosing where to uncouple on the HUD.
+    pub fn is_uncoupling(&self) -> bool {
+        self.uncoupling
+    }
+
+    /// Does what a click on a coupling asks.
+    pub fn work_coupling(&mut self, pick: CouplingPick) {
+        self.uncoupling = false;
+        let Some(train) = &mut self.train else { return };
+        match pick {
+            CouplingPick::Couple => {
+                train.request_coupling();
+            }
+            CouplingPick::Uncouple(at) => train.request_uncoupling(at),
+        }
+    }
+
+    /// The volume of everything and of ambient sounds, 0 to 1.
+    pub fn set_volumes(&mut self, volumes: [f32; 2]) {
+        self.volumes = volumes;
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.set_volumes(volumes);
         }
     }
 
@@ -567,6 +671,7 @@ impl RouteView {
             metric: self.metric,
             reading: train.drive.as_ref()?.reading(),
             track: train.line(),
+            uncoupling: self.uncoupling,
         })
     }
 
@@ -607,6 +712,7 @@ impl RouteView {
         throttle: f32,
     ) -> Result<()> {
         self.task = None;
+        self.uncoupling = false;
         self.popups.clear();
         // The scenery is gathered again, so that the new signals can dress theirs.
         self.chosen_at = None;
@@ -614,12 +720,14 @@ impl RouteView {
             .scenario
             .as_ref()
             .map_or(&[][..], |scenario| &scenario.junctions);
+        let others = self.other_trains();
         self.train = Some(Train::standing(
             &self.source.route,
             &self.library,
             renderer,
             train,
             stand,
+            &others,
             saves,
             throttle,
         )?);
@@ -643,6 +751,11 @@ impl RouteView {
         self.tell_train(0.0);
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
             drive.exit_on_spad = self.exit_on_spad;
+            drive.couple_any = self.coupling.any_type;
+            drive.set_volumes(self.volumes);
+        }
+        if let Some(train) = &mut self.train {
+            train.shunting.auto = self.coupling.on_contact;
         }
         if let Some(scenario) = &self.scenario
             && let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut())
@@ -669,9 +782,9 @@ impl RouteView {
         self.train.as_mut()?.throw_points(behind)
     }
 
-    /// Asks to pass the next signal at danger. Returns what to tell the player.
-    pub fn request_pass(&mut self) -> Option<String> {
-        self.train.as_mut()?.request_pass()
+    /// Asks to pass the next signal ahead or behind at danger. Returns what to tell the player.
+    pub fn request_pass(&mut self, behind: bool) -> Option<String> {
+        self.train.as_mut()?.request_pass(behind)
     }
 
     /// The height of the ground.
@@ -731,9 +844,9 @@ impl RouteView {
             let behind = if front {
                 -beyond
             } else {
-                train.length() + beyond
+                train.stock.length() + beyond
             };
-            train.on_track(behind, false)
+            train.stock.on_track(train.rails(), behind, false)
         };
         let crowd = &self.crowd;
         let sees = |from: DVec3, to: DVec3| {
@@ -758,7 +871,7 @@ impl RouteView {
         camera
     }
 
-    /// The node of the cab model at the point `at` of the picture from `camera` (0 to 1 from
+    /// The node of the cab, or of a part added to it, at the point `at` of the picture from `camera` (0 to 1 from
     /// the left and from the bottom), with the cab posed as it is drawn.
     pub fn cab_node(&self, camera: &Camera, at: [f32; 2], aspect: f32) -> Option<&str> {
         /// How far the game's pointing ray reaches.
@@ -770,13 +883,47 @@ impl RouteView {
         let origin = into * (camera.position - place.position).as_vec3();
         let direction = (into * camera.ray(at[0], at[1], aspect)).normalize();
         let pose = train.cab_pose.as_ref();
-        mesh.pick(origin, direction, REACH, |node| {
-            model.node_matrix(node, pose)
-        })
+        let hit = mesh.nearest(origin, direction, REACH, |node| {
+            Some(model.node_matrix(node, pose))
+        });
+        // An added part only counts where it is shown and takes input: many are drawn over the
+        // cab's own levers, which are still the ones to point at.
+        let drive = train.drive.as_ref()?;
+        let parts = train.cab_parts.iter().filter_map(|part| {
+            let pose = Some(&part.pose);
+            let place = |node| {
+                let shown = part.model.shows_node(node, pose);
+                shown.then(|| part.matrix * part.model.node_matrix(node, pose))
+            };
+            let (distance, node) = part.mesh.nearest(origin, direction, REACH, place)?;
+            node.is_some_and(|node| drive.cab_takes(node))
+                .then_some((distance, node))
+        });
+        hit.into_iter()
+            .chain(parts)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?
+            .1
+    }
+
+    /// Starts the scripts of the trains the camera has come to, one a frame unless `all`.
+    fn wake_trains(&mut self, eye: DVec3, all: bool) {
+        /// Metres. Further off nothing scripts do can be made out.
+        const SEEN: f64 = 1500.0;
+        let Some(train) = &mut self.train else { return };
+        let Some(drive) = &mut train.drive else {
+            return;
+        };
+        let others = train.others.iter_mut().enumerate();
+        let near = others.filter(|(_, other)| !other.awake && other.is_near(eye, SEEN));
+        for (index, other) in near.take(if all { usize::MAX } else { 1 }) {
+            drive.wake(index);
+            other.awake = true;
+        }
     }
 
     /// Loads what the camera needs. With `wait`, only returns when all of it is there.
     pub fn update(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
+        self.wake_trains(camera.position, wait);
         let here = tile_at(camera.position);
         let mut scenery_changed = false;
         if self.chosen_at != Some(here) {
@@ -911,7 +1058,7 @@ impl RouteView {
         self.ground
             .set_distant(self.source.style.distant_colour(self.surroundings.season()));
         if let Some(train) = &mut self.train {
-            train.update_text_models(renderer);
+            train.update_text_models(renderer, camera.position);
             if let Some((car, false)) = self.inside {
                 train.load_interior(car, renderer);
             }
@@ -936,7 +1083,7 @@ impl RouteView {
         let (train_places, train_poses) = self
             .train
             .as_ref()
-            .map(|train| train.placements(self.inside))
+            .map(|train| train.placements(self.inside, camera.position, self.distance))
             .unwrap_or_default();
         let cab_place: Vec<_> = self
             .train
@@ -951,13 +1098,13 @@ impl RouteView {
             .zip(self.inside)
             .and_then(|(train, at)| {
                 let model = train.interior(at).filter(|_| !at.1)?;
-                Some((model, train.cars.get(at.0)?.place?))
+                Some((model, train.stock.cars.get(at.0)?.place?))
             });
         let passenger_place: Vec<_> = passenger.iter().map(|&(_, place)| place).collect();
         let coupler_places = self
             .train
             .as_ref()
-            .map(Train::coupler_places)
+            .map(|train| train.coupler_places(camera.position, self.distance))
             .unwrap_or_default();
         let coupler_poses: Vec<Vec<Option<&NodePose>>> = coupler_places
             .iter()
@@ -1048,7 +1195,14 @@ impl RouteView {
             lamp.add(eye, darkness, seconds, &mut lamp_list, &mut flares);
         }
         if let Some(train) = &self.train {
-            train.add_lamps(eye, darkness, seconds, &mut lamp_list, &mut flares);
+            train.add_lamps(
+                eye,
+                self.distance,
+                darkness,
+                seconds,
+                &mut lamp_list,
+                &mut flares,
+            );
         }
         let scene = Scene {
             batches: &batches,

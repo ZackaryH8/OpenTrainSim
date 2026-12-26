@@ -7,6 +7,9 @@ use crate::hud::{self, Lever, Mark, MarkerKind, Mode, Situation};
 
 type Colour = [f32; 4];
 
+/// The full bar's width in layout units.
+const FULL: f32 = 860.0;
+
 const PANEL: Colour = [0.055, 0.063, 0.072, 0.88];
 const TRACK: Colour = [0.21, 0.23, 0.25, 1.0];
 const TEXT: Colour = [0.93, 0.94, 0.95, 1.0];
@@ -104,6 +107,70 @@ fn ahead(situation: &Situation) -> (Option<(f32, i32)>, Option<f32>) {
     (limit, signal)
 }
 
+/// Where the full bar is: its left and top edge, and pixels per layout unit.
+fn full_bar(size: (u32, u32), scale: f32) -> ([f32; 2], f32) {
+    let (width, height) = (size.0 as f32, size.1 as f32);
+    let scale = scale.min(width / (FULL + 24.0));
+    let left = ((width - FULL * scale) / 2.0).floor();
+    ([left, (height - 108.0 * scale).floor()], scale)
+}
+
+/// The vehicle in front of which a click at `at` on the train of the full bar's track profile
+/// uncouples.
+pub fn cut_at(size: (u32, u32), scale: f32, situation: &Situation, at: [f32; 2]) -> Option<usize> {
+    let ([left, top], scale) = full_bar(size, scale);
+    let [x, y] = [(at[0] - left) / scale, (at[1] - top) / scale];
+    if !(-70.0..=-4.0).contains(&y) {
+        return None;
+    }
+    let track = &situation.track;
+    let across = Profile::of(FULL, track)?;
+    joints(track)
+        .map(|(cut, behind)| (cut, (across.x(-behind) - x).abs()))
+        .filter(|&(_, off)| off < 14.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(cut, _)| cut)
+}
+
+/// The joints of the train: the vehicle behind each, and metres from the leading end.
+fn joints(track: &hud::Track) -> impl Iterator<Item = (usize, f32)> {
+    track.cars.windows(2).enumerate().map(|(index, pair)| {
+        // The leading end may be the back of the train.
+        (index + 1, pair[0].behind.max(pair[1].behind))
+    })
+}
+
+/// How the track profile lies across the bar, in layout units.
+struct Profile {
+    per_metre: f32,
+    /// Where the leading end of the train is.
+    front: f32,
+    span: f32,
+}
+
+impl Profile {
+    const START: f32 = 14.0;
+
+    /// `None` if there is nothing to show.
+    fn of(wide: f32, track: &hud::Track) -> Option<Self> {
+        if track.reach <= 0.0 {
+            return None;
+        }
+        let span = wide - 2.0 * Self::START;
+        let per_metre = span / (track.length + track.reach).max(1.0);
+        Some(Self {
+            per_metre,
+            front: Self::START + track.length * per_metre,
+            span,
+        })
+    }
+
+    fn x(&self, distance: f32) -> f32 {
+        let x = self.front + distance * self.per_metre;
+        x.clamp(Self::START, Self::START + self.span)
+    }
+}
+
 pub fn draw(
     overlay: &mut Overlay,
     size: (u32, u32),
@@ -113,19 +180,15 @@ pub fn draw(
 ) {
     let (width, height) = (size.0 as f32, size.1 as f32);
     let full = mode == Mode::Full;
-    let wide = if full { 860.0 } else { 300.0 };
+    let wide = if full { FULL } else { 300.0 };
     // A narrow window shrinks the bar rather than cutting it off.
-    let scale = scale.min(width / (wide + 24.0));
-    let left = if full {
-        ((width - wide * scale) / 2.0).floor()
+    let (at, scale) = if full {
+        full_bar(size, scale)
     } else {
-        12.0 * scale
+        let scale = scale.min(width / (wide + 24.0));
+        ([12.0 * scale, (height - 108.0 * scale).floor()], scale)
     };
-    let mut pen = Pen {
-        overlay,
-        scale,
-        at: [left, (height - 108.0 * scale).floor()],
-    };
+    let mut pen = Pen { overlay, scale, at };
     pen.card([0.0, 0.0, wide, 96.0], PANEL);
 
     let (value, unit, over) = speed(situation);
@@ -254,14 +317,13 @@ fn lever(pen: &mut Pen, x: f32, name: &str, lever: Option<Lever>) {
 fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
     let track = &situation.track;
     let reach = track.reach;
-    if reach <= 0.0 {
+    let Some(across) = Profile::of(wide, track) else {
         return;
-    }
+    };
     pen.card([0.0, -70.0, wide, 66.0], PANEL);
-    let (start, span) = (14.0, wide - 28.0);
-    let per_metre = span / (track.length + reach).max(1.0);
-    let front = start + track.length * per_metre;
-    let x_of = |distance: f32| (front + distance * per_metre).clamp(start, start + span);
+    let (start, span) = (Profile::START, across.span);
+    let (per_metre, front) = (across.per_metre, across.front);
+    let x_of = |distance: f32| across.x(distance);
     let fractions = track.profile_fractions();
     let (base, tall) = (-18.0, 12.0);
     let point = |distance: f32, fraction: f32| [x_of(distance), base - fraction * tall];
@@ -301,6 +363,13 @@ fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
         };
         let y = line(-(car.behind + car.length / 2.0)) - 9.0;
         pen.card([left, y, width, 7.0], colour);
+    }
+    if situation.uncoupling {
+        for (_, behind) in joints(track) {
+            let y = line(-behind) - 13.0;
+            pen.card([x_of(-behind) - 1.5, y, 2.0, 14.0], ACCENT);
+        }
+        pen.text(start, -68.0, 12.0, ACCENT, "Click where to uncouple");
     }
     pen.card([front - 0.5, -66.0, 1.0, 46.0], [0.85, 0.85, 0.85, 0.7]);
     let mut free = 0.0_f32;
@@ -357,6 +426,41 @@ mod tests {
         assert_eq!(distance(1500.0, true), "1.5 km");
         assert_eq!(distance(100.0, false), "110 yd");
         assert_eq!(distance(1609.344, false), "1.0 mi");
+    }
+
+    #[test]
+    fn a_click_between_vehicles_picks_the_one_behind() {
+        let car = |behind| hud::Blob {
+            behind,
+            length: 100.0,
+            driven: false,
+        };
+        let mut track = hud::Track {
+            cars: vec![car(0.0), car(100.0), car(200.0)],
+            length: 300.0,
+            reach: 532.0,
+            ..hud::Track::default()
+        };
+        // A window as wide as the bar with its margins has it at 12, one pixel a unit, and
+        // these lengths make a pixel a metre: the leading end is at 326.
+        let size = (884, 600);
+        let pick = |track: &hud::Track, x: f32| {
+            let situation = Situation {
+                clock: 0.0,
+                metric: true,
+                reading: hud::Reading::default(),
+                track: track.clone(),
+                uncoupling: true,
+            };
+            cut_at(size, 1.0, &situation, [x, 450.0])
+        };
+        assert_eq!(pick(&track, 226.0), Some(1));
+        assert_eq!(pick(&track, 130.0), Some(2));
+        assert_eq!(pick(&track, 176.0), None);
+        assert_eq!(pick(&track, 326.0), None);
+        // Going backwards the last vehicle leads.
+        track.cars.reverse();
+        assert_eq!(pick(&track, 226.0), Some(2));
     }
 
     #[test]

@@ -18,14 +18,22 @@ pub struct Points {
     pub seconds: f32,
 }
 
+/// When a blade lies against its stock rail.
+#[derive(Debug, Clone, Copy)]
+pub enum Closes {
+    /// While the points lead this way.
+    For((Guid, End)),
+    /// In every state of the points but these, a bit for each.
+    Except(u8),
+}
+
 /// One blade, hinged at its heel.
 pub struct Blade {
     pub model: Arc<GpuModel>,
     /// Where it is now.
     pub placed: Placement,
     points: Points,
-    /// The way it closes for.
-    exit: (Guid, End),
+    closes: Closes,
     /// Radians about its heel when fully open.
     swing: f32,
     /// How far open it is, 0 to 1.
@@ -38,7 +46,7 @@ impl Blade {
         model: Arc<GpuModel>,
         placed: Placement,
         points: Points,
-        exit: (Guid, End),
+        closes: Closes,
         swing: f32,
         graph: &TrackGraph,
     ) -> Self {
@@ -46,7 +54,7 @@ impl Blade {
             model,
             placed,
             points,
-            exit,
+            closes,
             swing,
             open: 0.0,
         };
@@ -55,8 +63,15 @@ impl Blade {
     }
 
     fn wanted(&self, graph: &TrackGraph) -> f32 {
-        let closed = graph.exit(self.points.toe) == Some(self.exit);
-        f32::from(!closed)
+        let toe = self.points.toe;
+        let open = match self.closes {
+            Closes::For(exit) => graph.exit(toe) != Some(exit),
+            Closes::Except(states) => graph
+                .state_at(toe)
+                .and_then(|state| states.checked_shr(state.into()))
+                .is_some_and(|rest| rest & 1 == 1),
+        };
+        f32::from(open)
     }
 
     /// Puts it where the points are set, at once.

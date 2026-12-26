@@ -33,6 +33,9 @@ pub struct Lit {
     /// 0 for off to 1 for fully on.
     pub strength: f32,
     pub colour: Option<[f32; 3]>,
+    /// The colour the route saved for it. The glare takes this or the blueprint's, and never a
+    /// script's: the original reads it once, when the light is made.
+    pub saved_colour: Option<[f32; 3]>,
     pub range: Option<f32>,
     /// The half-angle of the cone beyond which there is no light, and that within which
     /// there is full light.
@@ -278,6 +281,7 @@ impl Placed {
             strength,
             seconds,
             colour: saved.colour,
+            saved_colour: saved.colour,
             range: saved.radius,
             outer: saved.phi,
             inner: saved.theta,
@@ -340,7 +344,7 @@ pub fn add<'a>(
         position,
         axis,
         cone: cone.outer,
-        colour,
+        colour: lit.saved_colour.unwrap_or(spec.colour),
         art,
         size: flare.size,
         start_size: flare.start_size,
@@ -441,6 +445,7 @@ mod tests {
         let changed = Lit {
             strength: 1.0,
             colour: Some([0.0, 1.0, 0.0]),
+            saved_colour: None,
             range: Some(5.0),
             outer: Some(60.0),
             inner: None,

@@ -39,6 +39,11 @@ impl CabInput {
         self.held.is_some()
     }
 
+    /// Whether `node` is one of the cab's inputs.
+    pub fn takes(&self, node: &str) -> bool {
+        self.elements.iter().any(|element| element.node == node)
+    }
+
     fn enabled(element: &CabElement, vehicle: &VehicleObject) -> bool {
         vehicle.controls.exists(&element.control)
             && vehicle.player_may_use(&element.control)

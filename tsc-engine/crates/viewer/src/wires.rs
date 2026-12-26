@@ -147,7 +147,7 @@ fn strip(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, points: &[Point]) {
             vertices.push(Vertex {
                 position: point.place.to_array(),
                 normal: along,
-                uv: [point.uv, [side, point.outwards]],
+                uv: [point.uv, [side, point.outwards], [0.0; 2], [0.0; 2]],
                 tangent: point.normal.to_array(),
                 colour: [255; 4],
             });
@@ -515,7 +515,7 @@ mod tests {
                     vertices.push(Vertex {
                         position: [x, y * radius + row as f32, z * radius],
                         normal: [0.0, y, z],
-                        uv: [[0.0; 2]; 2],
+                        uv: [[0.0; 2]; assets::UV_SETS],
                         tangent: [0.0; 3],
                         colour: [255; 4],
                     });

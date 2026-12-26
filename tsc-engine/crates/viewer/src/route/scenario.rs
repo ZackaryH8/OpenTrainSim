@@ -1,28 +1,73 @@
 //! Running a scenario on the route: its tasks, messages and doors.
 
 use super::*;
+use crate::marshalling;
 
 impl RouteView {
     /// Takes the time of day, season, weather and points of the scenario in `folder`.
-    pub fn start_scenario(&mut self, folder: &Path, season: Option<&str>) -> Result<()> {
+    pub fn start_scenario(
+        &mut self,
+        folder: &Path,
+        season: Option<&str>,
+        weather: Option<&str>,
+    ) -> Result<()> {
         let scenario = world::Scenario::open(folder)?;
         let player = scenario.player().cloned();
+        let is_player = |consist: &Consist| {
+            let own = scenario.player();
+            own.is_some_and(|own| std::ptr::eq(own, consist))
+        };
+        // Those that come out of a portal later are not on the track yet.
+        let others = scenario
+            .consists
+            .iter()
+            .filter(|consist| !is_player(consist) && consist.portal.is_empty())
+            .filter(|consist| consist.front.is_some() && !consist.vehicles.is_empty())
+            .cloned()
+            .collect();
         let mut properties = scenario.properties;
         if let Some(season) = season {
             season.clone_into(&mut properties.season);
         }
+        if let Some(path) = weather {
+            properties.weather = Some(world::BlueprintId {
+                provider: "Kuju".to_owned(),
+                product: "RailSimulatorCore".to_owned(),
+                path: path.to_owned(),
+            });
+            properties.weather_extension = None;
+        }
         self.midnight_offset = f64::from(properties.start_time) - self.clock;
         self.surroundings.start_scenario(&self.library, &properties);
+        let words = Words::open(self.source.route.folder(), folder);
         self.scenario = Some(Started {
+            name: properties.name.any().to_owned(),
+            briefing: words.paragraphs(properties.briefing.any()),
+            start: f64::from(properties.start_time),
             career: properties.class == "eCareerScenarioClass",
             free_roam: properties.class == "eFreeRoamScenarioClass",
             folder: folder.to_owned(),
             junctions: scenario.junctions,
             player,
+            others,
             added: scenario.network.added,
-            words: Words::open(self.source.route.folder(), folder),
+            words,
         });
         Ok(())
+    }
+
+    /// The scenario's trains other than the player's. Those with vehicles that are not installed
+    /// are left out.
+    pub(super) fn other_trains(&self) -> Vec<(Consist, fleet::Train)> {
+        let Some(scenario) = &self.scenario else {
+            return Vec::new();
+        };
+        let trains = scenario.others.iter().filter_map(|consist| {
+            let train = fleet::placed(&self.library, consist);
+            let train = train.inspect_err(|error| eprintln!("a train is left out: {error}"));
+            Some((consist.clone(), train.ok()?))
+        });
+        trains.collect()
     }
 
     /// The timetable of the driver of `consist` and where its places are.
@@ -84,6 +129,7 @@ impl RouteView {
             timetable: Timetable::new(&instructions, waits),
             markers,
             platforms,
+            picked: None,
         })
     }
 
@@ -97,7 +143,7 @@ impl RouteView {
         };
         let outcomes = match &mut self.task {
             Some(task) => {
-                let spans = train.spans();
+                let spans = train.stock.spans(train.rails());
                 let stopped = train.signed_speed().abs() < 0.1;
                 let markers = &task.markers;
                 let on = |name: &str| {
@@ -110,12 +156,21 @@ impl RouteView {
                     })
                 };
                 let doors_open = train.drive.as_ref().and_then(Drive::doors_open);
+                let shunts = task.timetable.is_shunting();
+                let rakes = if shunts { train.rakes() } else { Vec::new() };
+                let coupled = |target: &world::Target, done: &[&world::Target]| {
+                    marshalling::progress(target, done, &rakes, |rake| {
+                        let marker = markers.get(&target.entity);
+                        marker.map_or(0, |marker| train.vehicles_on(rake, marker))
+                    })
+                };
                 task.timetable.update(
                     seconds,
                     &Observation {
                         stopped,
                         on: &on,
                         doors_open,
+                        coupled: &coupled,
                     },
                 )
             }
@@ -150,7 +205,7 @@ impl RouteView {
         let Some(train) = &mut self.train else {
             return;
         };
-        let spans = train.spans();
+        let spans = train.stock.spans(train.rails());
         let platforms: Vec<[f64; 2]> = self
             .task
             .iter()
@@ -185,13 +240,15 @@ impl RouteView {
         self.popups.on_close(at) && self.close_message()
     }
 
-    /// The next stop and the message shown.
+    /// The next stop, or the one picked in the task list, and the message shown. The stop is
+    /// `beside` pixels from the left edge.
     pub fn draw_scenario(
         &mut self,
         overlay: &mut Overlay,
         renderer: &Renderer,
         size: (u32, u32),
         hud: bool,
+        beside: f32,
     ) {
         let scale = Ui::hud_scale(size.1);
         if hud
@@ -199,7 +256,13 @@ impl RouteView {
             && let Some(train) = &self.train
         {
             let doors = train.drive.as_ref().and_then(Drive::door_key);
-            if let Some(objective) = task.timetable.objective(doors) {
+            let start = self.scenario.as_ref().map_or(0.0, |of| of.start);
+            let picked = task.picked.filter(|&at| task.timetable.is_pending(at));
+            let objective = picked.map_or_else(
+                || task.timetable.objective(doors),
+                |at| task.timetable.objective_at(at, doors),
+            );
+            if let Some(objective) = objective {
                 let distance = task
                     .markers
                     .get(&objective.entity)
@@ -214,12 +277,15 @@ impl RouteView {
                 Popups::draw_next(
                     overlay,
                     scale,
+                    beside,
                     &Next {
                         action: objective.action,
                         place: objective.place,
                         doing: objective.doing,
                         distance,
-                        due: objective.due,
+                        due: objective
+                            .due
+                            .map(|due| (start + f64::from(due)).rem_euclid(86_400.0) as u32),
                     },
                 );
             }

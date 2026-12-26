@@ -1,4 +1,5 @@
-//! What the player chose last time, kept in `opentrainsim/settings` in the config folder.
+//! What the player chose last time, kept in `opentrainsim/settings` in the config folder
+//! (`%APPDATA%` on Windows).
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,16 @@ pub struct Settings {
     pub show_fps: bool,
     /// The game's `GameplayExitOnSPAD`: passing a signal at danger ends the drive.
     pub exit_on_spad: bool,
+    /// The game's `GameplayAutoCoupling`: couplings joined by hand join on contact too.
+    pub couple_on_contact: bool,
+    /// The game's `GameplayCouplingOverride`: any two types of coupling can be joined.
+    pub couple_any_type: bool,
+    /// Of everything that is heard, per cent.
+    pub volume: u32,
+    /// The game's `SoundAmbientVolume`: of the sounds of places, per cent.
+    pub ambient_volume: u32,
+    /// The game's folder, if the player chose it; empty to look for it.
+    pub game: String,
     /// Folder name of the route picked last.
     pub route: String,
     /// The consist's `.bin` picked last.
@@ -42,6 +53,11 @@ impl Default for Settings {
             fullscreen: false,
             show_fps: false,
             exit_on_spad: false,
+            couple_on_contact: false,
+            couple_any_type: false,
+            volume: 100,
+            ambient_volume: 50,
+            game: String::new(),
             route: String::new(),
             train: String::new(),
             start: (String::new(), 0),
@@ -49,16 +65,29 @@ impl Default for Settings {
     }
 }
 
+fn percent(value: &str, otherwise: u32) -> u32 {
+    value.parse().map_or(otherwise, |value: u32| value.min(100))
+}
+
 /// `None` where there is no home folder.
 pub fn file() -> Option<PathBuf> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let config = set("XDG_CONFIG_HOME")
+        .or_else(|| cfg!(windows).then(|| set("APPDATA")).flatten())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))?;
+        .or_else(|| set("HOME").map(|home| Path::new(&home).join(".config")))?;
     Some(config.join("opentrainsim/settings"))
 }
 
 impl Settings {
+    /// How the player's train couples to others.
+    pub fn coupling(&self) -> crate::route::CouplingOptions {
+        crate::route::CouplingOptions {
+            on_contact: self.couple_on_contact,
+            any_type: self.couple_any_type,
+        }
+    }
+
     /// Lines of `key=value`; what cannot be read keeps its default.
     pub fn parse(text: &str) -> Self {
         let mut settings = Self::default();
@@ -92,6 +121,13 @@ impl Settings {
                 "fullscreen" => settings.fullscreen = on,
                 "show_fps" => settings.show_fps = on,
                 "exit_on_spad" => settings.exit_on_spad = on,
+                "couple_on_contact" => settings.couple_on_contact = on,
+                "couple_any_type" => settings.couple_any_type = on,
+                "volume" => settings.volume = percent(value, settings.volume),
+                "ambient_volume" => {
+                    settings.ambient_volume = percent(value, settings.ambient_volume);
+                }
+                "game" => settings.game = value.to_owned(),
                 "route" => settings.route = value.to_owned(),
                 "train" => settings.train = value.to_owned(),
                 "scenario" => settings.start.0 = value.to_owned(),
@@ -113,7 +149,7 @@ impl Settings {
             .map_or("default".to_owned(), |degrees| degrees.to_string());
         format!(
             "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
-             exit_on_spad={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
+             exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\nvolume={}\nambient_volume={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
             self.classic_hud,
             self.distance,
             self.antialiasing,
@@ -121,11 +157,21 @@ impl Settings {
             self.fullscreen,
             self.show_fps,
             self.exit_on_spad,
+            self.couple_on_contact,
+            self.couple_any_type,
+            self.volume,
+            self.ambient_volume,
+            self.game,
             self.route,
             self.train,
             self.start.0,
             self.start.1,
         )
+    }
+
+    /// The volume of everything and of ambient sounds, 0 to 1.
+    pub fn volumes(&self) -> [f32; 2] {
+        [self.volume, self.ambient_volume].map(|percent| percent as f32 / 100.0)
     }
 
     /// Steps the field of view through every 5 degrees and the default, which sits where it looks
@@ -180,6 +226,11 @@ mod tests {
             fullscreen: true,
             show_fps: true,
             exit_on_spad: true,
+            couple_on_contact: true,
+            couple_any_type: true,
+            volume: 30,
+            ambient_volume: 0,
+            game: r"D:\Steam Games\RailWorks".to_owned(),
             route: "a-b".to_owned(),
             train: "/x/y=z.bin".to_owned(),
             start: ("s".to_owned(), 3),

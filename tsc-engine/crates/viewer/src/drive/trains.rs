@@ -1,0 +1,404 @@
+//! The trains nobody drives: standing on the route, joined to the driven one and cut from it
+//! (spec: `consist.md`, "When trains couple").
+
+use physics::Contact;
+use world::Compatibility;
+
+use super::*;
+
+/// A train without a driver.
+pub(super) struct Other {
+    pub consist: Consist,
+    pub fleet: Vec<Unit>,
+    /// Its scripts are loaded.
+    pub awake: bool,
+    /// Metres it rolled since its wheels were last turned.
+    pub moved: f64,
+}
+
+/// How two trains go together when one end of the driven one meets an end of another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Join {
+    /// The driven train is counted from its other end first.
+    pub turn_own: bool,
+    /// The other is.
+    pub turn_other: bool,
+    /// The other then goes in front, not behind.
+    pub ahead: bool,
+}
+
+impl Join {
+    /// `own_front`: it is the front of the driven train that meets; `other_front` likewise.
+    pub fn of(own_front: bool, other_front: bool) -> Self {
+        Self {
+            turn_own: own_front && other_front,
+            turn_other: !own_front && !other_front,
+            ahead: own_front && !other_front,
+        }
+    }
+
+    /// Joins two lists, front to back, as the trains are; `turn` turns one thing round.
+    pub fn apply<T>(self, own: &mut Vec<T>, mut other: Vec<T>, turn: impl Fn(&mut T)) {
+        if self.turn_own {
+            own.reverse();
+            own.iter_mut().for_each(&turn);
+        }
+        if self.turn_other {
+            other.reverse();
+            other.iter_mut().for_each(&turn);
+        }
+        if self.ahead {
+            std::mem::swap(own, &mut other);
+        }
+        own.append(&mut other);
+    }
+}
+
+/// Which of the vehicles asked for can be cut off, in the order to do it. A cut is in front of
+/// the vehicle at its index; those further from the driver come first, so that a cut leaves the
+/// others' places alone (`cConsistManager::Update`).
+pub fn cutting_order(mut cuts: Vec<usize>, driver: usize) -> Vec<usize> {
+    cuts.sort_unstable();
+    cuts.dedup();
+    let behind = cuts.partition_point(|&cut| cut <= driver);
+    // A cut ahead of the driver takes what is before it away, and those left count from there.
+    let mut order: Vec<usize> = cuts[behind..].iter().rev().copied().collect();
+    let mut gone = 0;
+    for &cut in &cuts[..behind] {
+        order.push(cut - gone);
+        gone = cut;
+    }
+    order
+}
+
+impl Drive {
+    /// Adds trains standing on the route, their brakes on. Those that cannot be read are left out;
+    /// returns which are there.
+    pub fn add_trains(&mut self, trains: &[Vec<Vehicle>]) -> Vec<bool> {
+        let there = trains
+            .iter()
+            .map(|vehicles| {
+                let opened = self.open_other(vehicles);
+                match opened {
+                    Ok(other) => {
+                        self.others.push(other);
+                        true
+                    }
+                    Err(error) => {
+                        eprintln!("a train is left out: {error}");
+                        false
+                    }
+                }
+            })
+            .collect();
+        self.list_trains();
+        there
+    }
+
+    /// Takes a train off the route.
+    pub fn remove_train(&mut self, other: usize) {
+        if other < self.others.len() {
+            self.others.remove(other);
+            self.list_trains();
+        }
+    }
+
+    fn open_other(&mut self, vehicles: &[Vehicle]) -> Result<Other> {
+        let mut consist = self.opener.consist(vehicles)?;
+        consist.park();
+        let fleet = vehicles
+            .iter()
+            .map(|vehicle| self.opener.unit(vehicle, None))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Other {
+            consist,
+            fleet,
+            awake: false,
+            moved: 0.0,
+        })
+    }
+
+    /// Tells the script host which vehicles are in one train.
+    pub(super) fn list_trains(&mut self) {
+        let others = self.others.iter().map(|other| &other.fleet);
+        let trains = std::iter::once(&self.fleet).chain(others);
+        self.host
+            .set_consists(trains.map(|fleet| fleet.iter().map(Unit::listed).collect::<Vec<_>>()));
+    }
+
+    /// Loads the scripts of a train that has come into view. Their looks (numbers, loads) are the
+    /// work of their scripts.
+    pub fn wake(&mut self, other: usize) {
+        let Some(train) = self.others.get_mut(other).filter(|train| !train.awake) else {
+            return;
+        };
+        train.awake = true;
+        for unit in &train.fleet {
+            unit.load_script(&mut self.host, ScriptKind::Engine);
+        }
+        self.show_log();
+    }
+
+    /// The vehicles of a train: `None` is the driven one.
+    pub(super) fn units(&self, train: Option<usize>) -> &[Unit] {
+        match train {
+            None => &self.fleet,
+            Some(other) => self.others.get(other).map_or(&[], |other| &other.fleet),
+        }
+    }
+
+    fn consist_of(&self, train: Option<usize>) -> Option<&Consist> {
+        match train {
+            None => Some(&self.consist),
+            Some(other) => Some(&self.others.get(other)?.consist),
+        }
+    }
+
+    /// The running numbers of a train, front to back.
+    pub fn numbers(&self, train: Option<usize>) -> Vec<String> {
+        self.units(train).iter().map(Unit::number).collect()
+    }
+
+    /// How far each vehicle of a train stands from the next.
+    pub fn gaps_of(&self, train: Option<usize>) -> &[f64] {
+        self.consist_of(train).map_or(&[], Consist::gaps)
+    }
+
+    /// The speed of a train at its front, metres per second forwards.
+    pub fn speed_of(&self, train: Option<usize>) -> f64 {
+        self.consist_of(train).map_or(0.0, |c| c.end_speed(true))
+    }
+
+    /// Whether a train without a driver rolls.
+    pub fn is_rolling(&self, other: usize) -> bool {
+        let train = self.others.get(other);
+        train.is_some_and(|other| !other.consist.is_still())
+    }
+
+    /// Moves a train without a driver on and returns how far its front went.
+    pub fn roll(&mut self, other: usize, seconds: f64, slope: f32) -> f64 {
+        let Some(train) = self.others.get_mut(other) else {
+            return 0.0;
+        };
+        let levers = Controls::default();
+        let moved = train.consist.advance(seconds, levers, slope);
+        train.moved += moved;
+        for (index, unit) in train.fleet.iter().enumerate() {
+            let facing = if unit.flipped { -1.0 } else { 1.0 };
+            let state = &mut unit.object.borrow_mut().state;
+            state.speed = train.consist.car_speed(index) as f32 * facing;
+        }
+        moved
+    }
+
+    /// Stops a train at the end of the track.
+    pub fn halt_other(&mut self, other: usize) {
+        if let Some(train) = self.others.get_mut(other) {
+            train.consist.halt();
+        }
+    }
+
+    /// Two trains whose ends face each other, `gap` metres apart. The ends are the front if true.
+    pub fn contact(
+        &self,
+        (first, first_front): (Option<usize>, bool),
+        (second, second_front): (Option<usize>, bool),
+        gap: f32,
+    ) -> Option<Contact> {
+        let outwards = |train, front: bool| {
+            let speed = self.consist_of(train)?.end_speed(front);
+            Some(if front { speed } else { -speed })
+        };
+        Some(Contact {
+            gap: f64::from(gap),
+            first: outwards(first, first_front)?,
+            second: -outwards(second, second_front)?,
+        })
+    }
+
+    /// The ends push against each other.
+    pub fn push(
+        &mut self,
+        (first, first_front): (Option<usize>, bool),
+        (second, second_front): (usize, bool),
+    ) {
+        let Some(first) = first else {
+            if let Some(other) = self.others.get_mut(second) {
+                self.consist
+                    .push(first_front, &mut other.consist, second_front);
+            }
+            return;
+        };
+        if let Ok([one, two]) = self.others.get_disjoint_mut([first, second]) {
+            one.consist
+                .push(first_front, &mut two.consist, second_front);
+        }
+    }
+
+    /// Whether the couplings of the driven train and another can be joined where they meet.
+    pub fn compatibility(&self, own_front: bool, (other, front): (usize, bool)) -> Compatibility {
+        let end = |units: &[Unit], front: bool| {
+            let unit = if front { units.first() } else { units.last() };
+            unit.and_then(|unit| unit.coupling(front)).cloned()
+        };
+        Compatibility::between(
+            end(&self.fleet, own_front).as_ref(),
+            end(self.units(Some(other)), front).as_ref(),
+            self.couple_any,
+        )
+    }
+
+    /// Couples another train to the driven one (`cConsistManager::Couple`). Its number is free
+    /// afterwards: those after it move up.
+    pub fn couple(&mut self, own_front: bool, (other, other_front): (usize, bool), gap: f32) {
+        if other >= self.others.len() {
+            return;
+        }
+        // Its vehicles act as the player's from now on.
+        self.wake(other);
+        let mut other = self.others.remove(other);
+        let join = Join::of(own_front, other_front);
+        if join.turn_own {
+            self.consist.reverse();
+        }
+        if join.turn_other {
+            other.consist.reverse();
+        }
+        let kept = (0..self.fleet.len()).map(Some).collect::<Vec<_>>();
+        let mut sounds = kept;
+        join.apply(&mut sounds, vec![None; other.fleet.len()], |_| {});
+        let joint = if join.ahead {
+            other.fleet.len()
+        } else {
+            self.fleet.len()
+        };
+        join.apply(&mut self.fleet, other.fleet, |unit| {
+            unit.flipped = !unit.flipped;
+        });
+        let coupler = coupler_between(
+            self.fleet[joint - 1].coupling(false),
+            self.fleet[joint].coupling(true),
+        );
+        let gap = f64::from(gap);
+        if join.ahead {
+            self.consist.join_ahead(other.consist, coupler, gap);
+        } else {
+            self.consist.join_behind(other.consist, coupler, gap);
+        }
+        for unit in &self.fleet {
+            unit.object.borrow_mut().state.is_player = true;
+            unit.load_script(&mut self.host, ScriptKind::EngineSim);
+        }
+        self.regroup(&sounds);
+        if let Some(audio) = &mut self.audio {
+            audio.coupling(joint, true);
+        }
+    }
+
+    /// Whether the coupling in front of a vehicle is one that is never undone.
+    pub fn is_fixed(&self, at: usize) -> bool {
+        let coupling = self.fleet.get(at).and_then(|unit| unit.coupling(true));
+        coupling.is_some_and(world::CouplingBlueprint::is_fixed)
+    }
+
+    /// Cuts the driven train in front of the vehicle at `at` (`cConsistManager::AttemptUncoupling`).
+    /// The part without the driver becomes the last of the other trains. Returns whether that is
+    /// the part ahead; `None` if nothing can be cut there.
+    pub fn uncouple(&mut self, at: usize) -> Option<bool> {
+        if self.is_fixed(at) {
+            return None;
+        }
+        let ahead = at <= self.driver;
+        let consist = self.consist.split(at)?;
+        let mut fleet = self.fleet.split_off(at);
+        if ahead {
+            std::mem::swap(&mut fleet, &mut self.fleet);
+        }
+        for unit in &fleet {
+            unit.object.borrow_mut().state.is_player = false;
+        }
+        self.others.push(Other {
+            consist,
+            fleet,
+            awake: true,
+            moved: 0.0,
+        });
+        let first = if ahead { at } else { 0 };
+        let sounds: Vec<_> = (first..first + self.fleet.len()).map(Some).collect();
+        self.regroup(&sounds);
+        if let Some(audio) = &mut self.audio {
+            audio.coupling(if ahead { 0 } else { self.fleet.len() }, false);
+        }
+        Some(ahead)
+    }
+
+    /// Brings everything that goes by the vehicles' places in the train up to date. `sounds` has
+    /// for each vehicle its place before, if it was in this train.
+    fn regroup(&mut self, sounds: &[Option<usize>]) {
+        self.driver = self.consist.driver;
+        self.length = self.fleet.iter().map(|unit| unit.opened.length()).sum();
+        self.bogie_slopes = None;
+        self.line = None;
+        // The ends of the train may be other vehicles now.
+        self.headlights = None;
+        self.list_trains();
+        let vehicles: Vec<_> = self.fleet.iter().map(Unit::voice).collect();
+        if let Some(audio) = &mut self.audio {
+            audio.regroup(&self.opener.library, &vehicles, sounds);
+        }
+    }
+
+    /// The driven train derailed, and why.
+    pub fn derail(&mut self, reason: &str) {
+        self.consist.halt();
+        self.derailed = true;
+        self.scenario.borrow_mut().train_derailed(reason);
+    }
+}
+
+impl Opened {
+    pub(super) fn length(&self) -> f32 {
+        (self.blueprint.front_pivot - self.blueprint.back_pivot).abs()
+    }
+}
+
+impl Unit {
+    /// What the sound needs of it.
+    pub(super) fn voice(&self) -> AudioVehicle<'_> {
+        AudioVehicle {
+            path: &self.path,
+            blueprint: &self.opened.blueprint,
+            flipped: self.flipped,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each vehicle as a number, negative when it faces the back.
+    fn joined(own_front: bool, other_front: bool) -> Vec<i32> {
+        let mut own = vec![1, 2];
+        Join::of(own_front, other_front).apply(&mut own, vec![5, 6], |car| *car = -*car);
+        own
+    }
+
+    #[test]
+    fn trains_join_as_the_ends_that_meet() {
+        assert_eq!(joined(true, false), [5, 6, 1, 2]);
+        assert_eq!(joined(false, true), [1, 2, 5, 6]);
+        // Front to front turns the driven train round, back to back the other.
+        assert_eq!(joined(true, true), [-2, -1, 5, 6]);
+        assert_eq!(joined(false, false), [1, 2, -6, -5]);
+    }
+
+    #[test]
+    fn cuts_far_from_the_driver_come_first() {
+        assert_eq!(cutting_order(vec![3, 5, 3], 1), [5, 3]);
+        // In front of the driver the numbers left count from the cut before.
+        assert_eq!(cutting_order(vec![4, 2], 4), [2, 2]);
+        assert_eq!(cutting_order(vec![1, 6, 3], 3), [6, 1, 2]);
+        assert_eq!(cutting_order(vec![], 0), Vec::<usize>::new());
+    }
+}

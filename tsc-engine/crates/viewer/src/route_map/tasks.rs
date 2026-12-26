@@ -13,7 +13,7 @@ use super::chart::Place;
 pub struct Words(HashMap<String, String>);
 
 /// Keys without their `rs_txt_`, and the words in English.
-const ENGLISH: [(&str, &str); 20] = [
+const ENGLISH: [(&str, &str); 37] = [
     ("back", "Back"),
     ("centre_player", "Centre Player"),
     ("show_task", "Show Task"),
@@ -37,7 +37,32 @@ const ENGLISH: [(&str, &str); 20] = [
     ("windowsmanager_freight_type_coal", "Fuel (Coal)"),
     ("windowsmanager_freight_type_diesel", "Fuel (Diesel)"),
     ("windowsmanager_freight_type_water", "Fuel (Water)"),
+    ("briefing", "Briefing"),
+    ("task_list", "Task List"),
+    (ARRIVES, "Arr %#02d:%#02d"),
+    (DEPARTS, "Dep %#02d:%#02d"),
+    ("ctxt_none", "None"),
+    ("ctxt_load_passengers", "Load Passengers"),
+    ("ctxt_load_freight", "Load Freight"),
+    ("ctxt_unload_freight", "Unload Freight"),
+    (
+        "ctxt_request_spad_ahead",
+        "Request Pass Signal At Danger Ahead",
+    ),
+    (
+        "ctxt_request_spad_behind",
+        "Request Pass Signal At Danger Behind",
+    ),
+    ("ctxt_couple_wagons", "Couple Wagons"),
+    ("ctxt_uncouple_wagons", "Uncouple Wagons"),
+    ("ctxt_switch_junction_ahead", "Switch Junction Ahead"),
+    ("ctxt_switch_junction_behind", "Switch Junction Behind"),
+    ("ctxt_cycle_cabs", "Cycle Cabs"),
+    ("ctxt_stop_at_destination", "Wait"),
+    ("ctxt_load_fuel", "Load Fuel"),
 ];
+const ARRIVES: &str = "windowsmanager_dialogassignmentdetails_arrivaltimes";
+const DEPARTS: &str = "windowsmanager_dialogassignmentdetails_departuretimes";
 const STOP_AT: &str = "windowsmanager_instruction_description_stop_at";
 const GO_VIA: &str = "windowsmanager_instruction_description_go_via";
 const PICK_UP: &str = "windowsmanager_instruction_description_pick_up";
@@ -86,6 +111,30 @@ impl Words {
         text
     }
 
+    /// The words of `key` with the hour and minute of `seconds` after midnight for its two numbers.
+    fn timed(&self, key: &str, seconds: f64) -> String {
+        let minutes = (seconds.rem_euclid(86400.0) / 60.0) as u32;
+        let mut numbers = [minutes / 60, minutes % 60].into_iter();
+        let mut rest = self.get(key);
+        let mut text = String::new();
+        while let Some((before, after)) = rest.split_once('%') {
+            text.push_str(before);
+            // Such as `#02d`: always two digits.
+            rest = after.split_once('d').map_or("", |(_, rest)| rest);
+            if let Some(number) = numbers.next() {
+                text.push_str(&format!("{number:02}"));
+            }
+        }
+        text + rest
+    }
+
+    /// When to arrive and leave, as the task list says it. `start` is when the scenario starts,
+    /// seconds after midnight.
+    pub fn times(&self, start: f64, [arrive, depart]: [f64; 2]) -> String {
+        let arrives = self.timed(ARRIVES, start + arrive);
+        format!("{arrives} {}", self.timed(DEPARTS, start + depart))
+    }
+
     fn cargo(&self, cargo: Option<Cargo>) -> &str {
         self.get(match cargo {
             None => "windowsmanager_freight_type_none",
@@ -116,8 +165,13 @@ pub struct Row {
     pub sentence: String,
     pub at: Option<[f64; 2]>,
     pub state: State,
-    /// Which instruction it is of.
-    instruction: usize,
+    /// What the sentence has before and after the place.
+    pub around: [String; 2],
+    /// When to arrive and to leave, seconds after the scenario's start, if it is timed.
+    pub times: Option<[f64; 2]>,
+    /// Which instruction it is of, and which of its targets.
+    pub instruction: usize,
+    pub target: usize,
 }
 
 fn state(result: Option<bool>) -> State {
@@ -198,11 +252,14 @@ fn describe(
 
 /// The rows for the instructions, each with how its targets went. `service` is what the train is
 /// called.
+/// `all_loads` makes one task of several loads at a place whatever is left, and counts them all, as the
+/// task list does; the map counts what is left.
 pub fn rows<'a>(
     progress: impl Iterator<Item = (&'a Instruction, &'a [Option<bool>])>,
     places: &HashMap<String, Place>,
     service: &str,
     words: &Words,
+    all_loads: bool,
 ) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     for (number, (instruction, results)) in progress.enumerate() {
@@ -217,16 +274,22 @@ pub fn rows<'a>(
             && targets.windows(2).all(|pair| {
                 pair[0].entity == pair[1].entity && pair[0].picking_up == pair[1].picking_up
             })
-            && left() > 1;
+            && (left() > 1 || all_loads && targets.len() > 1 && !targets[0].hidden);
         let shown: Vec<_> = if together {
-            vec![(&targets[0], overall(results), left())]
+            let loads = if all_loads { targets.len() } else { left() };
+            // The task list ticks it off however its loads went.
+            let state = match overall(results) {
+                State::Failed if all_loads => State::Success,
+                state => state,
+            };
+            vec![(0, &targets[0], state, loads)]
         } else {
-            let each = targets.iter().zip(results);
-            each.filter(|(target, _)| !target.waypoint && !target.hidden)
-                .map(|(target, &result)| (target, state(result), 1))
+            let each = targets.iter().zip(results).enumerate();
+            each.filter(|(_, (target, _))| !target.waypoint && !target.hidden)
+                .map(|(at, (target, &result))| (at, target, state(result), 1))
                 .collect()
         };
-        for (target, state, loads) in shown {
+        for (at, target, state, loads) in shown {
             let known = places.get(&target.entity);
             let mut cargo = words.cargo(known.and_then(|place| place.cargo)).to_owned();
             if loads > 1 {
@@ -240,7 +303,16 @@ pub fn rows<'a>(
             let (Some(text), Some(sentence)) = (say(""), say(&target.name)) else {
                 continue;
             };
+            // Split where the place goes, wherever the language has it.
+            let split = say("\u{1}").unwrap_or_default();
+            let (before, after) = split.split_once('\u{1}').unwrap_or((&split, ""));
+            let due = f64::from(target.due);
             rows.push(Row {
+                around: [before.to_owned(), after.to_owned()],
+                times: target
+                    .timetabled
+                    .then(|| [due - f64::from(target.duration), due]),
+                target: at,
                 text: format!("{}. {text}", rows.len() + 1),
                 place,
                 sentence,
@@ -279,7 +351,10 @@ impl Row {
             sentence: "Stop at Derby".into(),
             at: None,
             state,
+            around: ["Stop at ".into(), String::new()],
+            times: None,
             instruction: 0,
+            target: 0,
         }
     }
 }
@@ -309,6 +384,7 @@ mod tests {
             success_event: String::new(),
             failure_event: String::new(),
             delay_seconds: 0,
+            in_order: true,
             active: true,
             arrive: 0,
             depart: 0,
@@ -316,6 +392,10 @@ mod tests {
     }
 
     fn list(items: &[(Instruction, Vec<Option<bool>>)]) -> Vec<Row> {
+        list_with(items, false)
+    }
+
+    fn list_with(items: &[(Instruction, Vec<Option<bool>>)], all_loads: bool) -> Vec<Row> {
         let places = HashMap::from([(
             "Tower".to_owned(),
             Place {
@@ -325,7 +405,7 @@ mod tests {
             },
         )]);
         let progress = items.iter().map(|(i, results)| (i, results.as_slice()));
-        rows(progress, &places, "The Goods", &Words::default())
+        rows(progress, &places, "The Goods", &Words::default(), all_loads)
     }
 
     #[test]
@@ -370,6 +450,45 @@ mod tests {
         let mut last = several();
         last.targets.truncate(2);
         assert_eq!(list(&[(last, vec![None; 2])]).len(), 2);
+    }
+
+    #[test]
+    fn the_task_list_counts_all_loads() {
+        let several = instruction(
+            InstructionKind::PickUpFuelOrFreight,
+            vec![target("Tower"); 4],
+        );
+        let results = vec![Some(true), Some(true), Some(true), None];
+        let rows = list_with(&[(several.clone(), results)], true);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].around[0], "Pick up Fuel (Coal) (x4)  from ");
+        assert_eq!(rows[0].state, State::Pending);
+        let results = vec![Some(true), Some(false), Some(true), Some(true)];
+        assert_eq!(
+            list_with(&[(several, results)], true)[0].state,
+            State::Success
+        );
+    }
+
+    #[test]
+    fn a_timed_stop_says_when_to_arrive_and_leave() {
+        let mut stop = target("Radley");
+        stop.timetabled = true;
+        stop.duration = 60;
+        stop.due = 840.0;
+        let mut plain = target("Oxford");
+        plain.due = 900.0;
+        let kind = InstructionKind::PickUpPassengers;
+        let rows = list(&[(instruction(kind, vec![stop, plain]), vec![None; 2])]);
+        assert_eq!(rows[0].around, ["Pick up Passengers from ", ""]);
+        assert_eq!((rows[0].instruction, rows[0].target), (0, 0));
+        assert_eq!((rows[1].target, rows[1].times), (1, None));
+        let times = rows[0].times.unwrap();
+        assert_eq!(times, [780.0, 840.0]);
+        let words = Words::default();
+        assert_eq!(words.times(14.0 * 3600.0, times), "Arr 14:13 Dep 14:14");
+        // Past midnight it starts again.
+        assert_eq!(words.times(86_100.0, times), "Arr 00:08 Dep 00:09");
     }
 
     #[test]

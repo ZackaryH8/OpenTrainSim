@@ -1,11 +1,35 @@
 //! The trains a pack ships, found from `Assets/<provider>/<product>/PreLoad`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use assets::Library;
-use world::{BlueprintId, ConsistBlueprint, EngineSimBlueprint, Error, Traction, VehicleBlueprint};
+use world::{
+    BlueprintId, ConsistBlueprint, EngineSimBlueprint, Error, GroupMetadata, Traction,
+    VehicleBlueprint,
+};
 
 use crate::loader::Result;
+
+/// The bits of [`Choice::filters`], as the menus use them: engine types, then
+/// continents, then eras (`tsc-spec/specs/menus.md`).
+pub mod tag {
+    pub const STEAM: u32 = 128;
+    pub const DIESEL: u32 = 256;
+    pub const ELECTRIC: u32 = 512;
+    pub const AFRICA: u32 = 1;
+    pub const ASIA: u32 = 2;
+    pub const AUSTRALIA: u32 = 4;
+    pub const EUROPE: u32 = 8;
+    pub const NORTH_AMERICA: u32 = 16;
+    pub const SOUTH_AMERICA: u32 = 32;
+    pub const OTHER: u32 = 64;
+    pub const HISTORIC: u32 = 1024;
+    pub const HERITAGE: u32 = 2048;
+    pub const MODERN: u32 = 4096;
+    /// What a train no pack describes is given: every era, and the "other" continent.
+    pub const UNDESCRIBED: u32 = OTHER | HISTORIC | HERITAGE | MODERN;
+}
 
 /// A train to pick from a menu.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,6 +40,8 @@ pub struct Choice {
     /// `Electric`, `Diesel` or `Steam`: the consist's `EngineType`, unless that says steam and
     /// the engine is not.
     pub engine_type: String,
+    /// The [`tag`] bits of the whole group, which is what the filters look at.
+    pub filters: u32,
     /// The consist's `.bin`.
     pub file: PathBuf,
 }
@@ -49,6 +75,7 @@ pub struct Train {
 pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
     let root = library.root();
     let mut choices = Vec::new();
+    let mut described = Vec::new();
     for provider in folders(library, "") {
         for product in folders(library, &relative(root, &provider, "")) {
             for file in library.list(&relative(root, &product, "PreLoad")) {
@@ -61,8 +88,13 @@ pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
                 let Ok(bytes) = assets::read_file(&file) else {
                     continue;
                 };
-                let Ok(mut consist) = ConsistBlueprint::read(&bytes) else {
-                    continue;
+                let mut consist = match ConsistBlueprint::read(&bytes) {
+                    Ok(consist) => consist,
+                    Err(Error::WrongRoot(_)) => {
+                        described.extend(world::read_group_metadata(&bytes).unwrap_or_default());
+                        continue;
+                    }
+                    Err(_) => continue,
                 };
                 // Pieces of trains have no name or power of their own.
                 if consist.name.is_empty() || consist.entries.is_empty() {
@@ -86,13 +118,72 @@ pub fn list(library: &Library, leave_out: &[&str]) -> Vec<Choice> {
                     name: consist.name,
                     group,
                     engine_type: consist.engine_type,
+                    filters: 0,
                     file,
                 });
             }
         }
     }
+    describe(library, &mut choices, &described);
     choices.sort_by_key(|choice| (choice.group.to_lowercase(), choice.name.to_lowercase()));
     choices
+}
+
+/// Gives each train the group name its pack's metadata has for it, and each group its filters.
+fn describe(library: &Library, choices: &mut [Choice], described: &[GroupMetadata]) {
+    let file = |id: &BlueprintId| {
+        let found = library.find_blueprint(&id.provider, &id.product, &id.path)?;
+        Some(found.to_string_lossy().to_lowercase())
+    };
+    let by_vehicle: HashMap<String, &GroupMetadata> = described
+        .iter()
+        .filter_map(|entry| Some((file(&entry.vehicle)?, entry)))
+        .collect();
+    let found: Vec<Option<&GroupMetadata>> = choices
+        .iter()
+        .map(|choice| {
+            // ASSUMPTION(Q112): the blueprint a consist is looked up by is its driven vehicle's.
+            let consist = read_consist(&choice.file).ok()?;
+            let entry = consist.entries.get(consist.driving_engine);
+            let direct = entry
+                .and_then(|entry| file(&entry.blueprint))
+                .and_then(|key| by_vehicle.get(&key));
+            direct.copied().or_else(|| {
+                // The driven vehicle may be inside a fragment.
+                let train = open(library, &choice.file).ok()?;
+                let driven = &train.vehicles[train.driver].blueprint;
+                by_vehicle
+                    .get(&driven.to_string_lossy().to_lowercase())
+                    .copied()
+            })
+        })
+        .collect();
+    for (choice, entry) in choices.iter_mut().zip(&found) {
+        if let Some(entry) = entry.filter(|entry| !entry.group.is_empty()) {
+            choice.group.clone_from(&entry.group);
+        }
+    }
+    let mut groups: HashMap<String, (u32, bool)> = HashMap::new();
+    for (choice, entry) in choices.iter().zip(&found) {
+        let (tags, has_metadata) = groups.entry(choice.group.to_lowercase()).or_default();
+        *tags |= match choice.engine_type.as_str() {
+            "Steam" => tag::STEAM,
+            "Electric" => tag::ELECTRIC,
+            _ => tag::DIESEL,
+        };
+        match entry {
+            // Only a group's first described train adds what its metadata says.
+            Some(entry) if !*has_metadata => {
+                *tags |= entry.filters;
+                *has_metadata = true;
+            }
+            Some(_) => {}
+            None => *tags |= tag::UNDESCRIBED,
+        }
+    }
+    for choice in choices {
+        choice.filters = groups[&choice.group.to_lowercase()].0;
+    }
 }
 
 /// What the engine simulation of a train's driven vehicle runs on, if it is electric or diesel.
@@ -248,6 +339,9 @@ mod tests {
                 .collect();
             groups.dedup();
             println!("{kind}: {groups:?}");
+        }
+        for t in &all {
+            println!("{:#06x} {} | {}", t.filters, t.group, t.name);
         }
         let offered = list(&library, &["Steam"]);
         let units: Vec<_> = offered

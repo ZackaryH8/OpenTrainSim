@@ -12,7 +12,7 @@ use world::{
     TILE_SIZE, TrackGraph, WireKind, height_at, path_points, path_points_of, point_at,
 };
 
-use crate::points::{Blade, Points};
+use crate::points::{Blade, Closes, Points};
 use crate::scenery::{JunctionKit, Loader, Object, Section};
 use crate::timbers;
 use crate::wires::{self, Wire};
@@ -34,12 +34,6 @@ const SLACK: f32 = 181.0;
 /// Timbers are too thin to tell from the ballast beyond this.
 const TIMBERS_SEEN: f32 = 300.0;
 
-/// How far a blade's tip opens from its stock rail.
-// ASSUMPTION(Q81): the throw, the planed tip and the hinge at the heel.
-const THROW: f32 = 0.11;
-/// A blade's tip is planed down to this share of a rail's width, over this many metres.
-const TIP_WIDTH: f32 = 0.35;
-const TIP_LENGTH: f32 = 3.0;
 /// Blades are too small to tell apart from the rail beyond this.
 const BLADES_SEEN: f32 = 400.0;
 
@@ -57,7 +51,7 @@ struct Loose {
     mesh: Mesh,
     heel: DVec3,
     points: Points,
-    exit: (Guid, End),
+    closes: Closes,
     swing: f32,
 }
 
@@ -145,11 +139,11 @@ pub fn tile_objects<'a>(
             let (model, placed) = object.into_model()?;
             let Loose {
                 points,
-                exit,
+                closes,
                 swing,
                 ..
             } = loose;
-            Some(Blade::new(model, placed, points, exit, swing, graph))
+            Some(Blade::new(model, placed, points, closes, swing, graph))
         })
         .collect();
     let cells = std::mem::take(&mut track.cells);
@@ -282,8 +276,10 @@ impl Track<'_> {
         let Some((points, exits)) = self.junctions.switches.get(blade.switch) else {
             return;
         };
-        let Some(&exit) = exits.get(blade.exit) else {
-            return;
+        let closes = match (blade.open, exits.get(blade.exit)) {
+            (Some(states), _) => Closes::Except(states),
+            (None, Some(&exit)) => Closes::For(exit),
+            (None, None) => return,
         };
         let right = if blade.side == 0 { -kit.half } else { kit.half };
         let at = |at: f32| point_at(piece.curves, piece.heights, at);
@@ -296,19 +292,27 @@ impl Track<'_> {
             DVec3::new(x, y, z) + (Vec3::new(dz, 0.0, -dx) * right).as_dvec3()
         };
         let hinge = beside(&heel);
-        // Opening moves the tip towards the middle of its own line. Which way round the heel
-        // that is follows from where the tip is.
+        // Opening moves the tip a rail's width towards the middle of its own line. Which way round
+        // the heel that is follows from where the tip is.
         let arm = (beside(&tip) - hinge).as_vec3();
         let [dx, dz] = tip.direction;
         let towards = Vec3::new(dz, 0.0, -dx) * -right.signum();
-        let swing = THROW * Vec3::Y.cross(arm).dot(towards) / arm.length_squared().max(1.0);
+        let throw = kit.properties.rail_width;
+        let swing = throw * Vec3::Y.cross(arm).dot(towards) / arm.length_squared().max(1.0);
 
-        // The face the wheels run against stays put; the other is planed away towards the tip.
-        let face = right - right.signum() * kit.properties.rail_width / 2.0;
+        // It narrows evenly from the heel to one line at the tip, which `lean` places in its section.
+        let rails = || kit.rail.iter().filter(|rail| rail.visible[0] <= 0.0);
+        let [low, high] = rails()
+            .flat_map(|rail| &rail.segments)
+            .flat_map(|segment| segment.points)
+            .fold([f32::MAX, f32::MIN], |[low, high], [x, _]| {
+                [low.min(x), high.max(x)]
+            });
+        let edge = ((blade.lean + 1.0) * high + (1.0 - blade.lean) * low) / 2.0;
+        let long = (blade.heel - blade.tip).abs().max(0.01);
         let across = |at: f32, x: f32| {
-            let along = ((at - blade.tip).abs() / TIP_LENGTH).min(1.0);
-            let width = TIP_WIDTH + (1.0 - TIP_WIDTH) * along;
-            face + (x + right - face) * width
+            let left = ((at - blade.tip).abs() / long).min(1.0);
+            right + edge + (x - edge) * left
         };
         let span = [blade.tip.min(blade.heel), blade.tip.max(blade.heel)];
         let points_along = path_points(
@@ -322,7 +326,7 @@ impl Track<'_> {
             return;
         }
         let mut mesh = Mesh::default();
-        for outline in kit.rail.iter().filter(|outline| outline.visible[0] <= 0.0) {
+        for outline in rails() {
             let visible = [0.0, BLADES_SEEN - SLACK];
             let part = mesh.part(outline, &kit.folder, visible, Vec3::ZERO);
             part.point = Vec3::ZERO;
@@ -333,7 +337,7 @@ impl Track<'_> {
             mesh,
             heel: hinge,
             points: *points,
-            exit,
+            closes,
             swing,
         });
     }
@@ -585,7 +589,7 @@ fn vertex(position: Vec3, normal: Vec3, uv: [f32; 2], tangent: Vec3) -> assets::
     assets::Vertex {
         position: position.to_array(),
         normal: normal.normalize_or_zero().to_array(),
-        uv: [uv, uv],
+        uv: [uv, uv, [0.0; 2], [0.0; 2]],
         tangent: tangent.to_array(),
         colour: [255; 4],
     }

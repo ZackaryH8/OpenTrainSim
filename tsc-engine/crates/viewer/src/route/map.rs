@@ -31,19 +31,7 @@ impl RouteView {
     /// The route and the drive as the map shows them. `None` without a train.
     pub fn on_map(&self) -> Option<Live<'_>> {
         let train = self.train.as_ref()?;
-        let vehicles = train.cars.iter().map(|car| {
-            let (at, heading) = car.place.map_or(([0.0; 2], Vec3::Z), |place| {
-                let at = [place.position.x, place.position.z];
-                (at, place.axes.z_axis)
-            });
-            let heading = glam::Vec2::new(heading.x, heading.z).normalize_or(glam::Vec2::Y);
-            route_map::Vehicle {
-                at,
-                heading: heading.into(),
-                length: car.length,
-                engine: car.engine,
-            }
-        });
+        let vehicles = |stock: &Stock| -> Vec<_> { stock.cars.iter().map(vehicle).collect() };
         let scenario = self.scenario.as_ref();
         // Only the scenario's own train has its service.
         let driver = scenario
@@ -53,9 +41,10 @@ impl RouteView {
             chart: &train.chart,
             graph: &train.graph,
             signals: train.signals.as_ref(),
-            vehicles: vehicles.collect(),
+            vehicles: vehicles(&train.stock),
+            others: train.others.iter().flat_map(vehicles).collect(),
             driver: train.driver,
-            front: train.follower,
+            front: train.stock.follower,
             service: driver.map_or_else(String::new, |driver| driver.service.any().to_owned()),
             free_roam: scenario.is_some_and(|scenario| scenario.free_roam),
             timetable: self.task.as_ref().map(|task| &task.timetable),
@@ -73,5 +62,19 @@ impl RouteView {
             }
             train.line = None;
         }
+    }
+}
+
+fn vehicle(car: &TrainCar) -> route_map::Vehicle {
+    let (at, heading) = car.place.map_or(([0.0; 2], Vec3::Z), |place| {
+        let at = [place.position.x, place.position.z];
+        (at, place.axes.z_axis)
+    });
+    let heading = glam::Vec2::new(heading.x, heading.z).normalize_or(glam::Vec2::Y);
+    route_map::Vehicle {
+        at,
+        heading: heading.into(),
+        length: car.length,
+        engine: car.engine,
     }
 }

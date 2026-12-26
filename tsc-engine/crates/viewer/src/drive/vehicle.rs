@@ -152,8 +152,14 @@ pub(super) fn find_mapper(
     blueprint: &Path,
     names: &[String; 3],
 ) -> Option<InputMapper> {
-    // The blueprint lists stop-and-go, intermediate, expert; try expert first.
-    let name = names.iter().rev().find(|name| !name.is_empty())?;
+    // The blueprint lists stop-and-go, intermediate, expert. The player is an expert, and the game
+    // has a mapper for vehicles that name none (spec: controls, "Input mappers").
+    let [_, _, expert] = names;
+    let name = if expert.is_empty() {
+        "Default_Expert"
+    } else {
+        expert
+    };
     let mut folders = Vec::new();
     let mut folder = blueprint.parent();
     while let Some(dir) = folder {

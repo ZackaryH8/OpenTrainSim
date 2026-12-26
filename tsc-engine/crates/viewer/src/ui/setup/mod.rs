@@ -13,6 +13,7 @@ use world::SpawnPoint;
 
 use super::catalog::{Catalog, Kind, ScenarioItem};
 use super::settings::Settings;
+use crate::fleet::tag;
 use lines::Line;
 
 pub const ROUTES: usize = 0;
@@ -59,8 +60,33 @@ impl Tab {
     }
 }
 
-/// The engine types the train filter steps through; `None` is "All".
-const TYPES: [&str; 2] = ["Diesel", "Electric"];
+/// The train filters, as on the original's loco screen: type, continent and era.
+const FILTERS: [(&str, &[(&str, u32)]); 3] = [
+    (
+        "All types",
+        &[("Diesel", tag::DIESEL), ("Electric", tag::ELECTRIC)],
+    ),
+    (
+        "All continents",
+        &[
+            ("Africa", tag::AFRICA),
+            ("Asia", tag::ASIA),
+            ("Australia", tag::AUSTRALIA),
+            ("Europe", tag::EUROPE),
+            ("North America", tag::NORTH_AMERICA),
+            ("South America", tag::SOUTH_AMERICA),
+            ("Other", tag::OTHER),
+        ],
+    ),
+    (
+        "All eras",
+        &[
+            ("Historic", tag::HISTORIC),
+            ("Heritage", tag::HERITAGE),
+            ("Modern", tag::MODERN),
+        ],
+    ),
+];
 
 /// What the scenario list is sorted by: the original's column headers (name, driver's loco,
 /// duration), and the start time, which its list also shows.
@@ -121,8 +147,8 @@ struct Column {
 
 pub struct Setup {
     tab: Tab,
-    /// Train filter: an index into [`TYPES`].
-    train_type: Option<usize>,
+    /// What is picked of each of [`FILTERS`]; `None` is all.
+    filters: [Option<usize>; 3],
     /// Trains from Z to A.
     trains_descending: bool,
     /// The loco group whose trains are listed, lower case.
@@ -150,7 +176,7 @@ impl Setup {
         }
         Self {
             tab: Tab::QuickDrive,
-            train_type: None,
+            filters: [None; 3],
             trains_descending: false,
             open_group: None,
             sort: SortBy::Name,
@@ -180,11 +206,12 @@ impl Setup {
         catalog.scenarios_of_all();
     }
 
-    /// Steps the train filter through All and the engine types.
-    pub fn change_type(&mut self, step: i32) {
-        let at = self.train_type.unwrap_or(TYPES.len()) as i32;
-        let at = (at + step).rem_euclid(TYPES.len() as i32 + 1) as usize;
-        self.train_type = (at < TYPES.len()).then_some(at);
+    /// Steps one of the train [`FILTERS`] through all and each of its values.
+    pub fn change_filter(&mut self, filter: usize, step: i32) {
+        let count = FILTERS[filter].1.len();
+        let at = self.filters[filter].unwrap_or(count) as i32;
+        let at = (at + step).rem_euclid(count as i32 + 1) as usize;
+        self.filters[filter] = (at < count).then_some(at);
         self.columns[TRAINS].scroll = 0;
     }
 
@@ -247,9 +274,12 @@ impl Setup {
     /// The trains in view, as indices into the catalog, in the order shown.
     fn train_order(&self, catalog: &Catalog) -> Option<Vec<usize>> {
         let trains = catalog.trains.as_ref()?;
-        let wanted = self.train_type.map(|at| TYPES[at]);
+        let wanted = FILTERS
+            .iter()
+            .zip(self.filters)
+            .filter_map(|((_, values), picked)| Some(values[picked?].1));
         let mut order: Vec<usize> = (0..trains.len())
-            .filter(|&at| wanted.is_none_or(|kind| trains[at].engine_type == kind))
+            .filter(|&at| wanted.clone().all(|bit| trains[at].filters & bit != 0))
             .collect();
         if self.trains_descending {
             order.reverse();

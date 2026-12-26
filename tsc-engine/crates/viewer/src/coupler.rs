@@ -9,23 +9,26 @@ use std::path::Path;
 use assets::Library;
 use glam::{DVec3, Mat3, Mat4};
 use render::{GpuModel, Placement, Renderer};
-use world::{CouplingBlueprint, CouplingEnd, CouplingPivot, VehicleBlueprint};
+use world::{CouplingBlueprint, CouplingEnd, CouplingPivot, VehicleBlueprint, matching_connection};
 
 use crate::loader::open_model;
 
 /// What can join to a coupling.
+#[derive(Clone)]
 struct Join {
-    kind: String,
     coupled: Option<usize>,
     pivot: CouplingPivot,
 }
 
 /// One end of a vehicle.
+#[derive(Clone)]
 pub struct End {
     /// From the coupler to the vehicle, and the point the other coupler aims at.
     pivot: Mat4,
     receiving: Mat4,
     uncoupled: Option<usize>,
+    /// The types it joins, one for each of `joins`.
+    kinds: Vec<String>,
     joins: Vec<Join>,
 }
 
@@ -81,16 +84,11 @@ impl Couplers {
         end: &CouplingEnd,
         renderer: &mut Renderer,
     ) -> Option<End> {
-        let id = &end.blueprint;
-        let coupling = library
-            .read_blueprint(&id.provider, &id.product, &id.path)?
-            .ok()
-            .and_then(|bytes| CouplingBlueprint::read(&bytes).ok())?;
+        let coupling = read_coupling(library, end)?;
         let joins = coupling
             .connections
             .iter()
             .map(|connection| Join {
-                kind: connection.kind.clone(),
                 coupled: self.model(library, &connection.coupled, renderer),
                 pivot: connection.pivot,
             })
@@ -99,9 +97,21 @@ impl Couplers {
             pivot: Mat4::from_cols_array(&end.pivot),
             receiving: Mat4::from_cols_array(&end.receiving),
             uncoupled: self.model(library, &coupling.uncoupled, renderer),
+            kinds: coupling
+                .connections
+                .into_iter()
+                .map(|connection| connection.kind)
+                .collect(),
             joins,
         })
     }
+}
+
+/// The coupling at the end of a vehicle, from its file.
+pub fn read_coupling(library: &Library, end: &CouplingEnd) -> Option<CouplingBlueprint> {
+    let id = &end.blueprint;
+    let bytes = library.read_blueprint(&id.provider, &id.product, &id.path)?;
+    CouplingBlueprint::read(&bytes.ok()?).ok()
 }
 
 /// A vehicle as the couplers see it.
@@ -111,9 +121,9 @@ pub struct Car<'a> {
     pub ends: &'a Ends,
 }
 
-/// Where each coupler model stands, in the order of `Couplers::models`.
-pub fn places(count: usize, cars: &[Option<Car>]) -> Vec<Vec<Placement>> {
-    let mut places = vec![Vec::new(); count];
+/// Adds where each coupler model of a train stands to `places`, which are in the order of
+/// `Couplers::models`.
+pub fn places(places: &mut [Vec<Placement>], cars: &[Option<Car>]) {
     for (index, car) in cars.iter().enumerate() {
         let Some(car) = car else { continue };
         for (side, end) in car.ends.iter().enumerate() {
@@ -133,8 +143,7 @@ pub fn places(count: usize, cars: &[Option<Car>]) -> Vec<Vec<Placement>> {
             });
             let own = pivot_place(&car.place, &end.pivot);
             let joined = partner.and_then(|(other, other_end)| {
-                let kind = &other_end.joins.first()?.kind;
-                let join = end.joins.iter().find(|join| &join.kind == kind)?;
+                let join = &end.joins[matching_connection(&end.kinds, &other_end.kinds)?];
                 Some((join, other, other_end))
             });
             match joined {
@@ -165,7 +174,6 @@ pub fn places(count: usize, cars: &[Option<Car>]) -> Vec<Vec<Placement>> {
             }
         }
     }
-    places
 }
 
 /// Where a coupler stands: its matrix in the vehicle's space, in the world.

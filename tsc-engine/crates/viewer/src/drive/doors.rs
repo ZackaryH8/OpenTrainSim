@@ -32,11 +32,11 @@ impl Drive {
     /// each vehicle takes the nearest (IDA: `cRailVehicle::OpenCloseDoors` 0x180C08790).
     pub fn toggle_doors(&mut self, platforms: &[[f64; 2]]) {
         let standing = self.gauges().speed.abs() < 0.1;
-        for (index, object) in self.fleet.iter().enumerate() {
-            let mut object = object.borrow_mut();
+        for unit in &self.fleet {
+            let mut object = unit.object.borrow_mut();
             let [x, _, z] = object.position;
             let (right, left) = (DOORS[0], DOORS[1]);
-            let hand = self.axes.get(index).map_or(Vec3::X, |axes| axes.x_axis);
+            let hand = unit.axes.x_axis;
             let side = platform_side([x, z].map(f64::from), hand, platforms)
                 .filter(|_| standing)
                 .map(|on_right| if on_right { right } else { left });

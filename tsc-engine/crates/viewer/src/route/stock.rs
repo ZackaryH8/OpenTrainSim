@@ -1,0 +1,430 @@
+//! Vehicles coupled together on the track: where each stands, and joining and cutting them.
+
+use super::*;
+use crate::drive::{Join, headlights};
+
+/// The track as vehicles stand on it.
+#[derive(Clone, Copy)]
+pub(super) struct Rails<'a> {
+    pub graph: &'a TrackGraph,
+    pub shapes: &'a Shapes,
+}
+
+/// Coupled vehicles, front to back: the driven train, or one of the others.
+pub(super) struct Stock {
+    /// What the signals know it by. The driven train is 0.
+    pub number: usize,
+    pub cars: Vec<TrainCar>,
+    /// The front of the train.
+    pub follower: TrackFollower,
+    /// The ribbons the front has been over lately, so cars behind it take the same branches.
+    pub trail: Vec<Guid>,
+    /// Its front and its back, facing outwards. Kept up to date for the other trains only.
+    pub ends: [TrackFollower; 2],
+    /// Its scripts run and its lettering is drawn.
+    pub awake: bool,
+}
+
+impl Stock {
+    /// Metres from the front of the train to its rear.
+    pub fn length(&self) -> f32 {
+        self.cars
+            .last()
+            .map_or(0.0, |car| car.behind + car.length / 2.0)
+    }
+
+    /// The track `behind` metres behind the front of the train.
+    pub fn back(&self, rails: Rails, behind: f32) -> TrackFollower {
+        let mut follower = self.follower;
+        if behind != 0.0 {
+            follower.advance_preferring(rails.graph, -behind, |id| self.trail.contains(&id));
+        }
+        follower
+    }
+
+    /// One end of the train, facing outwards.
+    pub fn end(&self, rails: Rails, front: bool) -> TrackFollower {
+        if front {
+            return self.follower;
+        }
+        let mut rear = self.back(rails, self.length());
+        rear.turn_round();
+        rear
+    }
+
+    /// As [`Self::back`]: the point, and the way a car there faces.
+    pub fn on_track(&self, rails: Rails, behind: f32, flipped: bool) -> Option<(DVec3, Vec3)> {
+        let follower = self.back(rails, behind);
+        let (curves, heights) = rails.shapes.get(&follower.ribbon)?;
+        let point = world::point_at(curves, heights, follower.at)?;
+        let [dx, dz] = point.direction;
+        // Facing backwards along a ribbon is the other way round on the map. A flipped car
+        // faces the other way again.
+        let sign = if follower.forward != flipped {
+            1.0
+        } else {
+            -1.0
+        };
+        let [x, y, z] = point.position;
+        Some((DVec3::new(x, y, z), Vec3::new(dx * sign, 0.0, dz * sign)))
+    }
+
+    /// The rise per metre of track under the train in the direction it faces, from the height
+    /// a bogie's axle spacing either side of the middle. 0 where the track is not known.
+    pub fn slope(&self, rails: Rails) -> f32 {
+        const HALF_SPACING: f32 = 1.3;
+        let Some((curves, heights)) = rails.shapes.get(&self.follower.ribbon) else {
+            return 0.0;
+        };
+        let height = |at| world::point_at(curves, heights, at);
+        let at = self.follower.at;
+        let (Some(back), Some(front)) = (height(at - HALF_SPACING), height(at + HALF_SPACING))
+        else {
+            return 0.0;
+        };
+        let run = front.at - back.at;
+        if run < 0.5 {
+            return 0.0;
+        }
+        let rise = ((front.position[1] - back.position[1]) as f32) / run;
+        if self.follower.forward { rise } else { -rise }
+    }
+
+    /// The stretches of ribbon the train stands on, from its front.
+    pub fn spans(&self, rails: Rails) -> Vec<(Guid, f32, f32)> {
+        let mut rearwards = self.follower;
+        rearwards.forward = !rearwards.forward;
+        let mut spans = Vec::new();
+        walk(
+            rails.graph,
+            rearwards,
+            self.length().max(1.0),
+            |id| self.trail.contains(&id),
+            |ribbon, a, b, _| spans.push((ribbon, a.min(b), a.max(b))),
+        );
+        spans
+    }
+
+    /// The ribbons it stands on, front to back, each once.
+    fn ribbons(&self, rails: Rails) -> Vec<Guid> {
+        let mut ribbons: Vec<_> = self.spans(rails).into_iter().map(|span| span.0).collect();
+        ribbons.dedup();
+        ribbons
+    }
+
+    /// Whether it stands on some of the track that `other` stands on.
+    pub fn overlaps(&self, other: &Self, rails: Rails) -> bool {
+        let theirs = other.spans(rails);
+        let own = self.spans(rails);
+        own.iter().any(|&(ribbon, from, to)| {
+            let mut theirs = theirs.iter();
+            theirs.any(|&(other, start, end)| ribbon == other && from <= end && to >= start)
+        })
+    }
+
+    /// Moves its front along the track. Returns the metres left at the end of the track.
+    pub fn roll(&mut self, graph: &TrackGraph, metres: f32) -> f32 {
+        let left = move_front(&mut self.follower, graph, &self.trail, metres);
+        if self.trail.last() != Some(&self.follower.ribbon) {
+            self.trail.push(self.follower.ribbon);
+            if self.trail.len() > 64 {
+                self.trail.remove(0);
+            }
+        }
+        left
+    }
+
+    /// Moves each car back by the slack in the couplers ahead of it.
+    pub fn open_gaps(&mut self, gaps: &[f64]) {
+        let mut slack = 0.0;
+        for (car, gap) in self.cars.iter_mut().skip(1).zip(gaps) {
+            slack += gap;
+            [car.behind, car.origin] = car.closed.map(|at| at + slack as f32);
+        }
+    }
+
+    /// Works out where every car is behind the front, with all couplers closed.
+    pub(super) fn measure(&mut self) {
+        let mut behind = 0.0;
+        for car in &mut self.cars {
+            let middle = behind + car.length / 2.0;
+            // The model's origin keeps its place in the car.
+            let origin = car.closed[1] - car.closed[0];
+            car.closed = [middle, middle + origin];
+            [car.behind, car.origin] = car.closed;
+            behind += car.length;
+        }
+    }
+
+    /// Counts the cars from the other end; none of them moves.
+    fn turn(&mut self, rails: Rails) {
+        // Back to front, as a trail is.
+        self.trail = self.ribbons(rails);
+        self.follower = self.end(rails, false);
+    }
+
+    /// Takes in the cars of `other`, whose near end is `gap` metres from this one's.
+    pub fn join(&mut self, mut other: Stock, join: Join, gap: f32, rails: Rails) {
+        if join.turn_own {
+            self.turn(rails);
+        }
+        if join.turn_other {
+            other.turn(rails);
+        }
+        let (front, back) = if join.ahead {
+            (&other, &*self)
+        } else {
+            (&*self, &other)
+        };
+        // Back to front, what is under each train.
+        let mut trail = back.ribbons(rails);
+        trail.reverse();
+        // What lies between, if anything does.
+        if let Some(&last) = trail.last() {
+            let rear = front.back(rails, front.length());
+            let between = rails.graph.way_behind(rear, last, gap.max(0.0) + 5.0);
+            trail.extend(between.into_iter().skip(1));
+        }
+        trail.extend(front.ribbons(rails).into_iter().rev());
+        trail.dedup();
+        (self.follower, self.trail) = (front.follower, trail);
+        join.apply(&mut self.cars, other.cars, |car| {
+            car.flipped = !car.flipped;
+            car.closed = [0.0, car.closed[0] - car.closed[1]];
+        });
+        self.measure();
+    }
+
+    /// Cuts the train in front of the car at `at`. The part that is not `keep_ahead` is returned,
+    /// known to the signals as `number`.
+    pub fn cut(&mut self, at: usize, keep_ahead: bool, number: usize, rails: Rails) -> Stock {
+        let first = &self.cars[at];
+        let follower = self.back(rails, first.behind - first.length / 2.0);
+        let mut rear = Stock {
+            number,
+            cars: self.cars.split_off(at),
+            follower,
+            trail: self.trail.clone(),
+            ends: [follower; 2],
+            awake: true,
+        };
+        if !keep_ahead {
+            std::mem::swap(&mut self.cars, &mut rear.cars);
+            std::mem::swap(&mut self.follower, &mut rear.follower);
+        }
+        for part in [&mut *self, &mut rear] {
+            part.measure();
+            // Its own ribbons only: it may be moved off over other points.
+            let mut trail = part.ribbons(rails);
+            trail.reverse();
+            part.trail = trail;
+        }
+        rear
+    }
+
+    /// Where a car stands and how far each of its bogies is turned: on its axles, or for one
+    /// without bogies, on the track under its middle.
+    fn stand(&self, rails: Rails, car: &TrainCar) -> Option<Stood> {
+        let ahead = if car.flipped { -1.0 } else { 1.0 };
+        let bogies: Option<Vec<_>> = car
+            .gear
+            .bogies
+            .iter()
+            .enumerate()
+            .map(|(index, bogie)| {
+                let previous = car.frames.get(index).copied().flatten();
+                let frame = place::bogie(bogie, previous, |offset| {
+                    let behind = car.origin - ahead * (bogie.pivot + offset);
+                    let (position, tangent) = self.on_track(rails, behind, car.flipped)?;
+                    // The route's cant is not read yet.
+                    Some(place::Axle {
+                        position,
+                        tangent,
+                        cant: 0.0,
+                    })
+                })?;
+                Some((bogie, frame))
+            })
+            .collect();
+        if let Some(bogies) = bogies.filter(|bogies| !bogies.is_empty()) {
+            let body = place::body(&bogies)?;
+            let yaws = bogies.iter().map(|(_, frame)| place::yaw(frame, &body));
+            let slopes = bogies
+                .iter()
+                .map(|(bogie, frame)| bogie_slope(car, bogie, frame))
+                .collect();
+            return Some(Stood {
+                place: body,
+                yaws: yaws.collect(),
+                frames: bogies.iter().map(|(_, frame)| Some(*frame)).collect(),
+                slopes,
+            });
+        }
+        let (position, forward) = self.on_track(rails, car.origin, car.flipped)?;
+        let axes = Mat3::from_cols(Vec3::new(forward.z, 0.0, -forward.x), Vec3::Y, forward);
+        Some(Stood {
+            place: Placement { position, axes },
+            yaws: Vec::new(),
+            frames: Vec::new(),
+            slopes: Vec::new(),
+        })
+    }
+
+    /// Works out where every car stands, and turns the bogies of their models. A car that
+    /// cannot be placed stays where it was.
+    pub fn place_cars(&mut self, rails: Rails, models: &[GpuModel]) {
+        let stands: Vec<_> = self.cars.iter().map(|car| self.stand(rails, car)).collect();
+        for (car, stand) in self.cars.iter_mut().zip(stands) {
+            let Some(Stood {
+                place,
+                yaws,
+                frames,
+                slopes,
+            }) = stand
+            else {
+                continue;
+            };
+            car.place = Some(place);
+            car.frames = frames;
+            car.slopes = slopes;
+            let Some(model) = car.model.and_then(|index| models.get(index)) else {
+                continue;
+            };
+            let mut turned = false;
+            for (bogie, yaw) in car.gear.bogies.iter().zip(yaws) {
+                if model.has_node(&bogie.geometry) {
+                    let pose = car.pose.get_or_insert_with(|| model.rest_pose());
+                    let turn = Some(Quat::from_rotation_y(yaw));
+                    turned |= model.pose_node(pose, &bogie.geometry, None, turn, None);
+                }
+            }
+            if let Some(pose) = car.pose.as_mut().filter(|_| turned) {
+                model.solve(pose);
+            }
+        }
+    }
+
+    /// The cars as their couplers need them.
+    pub fn coupler_cars(&self) -> Vec<Option<coupler::Car<'_>>> {
+        let cars = self.cars.iter().map(|car| {
+            Some(coupler::Car {
+                place: car.place?,
+                flipped: car.flipped,
+                ends: &car.ends,
+            })
+        });
+        cars.collect()
+    }
+
+    /// Whether any of it is within `distance` metres of `eye`.
+    pub fn is_near(&self, eye: DVec3, distance: f64) -> bool {
+        let places = self.cars.iter().filter_map(|car| car.place);
+        let distances = places.map(|place| place.position.distance_squared(eye));
+        distances.fold(f64::INFINITY, f64::min) <= distance * distance
+    }
+
+    /// Adds the lights of the cars that are on. `train` is which it is of the drive's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_lamps<'a>(
+        &'a self,
+        drive: Option<&Drive>,
+        train: Option<usize>,
+        eye: DVec3,
+        darkness: f32,
+        seconds: f64,
+        lamp_list: &mut Vec<render::Lamp>,
+        flares: &mut Vec<render::Flare<'a>>,
+    ) {
+        for (index, car) in self.cars.iter().enumerate() {
+            let Some(place) = car.place else { continue };
+            let scripted = drive.and_then(|drive| drive.lights(train, index));
+            for mount in &car.lamps {
+                // The light's own name first, then the children that hold it.
+                let state = scripted.as_ref().and_then(|lights| {
+                    mount.names.iter().rev().find_map(|name| {
+                        lights
+                            .iter()
+                            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    })
+                });
+                let state = state.map(|(_, state)| state);
+                // Only the vehicle's own children are head and tail lights.
+                let name = match &mount.names[..] {
+                    [name] => Some(name.as_str()),
+                    _ => None,
+                };
+                let channels = drive
+                    .map(|drive| drive.channels(train, index))
+                    .unwrap_or_default();
+                let lit = lamps::Lit {
+                    strength: headlights::strength(
+                        name,
+                        mount.spec.day_night,
+                        darkness,
+                        state.and_then(|state| state.active),
+                        channels,
+                    ),
+                    colour: state.and_then(|state| state.colour),
+                    saved_colour: None,
+                    range: state.and_then(|state| state.range),
+                    outer: state.and_then(|s| s.umbra).filter(|angle| *angle > 0.0),
+                    inner: state.and_then(|s| s.penumbra).filter(|angle| *angle > 0.0),
+                    seconds,
+                };
+                lamps::add(
+                    mount,
+                    place.position,
+                    place.axes,
+                    eye,
+                    lit,
+                    lamp_list,
+                    flares,
+                );
+            }
+        }
+    }
+
+    /// Adds where its models stand to the lists of each, in the order of `Train::models`, but
+    /// not the outside of the car the camera is `inside`, in its cab if the second is set. In the
+    /// passenger view that car's children for the inside are drawn; the cab draws its own.
+    // ASSUMPTION(Q117): the passenger view draws the `InternalView` children.
+    pub fn add_places<'a>(
+        &'a self,
+        inside: Option<(usize, bool)>,
+        places: &mut [Vec<Placement>],
+        poses: &mut [Vec<Option<&'a NodePose>>],
+    ) {
+        for (index, car) in self.cars.iter().enumerate() {
+            let hidden = inside.is_some_and(|(car, _)| car == index);
+            let seated = inside == Some((index, false));
+            if let (false, Some(model), Some(place)) = (hidden, car.model, car.place) {
+                places[model].push(place);
+                poses[model].push(car.pose.as_ref());
+            }
+            let Some(parent) = car.place else { continue };
+            for text in car.text_models.iter().filter(|text| match text.internal {
+                true => seated,
+                false => !hidden,
+            }) {
+                let Some(model) = text.model else { continue };
+                let matrix = text.matrix;
+                let offset = parent.axes * matrix.w_axis.truncate();
+                places[model].push(Placement {
+                    position: parent.position + DVec3::from(offset),
+                    axes: parent.axes * Mat3::from_mat4(matrix),
+                });
+                poses[model].push(text.pose.as_ref());
+            }
+        }
+    }
+}
+
+/// The rise per metre between a bogie's first two axles, in the direction the train runs:
+/// 0 for a bogie with fewer than two (spec: Gradient). The pose already runs along them.
+fn bogie_slope(car: &TrainCar, bogie: &place::Bogie, frame: &place::Frame) -> f32 {
+    if bogie.axles.len() < 2 {
+        return 0.0;
+    }
+    let rise = frame.axes.z_axis.y;
+    if car.flipped { -rise } else { rise }
+}

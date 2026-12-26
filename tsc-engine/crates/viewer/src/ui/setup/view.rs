@@ -12,7 +12,9 @@ use super::super::catalog::{
 use super::super::draw::*;
 use super::super::pictures::Pictures;
 use super::lines::Line;
-use super::{From, ROUTES, SEASONS, STARTS, Setup, TRAINS, TYPES, Tab, clock, duration, own_train};
+use super::{
+    FILTERS, From, ROUTES, SEASONS, STARTS, Setup, TRAINS, Tab, clock, duration, own_train,
+};
 
 type Picture = Option<(render::Image, [u32; 2])>;
 
@@ -166,11 +168,22 @@ impl Setup {
         let left = [x + pad, y, half, canvas.s(30.0)];
         let right = [x + pad + half + canvas.s(8.0), y, half, canvas.s(30.0)];
         if column == TRAINS {
-            let value = self.train_type.map_or("All types", |at| TYPES[at]);
-            canvas.stepper(left, value, Hit::TrainType(-1), Hit::TrainType(1));
+            let value = |filter: usize| {
+                let (all, values) = FILTERS[filter];
+                self.filters[filter].map_or(all, |at| values[at].0)
+            };
+            let step = |filter, by| Hit::TrainFilter(filter, by);
+            canvas.stepper(left, value(0), step(0, -1), step(0, 1));
             let label = if self.trains_descending { "Z-A" } else { "A-Z" };
             canvas.button(right, label, Hit::TrainSort, false);
-            y += canvas.s(40.0);
+            y += canvas.s(36.0);
+            // The continent names are long, so each of these has a row to itself.
+            for filter in [1, 2] {
+                let row = [x + pad, y, w - 2.0 * pad, canvas.s(30.0)];
+                canvas.stepper(row, value(filter), step(filter, -1), step(filter, 1));
+                y += canvas.s(36.0);
+            }
+            y += canvas.s(4.0);
         } else if column == STARTS && self.tab != Tab::QuickDrive {
             let value = format!("By {}", self.sort.label().to_lowercase());
             canvas.stepper(left, &value, Hit::ScenarioSort(-1), Hit::ScenarioSort(1));

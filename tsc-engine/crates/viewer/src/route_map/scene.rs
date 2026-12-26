@@ -225,6 +225,18 @@ impl RouteMap {
                 pen.text(titles, at, sprite.text_offset, alpha, &live.service);
             }
         }
+        for vehicle in &live.others {
+            let sprite = if vehicle.engine {
+                &self.look.other_train
+            } else {
+                &self.look.other_carriage
+            };
+            if pen.view.near(vehicle.at, f64::from(vehicle.length)) {
+                let along = vehicle.length * each / 2.0;
+                let heading = snapped(vehicle.heading);
+                pen.turned(sprite, vehicle.at, heading, Some(along), false);
+            }
+        }
         for item in items(margin) {
             let sprite = match item.kind {
                 ItemKind::Transfer(Cargo::Container) => &self.look.container,

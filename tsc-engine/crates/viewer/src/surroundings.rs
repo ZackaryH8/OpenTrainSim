@@ -156,8 +156,11 @@ impl Surroundings {
             self.conditions.darkening,
             Levels::default(),
         );
-        let fog = self.conditions.fog;
-        // ASSUMPTION(Q71): the air thickens exponentially, by 1 / (end − start) per metre.
+        let mut fog = self.conditions.fog;
+        if self.conditions.fog_takes_ambient {
+            fog.colour = std::array::from_fn(|i| fog.colour[i] * lit.ambient[i]);
+        }
+        // The air thickens exponentially, by 1 / (end − start) per metre (Q71).
         let depth = fog.end - fog.start;
         // Only fog that ends within a kilometre reaches into the sky.
         let near = ((1000.0 - fog.end) / 1000.0).clamp(0.0, 1.0);
