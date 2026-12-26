@@ -1,7 +1,7 @@
 //! The driver's brake valve: handle state and lever fraction in, brake pipe pressure out.
 //!
 //! Spec: `tsc-spec/specs/brakes.md`, "Handle valve" (`cEngineSimBrakeControl`, IDA 0x180bf86d0).
-//! Pressures are in bar, rates in bar per second.
+//! Pressures are in psi, rates in psi per second, on a vacuum brake too.
 
 use controls::BrakeLever;
 

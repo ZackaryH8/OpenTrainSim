@@ -14,12 +14,12 @@ mod vacuum_brake;
 
 pub use air_brake::{AirBrake, AirBrakeData, Auxiliary, Distributor, Emergency};
 pub use brake_gear::{
-    AirSystem, AirUnit, BAR_PER_PSI, BrakeGear, KILONEWTONS_PER_POUND_FORCE, Pipes, VacuumUnit,
-    Valve,
+    AirSystem, AirUnit, BAR_PER_PSI, BrakeGear, KILONEWTONS_PER_POUND_FORCE, PSI_PER_INCH, Pipes,
+    VacuumUnit, Valve,
 };
 pub use consist::{
-    Car, Consist, Controls, DEFAULT_BRAKE, Diesel, Electric, EmergencyEvent, Engine, Gear,
-    GearUnit, Geared, Resistance,
+    Car, Consist, Contact, Controls, Coupler, DEFAULT_BRAKE, Diesel, Electric, EmergencyEvent,
+    Engine, Gear, GearUnit, Geared, Meeting, Resistance,
 };
 pub use curve::Curve;
 pub use dynamic_brake::DynamicBrake;

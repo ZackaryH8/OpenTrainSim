@@ -1,13 +1,20 @@
 //! A consist: its cars, how it is pulled and braked, and how fast it goes (spec: `physics.md`, `brakes.md`).
 //!
 //! This file holds the data and the step. The children: `engines` is what each engine pulls with,
-//! `braking` the brake system, and `forces` traction, slope and resistance.
+//! `braking` the brake system, `forces` traction, slope and resistance, `couplers` the slack
+//! between the cars and what passes through it, and `joining` trains that meet, couple and part.
 
 use crate::{BAR_PER_PSI, BrakeGear, Curve, DynamicBrake, Pipes, STEP};
 
 mod braking;
+mod couplers;
 mod engines;
 mod forces;
+mod joining;
+
+pub use couplers::Coupler;
+use couplers::{Body, solve};
+pub use joining::{Contact, Meeting};
 
 /// Newtons in a pound-force, for the blueprint's `MaxForce` (thousands of pounds-force).
 const NEWTONS_PER_POUND_FORCE: f32 = 4.448_221_6;
@@ -157,8 +164,6 @@ pub struct Controls {
     pub brake: f32,
     /// The brake valve's handle state and fraction, if the vehicle has a `TrainBrakeControl`.
     pub brake_lever: Option<controls::BrakeLever>,
-    /// `HandBrake`, 0 to 1.
-    pub hand_brake: f32,
     /// The loco brake valve's handle (`EngineBrakeControl`).
     pub loco_lever: Option<controls::BrakeLever>,
     /// `DynamicBrake`, 0 to 1.
@@ -181,7 +186,6 @@ impl Controls {
             reverser: set.value("Reverser").unwrap_or(0.0),
             brake: set.value("TrainBrakeControl").unwrap_or(0.0),
             brake_lever: lever("TrainBrakeControl"),
-            hand_brake: set.value("HandBrake").unwrap_or(0.0),
             // Stock locos (Class 47, BR 155) name their loco valve's control this.
             loco_lever: lever("EngineBrakeControl"),
             dynamic_brake: set.value("DynamicBrake").unwrap_or(0.0),
@@ -196,9 +200,15 @@ pub struct Consist {
     pub cars: Vec<Car>,
     /// The vehicle the driver sits in; its brake valve works the train if it has one.
     pub driver: usize,
-    /// m/s.
-    speed: f64,
-    /// m/s², the mean of the last step's change.
+    /// Nobody drives it: no valve works the pipe, and each car's brake keeps to itself.
+    unmanned: bool,
+    /// The speed of each car, m/s.
+    speeds: Vec<f64>,
+    /// What joins each car to the next one.
+    couplers: Vec<Coupler>,
+    /// How far each coupler is open, metres.
+    gaps: Vec<f64>,
+    /// The driven car's, m/s², the mean of the last step's change.
     acceleration: f64,
     /// `GetTractiveEffort` of the first engine: force over its maximum, signed.
     effort: f32,
@@ -220,11 +230,15 @@ pub enum EmergencyEvent {
 }
 
 impl Consist {
+    /// A train standing still, its cars joined without slack.
     pub fn new(cars: Vec<Car>) -> Self {
         Self {
+            speeds: vec![0.0; cars.len()],
+            couplers: Vec::new(),
+            gaps: Vec::new(),
             cars,
             driver: 0,
-            speed: 0.0,
+            unmanned: false,
             acceleration: 0.0,
             effort: 0.0,
             spare: 0.0,
@@ -239,8 +253,33 @@ impl Consist {
         std::mem::take(&mut self.emergency_events)
     }
 
+    /// What joins each car to the next one, front to back, closed as far as they go. Cars left
+    /// over are joined without slack.
+    pub fn set_couplers(&mut self, couplers: Vec<Coupler>) {
+        self.gaps = couplers.iter().map(|coupler| coupler.limit(0.0)).collect();
+        self.couplers = couplers;
+    }
+
+    /// How far each car stands from the next one, metres between their coupling pivots.
+    pub fn gaps(&self) -> &[f64] {
+        &self.gaps
+    }
+
+    /// One car's own speed, positive towards where the first car faces.
+    pub fn car_speed(&self, car: usize) -> f64 {
+        self.speeds
+            .get(car)
+            .copied()
+            .unwrap_or_else(|| self.speed())
+    }
+
+    /// The driven car's speed, which stands for the train's.
     pub fn speed(&self) -> f64 {
-        self.speed
+        self.speeds
+            .get(self.driver)
+            .or(self.speeds.first())
+            .copied()
+            .unwrap_or(0.0)
     }
 
     pub fn acceleration(&self) -> f64 {
@@ -254,7 +293,7 @@ impl Consist {
 
     /// Stops the train dead, as the end of the line does.
     pub fn halt(&mut self) {
-        self.speed = 0.0;
+        self.speeds.fill(0.0);
         self.acceleration = 0.0;
     }
 
@@ -263,12 +302,12 @@ impl Consist {
         self.cars.iter().map(Car::total_mass).sum()
     }
 
-    /// Runs `seconds` in fixed steps and returns how far the train went, metres, negative
+    /// Runs `seconds` in fixed steps and returns how far the front car went, metres, negative
     /// backwards. `slope` is the rise per metre along the track in the direction the first car
     /// faces (positive uphill), the same under every bogie, and is taken as constant over this time.
     pub fn advance(&mut self, seconds: f64, controls: Controls, slope: f32) -> f64 {
-        let force = self.uniform_gradient_force(slope);
-        self.run(seconds, controls, force)
+        let force = self.uniform_gradient_forces(slope);
+        self.run(seconds, controls, &force)
     }
 
     /// Like `advance`, but each car's bogies have their own slope: `slopes[car][bogie]`, rise per
@@ -280,11 +319,11 @@ impl Consist {
         controls: Controls,
         slopes: &[Vec<f32>],
     ) -> f64 {
-        let force = self.bogie_gradient_force(slopes);
-        self.run(seconds, controls, force)
+        let force = self.bogie_gradient_forces(slopes);
+        self.run(seconds, controls, &force)
     }
 
-    fn run(&mut self, seconds: f64, controls: Controls, gradient: f64) -> f64 {
+    fn run(&mut self, seconds: f64, controls: Controls, gradient: &[f64]) -> f64 {
         self.spare += seconds.max(0.0);
         let mut moved = 0.0;
         while self.spare >= STEP {
@@ -294,42 +333,89 @@ impl Consist {
         moved
     }
 
-    fn step(&mut self, controls: Controls, gradient: f64) -> f64 {
-        let mass = f64::from(self.mass());
-        if mass <= 0.0 {
+    /// Runs one step with this pull of gravity on each car, kN.
+    fn step(&mut self, controls: Controls, gradient: &[f64]) -> f64 {
+        let masses: Vec<_> = self
+            .cars
+            .iter()
+            .map(|car| f64::from(car.total_mass()))
+            .collect();
+        if masses.is_empty() || !masses.iter().all(|&mass| mass > 0.0) {
             return 0.0;
         }
-        let drive = self.drive_force(controls);
-        let push = drive + gradient;
-        let (rolling, drag) = self.resistance();
-        let speed = self.speed;
+        self.match_cars();
+        let mut pushes = self.drive_forces(controls);
+        for (push, slope) in pushes.iter_mut().zip(gradient) {
+            *push += slope;
+        }
+        let resistances = self.resistances();
+        let brakes = self.brake_forces(controls);
+        let brake: f64 = brakes.iter().sum();
+        let rolling: f64 = resistances.iter().map(|r| r.0).sum();
+
         // The brakes give at most the lever's share of full service, and fade out with the
         // speed so that they cannot overshoot a stop (spec: Brake force near a stop).
-        let brake_force = self.brake_force(controls);
-        let brake = brake_force.min(0.5 * mass * speed.abs() * 60.0);
-        let against = if speed != 0.0 {
-            speed.signum()
+        let momentum: f64 = masses
+            .iter()
+            .zip(&self.speeds)
+            .map(|(mass, speed)| mass * speed.abs())
+            .sum();
+        let share = if brake > 0.0 {
+            (0.5 * momentum * 60.0 / brake).min(1.0)
         } else {
-            push.signum()
+            0.0
         };
-        // Below 0.1 m/s the rolling part fades with the speed (spec: Resistance, rule 3).
-        let fade = if speed.abs() < 0.1 {
-            speed.abs() * 10.0
-        } else {
-            1.0
-        };
-        let resist = drag * speed * speed + rolling * fade;
-        let net = push - against * (resist + brake);
-        let mut next = speed + net / mass * STEP;
-        // Friction cannot reverse the train, and holds one that nothing pushes hard enough.
-        let holds = push.abs() <= rolling + brake_force;
-        let crossed = speed != 0.0 && next.signum() != speed.signum();
-        if (crossed || speed.abs() < RESTING_SPEED) && holds {
-            next = 0.0;
+        let bodies: Vec<_> = (0..masses.len())
+            .map(|car| {
+                let (mass, speed) = (masses[car], self.speeds[car]);
+                let (rolling, drag) = resistances[car];
+                // Below 0.1 m/s the rolling part fades with the speed (spec: Resistance, rule 3).
+                let fade = (speed.abs() * 10.0).min(1.0);
+                let friction = drag * speed * speed + rolling * fade + brakes[car] * share;
+                Body {
+                    mass,
+                    free: speed + pushes[car] / mass * STEP,
+                    friction: friction * STEP,
+                }
+            })
+            .collect();
+        let links: Vec<_> = self
+            .couplers
+            .iter()
+            .zip(&self.gaps)
+            .map(|(coupler, &gap)| coupler.link(gap))
+            .collect();
+        let mut next = solve(&bodies, &links);
+
+        // Friction cannot reverse the train, and holds one that nothing pushes hard enough. That
+        // goes for the train as a whole, so that slack left in the couplers does not make it creep.
+        let holds = pushes.iter().sum::<f64>().abs() <= rolling + brake;
+        let resting = self.speeds.iter().all(|speed| speed.abs() < RESTING_SPEED);
+        let crossed = self
+            .speeds
+            .iter()
+            .zip(&next)
+            .all(|(speed, next)| *speed != 0.0 && next.signum() != speed.signum());
+        if (crossed || resting) && holds {
+            next.fill(0.0);
         }
-        self.acceleration = (next - speed) / STEP;
-        self.speed = next;
-        (speed + next) / 2.0 * STEP
+
+        for (index, (gap, coupler)) in self.gaps.iter_mut().zip(&self.couplers).enumerate() {
+            *gap = coupler.limit(*gap + (next[index] - next[index + 1]) * STEP);
+        }
+        let front = (self.speeds[0] + next[0]) / 2.0 * STEP;
+        let before = self.speed();
+        self.speeds = next;
+        self.acceleration = (self.speed() - before) / STEP;
+        front
+    }
+
+    /// Gives every car a speed and all but the last a coupler, after `cars` has changed.
+    fn match_cars(&mut self) {
+        let count = self.cars.len();
+        self.speeds.resize(count, self.speed());
+        self.couplers.resize(count - 1, Coupler::RIGID);
+        self.gaps.resize(count - 1, 0.0);
     }
 }
 

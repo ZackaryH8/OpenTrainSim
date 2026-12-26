@@ -146,6 +146,18 @@ impl AirBrake {
         }
     }
 
+    /// How far the brake is applied, 0 to 1: the cylinder over `PressureForMaxForce`.
+    pub fn fraction(&self, data: &AirBrakeData) -> f32 {
+        let full = data.pressure_for_max_force;
+        if self.cylinder > full {
+            1.0
+        } else if full > 0.0 {
+            (self.cylinder / full).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// The force from the cylinder pressure.
     fn update_force(&mut self, data: &AirBrakeData, max_force: f32) {
         let full = data.pressure_for_max_force;

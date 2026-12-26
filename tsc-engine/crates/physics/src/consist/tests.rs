@@ -2,6 +2,23 @@
 
 use super::*;
 
+mod brakes;
+mod couplers;
+
+impl Consist {
+    fn set_speed(&mut self, speed: f64) {
+        self.speeds = vec![speed; self.cars.len()];
+    }
+
+    fn drive_total(&mut self, controls: Controls) -> f64 {
+        self.drive_forces(controls).iter().sum()
+    }
+
+    fn brake_total(&mut self, controls: Controls) -> f64 {
+        self.brake_forces(controls).iter().sum()
+    }
+}
+
 fn engine() -> Electric {
     Electric {
         max_force: 15.0,
@@ -51,7 +68,6 @@ const FULL: Controls = Controls {
     reverser: 1.0,
     brake: 0.0,
     brake_lever: None,
-    hand_brake: 0.0,
     loco_lever: None,
     dynamic_brake: 0.0,
     anti_slip: false,
@@ -61,7 +77,6 @@ const COAST: Controls = Controls {
     reverser: 1.0,
     brake: 0.0,
     brake_lever: None,
-    hand_brake: 0.0,
     loco_lever: None,
     dynamic_brake: 0.0,
     anti_slip: false,
@@ -80,20 +95,20 @@ fn an_engine_without_powered_bogies_does_not_pull() {
     for index in [0, 2, 3] {
         unit.cars[index].powered = false;
     }
-    assert!((unit.drive_force(FULL) - 42.0).abs() < 1e-3);
+    assert!((unit.drive_total(FULL) - 42.0).abs() < 1e-3);
     // The driver's car still reports what its own engine gives.
     assert!((unit.effort() - 42.0 / 66.723).abs() < 1e-4);
 }
 
 fn at_speed(speed: f64) -> Consist {
     let mut train = class_375();
-    train.speed = speed;
+    train.set_speed(speed);
     train
 }
 
 fn acceleration(mut train: Consist, controls: Controls, slope: f32) -> f64 {
-    let gradient = train.uniform_gradient_force(slope);
-    train.step(controls, gradient);
+    let gradient = train.uniform_gradient_forces(slope);
+    train.step(controls, &gradient);
     train.acceleration
 }
 
@@ -114,7 +129,6 @@ fn coasting_in_reverse_has_a_smaller_drag_sum() {
         reverser: -1.0,
         brake: 0.0,
         brake_lever: None,
-        hand_brake: 0.0,
         loco_lever: None,
         dynamic_brake: 0.0,
         anti_slip: false,
@@ -133,13 +147,13 @@ fn full_power_matches_the_capture() {
 #[test]
 fn effort_is_force_over_max() {
     let mut train = at_speed(2.0);
-    train.step(FULL, 0.0);
+    train.step(FULL, &[]);
     assert!(
         (train.effort() - 0.629_465).abs() < 1e-4,
         "{}",
         train.effort()
     );
-    train.step(COAST, 0.0);
+    train.step(COAST, &[]);
     assert_eq!(train.effort(), 0.0);
 }
 
@@ -151,14 +165,14 @@ fn each_bogie_feels_its_own_slope() {
     // Two bogies per car, one on a steep slope and one on a gentle one: half the pull.
     let mixed = vec![vec![-steep, 0.001]; cars];
     let all = vec![vec![-steep, -steep]; cars];
-    let half = train.bogie_gradient_force(&mixed);
-    let full = train.bogie_gradient_force(&all);
+    let half = train.bogie_gradient_forces(&mixed).iter().sum::<f64>();
+    let full = train.bogie_gradient_forces(&all).iter().sum::<f64>();
     assert!(full > 0.0);
     assert!((half - full / 2.0).abs() < 1e-3 * full, "{half} {full}");
     // All bogies on the same slope give the uniform force.
-    let uniform = train.uniform_gradient_force(-steep);
+    let uniform = train.uniform_gradient_forces(-steep).iter().sum::<f64>();
     assert!((full - uniform).abs() < 1e-3 * full, "{full} {uniform}");
-    assert_eq!(train.bogie_gradient_force(&[]), 0.0);
+    assert_eq!(train.bogie_gradient_forces(&[]).iter().sum::<f64>(), 0.0);
 }
 
 #[test]
@@ -241,7 +255,6 @@ fn reverser_sets_the_direction() {
             reverser: -1.0,
             brake: 0.0,
             brake_lever: None,
-            hand_brake: 0.0,
             loco_lever: None,
             dynamic_brake: 0.0,
             anti_slip: false,
@@ -257,7 +270,6 @@ fn reverser_sets_the_direction() {
             reverser: 0.0,
             brake: 0.0,
             brake_lever: None,
-            hand_brake: 0.0,
             loco_lever: None,
             dynamic_brake: 0.0,
             anti_slip: false,
@@ -273,7 +285,6 @@ fn braking(brake: f32) -> Controls {
         reverser: 1.0,
         brake,
         brake_lever: None,
-        hand_brake: 0.0,
         loco_lever: None,
         dynamic_brake: 0.0,
         anti_slip: false,
@@ -342,13 +353,12 @@ fn diesel_force_builds_up_and_follows_the_throttle_curve() {
         reverser: 1.0,
         brake: 0.0,
         brake_lever: None,
-        hand_brake: 0.0,
         loco_lever: None,
         dynamic_brake: 0.0,
         anti_slip: false,
     };
     for _ in 0..60 {
-        train.step(half, 0.0);
+        train.step(half, &[]);
     }
     let max = NEWTONS_PER_POUND_FORCE * 55.0;
     assert!(
@@ -361,10 +371,10 @@ fn diesel_force_builds_up_and_follows_the_throttle_curve() {
     slow.time_to_max_force = 10.0;
     slow.max_force = 5.0;
     let mut train = loco(slow);
-    train.step(FULL, 0.0);
+    train.step(FULL, &[]);
     let one = train.effort();
     for _ in 0..59 {
-        train.step(FULL, 0.0);
+        train.step(FULL, &[]);
     }
     assert!(
         one > 0.0 && train.effort() > 5.0 * one,
@@ -372,7 +382,7 @@ fn diesel_force_builds_up_and_follows_the_throttle_curve() {
         train.effort()
     );
     // Falling is not slowed.
-    train.step(COAST, 0.0);
+    train.step(COAST, &[]);
     assert_eq!(train.effort(), 0.0);
 }
 
@@ -425,8 +435,8 @@ fn a_geared_engine_shifts_and_pulls_by_rpm() {
     let mut train = Consist::new(vec![car(80.0, Some(Engine::Geared(geared())), false)]);
     // Standing: first gear, RPM up to the maximum, the gear's full effort.
     for _ in 0..120 {
-        train.speed = 0.0;
-        train.step(FULL, 0.0);
+        train.set_speed(0.0);
+        train.step(FULL, &[]);
     }
     assert!(
         (engine_force(&train) - 50.0).abs() < 1e-3,
@@ -435,8 +445,8 @@ fn a_geared_engine_shifts_and_pulls_by_rpm() {
     );
     // 10 m/s is 22.5 on the gear scale: past the first gear's 20, so second gear.
     for _ in 0..120 {
-        train.speed = 10.0;
-        train.step(FULL, 0.0);
+        train.set_speed(10.0);
+        train.step(FULL, &[]);
     }
     assert!(
         (engine_force(&train) - 40.0).abs() < 1e-3,
@@ -445,8 +455,8 @@ fn a_geared_engine_shifts_and_pulls_by_rpm() {
     );
     // `TractiveForceVSpeed` is not read: the force beyond the top gear's speed is 0.
     for _ in 0..120 {
-        train.speed = 20.0;
-        train.step(FULL, 0.0);
+        train.set_speed(20.0);
+        train.step(FULL, &[]);
     }
     assert_eq!(engine_force(&train), 0.0);
     // Neutral reverser: no force.
@@ -457,7 +467,7 @@ fn a_geared_engine_shifts_and_pulls_by_rpm() {
         ..COAST
     };
     for _ in 0..120 {
-        neutral.step(idle, 0.0);
+        neutral.step(idle, &[]);
     }
     assert_eq!(engine_force(&neutral), 0.0);
 }
@@ -468,8 +478,8 @@ fn diesel_power_limits_force_at_speed() {
     // at 60 m/s the power gives 12.5 kN against a curve of about 12.
     let mut train = loco(diesel(true, false));
     for _ in 0..120 {
-        train.speed = 10.0;
-        train.step(FULL, 0.0);
+        train.set_speed(10.0);
+        train.step(FULL, &[]);
     }
     let wanted = 750.0 / 10.0;
     let curve = 30.0 - 13.0 * (22.5 / 50.0);
@@ -482,8 +492,8 @@ fn diesel_power_limits_force_at_speed() {
     );
     let mut train = loco(diesel(true, false));
     for _ in 0..120 {
-        train.speed = 40.0;
-        train.step(FULL, 0.0);
+        train.set_speed(40.0);
+        train.step(FULL, &[]);
     }
     assert!(train.effort() <= 750.0 / 40.0 / max + 1e-4);
 }
@@ -568,7 +578,6 @@ fn direct(handle: f32) -> Controls {
             state: 0,
             fraction: ((handle - 0.1) / 0.9).max(0.0),
         }),
-        hand_brake: 0.0,
         loco_lever: None,
         dynamic_brake: 0.0,
         anti_slip: false,
@@ -616,7 +625,7 @@ fn an_air_braked_train_stops_and_the_hand_brake_holds_it() {
     for car in &mut train.cars[1..] {
         car.brake_gear = Some(class_166_gear(false));
     }
-    train.speed = 10.0;
+    train.set_speed(10.0);
     train.advance(40.0, direct(0.72), 0.0);
     assert_eq!(train.speed(), 0.0);
 }
@@ -700,6 +709,7 @@ fn the_compressor_runs_below_restart_until_cut_out() {
 fn loco_and_coach() -> Consist {
     let mut train = air_braked(2);
     let mut loco = class_166_gear(true);
+    loco.is_loco = true;
     loco.proportional = true;
     train.cars[0].loco_gear = Some(loco);
     train
@@ -720,9 +730,9 @@ fn the_train_brake_applies_the_loco_brake_and_they_do_not_add() {
     let mut train = loco_and_coach();
     train.advance(8.0, direct(0.72), 0.0);
     assert!(train.loco_cylinder(0) >= train.cylinder(0));
-    let both = train.brake_force(direct(0.72));
+    let both = train.brake_total(direct(0.72));
     train.cars[0].loco_gear = None;
-    let train_only = train.brake_force(direct(0.72));
+    let train_only = train.brake_total(direct(0.72));
     assert!((both - train_only).abs() < 1.0, "{both} {train_only}");
 }
 
@@ -769,7 +779,7 @@ fn traction_is_cut_while_the_brake_cylinder_is_above_the_limit() {
         ..direct(0.72)
     };
     train.advance(8.0, controls, 0.0);
-    assert_eq!(train.drive_force(controls), 0.0);
+    assert_eq!(train.drive_total(controls), 0.0);
     train.advance(
         8.0,
         Controls {
@@ -779,7 +789,7 @@ fn traction_is_cut_while_the_brake_cylinder_is_above_the_limit() {
         0.0,
     );
     assert!(
-        train.drive_force(Controls {
+        train.drive_total(Controls {
             throttle: 1.0,
             ..direct(0.0)
         }) > 0.0
@@ -794,12 +804,12 @@ fn the_dynamic_brake_and_the_air_brake_do_not_add() {
         500.0,
         Curve::new(vec![[0.0, 1.0], [100.0, 1.0]]),
     ));
-    train.speed = 20.0;
+    train.set_speed(20.0);
     let controls = Controls {
         dynamic_brake: 1.0,
         ..direct(0.0)
     };
-    assert_eq!(train.brake_force(controls), 500.0);
+    assert_eq!(train.brake_total(controls), 500.0);
 }
 
 #[test]
@@ -813,7 +823,9 @@ fn a_dual_brake_in_a_vacuum_train_works_on_vacuum() {
         min_system_pressure: 0.0,
     };
     let mut train = air_braked(2);
-    train.cars[0].brake_gear.as_mut().unwrap().add_vacuum(data);
+    let lead = train.cars[0].brake_gear.as_mut().unwrap();
+    lead.add_vacuum(data);
+    lead.vacuum_has_control = true;
     train.cars[1].brake_gear = Some(BrakeGear::new_vacuum(data, 0.5));
     train.advance(8.0, direct(0.72), 0.0);
     // The driver's air handle pulls the lead's vacuum down, and the wagon follows.

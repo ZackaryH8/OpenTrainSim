@@ -1,12 +1,15 @@
 //! A vehicle's vacuum brake: the chamber the pipe exhausts and restores, and the force it makes.
 //!
 //! Spec: `tsc-spec/specs/brakes.md`, "Vacuum brake" (`cEngineSimVacuumBrake`, IDA 0x180bfbc90).
-//! Pressures are inches of mercury of vacuum, so a high value is a released brake.
+//! Pressures are psi of vacuum, so a high value is a released brake. The blueprint gives inches of
+//! mercury; the game converts the pressures but uses the chamber's rates as they are, as psi.
 
 /// What the vacuum brake takes from its blueprint (`cTrainVacuumBrakeDataBlueprint`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VacuumData {
+    /// Psi per second, the blueprint's number unconverted.
     pub max_release_rate: f32,
+    /// The same.
     pub max_application_rate: f32,
     /// `MaxCylinderPressure`: the chamber's vacuum with the brake off.
     pub max_cylinder_pressure: f32,
