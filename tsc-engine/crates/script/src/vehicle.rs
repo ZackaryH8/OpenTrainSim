@@ -117,7 +117,10 @@ impl Default for Emitter {
 /// blueprint gives it.
 #[derive(Clone, Debug, Default)]
 pub struct Light {
-    pub active: bool,
+    /// What `Activate` last set.
+    pub active: Option<bool>,
+    /// `Activate` was called since this was last cleared.
+    pub written: bool,
     pub colour: Option<[f32; 3]>,
     pub range: Option<f32>,
     pub umbra: Option<f32>,
@@ -517,7 +520,10 @@ impl VehicleObject {
                 let v = flag(a, 0);
                 Self::children(&mut self.lights, child)
                     .into_iter()
-                    .for_each(|l| l.active = v);
+                    .for_each(|l| {
+                        l.active = Some(v);
+                        l.written = true;
+                    });
                 vec![]
             }
             "SetColour" => {

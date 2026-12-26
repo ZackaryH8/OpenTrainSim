@@ -102,13 +102,36 @@ impl ScriptHost {
         }
     }
 
-    /// The vehicles of the train, front to back, and whether each faces backwards. Messages
+    /// The vehicles of the one train, front to back, and whether each faces backwards. Messages
     /// along the train (`SendConsistMessage`) need it; give it before loading the scripts.
     pub fn set_consist(&mut self, vehicles: impl IntoIterator<Item = (ObjectRef, bool)>) {
-        self.train.borrow_mut().cars = vehicles
+        self.set_consists([vehicles]);
+    }
+
+    /// The same for every train there is: messages go no further than the train they are sent in.
+    /// Give it again when trains couple or part.
+    pub fn set_consists<T: IntoIterator<Item = (ObjectRef, bool)>>(
+        &mut self,
+        trains: impl IntoIterator<Item = T>,
+    ) {
+        self.train.borrow_mut().trains = trains
             .into_iter()
-            .map(|(o, flipped)| (owner_key(&o), flipped))
+            .map(|train| {
+                let vehicles = train.into_iter();
+                vehicles
+                    .map(|(object, flipped)| (owner_key(&object), flipped))
+                    .collect()
+            })
             .collect();
+    }
+
+    /// Whether `object` has a script of this kind.
+    pub fn has_script(&self, object: &ObjectRef, kind: ScriptKind) -> bool {
+        let key = owner_key(object);
+        self.scripts.iter().any(|script| {
+            let owner = script.ctx.owner.as_ref();
+            script.kind == kind && owner.is_some_and(|owner| owner_key(owner) == key)
+        })
     }
 
     // ----- loading --------------------------------------------------------------------
@@ -518,8 +541,9 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
         && let Some(train) = ctx.train.upgrade()
         && train
             .borrow()
-            .cars
+            .trains
             .iter()
+            .flatten()
             .any(|&(v, _)| v == owner_key(owner))
     {
         let Some(id) = int(&a, 1) else {

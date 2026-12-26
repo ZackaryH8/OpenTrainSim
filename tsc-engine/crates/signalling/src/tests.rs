@@ -94,7 +94,7 @@ fn three() -> Signalling {
 
 fn started() -> Signalling {
     let mut signals = three();
-    signals.start(None);
+    signals.start(&[]);
     signals
 }
 
@@ -184,9 +184,9 @@ fn a_passing_train_is_told_twice_over() {
         speed: 10.0,
     };
     // The first sight of a link is only remembered.
-    signals.pass_train(&train(90.0));
+    signals.pass_train(0, &train(90.0));
     assert_eq!(signals.global(0, "passes").to_display(), "");
-    signals.pass_train(&train(105.0));
+    signals.pass_train(0, &train(105.0));
     // Link 1 is still ahead of the front, link 0 just behind it.
     assert_eq!(
         signals.global(0, "passes").to_display(),
@@ -206,12 +206,12 @@ fn a_train_put_down_takes_up_its_blocks() {
         forward: false,
         ..place(1, 700.0)
     }])]);
-    signals.start(Some(&Train {
+    signals.start(&[Train {
         front: place(1, 520.0),
         length: 60.0,
         trail: &[],
         speed: 0.0,
-    }));
+    }]);
     // Ahead of the train and facing back at it.
     assert_eq!(heard(&signals, 3), "10//1/0 0//1/0 1//1/0 ");
     // Under the train: told from both ends, and not to pass it on.
@@ -222,6 +222,36 @@ fn a_train_put_down_takes_up_its_blocks() {
     // Behind, the nearest link protects the way in; beyond, the next one is prepared.
     assert_eq!(heard(&signals, 0), "10//1/1 0//1/0 1//1/1 ");
     assert_eq!(heard(&signals, 2), "0//1/0 3//-1/0 ");
+}
+
+#[test]
+fn trains_are_told_apart() {
+    let mut signals = started();
+    let train = |at| Train {
+        front: place(1, at),
+        length: 60.0,
+        trail: &[],
+        speed: 10.0,
+    };
+    // Another train at the signal is not the first one having jumped there.
+    signals.pass_train(0, &train(90.0));
+    signals.pass_train(1, &train(105.0));
+    assert_eq!(signals.global(0, "passes").to_display(), "");
+    signals.pass_train(0, &train(90.0));
+    assert_eq!(
+        signals.global(0, "passes").to_display(),
+        "10,70,10,70 20,80,20,80 "
+    );
+    // One that goes gives up its blocks and is forgotten.
+    signals.vacate(1, &train(300.0));
+    assert!(heard(&signals, 0).ends_with("11//1/1 "));
+    signals.pass_train(1, &train(90.0));
+    assert_eq!(
+        signals.global(0, "passes").to_display(),
+        "10,70,10,70 20,80,20,80 "
+    );
+    signals.occupy(&train(300.0));
+    assert!(heard(&signals, 0).ends_with("10//1/1 "));
 }
 
 #[test]
@@ -291,17 +321,20 @@ fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
             ..Setup::default()
         },
     ]);
-    signals.start(None);
+    signals.start(&[]);
     assert_eq!(signals.crossing_count(), 1);
     assert_eq!(signals.links_ahead(place(1, 0.0), 2000.0).len(), 1);
     // Told at once, coming or going, unlike a signal.
     for front in [400.0, 600.0] {
-        signals.pass_train(&Train {
-            front: place(1, front),
-            length: 60.0,
-            trail: &[],
-            speed: -10.0,
-        });
+        signals.pass_train(
+            0,
+            &Train {
+                front: place(1, front),
+                length: 60.0,
+                trail: &[],
+                speed: -10.0,
+            },
+        );
     }
     assert_eq!(
         signals.global(1, "told").to_display(),
@@ -348,14 +381,17 @@ fn a_link_facing_the_other_way_sees_the_train_from_its_far_side() {
         forward: false,
         ..place(1, 300.0)
     }])]);
-    signals.start(None);
+    signals.start(&[]);
     for at in [290.0, 305.0] {
-        signals.pass_train(&Train {
-            front: place(1, at),
-            length: 60.0,
-            trail: &[],
-            speed: 10.0,
-        });
+        signals.pass_train(
+            0,
+            &Train {
+                front: place(1, at),
+                length: 60.0,
+                trail: &[],
+                speed: 10.0,
+            },
+        );
     }
     // Both signs turned (IDA): the front crossing it reads as a train backing over it.
     assert_eq!(signals.global(3, "passes").to_display(), "-10,-70,5,-55 ");

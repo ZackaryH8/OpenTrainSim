@@ -202,7 +202,7 @@ fn main() {
         trail: &trail,
         speed: SPEED,
     };
-    sim.start(Some(&train));
+    sim.start(std::slice::from_ref(&train));
     for line in sim.take_log() {
         println!("start: {line}");
     }
@@ -231,7 +231,7 @@ fn main() {
             trail: &trail,
             speed: SPEED,
         };
-        sim.pass_train(&train);
+        sim.pass_train(0, &train);
         sim.frame(STEP);
         for output in sim.take_outputs() {
             println!("{travelled:8.0} m: to the train: {output:?}");

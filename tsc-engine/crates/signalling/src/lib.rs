@@ -176,7 +176,7 @@ pub struct Signalling {
     moving: Vec<(f64, usize)>,
     time: f64,
     /// Where each link near the train last was from its front and back.
-    passing: HashMap<LinkId, (f32, f32)>,
+    passing: HashMap<usize, HashMap<LinkId, (f32, f32)>>,
     /// Scripts not running their main chunk yet have no address.
     next_address: usize,
 }
@@ -295,12 +295,11 @@ impl Signalling {
         }
     }
 
-    /// The route starts, with the player's train on it if there is one. In the game's order
-    /// (IDA and a capture): the train takes up the blocks around it (message 10), every
-    /// signal is reset (0), which forgets that, and then the train sets them to blocked (1)
-    /// and prepared (3).
-    pub fn start(&mut self, train: Option<&Train>) {
-        if let Some(train) = train {
+    /// The route starts, with these trains on it. In the game's order (IDA and a capture): the
+    /// trains take up the blocks around them (message 10), every signal is reset (0), which
+    /// forgets that, and then the trains set them to blocked (1) and prepared (3).
+    pub fn start(&mut self, trains: &[Train]) {
+        for train in trains {
             self.tell_blocks(train, 10, false, 1);
         }
         for signal in 0..self.len() {
@@ -314,10 +313,23 @@ impl Signalling {
             let head = LinkId { signal, link: 0 };
             calls::deliver(&mut self.lua, &self.shared, head, 0, "", 1);
         }
-        if let Some(train) = train {
+        for train in trains {
             self.tell_blocks(train, 1, false, 1);
             self.tell_blocks(train, 3, true, -1);
         }
+    }
+
+    /// A train is there that was not, such as one of the parts of a train just uncoupled
+    /// (message 10, `cConsist::vf89`).
+    pub fn occupy(&mut self, train: &Train) {
+        self.tell_blocks(train, 10, false, 1);
+    }
+
+    /// A train is about to be no more, as it is coupled or uncoupled (message 11,
+    /// `cConsist::vf90`). `number` is what [`pass_train`](Self::pass_train) knew it by.
+    pub fn vacate(&mut self, number: usize, train: &Train) {
+        self.tell_blocks(train, 11, false, 1);
+        self.passing.remove(&number);
     }
 
     fn start_script(&mut self, index: usize) {
@@ -467,8 +479,10 @@ impl Signalling {
 
     /// What the track tells of a train near by, every frame: `OnConsistPass` for every signal
     /// link, with where the train's front and back are from it now and were the last time, and
-    /// `OnConsistApproach` for every level crossing, with where they are now.
-    pub fn pass_train(&mut self, train: &Train) {
+    /// `OnConsistApproach` for every level crossing, with where they are now. `number` tells the
+    /// trains apart from one frame to the next.
+    pub fn pass_train(&mut self, number: usize, train: &Train) {
+        let passing = self.passing.remove(&number).unwrap_or_default();
         let (near, crossings) = {
             let data = self.shared.data.borrow();
             (
@@ -487,7 +501,7 @@ impl Signalling {
             let sign = if facing { 1.0 } else { -1.0 };
             let (front, back) = (sign * front, sign * (front + train.length));
             seen.insert(id, (front, back));
-            let Some(&(last_front, last_back)) = self.passing.get(&id) else {
+            let Some(&(last_front, last_back)) = passing.get(&id) else {
                 continue;
             };
             let args = [last_front, last_back, front, back, id.link as f32];
@@ -514,7 +528,7 @@ impl Signalling {
             );
         }
         self.shared.data.borrow_mut().handled = None;
-        self.passing = seen;
+        self.passing.insert(number, seen);
     }
 
     /// A frame: points that were moving arrive, then `Update` for the scripts that ask.
@@ -549,6 +563,22 @@ impl Signalling {
     /// it is at stop, and so was asked; false if it is not; `None` if there is no signal
     /// within `reach` metres.
     pub fn request_pass(&mut self, from: TrackFollower, reach: f32) -> Option<bool> {
+        let (signal, state) = self.next_head(from, reach)?;
+        // ASSUMPTION(Q87): permission is given whenever the signal is at stop.
+        if state == 2 {
+            let head = LinkId { signal, link: 0 };
+            calls::deliver(&mut self.lua, &self.shared, head, 4, "", 1);
+        }
+        Some(state == 2)
+    }
+
+    /// Whether the next signal ahead of `from` is at stop; `None` if there is none within `reach` metres.
+    pub fn is_at_danger(&mut self, from: TrackFollower, reach: f32) -> Option<bool> {
+        self.next_head(from, reach).map(|(_, state)| state == 2)
+    }
+
+    /// The next signal ahead of `from` for its way, and its state.
+    fn next_head(&mut self, from: TrackFollower, reach: f32) -> Option<(usize, i32)> {
         let heads: Vec<usize> = self
             .links_ahead(from, reach)
             .into_iter()
@@ -556,15 +586,9 @@ impl Signalling {
             .map(|found| found.id.signal)
             .collect();
         // Signals with nothing to say, such as AWS ramps, are passed over.
-        let (signal, state) = heads
+        heads
             .into_iter()
-            .find_map(|signal| Some((signal, self.script_state(signal)?)))?;
-        // ASSUMPTION(Q87): permission is given whenever the signal is at stop.
-        if state == 2 {
-            let head = LinkId { signal, link: 0 };
-            calls::deliver(&mut self.lua, &self.shared, head, 4, "", 1);
-        }
-        Some(state == 2)
+            .find_map(|signal| Some((signal, self.script_state(signal)?)))
     }
 
     /// The signals a train ahead of `from` may have to stop at, nearest first, within `reach`

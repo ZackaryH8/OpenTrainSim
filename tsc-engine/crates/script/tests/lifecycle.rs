@@ -409,7 +409,7 @@ fn child_objects_keep_their_state() {
     let v = v.borrow();
     assert!(v.emitters["Smoke"].active);
     assert_eq!(v.emitters["Smoke"].rate, 0.5);
-    assert!(v.lights["Lamp"].active);
+    assert_eq!(v.lights["Lamp"].active, Some(true));
     assert_eq!(v.lights["Lamp"].colour, Some([1.0, 0.5, 0.0]));
     assert!(!v.nodes["door"]);
 }
@@ -454,6 +454,38 @@ fn consist_messages_arrive_inside_the_call() {
     assert_eq!(number(b, "sent"), Some(1.0));
     assert!(r.host.global(a, "during").is_nil());
     assert_eq!(number(a, "answer"), Some(2.0));
+}
+
+/// Messages go to the neighbour in the same train only, whichever trains there are.
+#[test]
+fn consist_messages_stay_in_their_train() {
+    let mut r = rig(&[]);
+    let cars = [vehicle(), vehicle(), vehicle()];
+    let facing = |at: usize| (obj(&cars[at]), false);
+    r.host
+        .set_consists([vec![facing(0), facing(1)], vec![facing(2)]]);
+    let source = "function OnConsistMessage(m) heard = m end \
+                  function Update() sent = Call('SendConsistMessage', 7, 'x', 1) end \
+                  function Initialise() Call('BeginUpdate') end";
+    let mut ids = Vec::new();
+    for car in &cars {
+        let owner = Some(obj(car));
+        let loaded = r
+            .host
+            .load("s", source.as_bytes(), ScriptKind::Engine, owner);
+        ids.push(loaded.unwrap());
+    }
+    r.host.frame(0.05);
+    assert_eq!(r.host.global(ids[0], "sent").to_num(), Some(1.0));
+    // The last of its train.
+    assert_eq!(r.host.global(ids[1], "sent").to_num(), Some(0.0));
+    assert!(r.host.global(ids[2], "heard").is_nil());
+    // Coupled together, the middle one reaches the third.
+    r.host.set_consists([vec![facing(0), facing(1), facing(2)]]);
+    r.host.frame(0.05);
+    assert_eq!(r.host.global(ids[2], "heard").to_num(), Some(7.0));
+    assert!(r.host.has_script(&obj(&cars[2]), ScriptKind::Engine));
+    assert!(!r.host.has_script(&obj(&cars[2]), ScriptKind::EngineSim));
 }
 
 #[test]

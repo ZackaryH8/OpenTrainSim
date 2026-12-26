@@ -1,4 +1,4 @@
-//! Messages along the train: `SendConsistMessage` from a vehicle runs the neighbour's
+//! Messages along a train: `SendConsistMessage` from a vehicle runs the neighbour's
 //! `OnConsistMessage` before it returns (IDA: `cRailVehicle::Lua_SendConsistMessage`).
 
 use std::cell::RefCell;
@@ -19,10 +19,11 @@ struct Receiver {
     lua: Rc<RefCell<Lua>>,
 }
 
+/// The trains, and the scripts of their vehicles.
 #[derive(Default)]
 pub(crate) struct Train {
-    /// Front to back, and whether each faces the back of the train.
-    pub cars: Vec<(Vehicle, bool)>,
+    /// Each train front to back, and whether each vehicle faces the back of its train.
+    pub trains: Vec<Vec<(Vehicle, bool)>>,
     receivers: Vec<Receiver>,
     /// Messages for a script that was still running (it sent the message being answered).
     late: VecDeque<(Receiver, Vec<Value>)>,
@@ -61,16 +62,20 @@ pub(crate) fn send(
 ) -> bool {
     let (receivers, args) = {
         let train = train.borrow();
-        let Some(at) = train.cars.iter().position(|&(car, _)| car == from) else {
+        let found = train.trains.iter().find_map(|cars| {
+            let at = cars.iter().position(|&(car, _)| car == from)?;
+            Some((cars, at))
+        });
+        let Some((cars, at)) = found else {
             return false;
         };
-        let behind = (direction != 0) != train.cars[at].1;
+        let behind = (direction != 0) != cars[at].1;
         let to = if behind {
             Some(at + 1)
         } else {
             at.checked_sub(1)
         };
-        let Some(&(to, flipped)) = to.and_then(|to| train.cars.get(to)) else {
+        let Some(&(to, flipped)) = to.and_then(|to| cars.get(to)) else {
             return false;
         };
         // The receiver hears the direction as it faces, so that forwarding it on keeps it

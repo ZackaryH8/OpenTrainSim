@@ -89,12 +89,15 @@ fn main() {
             if trail.last() != Some(&front.ribbon) {
                 trail.push(front.ribbon);
             }
-            sim.pass_train(&Train {
-                front,
-                length: LENGTH,
-                trail: &trail,
-                speed: SPEED,
-            });
+            sim.pass_train(
+                0,
+                &Train {
+                    front,
+                    length: LENGTH,
+                    trail: &trail,
+                    speed: SPEED,
+                },
+            );
             sim.frame(STEP);
             failed.extend(errors(&mut sim));
             let now = sim.map_states(number).unwrap().2;

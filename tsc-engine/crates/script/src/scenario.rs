@@ -179,6 +179,19 @@ impl ScenarioState {
         true
     }
 
+    /// The player's train derailed (`cConsist::SetDerailed`): the scenario ends as failed with the
+    /// reason `TRAINDERAILMENT`, and `text` says how it came to that. Returns whether it ended the
+    /// scenario.
+    pub fn train_derailed(&mut self, text: &str) -> bool {
+        if self.failed.is_some() || self.complete {
+            return false;
+        }
+        self.failed = Some("TRAINDERAILMENT".to_owned());
+        self.messages
+            .push(Message::ending("Derailed", Some(text.to_owned())));
+        true
+    }
+
     /// Has the script's `OnEvent(name)` called at the next frame.
     pub fn raise(&mut self, name: &str) {
         self.due.push(name.to_owned());
@@ -459,6 +472,16 @@ mod tests {
         assert!(state.signal_passed_at_danger());
         assert_eq!(state.failed.as_deref(), Some("GameOverSPAD"));
         assert_eq!(state.messages.len(), 1);
+        assert!(!state.signal_passed_at_danger());
+        assert_eq!(state.messages.len(), 1);
+    }
+
+    #[test]
+    fn a_derailment_fails_the_scenario_once() {
+        let mut state = ScenarioState::new();
+        assert!(state.train_derailed("why"));
+        assert_eq!(state.failed.as_deref(), Some("TRAINDERAILMENT"));
+        assert!(!state.train_derailed("why"));
         assert!(!state.signal_passed_at_danger());
         assert_eq!(state.messages.len(), 1);
     }
