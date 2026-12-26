@@ -111,6 +111,27 @@ fn nested_elements_ids_and_advisory_child_count() {
 }
 
 #[test]
+fn an_element_keeps_its_opening_name_whatever_closes_it() {
+    // "a" is closed as "b", then the root as "x"; what follows "a" is still in the root.
+    let doc = File::root()
+        .new_record(b'P')
+        .text("a")
+        .u32(0)
+        .u32(0)
+        .new_record(b'p')
+        .text("b")
+        .new_record(b'N')
+        .new_record(b'p')
+        .text("x")
+        .doc();
+    assert_eq!(&*doc.root.name, "r");
+    let [Node::Element(inner), Node::Nil] = &doc.root.children[..] else {
+        panic!("{:?}", doc.root.children);
+    };
+    assert_eq!(&*inner.name, "a");
+}
+
+#[test]
 fn every_value_type() {
     let cases: [(&str, &[u8], Value); 11] = [
         ("bool", &[1], Value::Bool(true)),
@@ -373,13 +394,6 @@ fn bad_strings() {
 #[test]
 fn bad_structure() {
     assert_eq!(File::root().error(), ErrorKind::UnclosedElements(1));
-    assert_eq!(
-        File::root().new_record(b'p').text("x").error(),
-        ErrorKind::MismatchedClose {
-            open: "r".into(),
-            close: "x".into()
-        }
-    );
     let closed = File::root().close_root();
     assert_eq!(closed.clone().raw(&[1]).error(), ErrorKind::UnexpectedClose);
     assert_eq!(

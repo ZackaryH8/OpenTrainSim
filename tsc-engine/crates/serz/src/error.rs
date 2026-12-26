@@ -25,11 +25,6 @@ pub enum ErrorKind {
     UnknownString(u16),
     InvalidUtf8,
     UnknownValueType(String),
-    /// A close record whose name differs from the open element's.
-    MismatchedClose {
-        open: String,
-        close: String,
-    },
     /// A close record with no element open.
     UnexpectedClose,
     /// A record other than an element outside the root element. Only a size hint may
@@ -62,9 +57,6 @@ impl fmt::Display for ErrorKind {
             Self::UnknownString(index) => write!(f, "unknown string {index}"),
             Self::InvalidUtf8 => f.write_str("invalid UTF-8 in string"),
             Self::UnknownValueType(name) => write!(f, "unknown value type {name:?}"),
-            Self::MismatchedClose { open, close } => {
-                write!(f, "element {open:?} closed as {close:?}")
-            }
             Self::UnexpectedClose => f.write_str("close record with no open element"),
             Self::OutsideRoot => f.write_str("record outside the root element"),
             Self::MultipleRoots => f.write_str("more than one root element"),

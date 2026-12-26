@@ -37,7 +37,7 @@ pub fn read(bytes: &[u8]) -> Result<Option<Document>> {
 #[derive(Clone)]
 enum Shape {
     Open(Arc<str>),
-    Close(Arc<str>),
+    Close,
     Value(Arc<str>, ValueType),
     Array(Arc<str>, ValueType),
     Reference(Arc<str>),
@@ -94,19 +94,12 @@ impl<'a> Reader<'a> {
                     });
                     continue;
                 }
-                Shape::Close(name) => {
+                // The name is ignored, as in the game: some add-ons close an element under another
+                // name than they opened it with.
+                Shape::Close => {
                     let Some(element) = open.pop() else {
                         return fail(start, ErrorKind::UnexpectedClose);
                     };
-                    if element.name != name {
-                        return fail(
-                            start,
-                            ErrorKind::MismatchedClose {
-                                open: element.name.to_string(),
-                                close: name.to_string(),
-                            },
-                        );
-                    }
                     if open.is_empty() {
                         root = Some(element);
                         continue;
@@ -180,7 +173,10 @@ impl<'a> Reader<'a> {
         let kind_pos = self.pos;
         let shape = match self.u8()? {
             b'P' => Shape::Open(self.string()?),
-            b'p' => Shape::Close(self.string()?),
+            b'p' => {
+                self.string()?;
+                Shape::Close
+            }
             b'V' => Shape::Value(self.string()?, self.value_type()?),
             b'A' => Shape::Array(self.string()?, self.value_type()?),
             b'R' => Shape::Reference(self.string()?),
