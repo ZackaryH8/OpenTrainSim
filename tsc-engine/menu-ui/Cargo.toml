@@ -11,13 +11,14 @@ license-file = "../../LICENSE.md"
 [dependencies]
 assets = { path = "../crates/assets" }
 world = { path = "../crates/world" }
+serz = { path = "../crates/serz" }
 ruffle_core = { path = "../../vendor/ruffle/core", features = ["default_font"] }
 ruffle_render_wgpu = { path = "../../vendor/ruffle/render/wgpu" }
+image = { version = "0.25", default-features = false, features = ["png"] }
 futures = "0.3"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 winit = "0.30"
-softbuffer = "0.4"
 
 # Ruffle trips its own debug checks on the game's movies.
 [profile.release]
