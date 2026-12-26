@@ -10,3 +10,4 @@ workspace = true
 [dependencies]
 serz = { version = "0.1.0", path = "../serz" }
 miniz_oxide = "0.8"
+roxmltree = "0.21.3"

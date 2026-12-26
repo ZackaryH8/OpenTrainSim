@@ -110,16 +110,22 @@ impl Uploader {
     /// `lens` is a texture of `pictures` ghosts side by side.
     pub fn flare_art(&self, glare: &GpuTexture, lens: Option<(&GpuTexture, u32)>) -> FlareArt {
         // The material's own values are not used.
-        let unused = [0_u8; 32];
+        let unused = [0_u8; size_of::<crate::model::MaterialUniform>()];
         FlareArt {
-            glare: self.material_bind_group(&unused, glare, &self.white),
+            glare: self.material_bind_group(&unused, self.with_white(glare)),
             lens: lens.map(|(texture, pictures)| {
                 (
-                    self.material_bind_group(&unused, texture, &self.white),
+                    self.material_bind_group(&unused, self.with_white(texture)),
                     pictures.max(1),
                 )
             }),
         }
+    }
+}
+
+impl Uploader {
+    fn with_white<'a>(&'a self, first: &'a GpuTexture) -> [&'a GpuTexture; 4] {
+        [first, &self.white, &self.white, &self.white]
     }
 }
 
@@ -133,16 +139,19 @@ pub struct Ghost {
     pub offset: f32,
 }
 
+/// The glare quad that the original draws to ask whether the lamp is seen, as a part of the
+/// glare's size. It is drawn like the glare, so lamps with a lens flare have a brighter middle.
+const PROBE: f32 = 0.25;
+
 /// The glare at a lamp, which shows to those who look into it.
-#[derive(Clone, Copy)]
-pub struct Flare<'a> {
+pub struct Flare<'a, Art = FlareArt> {
     pub position: DVec3,
     /// Unit vector along which the lamp shines.
     pub axis: Vec3,
     /// Outer half-angle of the lamp's cone, in degrees.
     pub cone: f32,
     pub colour: [f32; 3],
-    pub art: &'a FlareArt,
+    pub art: &'a Art,
     /// Width and height in metres at `fade[1]` and beyond, and at `fade[0]`.
     pub size: [f32; 2],
     pub start_size: [f32; 2],
@@ -161,88 +170,121 @@ pub(crate) struct Quad {
     half: [f32; 2],
     picture: [f32; 2],
     colour: [f32; 4],
+    probe: [f32; 3],
+    probe_half: [f32; 2],
 }
 
-pub(crate) const QUAD_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-    0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Float32x4
+pub(crate) const QUAD_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Float32x4, 4 => Float32x3, 5 => Float32x2
 ];
 
 /// What to draw for glares: the quads, and which pictures and quads go together.
 pub(crate) struct FlarePlan<'a> {
     pub quads: Vec<Quad>,
-    /// The picture's bind group, whether the quads are ghosts, and which quads.
-    pub draws: Vec<(&'a wgpu::BindGroup, bool, std::ops::Range<u32>)>,
+    /// The picture's bind group and which quads, for the glares in the scene.
+    pub glares: Vec<(&'a wgpu::BindGroup, std::ops::Range<u32>)>,
+    /// The same for the ghosts of lens flares, which go over everything.
+    pub ghosts: Vec<(&'a wgpu::BindGroup, std::ops::Range<u32>)>,
 }
 
 pub(crate) fn plan_flares<'a>(view: &View, aspect: f32, flares: &[Flare<'a>]) -> FlarePlan<'a> {
     let mut plan = FlarePlan {
         quads: Vec::new(),
-        draws: Vec::new(),
+        glares: Vec::new(),
+        ghosts: Vec::new(),
     };
     for flare in flares {
-        let relative = (flare.position - view.eye).as_vec3();
-        let distance = relative.length();
-        let [near, far] = flare.fade;
-        // Nothing is seen of a glare from beyond its end distance.
-        if distance < 0.2 || distance > far {
-            continue;
-        }
-        // Strength is the cosine of the angle off the lamp's axis, as seen from the front only.
-        let to_eye = -relative / distance;
-        let facing = flare.axis.dot(to_eye).max(0.0);
-        if facing <= 0.0 {
-            continue;
-        }
-        // 0 up to the start distance and 1 at the end, where it has faded out.
-        let grown = if far > near {
-            ((distance - near) / (far - near)).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        // The glare grows from its start size to its size between the two distances.
-        let half = |index: usize| {
-            let size =
-                flare.start_size[index] + (flare.size[index] - flare.start_size[index]) * grown;
-            size / 2.0
-        };
-        let centre = relative + to_eye * flare.extrusion.min(distance * 0.5);
-        let [r, g, b] = flare.colour;
-        if half(0) > 0.0 {
+        let lens = flare.art.lens.as_ref();
+        let (glares, ghosts) = flare_quads(view, aspect, flare, lens.map(|(_, count)| *count));
+        let mut add = |quads: Vec<Quad>| {
             let first = plan.quads.len() as u32;
-            plan.quads.push(Quad {
-                centre: centre.to_array(),
-                half: [half(0), half(1)],
-                picture: [0.0, 1.0],
-                colour: [r, g, b, facing],
-            });
-            plan.draws.push((&flare.art.glare, false, first..first + 1));
-        }
-
-        let Some((lens, pictures)) = &flare.art.lens else {
-            continue;
+            plan.quads.extend(quads);
+            first..plan.quads.len() as u32
         };
-        let clip = view.matrix * Vec4::from((relative, 1.0));
-        if clip.w <= 0.0 || flare.ghosts.is_empty() {
-            continue;
+        let (glares, ghosts) = (add(glares), add(ghosts));
+        if !glares.is_empty() {
+            plan.glares.push((&flare.art.glare, glares));
         }
-        let at = [clip.x / clip.w, clip.y / clip.w];
-        let strength = flare.lens_intensity * facing * (1.0 - grown);
-        if strength <= 0.0 {
-            continue;
+        if let Some((lens, _)) = lens.filter(|_| !ghosts.is_empty()) {
+            plan.ghosts.push((lens, ghosts));
         }
-        let first = plan.quads.len() as u32;
-        for ghost in flare.ghosts {
-            plan.quads.push(Quad {
-                centre: [at[0] * ghost.offset, at[1] * ghost.offset, 0.0],
-                half: [ghost.scale[0] / aspect, ghost.scale[1]],
-                picture: [(ghost.picture % pictures) as f32, *pictures as f32],
-                colour: [r, g, b, strength],
-            });
-        }
-        plan.draws
-            .push((lens, true, first..plan.quads.len() as u32));
     }
     plan
+}
+
+/// The quads of one lamp's glare, and those of its ghosts if its lens texture holds `pictures`.
+fn flare_quads<Art>(
+    view: &View,
+    aspect: f32,
+    flare: &Flare<Art>,
+    pictures: Option<u32>,
+) -> (Vec<Quad>, Vec<Quad>) {
+    let (mut glares, mut ghosts) = (Vec::new(), Vec::new());
+    let relative = (flare.position - view.eye).as_vec3();
+    let distance = relative.length();
+    let [near, far] = flare.fade;
+    // Nothing is seen of a glare from beyond its end distance.
+    if distance < 0.2 || distance > far {
+        return (glares, ghosts);
+    }
+    // Strength is the cosine of the angle off the lamp's axis, as seen from the front only.
+    let to_eye = -relative / distance;
+    let facing = flare.axis.dot(to_eye).max(0.0);
+    if facing <= 0.0 {
+        return (glares, ghosts);
+    }
+    // 0 up to the start distance and 1 at the end, where it has faded out.
+    let grown = if far > near {
+        ((distance - near) / (far - near)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    // The glare grows from its start size to its size between the two distances.
+    let half = |index: usize| {
+        let size = flare.start_size[index] + (flare.size[index] - flare.start_size[index]) * grown;
+        size / 2.0
+    };
+    let centre = (relative + to_eye * flare.extrusion.min(distance * 0.5)).to_array();
+    let [r, g, b] = flare.colour;
+    let glare = |part: f32| Quad {
+        centre,
+        half: [half(0) * part, half(1) * part],
+        picture: [0.0, 1.0],
+        colour: [r, g, b, facing],
+        probe: [0.0; 3],
+        probe_half: [0.0; 2],
+    };
+    if half(0) > 0.0 {
+        glares.push(glare(1.0));
+        if !flare.ghosts.is_empty() {
+            glares.push(glare(PROBE));
+        }
+    }
+
+    let Some(pictures) = pictures else {
+        return (glares, ghosts);
+    };
+    let clip = view.matrix * Vec4::from((relative, 1.0));
+    if clip.w <= 0.0 || flare.ghosts.is_empty() {
+        return (glares, ghosts);
+    }
+    let at = [clip.x / clip.w, clip.y / clip.w];
+    // The ghosts take no colour from the lamp.
+    let strength = flare.lens_intensity * facing * (1.0 - grown);
+    if strength <= 0.0 {
+        return (glares, ghosts);
+    }
+    for ghost in flare.ghosts {
+        ghosts.push(Quad {
+            centre: [at[0] * ghost.offset, at[1] * ghost.offset, 0.0],
+            half: [ghost.scale[0] / aspect, ghost.scale[1]],
+            picture: [(ghost.picture % pictures) as f32, pictures as f32],
+            colour: [1.0, 1.0, 1.0, strength],
+            probe: centre,
+            probe_half: [half(0) * PROBE, half(1) * PROBE],
+        });
+    }
+    (glares, ghosts)
 }
 
 #[cfg(test)]
@@ -268,6 +310,35 @@ mod tests {
             },
             1.0,
         )
+    }
+
+    #[test]
+    fn a_lens_flare_adds_a_bright_middle_and_its_ghosts_take_no_colour() {
+        let ghosts = [Ghost {
+            picture: 1,
+            scale: [0.1, 0.1],
+            offset: -1.0,
+        }];
+        let flare = Flare {
+            position: DVec3::new(0.0, 0.0, 10.0),
+            axis: -Vec3::Z,
+            cone: 30.0,
+            colour: [1.0, 0.0, 0.0],
+            art: &(),
+            size: [4.0, 4.0],
+            start_size: [0.0, 0.0],
+            fade: [0.0, 40.0],
+            extrusion: 1.0,
+            lens_intensity: 0.8,
+            ghosts: &ghosts,
+        };
+        let (glares, ghosts) = flare_quads(&ahead(), 1.0, &flare, Some(4));
+        let halves: Vec<f32> = glares.iter().map(|quad| quad.half[0]).collect();
+        assert_eq!(halves, [0.5, 0.125]);
+        assert_eq!(glares[0].colour, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(ghosts[0].colour[..3], [1.0; 3]);
+        assert!((ghosts[0].colour[3] - 0.6).abs() < 1e-6);
+        assert_eq!(ghosts[0].probe_half, [0.125; 2]);
     }
 
     #[test]

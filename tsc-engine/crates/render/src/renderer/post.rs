@@ -89,6 +89,8 @@ pub(super) struct Targets {
     pub made_for: (u32, u32),
     pub colour: Option<wgpu::TextureView>,
     pub depth: wgpu::TextureView,
+    /// The depths alone, for shaders to read.
+    pub depth_read: wgpu::TextureView,
     /// The scene with one sample for each pixel, if passes follow.
     pub scene: Option<wgpu::TextureView>,
     passes: Vec<Pass>,
@@ -186,10 +188,16 @@ impl Post {
             from = to;
         }
         let samples = antialiasing.samples;
+        let depth = picture(device, drawn, DEPTH_FORMAT, samples);
+        let depth_read = depth.texture().create_view(&wgpu::TextureViewDescriptor {
+            aspect: wgpu::TextureAspect::DepthOnly,
+            ..Default::default()
+        });
         Targets {
             made_for: size,
             colour: (samples > 1).then(|| picture(device, drawn, format, samples)),
-            depth: picture(device, drawn, DEPTH_FORMAT, samples),
+            depth,
+            depth_read,
             scene,
             passes,
         }
@@ -247,7 +255,7 @@ impl Post {
     }
 }
 
-/// A picture to draw to. With one sample, it can also be read.
+/// A picture to draw to. With one sample, or of depths, it can also be read.
 fn picture(
     device: &wgpu::Device,
     (width, height): (u32, u32),
@@ -255,7 +263,7 @@ fn picture(
     samples: u32,
 ) -> wgpu::TextureView {
     let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-    if samples == 1 && format != DEPTH_FORMAT {
+    if samples == 1 || format == DEPTH_FORMAT {
         usage |= wgpu::TextureUsages::TEXTURE_BINDING;
     }
     device

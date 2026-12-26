@@ -158,7 +158,7 @@ fn vertices_follow_the_fvf_layout() {
     let vertex = model.vertex_buffers[0].vertices[1];
     assert_eq!(vertex.position, [8.0, 9.0, 10.0]);
     assert_eq!(vertex.normal, [11.0, 12.0, 13.0]);
-    assert_eq!(vertex.uv, [[14.0, 15.0], [0.0, 0.0]]);
+    assert_eq!(vertex.uv, [[14.0, 15.0], [0.0; 2], [0.0; 2], [0.0; 2]]);
     assert_eq!(vertex.colour, [255; 4]);
 }
 
@@ -175,6 +175,19 @@ fn known_fvf_numbers_have_the_sizes_in_the_spec() {
     // Three blend weights stand for the normal.
     assert!(fvf_layout(266).unwrap().contains(&(Part::Normal, 12)));
     assert!(fvf_layout(0x1000).is_err());
+    // Named shaders use up to four sets; more are skipped.
+    let sets = |fvf| {
+        fvf_layout(fvf)
+            .unwrap()
+            .into_iter()
+            .filter_map(|(part, _)| match part {
+                Part::Uv(set) => Some(set),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sets(0x502), [0, 1, 2, 3]);
+    assert_eq!(fvf_layout(0x602).unwrap().len(), 7);
 }
 
 #[test]

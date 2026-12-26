@@ -18,6 +18,8 @@ pub enum Error {
     Unknown { field: &'static str, value: String },
     /// Data does not have the size its header promises, or points outside its target.
     Inconsistent(&'static str),
+    /// A text file is not XML that can be read, even allowing for what the game allows.
+    Xml(String),
 }
 
 impl fmt::Display for Error {
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Self::Missing(what) => write!(f, "{what} is missing or has the wrong type"),
             Self::Unknown { field, value } => write!(f, "unknown {field} {value:?}"),
             Self::Inconsistent(what) => write!(f, "{what}"),
+            Self::Xml(why) => write!(f, "not valid XML: {why}"),
         }
     }
 }

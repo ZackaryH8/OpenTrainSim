@@ -62,3 +62,14 @@ pub fn reference(name: &str, id: u32) -> Node {
 pub fn blob(bytes: Vec<u8>) -> Node {
     Node::Blob(bytes)
 }
+
+/// Where the game is installed: `RAILWORKS_DIR`, or Steam's usual place.
+pub fn game_dir() -> std::path::PathBuf {
+    std::env::var_os("RAILWORKS_DIR").map_or_else(
+        || {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            std::path::Path::new(&home).join(".local/share/Steam/steamapps/common/RailWorks")
+        },
+        Into::into,
+    )
+}

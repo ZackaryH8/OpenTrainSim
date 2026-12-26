@@ -2,13 +2,14 @@
 
 use std::collections::HashMap;
 
-use assets::{AlphaBlend, Material, Model};
+use assets::{AlphaBlend, Material, Model, NamedShaders, Technique};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::camera::View;
 use crate::renderer::Uploader;
+use crate::stages::{MAX_TEXTURES, StageProgram, later_passes, textures_used};
 use crate::texture::GpuTexture;
 
 /// Where a copy of a model stands in the world.
@@ -27,18 +28,21 @@ pub(crate) struct GpuVertex {
     uv: [[f32; 2]; 2],
     tangent: [f32; 3],
     colour: [u8; 4],
+    /// The third and fourth sets, which only named shaders use.
+    more_uv: [[f32; 2]; 2],
 }
 
 impl GpuVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    // 6 to 10 are the instance's.
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x3,
-        5 => Unorm8x4
+        5 => Unorm8x4, 11 => Float32x2, 12 => Float32x2
     ];
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-struct MaterialUniform {
+pub(crate) struct MaterialUniform {
     specular_power: f32,
     specular_exponent: f32,
     reflection: f32,
@@ -46,6 +50,7 @@ struct MaterialUniform {
     highlight_mask: f32,
     reflection_mask: f32,
     scroll: [f32; 2],
+    stages: StageProgram,
 }
 
 /// The looks we can draw.
@@ -64,6 +69,8 @@ pub(crate) enum Look {
     /// As [`Glossy`](Self::Glossy), with a normal map.
     Bumped,
     Glass,
+    /// By the texture stages of one of the game's named shaders.
+    Stages,
 }
 
 /// The shader name of a material for wires. Their corners are on the middle line, which the normal
@@ -98,6 +105,8 @@ pub(crate) struct PipelineKey {
     /// Whether pixels are dropped by their alpha. The GPU is faster where none can be.
     pub cut_out: bool,
     pub mark: Mark,
+    /// Which pass of a named shader with more than one. The others are 0.
+    pub pass: u8,
 }
 
 /// What a draw does with the mark that each pixel has for whether its surface is unlit. The
@@ -158,14 +167,16 @@ impl Strength {
 
 /// How to draw a material.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Style {
+struct Style<'a> {
     key: PipelineKey,
     stage: Stage,
     gloss: Gloss,
+    /// For [`Look::Stages`].
+    technique: Option<&'a Technique>,
 }
 
-/// `None` if the material is never visible.
-fn style(material: &Material) -> Option<Style> {
+/// `None` if the material is never visible. `named` are the game's named shaders.
+fn style<'a>(material: &Material, named: &'a NamedShaders) -> Option<Style<'a>> {
     let shader = material.shader.to_ascii_lowercase();
     let mut key = PipelineKey {
         look: Look::Lit,
@@ -175,6 +186,7 @@ fn style(material: &Material) -> Option<Style> {
         two_sided: material.two_sided,
         cut_out: material.alpha_test.is_some(),
         mark: Mark::Ignore,
+        pass: 0,
     };
     let mut stage = if key.blend == AlphaBlend::None {
         Stage::Solid
@@ -247,7 +259,38 @@ fn style(material: &Material) -> Option<Style> {
         // Plain lighting is also the fallback, so that no model is invisible.
         _ => {}
     }
-    Some(Style { key, stage, gloss })
+    // The game draws the older materials that it does not replace by their named shader: the
+    // blended ones, which are under a Z sorter (spec: formats/shaders.md). The shape stays as above.
+    let technique = named
+        .get(&material.shader)
+        .and_then(|shader| shader.technique())
+        .filter(|_| material.blend != AlphaBlend::None && !shader.ends_with(".fx"));
+    if technique.is_some() {
+        key.look = Look::Stages;
+    }
+    Some(Style {
+        key,
+        stage,
+        gloss,
+        technique,
+    })
+}
+
+/// The extra draws for the later passes of a named shader. They come after everything solid,
+/// and after the first pass, which has the same sort point.
+fn later_pass_keys(key: PipelineKey, technique: Option<&Technique>) -> Vec<PipelineKey> {
+    technique.map_or_else(Vec::new, |technique| {
+        later_passes(technique)
+            .into_iter()
+            .map(|(pass, blend)| PipelineKey {
+                pass,
+                blend,
+                depth_write: false,
+                mark: Mark::Ignore,
+                ..key
+            })
+            .collect()
+    })
 }
 
 /// The pipelines a draw needs, now that it is known in which stage it is.
@@ -265,9 +308,12 @@ fn passes(key: PipelineKey, stage: Stage) -> Vec<PipelineKey> {
     }
 }
 
-fn material_uniform(material: &Material, gloss: Gloss) -> MaterialUniform {
+fn material_uniform(material: &Material, style: &Style) -> MaterialUniform {
+    let gloss = style.gloss;
     let mask = |strength: Strength| if strength.masked { 1.0 } else { 0.0 };
-    let scrolls = material.shader.to_ascii_lowercase().contains("uvoffset");
+    // Stages move their own coordinates.
+    let scrolls =
+        material.shader.to_ascii_lowercase().contains("uvoffset") && style.technique.is_none();
     MaterialUniform {
         specular_power: material.specular_power * gloss.highlight.amount,
         specular_exponent: material.custom[0],
@@ -278,6 +324,10 @@ fn material_uniform(material: &Material, gloss: Gloss) -> MaterialUniform {
         highlight_mask: mask(gloss.highlight),
         reflection_mask: mask(gloss.reflection),
         scroll: if scrolls { material.scroll } else { [0.0; 2] },
+        stages: style
+            .technique
+            .map(|technique| StageProgram::new(technique, material.scroll))
+            .unwrap_or_default(),
     }
 }
 
@@ -386,13 +436,19 @@ impl GpuModel {
             vertices.extend(buffer.vertices.iter().map(|v| GpuVertex {
                 position: v.position,
                 normal: v.normal,
-                uv: v.uv,
+                uv: [v.uv[0], v.uv[1]],
                 tangent: v.tangent,
                 colour: v.colour,
+                more_uv: [v.uv[2], v.uv[3]],
             }));
         }
 
-        let styles: Vec<_> = model.materials.iter().map(style).collect();
+        let named = uploader.named_shaders();
+        let styles: Vec<_> = model
+            .materials
+            .iter()
+            .map(|material| style(material, named))
+            .collect();
         let mut textures = HashMap::new();
         let mut texture = |name: Option<&String>, fallback: &GpuTexture| {
             let Some(name) = name else {
@@ -409,16 +465,30 @@ impl GpuModel {
             .iter()
             .zip(&styles)
             .map(|(material, style)| {
-                let Some(Style { key, gloss, .. }) = style else {
+                let Some(style) = style else {
                     // Nothing draws with it, so its textures are not worth loading.
                     return None;
                 };
-                let second = match key.look {
-                    Look::Bumped => texture(material.textures.get(1), &uploader.flat_normal),
-                    Look::LightMapped => texture(material.textures.get(1), &uploader.white),
-                    _ => uploader.white.clone(),
-                };
-                let uniform = material_uniform(material, *gloss);
+                let mut others: [GpuTexture; MAX_TEXTURES - 1] =
+                    std::array::from_fn(|_| uploader.white.clone());
+                match (style.key.look, style.technique) {
+                    (Look::Bumped, _) => {
+                        others[0] = texture(material.textures.get(1), &uploader.flat_normal);
+                    }
+                    (Look::LightMapped, _) => {
+                        others[0] = texture(material.textures.get(1), &uploader.white);
+                    }
+                    (Look::Stages, Some(technique)) => {
+                        let used = textures_used(technique);
+                        for (slot, other) in others.iter_mut().enumerate() {
+                            if used[slot + 1] {
+                                *other = texture(material.textures.get(slot + 1), &uploader.white);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                let uniform = material_uniform(material, style);
                 let (frames_per_second, names) = match &material.frames {
                     Some(frames) => (
                         frames.per_second,
@@ -430,7 +500,11 @@ impl GpuModel {
                     .into_iter()
                     .map(|name| {
                         let first = texture(name, &uploader.grey);
-                        uploader.material_bind_group(bytemuck::bytes_of(&uniform), &first, &second)
+                        let [second, third, fourth] = &others;
+                        uploader.material_bind_group(
+                            bytemuck::bytes_of(&uniform),
+                            [&first, second, third, fourth],
+                        )
                     })
                     .collect();
                 Some(GpuMaterial {
@@ -449,16 +523,20 @@ impl GpuModel {
             .draws
             .iter()
             .filter_map(|draw| Some((draw, styles[draw.material]?)))
-            .flat_map(|(draw, Style { key, stage, .. })| {
+            .flat_map(|(draw, style)| {
                 // The model can ask for sorting where the material does not blend.
                 let stage = if draw.sort.is_some() {
                     Stage::Sorted
                 } else {
-                    stage
+                    style.stage
                 };
-                passes(key, stage)
+                let later = later_pass_keys(style.key, style.technique)
+                    .into_iter()
+                    .map(move |key| (draw, key, Stage::Sorted));
+                passes(style.key, stage)
                     .into_iter()
                     .map(move |key| (draw, key, stage))
+                    .chain(later)
             })
             .map(|(draw, key, stage)| {
                 let (centre, radius, spread) = draw_bounds(model, draw, key.shape);
@@ -546,6 +624,18 @@ impl GpuModel {
         }
     }
 
+    /// `pose`, which was of `old`, for this model: the same file read with other text on it. Only
+    /// nodes that differ at rest (the digits for the text's length) take this model's visibility;
+    /// what was posed, shown or hidden since stays.
+    pub fn take_pose(&self, old: &GpuModel, mut pose: NodePose) -> NodePose {
+        for ((visible, node), before) in pose.visible.iter_mut().zip(&self.nodes).zip(&old.nodes) {
+            if node.visible != before.visible {
+                *visible = node.visible;
+            }
+        }
+        pose
+    }
+
     /// Moves the nodes called `name` in `pose`, as animations do: where `translation` or
     /// `rotation` is given it replaces the one the model file has. `scale` replaces the scale.
     /// Returns whether there is such a node. Call [`solve`](Self::solve) once all are set.
@@ -631,6 +721,11 @@ impl GpuModel {
             .iter()
             .enumerate()
             .filter(move |(_, n)| n.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether `pose` has the node shown, by day or by night.
+    pub fn shows_node(&self, node: Option<usize>, pose: Option<&NodePose>) -> bool {
+        self.is_visible(node, pose, false) || self.is_visible(node, pose, true)
     }
 
     fn is_visible(&self, node: Option<usize>, pose: Option<&NodePose>, night: bool) -> bool {
@@ -817,7 +912,9 @@ mod tests {
     #[test]
     fn the_sphere_of_a_draw_moves_and_grows_with_its_node() {
         let draw = GpuDraw {
-            key: style(&material("TrainBasicObjectDiffuse.fx")).unwrap().key,
+            key: style(&material("TrainBasicObjectDiffuse.fx"), &NONE)
+                .unwrap()
+                .key,
             stage: Stage::Solid,
             material: 0,
             node: None,
@@ -856,6 +953,9 @@ mod tests {
 
     use super::*;
 
+    static NONE: std::sync::LazyLock<NamedShaders> =
+        std::sync::LazyLock::new(NamedShaders::default);
+
     fn material(shader: &str) -> Material {
         Material {
             name: String::new(),
@@ -875,7 +975,8 @@ mod tests {
 
     #[test]
     fn shaders_have_the_looks_in_the_spec() {
-        let drawn = |shader| style(&material(shader)).map(|s| (s.key.look, s.key.shape, s.stage));
+        let drawn =
+            |shader| style(&material(shader), &NONE).map(|s| (s.key.look, s.key.shape, s.stage));
         let cases = [
             (
                 "TrainLightMapWithDiffuse.fx",
@@ -922,7 +1023,7 @@ mod tests {
     #[test]
     fn decals_are_as_bright_as_what_they_lie_on() {
         let marks = |shader| {
-            let Style { key, stage, .. } = style(&material(shader)).unwrap();
+            let Style { key, stage, .. } = style(&material(shader), &NONE).unwrap();
             let passes = passes(key, stage).into_iter();
             passes.map(|k| (k.look, k.mark)).collect::<Vec<_>>()
         };
@@ -940,7 +1041,7 @@ mod tests {
     fn masks_and_strengths_depend_on_the_shader() {
         let uniform = |shader| {
             let material = material(shader);
-            let u = material_uniform(&material, style(&material).unwrap().gloss);
+            let u = material_uniform(&material, &style(&material, &NONE).unwrap());
             [
                 u.specular_power,
                 u.highlight_mask,
@@ -956,9 +1057,69 @@ mod tests {
 
     #[test]
     fn only_offset_shaders_scroll() {
-        let scroll = |shader| material_uniform(&material(shader), Gloss::default()).scroll;
+        let scroll = |shader| {
+            let material = material(shader);
+            material_uniform(&material, &style(&material, &NONE).unwrap()).scroll
+        };
         assert_eq!(scroll("Lit3DirSingleUVOffset"), [0.5, -0.05]);
         assert_eq!(scroll("PrelitViewSpaceOffset"), [0.0, 0.0]);
+    }
+
+    /// Two of the game's named shaders, as its file has them.
+    fn named() -> NamedShaders {
+        let stage = r#"<RenderStage UVChannel="0" TextureIndex="0"><D3DTextureStageVars ColorOp="2" ColorArg1="2"/></RenderStage>"#;
+        NamedShaders::parse(&format!(
+            r#"<ShaderFile><schema><defElement name="D3DTextureStageVars">
+            <attribute name="ColorOp" default="4" ext:textureStageStatePC="1" />
+            <attribute name="ColorArg1" default="0" ext:textureStageStatePC="2" />
+            <attribute name="TextureTransformFlags" default="0" ext:textureStageStatePC="24" />
+            </defElement></schema>
+            <Shader Name="PrelitDualAdd"><PlatformShader Platform="PC"><Technique>
+            <RenderPass>{stage}</RenderPass><RenderPass AlphaOp="ADD">{stage}</RenderPass>
+            </Technique></PlatformShader></Shader>
+            <Shader Name="PrelitViewSpaceOffset"><PlatformShader Platform="PC"><Technique>
+            <RenderPass>{stage}</RenderPass></Technique></PlatformShader></Shader>
+            </ShaderFile>"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn blended_older_materials_use_their_named_shader() {
+        let named = named();
+        let blended = |shader| Material {
+            blend: AlphaBlend::Blend,
+            ..material(shader)
+        };
+        let glow = style(&blended("PrelitViewSpaceOffset"), &named).unwrap();
+        // The shape still comes from the name.
+        assert_eq!(
+            (glow.key.look, glow.key.shape),
+            (Look::Stages, Shape::FacingCamera)
+        );
+        assert_eq!(later_pass_keys(glow.key, glow.technique), []);
+        // Solid ones are replaced by the game, and drawn by name here.
+        let solid = style(&material("PrelitViewSpaceOffset"), &named).unwrap();
+        assert_eq!(solid.key.look, Look::Unlit);
+        assert!(solid.technique.is_none());
+        let added = style(&blended("prelitdualadd"), &named).unwrap();
+        let later = later_pass_keys(added.key, added.technique);
+        assert_eq!(later.len(), 1);
+        assert_eq!((later[0].pass, later[0].blend), (1, AlphaBlend::Add));
+        assert!(!later[0].depth_write);
+        let uniform = material_uniform(&blended("PrelitDualAdd"), &added);
+        // The stages move the texture, not the vertex shader.
+        assert_eq!(uniform.scroll, [0.0; 2]);
+        assert_eq!(uniform.stages.scroll, [0.5, -0.05]);
+        assert_eq!(uniform.stages.count, 2);
+        // Names of `.fx` effects are never named shaders.
+        assert_eq!(
+            style(&blended("PrelitDualAdd.fx"), &named)
+                .unwrap()
+                .key
+                .look,
+            Look::Unlit
+        );
     }
 
     #[test]

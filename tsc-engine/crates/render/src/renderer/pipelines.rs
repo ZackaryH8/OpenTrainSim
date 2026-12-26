@@ -1,4 +1,4 @@
-//! Building the render pipelines for models, ground and flares, and the states they share.
+//! Building the render pipelines for models and ground, and the states they share.
 
 use super::*;
 
@@ -118,6 +118,7 @@ impl Renderer {
                         Look::Bumped => "fragment_bumped",
                         Look::Glass => "fragment_glass",
                         Look::Wire => "fragment_wire",
+                        Look::Stages => "fragment_stages",
                     }),
                     compilation_options: wgpu::PipelineCompilationOptions {
                         // What is added to or taken from the picture fades out instead of
@@ -126,6 +127,7 @@ impl Renderer {
                             ("FOG_TO_BLACK", f64::from(u8::from(added))),
                             ("CUT_OUT", f64::from(u8::from(key.cut_out))),
                             ("SOFT", f64::from(u8::from(soft))),
+                            ("PASS", f64::from(key.pass)),
                         ],
                         ..Default::default()
                     },
@@ -225,87 +227,5 @@ pub(crate) fn layout(
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
         entries: &entries,
-    })
-}
-
-/// For glares, then for the ghosts of lens flares.
-pub(super) fn flare_pipelines(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-    layouts: &[&wgpu::BindGroupLayout],
-    samples: u32,
-) -> [wgpu::RenderPipeline; 2] {
-    [("vertex_glare", true), ("vertex_ghost", false)].map(|(vertex, depth_test)| {
-        flare_pipeline(device, format, layouts, vertex, depth_test, samples)
-    })
-}
-
-/// Draws glares: added to the picture, seen behind nearer things only if `depth_test`.
-fn flare_pipeline(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-    layouts: &[&wgpu::BindGroupLayout],
-    vertex: &str,
-    depth_test: bool,
-    samples: u32,
-) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("flare"),
-        source: wgpu::ShaderSource::Wgsl(
-            concat!(include_str!("../frame.wgsl"), include_str!("../flare.wgsl")).into(),
-        ),
-    });
-    let layouts: Vec<_> = layouts.iter().map(|layout| Some(*layout)).collect();
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("flare"),
-        bind_group_layouts: &layouts,
-        immediate_size: 0,
-    });
-    let add = wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::One,
-        dst_factor: wgpu::BlendFactor::One,
-        operation: wgpu::BlendOperation::Add,
-    };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(vertex),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some(vertex),
-            compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Quad>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &QUAD_ATTRIBUTES,
-            })],
-        },
-        primitive: Default::default(),
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(if depth_test {
-                wgpu::CompareFunction::GreaterEqual
-            } else {
-                wgpu::CompareFunction::Always
-            }),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample: multisample_state(samples),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fragment_quad"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState {
-                    color: add,
-                    alpha: add,
-                }),
-                write_mask: wgpu::ColorWrites::COLOR,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
     })
 }

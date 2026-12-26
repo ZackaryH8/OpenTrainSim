@@ -81,9 +81,25 @@ impl PickMesh {
         length: f32,
         place: impl Fn(Option<usize>) -> Mat4,
     ) -> Option<&str> {
-        let mut nearest = (length, None);
+        self.nearest(origin, direction, length, |node| Some(place(node)))?
+            .1
+    }
+
+    /// As [`pick`](Self::pick), with how far off the surface is, and passing through the nodes
+    /// `place` gives no matrix for.
+    pub fn nearest(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        length: f32,
+        place: impl Fn(Option<usize>) -> Option<Mat4>,
+    ) -> Option<(f32, Option<&str>)> {
+        let mut nearest = None;
+        let mut reach = length;
         for part in &self.parts {
-            let to_model = place(part.node);
+            let Some(to_model) = place(part.node) else {
+                continue;
+            };
             // Into the node's space, where distances along the ray stay the same numbers.
             let back = to_model.inverse();
             let (origin, direction) = (
@@ -92,13 +108,14 @@ impl PickMesh {
             );
             for &triangle in &part.triangles {
                 if let Some(distance) = hit(origin, direction, triangle)
-                    && distance < nearest.0
+                    && distance < reach
                 {
-                    nearest = (distance, part.node);
+                    reach = distance;
+                    nearest = Some(part.node);
                 }
             }
         }
-        nearest.1.map(|node| self.names[node].as_str())
+        nearest.map(|node| (reach, node.map(|node| self.names[node].as_str())))
     }
 }
 
@@ -157,6 +174,15 @@ mod tests {
         };
         let rest = |_| Mat4::IDENTITY;
         assert_eq!(mesh.pick(Vec3::ZERO, Vec3::Z, 50.0, rest), Some("lever"));
+        let nearest = |x| mesh.nearest(Vec3::X * x, Vec3::Z, 50.0, |node| Some(rest(node)));
+        assert_eq!(nearest(0.0), Some((2.0, Some("lever"))));
+        assert_eq!(nearest(3.0), None);
+        // Without the lever, the wall behind it.
+        let bare = |node| (node != Some(0)).then_some(Mat4::IDENTITY);
+        assert_eq!(
+            mesh.nearest(Vec3::ZERO, Vec3::Z, 50.0, bare),
+            Some((5.0, Some("wall")))
+        );
         // Behind, beside and beyond the reach.
         assert_eq!(mesh.pick(Vec3::ZERO, -Vec3::Z, 50.0, rest), None);
         assert_eq!(mesh.pick(Vec3::X * 3.0, Vec3::Z, 50.0, rest), None);

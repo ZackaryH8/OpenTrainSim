@@ -12,6 +12,7 @@ mod model;
 mod overlay;
 mod pick;
 mod renderer;
+mod stages;
 mod texture;
 
 pub use camera::Camera;

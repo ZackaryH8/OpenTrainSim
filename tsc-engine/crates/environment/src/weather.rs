@@ -22,7 +22,12 @@ pub struct Conditions {
     /// The clouds' `c`, 0 to 1.
     pub darkening: f32,
     pub fog: Fog,
+    /// The fog's colour is a SilverLining blueprint's own, to be multiplied by the ambient light.
+    pub fog_takes_ambient: bool,
 }
+
+/// Where a SilverLining weather's fog ends without an override, metres: hardly any haze.
+const SILVER_LINING_FOG_END: f32 = 20_000.0;
 
 /// A chain a script has started.
 #[derive(Debug)]
@@ -95,6 +100,7 @@ fn blend(from: Conditions, to: Conditions, weight: f32) -> Conditions {
             start: number(from.fog.start, to.fog.start),
             end: number(from.fog.end, to.fog.end),
         },
+        fog_takes_ambient: if later { to } else { from }.fog_takes_ambient,
     }
 }
 
@@ -108,6 +114,7 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
         wind_speed: kind.wind_speed,
         darkening: kind.darkening,
         fog: kind.fog.unwrap_or(sky_fog),
+        fog_takes_ambient: false,
     }
 }
 
@@ -154,6 +161,10 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
     // The sound's `Weather_Type` comes from the legacy pattern's event list, which a SilverLining
     // weather never runs: it stays clear, whatever the archetype (spec: environment, Q70).
     let weather_type = CLEAR;
+    // The sky blueprint's distances are not used. Its colour stands in for the library's horizon.
+    let (colour, end) = weather
+        .fog_override
+        .unwrap_or((sky_fog.colour, SILVER_LINING_FOG_END));
     let of = |kind: &SilverLiningType| Conditions {
         weather_type,
         precipitation_type: kind.precipitation_type,
@@ -162,7 +173,12 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
         darkening: 0.5,
-        fog: sky_fog,
+        fog: Fog {
+            colour,
+            start: 0.0,
+            end,
+        },
+        fog_takes_ambient: weather.fog_override.is_some(),
     };
     let (from, to) = (of(from), of(to));
     let mut blended = blend(from, to, weight);
@@ -421,6 +437,24 @@ mod tests {
     }
 
     #[test]
+    fn silver_lining_has_its_own_fog() {
+        let fog = |fog_override| {
+            let weather = WeatherBlueprint::SilverLining(SilverLiningWeather {
+                fog_override,
+                ..Default::default()
+            });
+            WeatherController::new(weather, WeatherExtension::default(), 0.0).update(1.0, SKY)
+        };
+        let plain = fog(None);
+        assert_eq!((plain.fog.start, plain.fog.end), (0.0, 20_000.0));
+        assert!(!plain.fog_takes_ambient);
+        let foggy = fog(Some(([0.5, 0.6, 0.7], 500.0)));
+        assert_eq!((foggy.fog.start, foggy.fog.end), (0.0, 500.0));
+        assert_eq!(foggy.fog.colour, [0.5, 0.6, 0.7]);
+        assert!(foggy.fog_takes_ambient);
+    }
+
+    #[test]
     fn silver_lining_changes_after_its_time() {
         let kind = |name: &str, density| SilverLiningType {
             name: name.to_owned(),
@@ -447,6 +481,8 @@ mod tests {
         assert_eq!((half.precipitation_density, half.darkening), (1.0, 0.5));
         // And back down at one unit per second when the type changes back.
         // A rain archetype does not make the ambient sounds rain: `Weather_Type` stays 0.
-        assert_eq!((half.weather_type, half.fog), (CLEAR, SKY));
+        assert_eq!(half.weather_type, CLEAR);
+        // The sky blueprint's fog distances play no part.
+        assert_eq!((half.fog.start, half.fog.end), (0.0, 20_000.0));
     }
 }

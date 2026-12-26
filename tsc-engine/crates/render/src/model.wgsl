@@ -2,6 +2,8 @@
 override CUT_OUT: bool = true;
 // Set if they are dropped sample by sample instead, by the alpha of the colour.
 override SOFT: bool = false;
+// Which pass of a named shader this draw is.
+override PASS: u32 = 0;
 
 struct Material {
     specular_power: f32,
@@ -15,12 +17,21 @@ struct Material {
     reflection_mask: f32,
     // Texture widths and heights per second.
     scroll: vec2f,
+    // The rest is for the named shaders' stages: see `stages.rs`.
+    stage_scroll: vec2f,
+    stage_count: u32,
+    // 1 if the diffuse argument is the lit colour.
+    stage_lit: u32,
+    stages: array<vec4u, 8>,
 }
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var first_map: texture_2d<f32>;
 // Normal map or light map.
 @group(1) @binding(2) var second_map: texture_2d<f32>;
+// Only for named shaders.
+@group(1) @binding(3) var third_map: texture_2d<f32>;
+@group(1) @binding(4) var fourth_map: texture_2d<f32>;
 
 struct VertexIn {
     @location(0) position: vec3f,
@@ -36,6 +47,8 @@ struct VertexIn {
     @location(9) origin: vec4f,
     // Where in `lamp_list` its lamps begin, and how many there are.
     @location(10) lamps: vec2u,
+    @location(11) uv2: vec2f,
+    @location(12) uv3: vec2f,
 }
 
 struct VertexOut {
@@ -50,6 +63,8 @@ struct VertexOut {
     @location(6) @interpolate(flat) lamps: vec2u,
     // For wires, in metres: the place across the wire, its radius and the size of a pixel there.
     @location(7) wire: vec3f,
+    @location(8) uv2: vec2f,
+    @location(9) uv3: vec2f,
 }
 
 // `position` is relative to the camera.
@@ -62,6 +77,8 @@ fn place(in: VertexIn, position: vec3f, normal: vec3f) -> VertexOut {
     // Textures repeat, so whole steps can go before they cost precision.
     out.uv0 = in.uv0 + fract(frame.time * material.scroll);
     out.uv1 = in.uv1;
+    out.uv2 = in.uv2;
+    out.uv3 = in.uv3;
     out.colour = in.colour;
     out.lamps = in.lamps;
     out.wire = vec3f(0.0);
@@ -251,4 +268,142 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
     let colour = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
     return vec4f(fogged(colour, in.position), mix(texel.a, 1.0, mirror));
+}
+
+// The older materials, by the Direct3D 9 texture stages of their named shader. Each stage takes an
+// operation and two arguments for colour and the same for alpha; what it makes is "current" for
+// the next. Numbers are Direct3D's: `D3DTOP_*` and `D3DTA_*`.
+
+fn stage_coordinates(in: VertexOut, source: u32, moves: bool) -> vec2f {
+    var uv: vec2f;
+    switch source {
+        case 0u: { uv = in.uv0; }
+        case 1u: { uv = in.uv1; }
+        case 2u: { uv = in.uv2; }
+        case 3u: { uv = in.uv3; }
+        // The normal or the mirrored direction of view, in camera space.
+        default: {
+            var direction = normalize(in.normal);
+            if source == 9u {
+                direction = reflect(normalize(in.position), direction);
+            }
+            uv = vec2f(dot(direction, frame.camera_right), dot(direction, frame.camera_up));
+        }
+    }
+    if moves {
+        uv += fract(frame.time * material.stage_scroll);
+    }
+    return uv;
+}
+
+// Every texture is sampled, so that sampling stays in uniform control flow.
+fn stage_texel(slot: u32, uv: vec2f) -> vec4f {
+    let first = textureSample(first_map, texture_sampler, uv);
+    let second = textureSample(second_map, texture_sampler, uv);
+    let third = textureSample(third_map, texture_sampler, uv);
+    let fourth = textureSample(fourth_map, texture_sampler, uv);
+    switch slot {
+        case 0u: { return first; }
+        case 1u: { return second; }
+        case 2u: { return third; }
+        case 3u: { return fourth; }
+        // No texture: what Direct3D gives for none.
+        default: { return vec4f(1.0); }
+    }
+}
+
+struct StageInputs {
+    diffuse: vec4f,
+    current: vec4f,
+    texel: vec4f,
+}
+
+fn stage_argument(code: u32, inputs: StageInputs) -> vec4f {
+    var value: vec4f;
+    switch code & 0xfu {
+        case 0u: { value = inputs.diffuse; }
+        case 1u: { value = inputs.current; }
+        case 2u: { value = inputs.texel; }
+        // The texture factor, white unless set; the game does not set it.
+        case 3u: { value = vec4f(1.0); }
+        // Specular, temporary and constant: nothing.
+        default: { value = vec4f(0.0); }
+    }
+    if (code & 0x10u) != 0u {
+        value = 1.0 - value;
+    }
+    if (code & 0x20u) != 0u {
+        value = vec4f(value.a);
+    }
+    return value;
+}
+
+// `code` holds the operation and its two arguments, a byte each.
+fn stage_operation(code: u32, inputs: StageInputs) -> vec4f {
+    let one = stage_argument((code >> 8u) & 0xffu, inputs);
+    let two = stage_argument((code >> 16u) & 0xffu, inputs);
+    var result: vec4f;
+    switch code & 0xffu {
+        case 2u: { result = one; }
+        case 3u: { result = two; }
+        case 4u: { result = one * two; }
+        case 5u: { result = one * two * 2.0; }
+        case 6u: { result = one * two * 4.0; }
+        case 7u: { result = one + two; }
+        case 8u: { result = one + two - 0.5; }
+        case 9u: { result = (one + two - 0.5) * 2.0; }
+        case 10u: { result = one - two; }
+        case 11u: { result = one + two - one * two; }
+        case 12u: { result = mix(two, one, inputs.diffuse.a); }
+        case 13u: { result = mix(two, one, inputs.texel.a); }
+        // By the texture factor's alpha, which is 1.
+        case 14u: { result = one; }
+        case 15u: { result = one + two * (1.0 - inputs.texel.a); }
+        case 16u: { result = mix(two, one, inputs.current.a); }
+        case 18u: { result = one + one.a * two; }
+        case 19u: { result = one * two + one.a; }
+        case 20u: { result = one + (1.0 - one.a) * two; }
+        case 21u: { result = (1.0 - one) * two + one.a; }
+        case 24u: { result = vec4f(saturate(4.0 * dot(one.rgb - 0.5, two.rgb - 0.5))); }
+        // The third argument is "current", as Direct3D starts it.
+        case 25u: { result = inputs.current + one * two; }
+        case 26u: { result = mix(two, one, inputs.current); }
+        // Bump mapping and premodulation are not used by the game's shaders.
+        default: { result = one; }
+    }
+    return saturate(result);
+}
+
+@fragment
+fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
+    // The vertex colour, lit by the fixed-function lights if the shader has them.
+    var vertex_colour = in.colour;
+    if material.stage_lit != 0u {
+        let lit = diffuse(in.colour.rgb, normalize(in.normal), 1.0, in.position, in.lamps);
+        vertex_colour = vec4f(saturate(lit), in.colour.a);
+    }
+    var current = vertex_colour;
+    for (var at = 0u; at < material.stage_count; at++) {
+        let stage = material.stages[at];
+        if stage.w != PASS {
+            continue;
+        }
+        let colour_op = stage.x & 0xffu;
+        // Disabled: this stage and the ones after it do nothing.
+        if colour_op == 1u {
+            break;
+        }
+        let uv = stage_coordinates(in, stage.z & 0xffu, ((stage.z >> 16u) & 1u) != 0u);
+        let inputs = StageInputs(vertex_colour, current, stage_texel((stage.z >> 8u) & 0xffu, uv));
+        let colour = stage_operation(stage.x, inputs).rgb;
+        var alpha = current.a;
+        if (stage.y & 0xffu) != 1u {
+            alpha = stage_operation(stage.y, inputs).a;
+        }
+        current = vec4f(colour, alpha);
+    }
+    if CUT_OUT && current.a <= material.alpha_test {
+        discard;
+    }
+    return vec4f(fogged(current.rgb, in.position), alpha_out(current.a));
 }

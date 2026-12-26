@@ -4,8 +4,9 @@
 //! `frame` plans a frame and makes its buffers and bind groups, and `post` is the antialiasing.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use assets::AlphaBlend;
+use assets::{AlphaBlend, NamedShaders};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
@@ -16,11 +17,14 @@ use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::model::{
     GpuDraw, GpuModel, GpuVertex, Look, Mark, NodePose, PipelineKey, Placement, Shape, Stage,
 };
+use crate::stages::MAX_TEXTURES;
 use crate::texture::{self, GpuTexture};
 
+mod flares;
 mod frame;
 mod pipelines;
 mod post;
+use flares::Flares;
 use frame::*;
 pub(crate) use pipelines::layout;
 use pipelines::*;
@@ -153,6 +157,8 @@ pub struct Uploader {
     pub(crate) grey: GpuTexture,
     pub(crate) white: GpuTexture,
     pub(crate) flat_normal: GpuTexture,
+    /// The game's named shaders, which older blended materials are drawn by.
+    named_shaders: Arc<NamedShaders>,
 }
 
 pub struct Renderer {
@@ -168,9 +174,7 @@ pub struct Renderer {
     reflection: wgpu::TextureView,
     lamp_list: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    /// For glares, then for the ghosts of lens flares.
-    flare_pipelines: [wgpu::RenderPipeline; 2],
-    flare_quads: wgpu::Buffer,
+    flares: Flares,
     environment: Environment,
     instances: wgpu::Buffer,
     antialiasing: Antialiasing,
@@ -190,11 +194,15 @@ impl Uploader {
         texture::upload(&self.device, &self.queue, texture)
     }
 
+    pub(crate) fn named_shaders(&self) -> &NamedShaders {
+        &self.named_shaders
+    }
+
+    /// `textures` are the material's in order; the first may be one frame of several.
     pub(crate) fn material_bind_group(
         &self,
         uniform: &[u8],
-        first: &GpuTexture,
-        second: &GpuTexture,
+        textures: [&GpuTexture; MAX_TEXTURES],
     ) -> wgpu::BindGroup {
         let uniform = self
             .device
@@ -203,23 +211,22 @@ impl Uploader {
                 contents: uniform,
                 usage: wgpu::BufferUsages::UNIFORM,
             });
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }];
+        entries.extend(
+            (1..)
+                .zip(textures)
+                .map(|(binding, texture)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::TextureView(&texture.0),
+                }),
+        );
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
             layout: &self.material_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&first.0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&second.0),
-                },
-            ],
+            entries: &entries,
         })
     }
 }
@@ -262,7 +269,7 @@ impl Renderer {
             min_binding_size: None,
         };
         let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list]);
-        let material_layout = layout(&device, "material", &[uniform, image, image]);
+        let material_layout = layout(&device, "material", &[uniform, image, image, image, image]);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
@@ -295,21 +302,22 @@ impl Renderer {
             &stand_in,
             &lamp_list,
         );
-        let flare_pipelines = flare_pipelines(
+        let flares = Flares::new(
             &device,
             format,
-            &[&frame_layout, &material_layout],
+            &frame_layout,
+            &material_layout,
             antialiasing.samples,
         );
         Self {
-            flare_pipelines,
-            flare_quads: quad_buffer(&device, 64),
+            flares,
             instances: instance_buffer(&device, 1024),
             uploader: Uploader {
                 grey: texture::solid(&device, &queue, [128, 128, 128, 255]),
                 white: texture::solid(&device, &queue, [255; 4]),
                 flat_normal: texture::solid(&device, &queue, [128, 128, 255, 255]),
                 material_layout,
+                named_shaders: Arc::default(),
                 device,
                 queue,
             },
@@ -350,10 +358,11 @@ impl Renderer {
             for key in keys {
                 self.prepare_pipeline(key);
             }
-            self.flare_pipelines = flare_pipelines(
+            self.flares = Flares::new(
                 &self.uploader.device,
                 self.format,
-                &[&self.frame_layout, &self.uploader.material_layout],
+                &self.frame_layout,
+                &self.uploader.material_layout,
                 antialiasing.samples,
             );
         }
@@ -396,6 +405,12 @@ impl Renderer {
     }
 
     /// For loading things on other threads.
+    /// The game's named shaders, from [`NamedShaders::of_game`]. Models uploaded before this
+    /// draw their older blended materials by name instead.
+    pub fn set_named_shaders(&mut self, shaders: NamedShaders) {
+        self.uploader.named_shaders = Arc::new(shaders);
+    }
+
     pub fn uploader(&self) -> &Uploader {
         &self.uploader
     }
@@ -474,11 +489,8 @@ impl Renderer {
             .write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
 
         let flares = lamp::plan_flares(&seen, size.0 as f32 / size.1 as f32, scene.flares);
-        if flares.quads.len() * size_of::<Quad>() > self.flare_quads.size() as usize {
-            self.flare_quads = quad_buffer(self.device(), flares.quads.len().next_power_of_two());
-        }
-        self.queue()
-            .write_buffer(&self.flare_quads, 0, bytemuck::cast_slice(&flares.quads));
+        self.flares
+            .upload(&self.uploader.device, &self.uploader.queue, &flares.quads);
 
         if self
             .targets
@@ -516,7 +528,12 @@ impl Renderer {
                     view: &targets.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
+                        // The ghosts of lens flares read it afterwards.
+                        store: if flares.ghosts.is_empty() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     }),
                     stencil_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0),
@@ -537,13 +554,16 @@ impl Renderer {
             }
             self.draw_calls(&mut pass, &calls[solid..], time);
             // Glare is added over everything, so it comes last.
-            pass.set_vertex_buffer(0, self.flare_quads.slice(..));
-            for (picture, ghost, quads) in &flares.draws {
-                pass.set_pipeline(&self.flare_pipelines[usize::from(*ghost)]);
-                pass.set_bind_group(1, *picture, &[]);
-                pass.draw(0..6, quads.clone());
-            }
+            self.flares.draw_glares(&mut pass, &flares);
         }
+        self.flares.draw_ghosts(
+            &self.uploader.device,
+            &mut encoder,
+            &self.frame_bind_group,
+            scene_view,
+            &targets.depth_read,
+            &flares,
+        );
         self.post.run(&mut encoder, targets, view);
         self.queue().submit([encoder.finish()]);
     }

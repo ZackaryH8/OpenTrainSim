@@ -13,6 +13,7 @@ mod error;
 mod files;
 mod library;
 mod model;
+mod named_shaders;
 mod pak;
 mod path;
 mod phrases;
@@ -31,8 +32,12 @@ pub use error::Error;
 pub use files::{find_file, list_folder, read_file};
 pub use library::Library;
 pub use model::{
-    AlphaBlend, Draw, LodRange, Material, Model, SortPoint, TextureFrames, Transform, Vertex,
-    VertexBuffer, read_model, read_model_with_key,
+    AlphaBlend, Draw, LodRange, Material, Model, SortPoint, TextureFrames, Transform, UV_SETS,
+    Vertex, VertexBuffer, read_model, read_model_with_key,
+};
+pub use named_shaders::{
+    Coordinates, LightKind, NamedShader, NamedShaders, Operation, PassBlend, RenderPass,
+    RenderStage, Requirement, SHADER_FILE, Technique,
 };
 pub use pak::{Pak, PakEntry, file_time};
 pub use path::{find_ignoring_case, resolve_texture};

@@ -47,12 +47,17 @@ pub struct VertexBuffer {
     pub vertices: Vec<Vertex>,
 }
 
+/// How many texture coordinate sets a [`Vertex`] keeps: as many as the named shaders use. (The
+/// field is written with the number, as the constant there trips a compiler bug in 1.95.)
+pub const UV_SETS: usize = 4;
+
 /// Parts a file leaves out are 0, except `colour`, which is white.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
-    pub uv: [[f32; 2]; 2],
+    /// The texture coordinate sets that shaders can use.
+    pub uv: [[f32; 2]; 4],
     pub tangent: [f32; 3],
     /// Red, green, blue, alpha.
     pub colour: [u8; 4],
@@ -336,7 +341,7 @@ fn read_vertices(
             let mut vertex = Vertex {
                 position: [0.0; 3],
                 normal: [0.0; 3],
-                uv: [[0.0; 2]; 2],
+                uv: [[0.0; 2]; UV_SETS],
                 tangent: [0.0; 3],
                 colour: [255; 4],
             };
@@ -389,8 +394,9 @@ fn declared_layout(vertex_type: &Element) -> Result<Vec<(Part, usize)>, Error> {
             let part = match (text(element, "Usage").unwrap_or_default(), index, size) {
                 ("D3DDECLUSAGE_POSITION", 0, _) => Part::Position,
                 ("D3DDECLUSAGE_NORMAL", 0, _) => Part::Normal,
-                ("D3DDECLUSAGE_TEXCOORD", 0, _) => Part::Uv(0),
-                ("D3DDECLUSAGE_TEXCOORD", 1, _) => Part::Uv(1),
+                ("D3DDECLUSAGE_TEXCOORD", set, _) if (set as usize) < UV_SETS => {
+                    Part::Uv(set as usize)
+                }
                 ("D3DDECLUSAGE_TANGENT", 0, _) => Part::Tangent,
                 ("D3DDECLUSAGE_COLOR", 0, 4) => Part::Colour,
                 // Blend weights and indices: skinned models are drawn in their rest pose.
@@ -432,7 +438,14 @@ fn fvf_layout(fvf: usize) -> Result<Vec<(Part, usize)>, Error> {
         layout.push((Part::Colour, 4));
     }
     for set in 0..fvf >> UV_SETS_SHIFT {
-        layout.push((if set < 2 { Part::Uv(set) } else { Part::Skip }, 8));
+        layout.push((
+            if set < UV_SETS {
+                Part::Uv(set)
+            } else {
+                Part::Skip
+            },
+            8,
+        ));
     }
     Ok(layout)
 }

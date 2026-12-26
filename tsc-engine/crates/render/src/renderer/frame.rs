@@ -179,12 +179,3 @@ pub(super) fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buff
         mapped_at_creation: false,
     })
 }
-
-pub(super) fn quad_buffer(device: &wgpu::Device, quads: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("flare quads"),
-        size: (quads * size_of::<Quad>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
