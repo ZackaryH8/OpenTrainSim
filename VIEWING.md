@@ -116,6 +116,14 @@ A camera the train has nothing for (no passenger view, say) does nothing. A mode
   on a round points marker switches the points (in free roam all have one, elsewhere those worked by hand), a click on a
   task goes there, Control and a click goes to that place. A right click, Back or F5 closes it. `--ui map` with
   `--screenshot` takes a picture of it, and `MAP_ZOOM=-5` turns the wheel five notches back first.
+- **Task list:** F1 opens and closes the briefing and the list of stops with their times, over the drive. A click on a stop
+  shows it on the card at the top until it is done. The buttons on the right load passengers, couple, uncouple, ask to pass a signal at danger and
+  switch points. `--ui tasks` with `--screenshot` takes a picture of it.
+- **Other trains:** a scenario's other trains stand on the route. They don't move by themselves yet.
+- **Coupling:** drive up to a train gently (under 6 mph). Automatic couplings join on contact; for others press **Ctrl+Shift+C**, the Couple
+  button of F1, or click the coupling from an outside camera. To uncouple, click the joint between two vehicles, or press the
+  Uncouple button and click between two vehicles on the HUD's train. "Couple by hand types on contact" and "Couple any types" are on the
+  Settings page. Hitting a train at 15 mph or more is a derailment, and fails the scenario.
 - **Signals:** they run while a train is on the route; Tab asks to pass the next one at danger.
 - **Markers:** platform, destination and siding markers on the line ahead show by name on the strip above the bar, platforms with a station roof, as on the game's track profile.
 - **Doors:** T opens the doors on the side of the platform the train stands at, or shuts them if they are open. A vehicle's own door keys (the Class 365's U and O) only release or move the door leaves.

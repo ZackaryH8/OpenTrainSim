@@ -2,18 +2,22 @@
 
 - Junctions: traverser / turntable / road pattern entry lists not decoded; scenario `JunctionSave` not applied (match node by
   position); no Lua / dispatcher `setState` caller; no run over a real junction on route `00000001…`
-- Junction rails 1:1: turnouts, crossings, 3-ways and slips lay the original's pieces. Blades of 3-ways are not drawn and
-  slip blades are still the shape-based ones. Not compared with the running game (Q103, Q104). Rails look blue in the
+- Junction rails 1:1: turnouts, crossings, 3-ways and slips lay the original's pieces and blades. Blades,
+  3-ways and slips not compared with a picture from the running game (double slip 261 is just north of the Oxford start; see
+  `tsc-spec/tools/drive/README.md`). Rails look blue in the
   viewer: not found yet (rail material is plain `LoftTexDiff`, no reflection).
-- Track drawing: third rail runs through junctions unchanged; blade shape and movement (Q81) and the rest not yet
+- Track drawing: third rail runs through junctions unchanged; not yet
   compared with the running game; no point levers or motors beside the track
 - Bogies: route cant (roll is 0)
 - Cameras (camera-input.md): joystick cycle, cinematic / derailment / untethered, extra cab viewpoints, head sway, scenery lift of the outside camera, `SwitchToNextFrontCab`, script `ActivateCamera`; passenger view sound
 - Animation: coupling animations, flipped-car wheel direction, look at animated scenery and cab clips
-- Trains: coupling, `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
+- Trains: `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
 - Diesel: start-up, field diverts; the geared model (Class 166) has assumed shift thresholds and gear units, and the flat unit power ignores the RPM curve (Q17, Q31)
 - Controls: linked levers (rule 12)
 - Rendering: characters in rest pose, no rain on cab glass
+- Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
+  still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"). Generated
+  coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game
 - Models: single-file `viewer/src/loader.rs` doesn't use pack keys; `cross_section::tests::details_follow_each_other` fails
 - Lua VM: no stack traces or variable names in errors (coroutine limits: Q22)
 - Cab view: a driven car with no cab (Class 180 `MSL`) silently gets the outside camera; say so, or look from the nearest cab car
@@ -24,7 +28,7 @@
   background is the horizon colour. `AmbientLevel` / `ContrastLevel` not read from the player profile. Scripts see
   12:00 in `Initialise`. Only the Deferred Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried on a real one
 - Lights (`lights.md`): matches the original's falloff, half-angles, night flag, glare, specular and `AnimTexture` (IDA-confirmed). Missing: projected textures (`ProjectedTexture`, scenery
-  `ProjectedLight`), shadows, lens-flare ghosts hidden by scenery, the lights of road vehicles and of cars not in the driven
+  `ProjectedLight`), shadows, graphics option 37 (glare on or off), the lights of road vehicles and of cars not in the driven
   train's scripts' reach (they stay off until a script activates them), a cap of 256 lamps per frame (the original has none)
 - Per-object values saved in scenery tiles beyond position, child matrices and lights: render `DetailLevel` / `Global`,
   water and decal sizes, `Palette0..2Index` (18 IDA field tables have `Saved`, most render ones; string 0x18121BAB4), one
@@ -33,6 +37,14 @@
   8 × 8 blocks of 8192 m; spec terrain.md "Distant terrain texture") and `DistantPatches` meshes are not read, because no installed
   route has them to test with; beyond 1.45 km the ground fades to `DistantTerrainColour`. The quality options (512-texel levels, 2 detail levels) are not offered;
   forward-lit `ModT1Detail` (detail added after lighting) is not used. Look at the ballast and grass close up by hand.
-- Route map (`../tsc-spec/specs/route-map.md`): not drawn, because the engine has none yet: other trains, dispatcher
+- Route map (`../tsc-spec/specs/route-map.md`): not drawn, because the engine has none yet: dispatcher
   search paths and reversing points. No joystick axes or pad shortcuts. Arial and Verdana are the built-in Liberation Sans. Momentum after a drag
   assumes 60 frames a second (the original's depends on the frame rate). Not yet compared with the running game
+- Vehicle lights (lights.md rule 2): `CastShadow` shadows missing. Head and tail lights not yet seen lit in the viewer
+  (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
+- Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)
+- Junction rail gauge (formats/xsec.md, Q105): use the track rules' `TrackGauge`, 1.435 outside 0.001-10
+- Named shaders (formats/shaders.md, Q110): generated coordinates need scale 0.5 and offset 0.5 (`render/src/stages.rs`);
+  unblended materials take the first pass's `AlphaOp`
+- Game menus: what is left is in `tasks/E43.md`. Viewer setup screen: Q112 (which blueprint a consist's
+  metadata is looked up by)

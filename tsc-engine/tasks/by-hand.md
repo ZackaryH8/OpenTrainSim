@@ -4,6 +4,12 @@ Only tested headless or by screenshot:
 - C01: click and drag through a Class 166 cab (then capture a throttle drag: does it raise `OnControlValueChange`?)
 - Cameras: every view's arrows, right-button look and wheel (only screenshots so far), against camera-input.md
 - E10: a bogie on a tight curve
+- E45: watch the couplers from the coupling camera (6) while a hauled train starts and stops: any jitter?
+- E46: couple and uncouple with the mouse from the outside cameras (the pointer's shapes), with Ctrl+Shift+C, and with the F1 buttons:
+  Uncouple, then a click between two vehicles on the HUD's train; hear the coupling sound (all tried headless, clicks in tests only)
 - E11: setup, pause and settings screens: mouse, wheel, search, F11, full screen (keys and clicks tried in Xvfb)
 - Route map (key 9): the pointer's shapes, the list's scroll bar and ticks, free roam points (keys, clicks, drag tried in Xvfb)
-- E12: brake with `'`
+- Task list (F1): long briefings, the scroll bar, the signal and points buttons (F1, a row, the wheel, Load Passengers and Close tried in Xvfb)
+- E12: brake with `'`; also a vacuum train (Black Five and Mk1s), a Class 47 with a vacuum wagon (its loco brake must let go),
+  and Class 66 container wagons: a light application grows to full along the train, as in the game (brakes.md)
+- Headlight glare at night, beside the game: size, the diagonal streak (`/`), lens ghosts and their hiding (lights.md rule 5)

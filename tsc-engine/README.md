@@ -22,6 +22,15 @@ A crate only depends on crates above it in this table, and `viewer` uses most of
 comes from [../tsc-spec/specs/](../tsc-spec/specs/); open items are in [TODO.md](TODO.md); where the
 engine differs from the original on purpose is in [DIFFERENCES.md](DIFFERENCES.md).
 
+## Running it
+
+The program needs an installed copy of Train Simulator Classic. It finds it through Steam
+(registry and library list); if it cannot, it asks on the first launch, and the folder can be
+changed later under Settings. `RAILWORKS_DIR` overrides both.
+
+A Windows build can be made on Linux with `cargo xwin build --release -p viewer
+--target x86_64-pc-windows-msvc` (`cargo install cargo-xwin`).
+
 ## How the code is laid out
 
 - A file starts with a `//!` line saying what it is for. Read that, then the item names.

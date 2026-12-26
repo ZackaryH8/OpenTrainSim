@@ -36,8 +36,8 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
 
 - **Original:** with a SilverLining weather the sun, moon and ambient colours and the sun's and
   moon's directions come from the library's atmosphere model, which also draws the sky and clouds.
-- **Engine:** the sky blueprint's colours and directions, with cloud darkening `c` = 0.5, and the
-  sky blueprint's fog. Superseded in part (2026-12-23): the library's integration is now specified in
+- **Engine:** the sky blueprint's colours and directions, with cloud darkening `c` = 0.5. The fog
+  has the original's distances (Q71), but without an override its colour is the sky blueprint's. Superseded in part (2026-12-23): the library's integration is now specified in
   `silverlining.md`; precipitation follows the original's target and ramp. Only the colour model and
   clouds are still a stand-in, until their equations are read.
 
@@ -48,24 +48,27 @@ Asked for by the user: 2026-12-21. Status: implemented in `crates/viewer/src/ui`
 - **Original:** Flash menus run by Scaleform (menus.md) and a HUD of the game's `.dlg` pictures.
 - **Engine:** our own screens, drawn with `render::Overlay`: one setup screen (route, start, train, time,
   season), pause, settings, controls, and a HUD bar. The original's HUD pictures stay as "HUD style:
-  Classic". The settings page has a field of view, which the original only has as `-SetFOV`. `menu-ui` (the game's Flash menus in Ruffle) is untouched.
+  Classic". The settings page has a field of view, which the original only has as `-SetFOV`. `menu-ui` runs the game's Flash menus as they are, with an Extras tile and an optional dark theme added; its consist editor saves to our config folder. The master volume works on everything (in the original nothing we found reads it).
 
 ## Track drawing
 
 - **Plain turnouts** (two exits, `cTurnoutPattern`) lay the original's rails: blades over the zone
   where the lines part by one to two rail widths, closure rails, inner stock rails starting at the vee
-  wall, and flared check rails. A move takes the time the track rules give; each blade hinges at its
-  heel, opens 0.11 m at the tip and is planed over its last 3 m.
+  wall, and flared check rails. Blades are the original's in every kind of junction: hinged at the heel, open by
+  one rail width at the tip and tapered over their whole length (0.07 m, `RailWidth`). A move takes the time the track
+  rules give.
 - **Diamond crossings** (`cCrossingPattern`, four arms) lay the original's 40 pieces: each running rail is
   missing between its two meetings with the other line's rails, and the wing and check rails stand where the
   original puts them. The missing stretches are cut square across the centre line, where the original cuts along
   a plane (a mitre at the acute meetings).
-- **3-ways** (`c3WayPattern`) lay the original's 40 pieces from the three lines' own curves, as the plain
+- **3-ways** (`c3WayPattern`) lay the original's pieces and four blades from the three lines' own curves, as the plain
   turnouts do; the missing stretches are cut square across the centre line.
 - **Slips** (single and double) lay the original's pieces, worked out from the lines of their ribbons as
-  the original does. Pieces that read stale global state (in the single slip) are left out, and a piece whose
-  start plane comes from a crossing that does not exist is left out. Blades are still the shape-based ones
-  (from the toe until the rail is 0.14 m clear, at most 25 m) and cut the rail they replace.
+  the original does, with its blades. As there, they all lie closed while the slip is set to its main or crossing
+  line. A piece whose start plane comes from a crossing that does not exist is left out; a distance to such a crossing
+  is 0, where the original uses the last junction's.
+- **Other points** (patterns we have no builder for, or lines whose rails do not cross as the pattern's do) have blades worked
+  out from the shapes: from the toe until the rail is 0.14 m clear, at most 25 m.
 - **G and Shift+G** throw the next points within 2 km ahead of or behind the train; points under it
   stay. Nothing else is checked (no signals, no interlocking).
 - **Levels of detail** of swept sections are chosen for squares of 256 m, never less detailed than at
