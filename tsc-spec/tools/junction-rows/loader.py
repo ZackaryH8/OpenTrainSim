@@ -19,14 +19,20 @@ def raw(name):
     if not os.path.exists(path): ida.dec(a, path)
     return open(path).read()
 
-SKIP = {"sub_180940860", "sub_1809408E0", "sub_1809408F0", "sub_180729E20", "sub_18072CA90", "sub_18086D8B0",
-        "sub_180A6A9D0", "sub_1809DB510", "sub_180A5D700", "sub_180A3A300"}
+SKIP = {"addBladeEntry", "setBladeStateAngle", "setBladeInitialAngle", "sub_180729E20", "sub_18072CA90", "sub_18086D8B0",
+        "sub_180A6A9D0", "sub_1809DB510", "Network::cNetworkJunctionBuilder::reverseLoftedProfile", "sub_180A3A300",
+        # The blades' taper: not part of a piece's place.
+        "Network::cNetworkJunctionBuilder::calc3WayBladeLeans", "Network::cNetworkJunctionBuilder::calcBladeLean"}
+
+D0 = "flt_1817B31BC"
 
 def loader(name):
-    if not (name.startswith("sub_") or "::" in name) or name in SKIP or name.startswith("sub_180A7"): return None
+    if not (name.startswith("sub_") or "::" in name) or name.startswith("cLog::") or name in SKIP or name.startswith("sub_180A7"): return None
     try:
         text = raw(name)
         if text is None: return None
+        # A shared value that has a plain name in the database, like a local one.
+        if not re.search(r"^\s*(?:unsigned )?\w+ \**d0;|float \*?d0\b", text, re.M): text = re.sub(r"\bd0\b", D0, text)
         return cint2.parse(text)
     except SyntaxError as e:
         print("PARSE FAIL", name, e); return None
@@ -35,6 +41,10 @@ _g = {}
 def globals_reader(n):
     m = re.fullmatch(r"(flt|dword|byte|qword|xmmword|word|unk|off|stru|asc)_([0-9A-Fa-f]+)", n)
     kind, a = m.group(1), int(m.group(2), 16)
+    # The slip builders' shared state. One that is read before this junction wrote it holds what an
+    # earlier junction left: it is named so that a table that used it would be refused.
+    if 0x1817B3018 <= a <= 0x1817B3450:
+        return cint2.Cond(0, ("v", "STALE_%x" % a, True)) if kind == "byte" else cint2.Vn("STALE_%x" % a, 0.0, True)
     if kind not in ("flt", "dword", "byte"): return cint2.F.c(0)
     size = 1 if kind == "byte" else 4
     r = ida.call("get_bytes", {"regions": [{"addr": hex(a), "size": size}]})["result"]["structuredContent"]["result"][0]

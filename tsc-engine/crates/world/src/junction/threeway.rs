@@ -3,17 +3,22 @@
 //!
 //! Three lines leave the toe: the left turnout, the right turnout and the straight line between them.
 //! The builder first measures where their rails first cross, which sets how far from the toe the
-//! junction goes and the lengths of the check and wing rails; the pieces are in `threeway_rows.rs`.
+//! junction goes and the lengths of the check and wing rails; the pieces are in `threeway.rows`.
 
 use std::sync::OnceLock;
 
-use super::pieces::{Sizes, Table, lay};
-use super::rails::{LineRails, Profile, cross_all};
+use super::pieces::{Moving, Sizes, Table, lay};
+use super::profile::{Profile, cross_all, gap};
+use super::rails::{LineRails, lean_at};
 use super::rowtext;
 use super::{TrackLine, length};
 
 /// The pieces, read once.
 static TABLE: OnceLock<Option<Table>> = OnceLock::new();
+/// The arms, by their place in the table.
+const LEFT: usize = 0;
+const RIGHT: usize = 1;
+const STRAIGHT: usize = 2;
 /// Junction lengths are a whole number of metres.
 const WHOLE: f32 = 1.0;
 /// How far a sleeper reaches past the middle of a rail, in the builder's own measure.
@@ -86,8 +91,44 @@ pub fn three_way(arms: [(&TrackLine, bool); 3]) -> Option<[LineRails; 3]> {
     let table = TABLE
         .get_or_init(|| rowtext::parse(include_str!("threeway.rows")))
         .as_ref()?;
-    let laid = lay(table, &[&cut[0], &cut[1], &cut[2]], &sizes)?;
-    laid.try_into().ok()
+    let arms = [&cut[LEFT], &cut[RIGHT], &cut[STRAIGHT]];
+    let width = sizes.width;
+    lay(table, &arms, &sizes, |all, blade| {
+        lean(&arms, width, all, blade)
+    })
+    .try_into()
+    .ok()
+}
+
+/// Where the tip of a blade is planed down to. Each lies against the rail of the line it parts
+/// from. The turnout that parts last also has the blade of the straight line beside it, which it
+/// has to clear by as much of its width as is left of it there.
+fn lean(arms: &[&Profile; 3], width: f64, all: &[Moving], blade: &Moving) -> f64 {
+    let find = |line: usize, side: i8| all.iter().find(|b| b.line == line && b.side == side);
+    let (Some(left), Some(right)) = (find(LEFT, 1), find(RIGHT, -1)) else {
+        return -f64::from(blade.side) * lean_at(None, width);
+    };
+    let between = |a: usize, b: usize, at: f32| gap(arms[a], at, arms[b], at);
+    let towards_left = lean_at(between(STRAIGHT, LEFT, left.tip), width);
+    let towards_right = lean_at(between(STRAIGHT, RIGHT, right.tip), width);
+    // The later turnout: `first` parted before it, on the other side.
+    let later = |turnout: usize, own: &Moving, first: &Moving, first_lean: f64| {
+        let Some(gap) = between(STRAIGHT, turnout, own.tip) else {
+            return 1.0;
+        };
+        let gone = f64::from(own.tip - first.tip) / f64::from(first.heel - first.tip);
+        let gone = if gone.is_nan() { 1.0 } else { gone.min(1.0) };
+        let edge = ((1.0 - gone) * first_lean + gone + 1.0) * width / 2.0;
+        1.0 - 2.0 * (edge - gap) / width
+    };
+    match (blade.line, blade.side) {
+        (STRAIGHT, -1) => towards_left,
+        (STRAIGHT, _) => -towards_right,
+        (LEFT, _) if right.tip <= left.tip => later(LEFT, left, right, towards_right),
+        (LEFT, _) => -lean_at(between(LEFT, RIGHT, left.tip), width),
+        _ if left.tip <= right.tip => -later(RIGHT, right, left, towards_left),
+        _ => lean_at(between(LEFT, RIGHT, right.tip), width),
+    }
 }
 
 #[cfg(test)]
@@ -135,17 +176,61 @@ mod tests {
             (&line(&middle), true),
         ])
         .expect("the rails cross");
-        for (i, rails) in laid.iter().enumerate() {
-            eprintln!("line {i}: cuts {:?}", rails.cuts);
-            for leg in &rails.legs {
-                eprintln!("   leg {leg:?}");
-            }
-        }
         // The straight line has a stretch of each rail missing, and the outer rails of the
         // turnouts on their outer sides are whole.
         assert!(!laid[2].cuts[0].is_empty() && !laid[2].cuts[1].is_empty());
         assert!(laid[0].cuts[0].is_empty());
         assert!(laid[1].cuts[1].is_empty());
         assert!(laid.iter().all(|rails| !rails.legs.is_empty()));
+    }
+
+    #[test]
+    fn four_blades_open_for_the_other_ways() {
+        let (left, right, middle) = ([curve(-1.0 / 190.0)], [curve(1.0 / 190.0)], [curve(0.0)]);
+        let laid = three_way([
+            (&line(&left), true),
+            (&line(&right), true),
+            (&line(&middle), true),
+        ])
+        .expect("the rails cross");
+        // Straight on is state 0, left 1 and right 2.
+        let open = |line: usize, side: usize| {
+            let found = laid[line].blades.iter().find(|b| b.side == side);
+            found.and_then(|b| b.open)
+        };
+        assert_eq!(open(STRAIGHT, 0), Some(0b010));
+        assert_eq!(open(STRAIGHT, 1), Some(0b100));
+        assert_eq!(open(RIGHT, 0), Some(0b011));
+        assert_eq!(open(LEFT, 1), Some(0b101));
+        for (rails, blade) in laid
+            .iter()
+            .flat_map(|rails| rails.blades.iter().map(move |b| (rails, b)))
+        {
+            // Never longer than eight metres, and the line has no other rail there.
+            assert!(blade.heel > blade.tip && blade.heel - blade.tip < 8.01);
+            let within = |c: &&[f32; 2]| c[0] <= blade.tip && c[1] >= blade.heel - 0.01;
+            assert!(rails.cuts[blade.side].iter().any(|c| within(&c)));
+            // The tip lies towards the middle of the line.
+            assert_eq!(blade.lean > 0.0, blade.side == 0, "{blade:?}");
+        }
+    }
+
+    #[test]
+    fn a_reversed_line_has_its_blades_on_the_other_side() {
+        let (left, right) = ([curve(-1.0 / 190.0)], [curve(1.0 / 190.0)]);
+        let mut back = curve(0.0);
+        back.start.offset = [100.0, 220.0];
+        back.direction = [0.0, -1.0];
+        let back = [back];
+        let laid = three_way([
+            (&line(&left), true),
+            (&line(&right), true),
+            (&line(&back), false),
+        ])
+        .expect("the rails cross");
+        let blade = laid[STRAIGHT].blades.iter().find(|b| b.side == 1);
+        let blade = blade.expect("the left rail going out");
+        assert_eq!(blade.open, Some(0b010));
+        assert!(blade.tip > blade.heel && blade.lean < 0.0, "{blade:?}");
     }
 }

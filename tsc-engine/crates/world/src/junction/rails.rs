@@ -6,19 +6,16 @@
 //! vee on they carry on past a wall that runs along the bisector. Wing and check rails stand beside
 //! the vee for a guard length either side of it, flared at both ends.
 
-use super::{Sample, TrackLine, length, sample};
+use super::TrackLine;
+use super::profile::{Hit, Profile, cross};
 
-/// How far from the toe the lines are walked. The vee is within a few tens of metres.
-const REACH: f32 = 150.0;
-/// Metres between the points of a walked line.
-pub(super) const STEP: f32 = 0.5;
-/// Crossings are only looked for between points this far apart along their lines.
-const WINDOW: f32 = 12.0;
 /// A blade is at least this long, and this long if the lines never part by a rail width.
 const LEAST_BLADE: f32 = 1.0;
 const DEFAULT_BLADE: f32 = 5.0;
 /// Where the blade is looked for if the lines never part.
 const DEFAULT_START: f32 = 0.5;
+/// How far towards the middle of the line from the middle of a blade its tip is, in half widths.
+pub(super) const DEFAULT_LEAN: f64 = 0.5;
 /// How far a check rail starts before the crossing that it belongs to.
 const CHECK_BEFORE_RIGHT: f32 = 0.05;
 const CHECK_BEFORE_LEFT: f32 = 0.15;
@@ -56,12 +53,30 @@ pub struct RailLeg {
 }
 
 /// A moving rail: where the lines part the width of a rail, and where of two rails.
+/// It is planed down evenly from the heel to nothing at the tip.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BladeSpan {
     /// 0 for the left rail, 1 for the right.
     pub side: usize,
     pub tip: f32,
     pub heel: f32,
+    /// Which part of the rail's section is left at the tip: -1 its left edge, 1 its right.
+    pub lean: f32,
+    /// The states of the points in which it stands open, a bit for each. `None` where that is
+    /// whenever they do not lead to its line.
+    pub open: Option<u8>,
+}
+
+impl BladeSpan {
+    /// The blade as a rail that stands still, `half` metres from the middle of its line.
+    pub(super) fn closed(&self, half: f32) -> RailLeg {
+        let across = if self.side == 0 { -half } else { half };
+        RailLeg {
+            from: self.tip.min(self.heel),
+            to: self.tip.max(self.heel),
+            across: [across, across],
+        }
+    }
 }
 
 /// What the points change on one line. Distances are along the line as it is, not from the toe.
@@ -70,183 +85,13 @@ pub struct LineRails {
     /// Where the left and the right rail are missing.
     pub cuts: [Vec<[f32; 2]>; 2],
     pub legs: Vec<RailLeg>,
-    pub blade: Option<BladeSpan>,
+    pub blades: Vec<BladeSpan>,
 }
 
-/// A line walked outwards from the toe.
-pub(super) struct Profile {
-    pub(super) along: Vec<f32>,
-    pub(super) point: Vec<[f64; 3]>,
-    /// To the right going outwards.
-    pub(super) right: Vec<[f64; 2]>,
-    /// Length of the line, which is more than the part walked.
-    pub(super) whole: f32,
-    pub(super) from_start: bool,
-}
-
-impl Profile {
-    pub(super) fn new(line: &TrackLine, from_start: bool) -> Option<Self> {
-        Self::with_reach(line, from_start, REACH)
-    }
-
-    /// The line walked outwards for at most `reach` metres.
-    pub(super) fn with_reach(line: &TrackLine, from_start: bool, reach: f32) -> Option<Self> {
-        let whole = length(line);
-        let walked = whole.min(reach);
-        if walked <= STEP || walked.is_nan() {
-            return None;
-        }
-        let steps = (walked / STEP).ceil() as u32;
-        let (mut along, mut point, mut right) = (Vec::new(), Vec::new(), Vec::new());
-        for step in 0..=steps {
-            let d = walked * step as f32 / steps as f32;
-            let at = if from_start { d } else { whole - d };
-            let Sample {
-                point: p, ahead, ..
-            } = sample(line, at)?;
-            let side = [ahead[1], -ahead[0]];
-            along.push(d);
-            point.push(p);
-            right.push(if from_start {
-                side
-            } else {
-                [-side[0], -side[1]]
-            });
-        }
-        Some(Self {
-            along,
-            point,
-            right,
-            whole,
-            from_start,
-        })
-    }
-
-    /// Where the line is, `across` to the right of it, at each point.
-    fn offset(&self, across: f64) -> Vec<[f64; 2]> {
-        self.point
-            .iter()
-            .zip(&self.right)
-            .map(|(p, r)| [p[0] + r[0] * across, p[2] + r[1] * across])
-            .collect()
-    }
-
-    /// Where the line is, `across` to the right of it, `d` metres from the toe.
-    pub(super) fn place(&self, d: f32, across: f64) -> [f64; 2] {
-        let last = self.along.len() - 1;
-        let i = self.along.partition_point(|&a| a < d).clamp(1, last);
-        let span = self.along[i] - self.along[i - 1];
-        let f = if span > 0.0 {
-            f64::from(((d - self.along[i - 1]) / span).clamp(0.0, 1.0))
-        } else {
-            0.0
-        };
-        let at = |k: usize| {
-            [
-                self.point[k][0] + self.right[k][0] * across,
-                self.point[k][2] + self.right[k][1] * across,
-            ]
-        };
-        let (a, b) = (at(i - 1), at(i));
-        [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
-    }
-
-    pub(super) fn end(&self) -> f32 {
-        self.along.last().copied().unwrap_or(0.0)
-    }
-
-    /// The line's own distance for one from the toe.
-    pub(super) fn at(&self, d: f32) -> f32 {
-        if self.from_start { d } else { self.whole - d }
-    }
-}
-
-pub(super) struct Hit {
-    /// Metres along the first and the second line.
-    pub(super) at: [f32; 2],
-    pub(super) point: [f64; 2],
-    /// Unit vector along the middle of the two.
-    pub(super) ahead: [f64; 2],
-}
-
-/// The first place the line `first` (`first_across` to the right of it) crosses `second`, looking
-/// along `first` from the toe.
-pub(super) fn cross(
-    first: &Profile,
-    first_across: f64,
-    second: &Profile,
-    second_across: f64,
-) -> Option<Hit> {
-    find(
-        first,
-        first_across,
-        second,
-        second_across,
-        (WINDOW / STEP) as usize,
-    )
-}
-
-/// As `cross`, looking at every pair of stretches, as the original does.
-pub(super) fn cross_all(
-    first: &Profile,
-    first_across: f64,
-    second: &Profile,
-    second_across: f64,
-) -> Option<Hit> {
-    find(first, first_across, second, second_across, usize::MAX)
-}
-
-fn find(
-    first: &Profile,
-    first_across: f64,
-    second: &Profile,
-    second_across: f64,
-    reach: usize,
-) -> Option<Hit> {
-    let a = first.offset(first_across);
-    let b = second.offset(second_across);
-    for i in 0..a.len() - 1 {
-        let low = i.saturating_sub(reach);
-        let high = i.saturating_add(reach).min(b.len() - 1);
-        for j in low..high {
-            let p = [a[i + 1][0] - a[i][0], a[i + 1][1] - a[i][1]];
-            let q = [b[j + 1][0] - b[j][0], b[j + 1][1] - b[j][1]];
-            let det = p[0] * q[1] - p[1] * q[0];
-            if det.abs() < 1e-9 {
-                continue;
-            }
-            let from = [b[j][0] - a[i][0], b[j][1] - a[i][1]];
-            let t = (from[0] * q[1] - from[1] * q[0]) / det;
-            let u = (from[0] * p[1] - from[1] * p[0]) / det;
-            let slack = 1e-5;
-            if t < -slack || t > 1.0 + slack || u < -slack || u > 1.0 + slack {
-                continue;
-            }
-            let at_first = first.along[i] + (first.along[i + 1] - first.along[i]) * t as f32;
-            let at_second = second.along[j] + (second.along[j + 1] - second.along[j]) * u as f32;
-            let unit = |v: [f64; 2]| {
-                let l = v[0].hypot(v[1]);
-                [v[0] / l, v[1] / l]
-            };
-            let (p, q) = (unit(p), unit(q));
-            let mean = [p[0] + q[0], p[1] + q[1]];
-            let l = mean[0].hypot(mean[1]);
-            let ahead = if l > 1e-9 {
-                [mean[0] / l, mean[1] / l]
-            } else {
-                p
-            };
-            return Some(Hit {
-                at: [at_first, at_second],
-                point: [
-                    a[i][0] + p[0] * 0.0 + (a[i + 1][0] - a[i][0]) * t,
-                    a[i][1] + (a[i + 1][1] - a[i][1]) * t,
-                ],
-                ahead,
-            });
-        }
-    }
-    None
+/// How far the edge a blade is planed down to at its tip is from the middle of the blade, in half
+/// widths towards the other line, where its line has parted by `gap` metres from the other.
+pub(super) fn lean_at(gap: Option<f64>, width: f64) -> f64 {
+    gap.map_or(DEFAULT_LEAN, |gap| 1.0 - 2.0 * gap / width)
 }
 
 /// Where `line` (`across` to its right) passes the wall through `hit` along the bisector, going
@@ -411,8 +256,8 @@ impl Plan<'_> {
         let vee = cross(branch, -s * (h - w / 2.0), main, s * (h - w / 2.0));
         let walls = vee.as_ref().map(|hit| {
             [
-                wall(branch, -s * h, hit, hit.at[0]),
-                wall(main, s * h, hit, hit.at[1]),
+                wall(branch, -s * h, hit, hit.centre[0]),
+                wall(main, s * h, hit, hit.centre[1]),
             ]
         });
 
@@ -432,18 +277,18 @@ impl Plan<'_> {
         let [a_end, b_end, a_check, b_check] = if s > 0.0 {
             let (e1, e2) = (e1.as_ref(), e2.as_ref());
             [
-                e2.map(|e| e.at[0]),
-                e1.map(|e| e.at[1]),
-                e1.map(|e| e.at[0] - CHECK_BEFORE_RIGHT),
-                e2.map(|e| e.at[1]),
+                e2.map(|e| e.centre[0]),
+                e1.map(|e| e.centre[1]),
+                e1.map(|e| e.centre[0] - CHECK_BEFORE_RIGHT),
+                e2.map(|e| e.centre[1]),
             ]
         } else {
             let (e1, e2) = (e1.as_ref(), e2.as_ref());
             [
-                e2.map(|e| e.at[1]),
-                e1.map(|e| e.at[0] + CHECK_BEFORE_LEFT),
-                e1.map(|e| e.at[1] - CHECK_BEFORE_LEFT),
-                e2.map(|e| e.at[0] - CHECK_BEFORE_RIGHT),
+                e2.map(|e| e.centre[1]),
+                e1.map(|e| e.centre[0] + CHECK_BEFORE_LEFT),
+                e1.map(|e| e.centre[1] - CHECK_BEFORE_LEFT),
+                e2.map(|e| e.centre[0] - CHECK_BEFORE_RIGHT),
             ]
         };
 
@@ -456,8 +301,10 @@ impl Plan<'_> {
                 side,
                 tip: profile.at(z0),
                 heel: profile.at(z1),
+                lean: if side == 0 { 1.0 } else { -1.0 } * DEFAULT_LEAN as f32,
+                open: None,
             };
-            self.out[Self::slot(which)].blade = Some(span);
+            self.out[Self::slot(which)].blades.push(span);
             self.cut(which, across, [z0, z1]);
         }
         // The gap between the end of each closure rail and the wall.
@@ -539,15 +386,15 @@ mod tests {
         )
         .expect("the rails cross");
         // The branch turns right, so the main line's blade is its right rail.
-        assert_eq!(main_rails.blade.map(|b| b.side), Some(1));
-        assert_eq!(branch_rails.blade.map(|b| b.side), Some(0));
-        let heel = main_rails.blade.expect("blade").heel;
+        assert_eq!(main_rails.blades.first().map(|b| b.side), Some(1));
+        assert_eq!(branch_rails.blades.first().map(|b| b.side), Some(0));
+        let heel = main_rails.blades[0].heel;
         assert!(
             (heel - (2.0 * 190.0 * 0.14_f32).sqrt()).abs() < 0.6,
             "{heel}"
         );
         // The right rail of the main line is gone from the blade tip to past the vee, the left stays.
-        let tip = main_rails.blade.expect("blade").tip;
+        let tip = main_rails.blades[0].tip;
         assert!(
             (tip - (2.0 * 190.0 * 0.0175_f32).sqrt()).abs() < 0.3,
             "{tip}"
@@ -572,8 +419,8 @@ mod tests {
             &GuardRules::default(),
         )
         .expect("the rails cross");
-        assert_eq!(main_rails.blade.map(|b| b.side), Some(0));
-        let blade = main_rails.blade.expect("blade");
+        assert_eq!(main_rails.blades.first().map(|b| b.side), Some(0));
+        let blade = main_rails.blades[0];
         assert!(blade.tip > blade.heel && blade.tip > 116.0, "{blade:?}");
     }
 }

@@ -1,7 +1,8 @@
 //! Profiles made of several ribbons end to end, for junctions whose lines are longer than one ribbon
 //! (the slips), and the way back from the rails laid on such a profile to the ribbons themselves.
 
-use super::rails::{LineRails, Profile, RailLeg, STEP};
+use super::profile::{Profile, STEP};
+use super::rails::{BladeSpan, LineRails, RailLeg};
 use super::{TrackLine, length, sample};
 
 /// A stretch of one ribbon, walked as a profile does.
@@ -127,6 +128,25 @@ fn cut_out(rails: &LineRails, span: &Span) -> LineRails {
             from: low.0,
             to: high.0,
             across: [low.1, high.1],
+        });
+    }
+    for blade in &rails.blades {
+        // A blade belongs to the ribbon its middle is on, and may not reach past it.
+        if !(span.start..span.end).contains(&((blade.tip + blade.heel) / 2.0)) {
+            continue;
+        }
+        let own = |d: f32| span.own(d.clamp(span.start, span.end));
+        let sign = if span.forward { 1.0 } else { -1.0 };
+        out.blades.push(BladeSpan {
+            side: if span.forward {
+                blade.side
+            } else {
+                1 - blade.side
+            },
+            tip: own(blade.tip),
+            heel: own(blade.heel),
+            lean: blade.lean * sign,
+            open: blade.open,
         });
     }
     out

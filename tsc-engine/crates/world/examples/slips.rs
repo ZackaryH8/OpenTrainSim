@@ -1,4 +1,4 @@
-//! Prints the nodes and ribbons of each slip: `slips ROUTE_FOLDER [double|single] [COUNT]`.
+//! Prints the nodes and ribbons of each slip or 3-way: `slips ROUTE_FOLDER [double|single|three] [COUNT]`.
 use std::collections::HashMap;
 
 use world::{End, Route, point_at};
@@ -7,9 +7,10 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let folder = args
         .next()
-        .expect("usage: slips ROUTE [double|single] [COUNT]");
+        .expect("usage: slips ROUTE [double|single|three] [COUNT]");
     let kind = match args.next().and_then(|a| a.into_string().ok()).as_deref() {
         Some("single") => "cSingleSlipPattern",
+        Some("three") => "c3WayPattern",
         _ => "cDoubleSlipPattern",
     };
     let count: usize = args
@@ -68,8 +69,8 @@ fn main() {
                     .atan2(q.position[2] - p.position[2])
                     .to_degrees();
                 println!(
-                    "    ribbon {:?} {:?} len {:.2} at {:.2},{:.2} heading {:.1}",
-                    c.ribbon, c.end, r.length, p.position[0], p.position[2], h
+                    "    ribbon {:?} {:?} len {:.2} at {:.2},{:.2},{:.2} heading {:.1}",
+                    c.ribbon, c.end, r.length, p.position[0], p.position[1], p.position[2], h
                 );
             }
         }
@@ -117,7 +118,7 @@ fn lay_all(
             lines.push(world::TrackLine {
                 curves: cv,
                 heights: &r.heights,
-                half: 0.7175,
+                half: 0.7525,
                 rail_width: 0.07,
                 timbers: world::TimberRules {
                     pitch: 0.65,
@@ -128,10 +129,15 @@ fn lay_all(
             });
             arms[i] = (i, conn.end == End::Start);
         }
+        // The ways out of the points at node 0, which the blades move with.
+        let switches = [world::Switch {
+            exits: vec![arms[1], arms[order.len() - if single { 1 } else { 2 }]],
+            turnout: false,
+        }];
         let result = if single {
             world::overlaps(
                 &lines,
-                &[],
+                &switches,
                 &[],
                 &[],
                 &[],
@@ -142,7 +148,7 @@ fn lay_all(
         } else {
             world::overlaps(
                 &lines,
-                &[],
+                &switches,
                 &[],
                 &[],
                 &[world::DoubleSlip {
@@ -154,6 +160,9 @@ fn lay_all(
         println!("slip {index}");
         for (i, o) in result.iter().enumerate() {
             println!("  ribbon {i}: cuts {:?} legs {}", o.cuts, o.legs.len());
+            for b in &o.blades {
+                println!("    {b:?}");
+            }
         }
     }
 }

@@ -2,12 +2,13 @@
 //!
 //! The original builds a junction's rails as pieces: a stretch of one line at a lateral offset that
 //! may ramp, kept on one side of a plane through a crossing of two offset lines. The tables in the
-//! `*_rows.rs` files were produced by running the builders on symbolic values (`tools/junction-rows`),
+//! `*.rows` files were produced by running the builders on symbolic values (`tools/junction-rows`),
 //! so every number in a piece is a small formula of the rail sizes and of where the offset lines
 //! cross. This file reads the formulas and lays the pieces: a line's own rail is the union of the
 //! pieces that follow it, so what they leave out is cut; the other pieces are extra rails.
 
-use super::rails::{Hit, LineRails, Profile, RailLeg, cross_all};
+use super::profile::{Hit, Profile, cross_all, cross_back};
+use super::rails::{BladeSpan, LineRails, RailLeg};
 
 /// Metres between the places a plane is tested at.
 const STEP: f32 = 0.1;
@@ -43,6 +44,10 @@ pub(super) enum Op {
     S(Sym),
     /// Whether a crossing was found.
     Found(u8),
+    /// One of the table's shared formulas.
+    Shared(u16),
+    /// The part of a line's direction at a distance that leads away from the plane of a crossing.
+    Turn(u8, u8),
     Add,
     Sub,
     Mul,
@@ -73,6 +78,8 @@ pub(super) struct Crossing {
     pub(super) b: u8,
     pub(super) offset_b: Vec<Op>,
     pub(super) wall: Option<bool>,
+    /// Looked for from the far ends of the lines, for a second place where they cross.
+    pub(super) back: bool,
 }
 
 /// A stretch of a line, `lat` to its right at the start and `ramp` further at the end.
@@ -85,14 +92,36 @@ pub(super) struct Piece {
     pub(super) enabled: Vec<Op>,
     /// The piece is only laid when this is true (empty: always).
     pub(super) when: Vec<Op>,
-    /// The crossing whose plane cuts the piece, and whether the other side is kept.
-    pub(super) start: Option<(u8, bool)>,
+    /// The plane that cuts the piece.
+    pub(super) start: Option<Start>,
+    /// What it does if it is a switch blade.
+    pub(super) moves: Option<Moves>,
     /// The side (1 right, -1 left) of the line's own rail, when the piece lays it.
     pub(super) rail: Option<i8>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Moves {
+    /// The states of the pattern in which the blade stands open, a bit for each.
+    pub(super) open: u8,
+    /// Whether the tip is where the piece ends. The heel is at the other end.
+    pub(super) tip_last: bool,
+}
+
+/// A plane through a crossing.
+#[derive(Clone, Copy)]
+pub(super) struct Start {
+    pub(super) crossing: u8,
+    /// The plane square across the lines, whatever the crossing's own plane is.
+    pub(super) square: bool,
+    /// Whether the other side is kept.
+    pub(super) flipped: bool,
+}
+
 pub(super) struct Table {
     pub(super) crossings: Vec<Crossing>,
+    /// Formulas that others ask for by number, each only for earlier ones.
+    pub(super) shared: Vec<Vec<Op>>,
     pub(super) pieces: Vec<Piece>,
 }
 
@@ -106,6 +135,16 @@ pub(super) struct Sizes {
     pub(super) width: f64,
     /// Distances between crossings that the builder works out first, by number.
     pub(super) blocks: [f64; 16],
+}
+
+/// A switch blade as it is laid on a profile: distances are along the profile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Moving {
+    pub(super) line: usize,
+    /// 1 for the right rail of the profile, -1 for the left.
+    pub(super) side: i8,
+    pub(super) tip: f32,
+    pub(super) heel: f32,
 }
 
 /// Keeps the side where `normal · p < d`.
@@ -146,7 +185,9 @@ struct Found {
 struct Env<'a> {
     sizes: &'a Sizes,
     lens: &'a [f32],
+    profiles: &'a [&'a Profile],
     found: Vec<Found>,
+    shared: Vec<f64>,
 }
 
 impl Env<'_> {
@@ -173,6 +214,18 @@ impl Env<'_> {
         }
     }
 
+    fn turn(&self, line: u8, crossing: u8, at: f64) -> f64 {
+        let found = &self.found[usize::from(crossing)];
+        let (Some(hit), Some(wall)) = (&found.hit, found.wall) else {
+            return 0.0;
+        };
+        let Some([x, z]) = self.profiles[usize::from(line)].ahead(at as f32) else {
+            return 0.0;
+        };
+        let normal = Plane::of(hit, wall).normal;
+        (normal[0] * x + normal[1] * z).abs()
+    }
+
     fn eval(&self, ops: &[Op]) -> f64 {
         let mut stack: Vec<f64> = Vec::with_capacity(8);
         let flag = |x: bool| f64::from(u8::from(x));
@@ -181,6 +234,8 @@ impl Env<'_> {
                 Op::K(k) => k,
                 Op::S(s) => self.sym(s),
                 Op::Found(n) => flag(self.found[usize::from(n)].hit.is_some()),
+                Op::Shared(n) => self.shared.get(usize::from(n)).copied().unwrap_or(0.0),
+                Op::Turn(line, crossing) => self.turn(line, crossing, stack.pop().unwrap_or(0.0)),
                 Op::Neg | Op::Sqrt | Op::Abs | Op::Not => {
                     let x = stack.pop().unwrap_or(0.0);
                     match op {
@@ -286,21 +341,30 @@ fn leg(profile: &Profile, [from, to]: [f32; 2], across: [f32; 2]) -> RailLeg {
 }
 
 /// Lays the pieces of `table` on `profiles` (each cut to the junction's length), which `sizes` are
-/// the sizes of. Returns what each line has to change, or `None` where a piece needs a crossing that
-/// the lines do not have.
-pub(super) fn lay(table: &Table, profiles: &[&Profile], sizes: &Sizes) -> Option<Vec<LineRails>> {
+/// the sizes of. Returns what each line has to change. `lean` says where the tip of a blade is
+/// planed down to, as [`BladeSpan::lean`] has it but on the profile; it is given all the blades and
+/// asked for one.
+pub(super) fn lay(
+    table: &Table,
+    profiles: &[&Profile],
+    sizes: &Sizes,
+    lean: impl Fn(&[Moving], &Moving) -> f64,
+) -> Vec<LineRails> {
     let lens: Vec<f32> = profiles.iter().map(|p| p.end()).collect();
     let mut env = Env {
         sizes,
         lens: &lens,
+        profiles,
         found: Vec::new(),
+        shared: Vec::with_capacity(table.shared.len()),
     };
     for crossing in &table.crossings {
         let (a, b) = (
             profiles[usize::from(crossing.a)],
             profiles[usize::from(crossing.b)],
         );
-        let hit = cross_all(
+        let look = if crossing.back { cross_back } else { cross_all };
+        let hit = look(
             a,
             env.eval(&crossing.offset_a),
             b,
@@ -311,6 +375,11 @@ pub(super) fn lay(table: &Table, profiles: &[&Profile], sizes: &Sizes) -> Option
             wall: crossing.wall,
         });
     }
+    for formula in &table.shared {
+        let value = env.eval(formula);
+        env.shared.push(value);
+    }
+    let mut moving: Vec<(Moving, u8)> = Vec::new();
     let mut out: Vec<LineRails> = profiles.iter().map(|_| LineRails::default()).collect();
     // For each line and each side: what its own rail is kept as.
     let mut covered: Vec<[Vec<[f32; 2]>; 2]> =
@@ -326,15 +395,34 @@ pub(super) fn lay(table: &Table, profiles: &[&Profile], sizes: &Sizes) -> Option
         if to.is_nan() || to <= from + 1e-4 {
             continue;
         }
+        if let (Some(moves), Some(side)) = (piece.moves, piece.rail) {
+            let (tip, heel) = if moves.tip_last {
+                (to, from)
+            } else {
+                (from, to)
+            };
+            let blade = Moving {
+                line,
+                side,
+                tip,
+                heel,
+            };
+            moving.push((blade, moves.open));
+            continue;
+        }
         let plane = match piece.start {
-            Some((n, flipped)) if env.eval(&piece.enabled) != 0.0 => {
-                let found = &env.found[usize::from(n)];
+            Some(start) if env.eval(&piece.enabled) != 0.0 => {
+                let found = &env.found[usize::from(start.crossing)];
                 // A plane from a crossing that is not there keeps nothing.
                 let (Some(hit), Some(wall)) = (found.hit.as_ref(), found.wall) else {
                     continue;
                 };
-                let plane = Plane::of(hit, wall);
-                Some(if flipped { plane.flipped() } else { plane })
+                let plane = Plane::of(hit, wall && !start.square);
+                Some(if start.flipped {
+                    plane.flipped()
+                } else {
+                    plane
+                })
             }
             _ => None,
         };
@@ -375,5 +463,18 @@ pub(super) fn lay(table: &Table, profiles: &[&Profile], sizes: &Sizes) -> Option
             }
         }
     }
-    Some(out)
+    let all: Vec<Moving> = moving.iter().map(|(blade, _)| *blade).collect();
+    for (blade, open) in moving {
+        let profile = profiles[blade.line];
+        // The line's frame has its sides the other way round if it runs the other way.
+        let sign = if profile.from_start { 1.0 } else { -1.0 };
+        out[blade.line].blades.push(BladeSpan {
+            side: usize::from(f32::from(blade.side) * sign > 0.0),
+            tip: profile.at(blade.tip),
+            heel: profile.at(blade.heel),
+            lean: lean(&all, &blade) as f32 * sign,
+            open: Some(open),
+        });
+    }
+    out
 }

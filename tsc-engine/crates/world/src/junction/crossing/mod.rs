@@ -90,6 +90,20 @@ impl Line {
         [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
     }
 
+    /// How long the rail `across` right of the line is from `from` to `to`: on the inside of a bend
+    /// it is shorter than the line.
+    fn rail_length(&self, across: f64, [from, to]: [f64; 2]) -> f64 {
+        let between = |&&t: &&f64| t > from && t < to;
+        let stations: Vec<f64> = std::iter::once(from)
+            .chain(self.t.iter().filter(between).copied())
+            .chain([to])
+            .collect();
+        let places = stations.iter().map(|&t| self.at(t, across));
+        let places: Vec<[f64; 2]> = places.collect();
+        let step = |p: &[[f64; 2]]| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]);
+        places.windows(2).map(step).sum()
+    }
+
     fn reversed(&self) -> Self {
         Self {
             t: self.t.iter().rev().map(|t| -t).collect(),
@@ -335,7 +349,7 @@ pub fn crossing(arms: [(&TrackLine, bool); 4]) -> Option<[LineRails; 4]> {
     }
     let first = cross(&main, -h, &cross_line, h)?;
     let second = cross(&main, h, &cross_line, h)?;
-    let d = (second.at[1] - first.at[1]).abs();
+    let d = cross_line.rail_length(h, [first.at[1], second.at[1]]);
     let k12 = (d * d - 4.0 * h * h).max(0.0).sqrt();
     let vee = (k12 + d) * 0.5;
     let overhang = f64::from(arms[0].0.timbers.overhang);
@@ -349,11 +363,11 @@ pub fn crossing(arms: [(&TrackLine, bool); 4]) -> Option<[LineRails; 4]> {
         .max(1.25 * overhang * vee / h + vee)
         .ceil();
     let r = h - f64::from(guard.indent);
-    // Where the first meetings are, from the start of a profile, as the original works them out.
+    // Where the first meetings are, from the start of a profile, along the rails that meet.
     let (along_first, along_second, across_first) = (
-        reach + first.at[0],
-        reach + second.at[0],
-        reach + first.at[1],
+        main.rail_length(-h, [-reach, first.at[0]]),
+        main.rail_length(h, [-reach, second.at[0]]),
+        cross_line.rail_length(h, [-reach, first.at[1]]),
     );
     let k6 = along_first.min(along_second);
     let (k9, k10) = if along_second <= along_first {

@@ -89,7 +89,7 @@ def lex(src):
         else: out.append(("p", m.group(4)))
     return out
 
-TYPES = {"char","int","float","unsigned","signed","__int64","__int128","__m128","_BYTE","_DWORD","_QWORD","void","_UNKNOWN","double","__int8","__int16","__int32","_WORD","bool","const","struct","class","CAIAwarenessToPlayerHelper","Concurrency::details::UMSFreeThreadProxy"}
+TYPES = {"char","int","float","unsigned","signed","__int64","__int128","__m128","_BYTE","_DWORD","_QWORD","_OWORD","void","_UNKNOWN","double","__int8","__int16","__int32","_WORD","bool","const","struct","class","CAIAwarenessToPlayerHelper","Concurrency::details::UMSFreeThreadProxy"}
 
 class P:
     def __init__(self, toks): self.t, self.i = toks, 0
@@ -111,12 +111,12 @@ class P:
             if self.peek()[1] == "else": self.eat(); b = self.stmt()
             return ("if", c, a, b)
         if v == "while": raise SyntaxError("while")
-        if v == "goto": self.eat(); self.eat(); self.eat(";"); return ("nop",)
+        if v == "goto": self.eat(); label = self.eat()[1]; self.eat(";"); return ("goto", label)
         if v == "return":
             self.eat()
             e = None if self.peek()[1] == ";" else self.expr()
             self.eat(";"); return ("return", e)
-        if k == "i" and self.peek(1)[1] == ":" and v.startswith("LABEL"): self.eat(); self.eat(); return ("nop",)
+        if k == "i" and self.peek(1)[1] == ":" and v.startswith("LABEL"): self.eat(); self.eat(); return ("label", v)
         if v == ";": self.eat(); return ("nop",)
         if k == "i" and v in TYPES or (k == "i" and self.peek(1)[0] == "i" and self.peek(2)[1] in (";", "=") and v not in ("return",)):
             # declaration

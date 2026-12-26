@@ -1,4 +1,5 @@
-# three-way: crossings (c) and pieces (p); written by tools/junction-rows/gen.py, see junction/rowtext.rs
+# three-way: crossings (c), shared formulas (d) and pieces (p)
+# written by tools/junction-rows/gen.py, see junction/rowtext.rs
 c 1 0 s ; r1 neg ; h
 c 0 2 s ; r1 ; h neg
 c 0 1 s ; r1 ; h neg
@@ -12,45 +13,75 @@ c 2 0 n ; w 0.5 * neg ; w 0.5 * neg 0.5 *
 c 2 0 n ; w neg ; w
 c 2 1 n ; w 0.5 * ; w 0.5 * 0.5 *
 c 2 1 n ; w ; w neg
-p 1 + n ; 0.0 ; L1 ; h ; 0.0 ; 0.0 ; 
-p 0 - n ; 0.0 ; L0 ; h neg ; 0.0 ; 0.0 ; 
-p 2 - 4! ; 0.0 ; L2 ; h neg ; 0.0 ; F4 ; 
-p 0 + 4 ; 0.0 ; L0 ; h ; 0.0 ; F4 ; 
-p 2 + 5 ; 0.0 ; L2 ; h ; 0.0 ; F5 ; 
-p 1 - 5! ; 0.0 ; L1 ; h neg ; 0.0 ; F5 ; 
-p 2 - 1 ; Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? <= Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? ? ; L2 ; h neg ; 0.0 ; F1 ; 
-p 0 . 1! ; B9 0.5 * ; g2 0.5 * B9 + ; r1 ; 0.0 ; F1 ; 
-p 0 . n ; g2 0.5 * B9 + ; g2 0.5 * B9 + e2 + ; r1 ; o2 neg ; 0.0 ; 
-p 0 . n ; Xa7 e2 - e2 - ; Xa7 e2 - ; o2 r1 - ; o2 neg ; 0.0 ; 
-p 0 . n ; Xa7 e2 - ; e2 Xa4 + ; r1 neg ; 0.0 ; 0.0 ; 
-p 0 . n ; e2 Xa4 + ; e2 Xa4 + e2 + ; r1 neg ; o2 ; 0.0 ; 
-p 2 + 3 ; Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? <= Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? ? ; L2 ; h ; 0.0 ; F3 ; 
-p 1 . 3! ; B11 0.5 * ; g2 0.5 * B11 + ; r1 neg ; 0.0 ; F3 ; 
-p 1 . n ; g2 0.5 * B11 + ; g2 0.5 * B11 + e2 + ; r1 neg ; o2 ; 0.0 ; 
-p 1 . n ; Xa8 e2 - e2 - ; Xa8 e2 - ; r1 o2 - ; o2 ; 0.0 ; 
-p 1 . n ; Xa8 e2 - ; e2 Xa5 + ; r1 ; 0.0 ; 0.0 ; 
-p 1 . n ; e2 Xa5 + ; e2 Xa5 + e2 + ; r1 ; o2 neg ; 0.0 ; 
-p 1 - 2 ; Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? <= Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? ? ; Xa2 0.050000001 + ; h neg ; 0.0 ; F2 ; 
-p 0 . 2! ; Xb2 0.050000001 - ; g2 0.5 * B13 + ; r1 ; 0.0 ; F2 ; 
-p 0 . n ; g2 0.5 * B13 + ; g2 0.5 * B13 + e2 + ; r1 ; o2 neg ; 0.0 ; 
-p 0 + 0 ; Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? <= Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? ? ; Xa0 0.050000001 + ; h ; 0.0 ; F0 ; 
-p 1 . 0! ; Xb0 0.050000001 - ; g2 0.5 * B14 + ; r1 neg ; 0.0 ; F0 ; 
-p 1 . n ; g2 0.5 * B14 + ; g2 0.5 * B14 + e2 + ; r1 neg ; o2 ; 0.0 ; 
-p 0 . n ; Xb0 e2 - e2 - ; Xb0 e2 - ; o2 r1 - ; o2 neg ; 0.0 ; 
-p 0 . n ; Xb0 e2 - ; e2 Xa6 + ; r1 neg ; 0.0 ; 0.0 ; 
-p 0 . n ; e2 Xa6 + ; e2 Xa6 + e2 + ; r1 neg ; o2 ; 0.0 ; 
-p 1 . n ; Xb2 e2 - e2 - ; Xb2 e2 - ; r1 o2 - ; o2 ; 0.0 ; 
-p 1 . n ; Xb2 e2 - ; e2 Xb6 + ; r1 ; 0.0 ; 0.0 ; 
-p 1 . n ; e2 Xb6 + ; e2 Xb6 + e2 + ; r1 ; o2 neg ; 0.0 ; 
-p 0 + 6 ; B13 0.5 * ; B9 B13 - 0.25 * B13 + ; h ; 0.0 ; F6 ; 
-p 1 - 6! ; B14 0.5 * ; B11 B14 - 0.25 * B14 + ; h neg ; 0.0 ; F6 ; 
-p 0 + 7 ; B9 B13 - 0.25 * B13 + ; L0 ; h ; 0.0 ; F7 ; 
-p 2 . 7! ; B10 0.5 * ; g2 0.5 * B10 + ; r1 neg ; 0.0 ; F7 ; 
-p 2 . n ; g2 0.5 * B10 + ; g2 0.5 * B10 + e2 + ; r1 neg ; o2 ; 0.0 ; 
-p 1 - 8 ; B11 B14 - 0.25 * B14 + ; L1 ; h neg ; 0.0 ; F8 ; 
-p 2 . 8! ; B12 0.5 * ; g2 0.5 * B12 + ; r1 ; 0.0 ; F8 ; 
-p 2 . n ; g2 0.5 * B12 + ; g2 0.5 * B12 + e2 + ; r1 ; o2 neg ; 0.0 ; 
-p 2 - 1 ; F9 0.0 Xb9 max 0.5 ? Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? <= Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? ? 8.0 - max ; Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? <= Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? ? ; h neg ; 0.0 ; 0.0 ; 
-p 2 + 3 ; F11 0.0 Xb11 max 0.5 ? F11 0.0 Xb11 max 0.5 ? 8.0 - max ; Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? <= Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? ? ; h ; 0.0 ; 0.0 ; 
-p 1 - n ; F11 0.0 Xb11 max 0.5 ? F11 0.0 Xb11 max 0.5 ? 8.0 - max ; Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? <= Xb2 Xb3 min e2 - F11 F12 0.0 Xb11 max 1.0 + Xb12 max 0.0 Xb11 max 5.0 + ? 5.5 ? ? ; h neg ; 0.0 ; 0.0 ; 
-p 0 + 0 ; F9 0.0 Xb9 max 0.5 ? Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? <= Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? ? 8.0 - max ; Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? <= Xb0 Xb1 min e2 - F9 F10 0.0 Xb9 max 1.0 + Xb10 max 0.0 Xb9 max 5.0 + ? 5.5 ? ? ; h ; 0.0 ; 0.0 ; 
+d Xb0 Xb1 min e2 -
+d 0.0 Xb9 max
+d F9 F10 D1 1.0 + Xb10 max D1 5.0 + ? 5.5 ?
+d D0 D2 <= D0 D2 ?
+d g2 0.5 *
+d D4 B9 +
+d Xa7 e2 -
+d o2 r1 -
+d e2 Xa4 +
+d Xb2 Xb3 min e2 -
+d 0.0 Xb11 max
+d F11 F12 D10 1.0 + Xb12 max D10 5.0 + ? 5.5 ?
+d D9 D11 <= D9 D11 ?
+d D4 B11 +
+d Xa8 e2 -
+d r1 o2 -
+d e2 Xa5 +
+d D4 B13 +
+d D4 B14 +
+d Xb0 e2 -
+d e2 Xa6 +
+d Xb2 e2 -
+d e2 Xb6 +
+d B9 B13 - 0.25 * B13 +
+d B11 B14 - 0.25 * B14 +
+d D4 B10 +
+d D4 B12 +
+d F9 D1 0.5 ? D3 8.0 - max
+d F11 D10 0.5 ?
+d D28 D28 8.0 - max
+p 1 + n - ; 0.0 ; L1 ; h ; 0.0 ; 0.0 ; 1.0
+p 0 - n - ; 0.0 ; L0 ; h neg ; 0.0 ; 0.0 ; 1.0
+p 2 - 4! - ; 0.0 ; L2 ; h neg ; 0.0 ; F4 ; 1.0
+p 0 + 4 - ; 0.0 ; L0 ; h ; 0.0 ; F4 ; 1.0
+p 2 + 5 - ; 0.0 ; L2 ; h ; 0.0 ; F5 ; 1.0
+p 1 - 5! - ; 0.0 ; L1 ; h neg ; 0.0 ; F5 ; 1.0
+p 2 - 1 - ; D3 ; L2 ; h neg ; 0.0 ; F1 ; 1.0
+p 0 . 1! - ; B9 0.5 * ; D5 ; r1 ; 0.0 ; F1 ; 1.0
+p 0 . n - ; D5 ; D5 e2 + ; r1 ; o2 neg ; 0.0 ; 1.0
+p 0 . n - ; D6 e2 - ; D6 ; D7 ; o2 neg ; 0.0 ; 1.0
+p 0 . n - ; D6 ; D8 ; r1 neg ; 0.0 ; 0.0 ; 1.0
+p 0 . n - ; D8 ; D8 e2 + ; r1 neg ; o2 ; 0.0 ; 1.0
+p 2 + 3 - ; D12 ; L2 ; h ; 0.0 ; F3 ; 1.0
+p 1 . 3! - ; B11 0.5 * ; D13 ; r1 neg ; 0.0 ; F3 ; 1.0
+p 1 . n - ; D13 ; D13 e2 + ; r1 neg ; o2 ; 0.0 ; 1.0
+p 1 . n - ; D14 e2 - ; D14 ; D15 ; o2 ; 0.0 ; 1.0
+p 1 . n - ; D14 ; D16 ; r1 ; 0.0 ; 0.0 ; 1.0
+p 1 . n - ; D16 ; D16 e2 + ; r1 ; o2 neg ; 0.0 ; 1.0
+p 1 - 2 - ; D12 ; Xa2 0.050000001 + ; h neg ; 0.0 ; F2 ; 1.0
+p 0 . 2! - ; Xb2 0.050000001 - ; D17 ; r1 ; 0.0 ; F2 ; 1.0
+p 0 . n - ; D17 ; D17 e2 + ; r1 ; o2 neg ; 0.0 ; 1.0
+p 0 + 0 - ; D3 ; Xa0 0.050000001 + ; h ; 0.0 ; F0 ; 1.0
+p 1 . 0! - ; Xb0 0.050000001 - ; D18 ; r1 neg ; 0.0 ; F0 ; 1.0
+p 1 . n - ; D18 ; D18 e2 + ; r1 neg ; o2 ; 0.0 ; 1.0
+p 0 . n - ; D19 e2 - ; D19 ; D7 ; o2 neg ; 0.0 ; 1.0
+p 0 . n - ; D19 ; D20 ; r1 neg ; 0.0 ; 0.0 ; 1.0
+p 0 . n - ; D20 ; D20 e2 + ; r1 neg ; o2 ; 0.0 ; 1.0
+p 1 . n - ; D21 e2 - ; D21 ; D15 ; o2 ; 0.0 ; 1.0
+p 1 . n - ; D21 ; D22 ; r1 ; 0.0 ; 0.0 ; 1.0
+p 1 . n - ; D22 ; D22 e2 + ; r1 ; o2 neg ; 0.0 ; 1.0
+p 0 + 6 - ; B13 0.5 * ; D23 ; h ; 0.0 ; F6 ; 1.0
+p 1 - 6! - ; B14 0.5 * ; D24 ; h neg ; 0.0 ; F6 ; 1.0
+p 0 + 7 - ; D23 ; L0 ; h ; 0.0 ; F7 ; 1.0
+p 2 . 7! - ; B10 0.5 * ; D25 ; r1 neg ; 0.0 ; F7 ; 1.0
+p 2 . n - ; D25 ; D25 e2 + ; r1 neg ; o2 ; 0.0 ; 1.0
+p 1 - 8 - ; D24 ; L1 ; h neg ; 0.0 ; F8 ; 1.0
+p 2 . 8! - ; B12 0.5 * ; D26 ; r1 ; 0.0 ; F8 ; 1.0
+p 2 . n - ; D26 ; D26 e2 + ; r1 ; o2 neg ; 0.0 ; 1.0
+p 2 - n o1 ; D27 ; D3 ; h neg ; 0.0 ; 0.0 ; 1.0
+p 2 + n o2 ; D29 ; D12 ; h ; 0.0 ; 0.0 ; 1.0
+p 1 - n o01 ; D29 ; D12 ; h neg ; 0.0 ; 0.0 ; 1.0
+p 0 + n o02 ; D27 ; D3 ; h ; 0.0 ; 0.0 ; 1.0

@@ -1,16 +1,18 @@
-//! The rails of a double slip as the original lays them (spec: `formats/xsec.md`, "Junctions").
+//! The rails of a slip as the original lays them (spec: `formats/xsec.md`, "Junctions").
 //!
 //! A double slip is four nodes round a middle node. Each node has an outer ribbon that leaves the
 //! slip, an inner ribbon to the middle and a through ribbon to its neighbour. The builder makes four
 //! profiles of them: two diagonals (outer, inner, inner, outer) that cross in the middle, and the two
 //! through ribbons. How far the outer ribbons are drawn into the junction comes from where the rails
 //! of neighbouring diagonals first cross; the pieces are in `doubleslip.rows`.
+//! A single slip has three such lines, and its pieces are in `singleslip.rows`.
 
 use std::sync::OnceLock;
 
 use super::joined::{Part, Span, joined, split};
-use super::pieces::{Sizes, Table, lay};
-use super::rails::{LineRails, Profile, cross_all};
+use super::pieces::{Moving, Sizes, Table, lay};
+use super::profile::{Profile, cross_all, gap};
+use super::rails::{LineRails, lean_at};
 use super::{TrackLine, length, rowtext};
 
 static DOUBLE: OnceLock<Option<Table>> = OnceLock::new();
@@ -161,7 +163,30 @@ fn lay_ribbons(
         blocks,
     };
     let refs: Vec<&Profile> = profiles.iter().collect();
-    let laid = lay(table, &refs, &sizes)?;
+    // The first diagonal and the first through line part at the first node, the others at the last.
+    let leans = |all: &[Moving]| {
+        let parted = |diagonal: usize, side: i8, before: f64| {
+            let through = refs.get(diagonal + 2)?;
+            let tip = all
+                .iter()
+                .find(|b| b.line == diagonal && b.side == side)
+                .map(|b| b.tip)?;
+            gap(refs[diagonal], tip, through, tip - before as f32)
+        };
+        [
+            lean_at(parted(0, -1, blocks[9]), sizes.width),
+            lean_at(parted(1, 1, blocks[11]), sizes.width),
+        ]
+    };
+    let laid = lay(table, &refs, &sizes, |all, blade| {
+        let [first, last] = leans(all);
+        match (blade.line, blade.side) {
+            (0 | 1, -1) => first,
+            (0 | 1, _) => -last,
+            (2, _) => -first,
+            _ => last,
+        }
+    });
     let mut out: Vec<LineRails> = ribbons.iter().map(|_| LineRails::default()).collect();
     for ((rails, parts), spans) in laid.iter().zip(layout).zip(&spans) {
         for (&(ribbon, ..), own) in parts.iter().zip(split(rails, spans)) {
@@ -169,6 +194,7 @@ fn lay_ribbons(
             mine.cuts[0].extend(own.cuts[0].iter().copied());
             mine.cuts[1].extend(own.cuts[1].iter().copied());
             mine.legs.extend(own.legs.iter().copied());
+            mine.blades.extend(own.blades.iter().copied());
         }
     }
     Some(out)
@@ -352,5 +378,24 @@ mod tests {
             laid.iter().map(|r| r.legs.len()).sum::<usize>() > 20,
             "{laid:?}"
         );
+        // One blade on each inner ribbon and two on each through one, tip to the node. Those of the
+        // diagonals stand open in the first slipping state, those of the through ribbons in the other.
+        for (ribbon, count, open) in [
+            (1, 1, 1),
+            (3, 1, 1),
+            (5, 1, 1),
+            (7, 1, 1),
+            (8, 2, 2),
+            (9, 2, 2),
+        ] {
+            let blades = &laid[ribbon].blades;
+            assert_eq!(blades.len(), count, "{ribbon}: {blades:?}");
+            for b in blades {
+                assert_eq!(b.open, Some(open));
+                let whole = length(ribbons[ribbon].0);
+                let from_end = |d: f32| d.min(whole - d);
+                assert!(from_end(b.tip) < from_end(b.heel), "{ribbon}: {b:?}");
+            }
+        }
     }
 }

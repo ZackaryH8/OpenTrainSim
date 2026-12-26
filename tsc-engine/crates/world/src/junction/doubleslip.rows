@@ -1,4 +1,5 @@
-# double slip: crossings (c) and pieces (p); written by tools/junction-rows/gen.py, see junction/rowtext.rs
+# double slip: crossings (c), shared formulas (d) and pieces (p)
+# written by tools/junction-rows/gen.py, see junction/rowtext.rs
 c 0 1 s ; h ; h
 c 0 1 w ; h ; h neg
 c 0 1 w ; h neg ; h
@@ -41,76 +42,366 @@ c 1 2 w ; r1 neg ; r1
 c 0 2 w ; r1 neg ; r1
 c 0 2 w ; h neg ; r1 neg
 c 3 2 w ; h neg ; h
-c 3 2 w ; h neg ; h
+c 3 2 w< ; h neg ; h
 c 3 2 w ; h w 0.5 * - 0.02 - neg ; h w 0.5 * - 0.02 -
-c 0 2 w ; w 0.5 * h + ; w 0.5 * h + neg
-p 0 + 1 ; 0.0 Xa5 100000000.0 - max ; Xa5 ; h ; 0.0 ; 1.0 ; 
-p 0 + 22 ; Xa44 ; Xa23 ; h ; 0.0 ; 1.0 ; 
-p 0 + n ; Xa1 ; Xa5 Xa4 + 0.5 * ; h ; 0.0 ; 1.0 ; 
-p 0 + 44 ; Xa5 Xa4 + 0.5 * ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= Xa4 Xa0 ? ; h ; 0.0 ; 0.0 ; 
-p 0 + 0! ; Xa5 ; L0 ; h ; 0.0 ; 1.0 ; L3 0.0 <=
-p 0 + 0! ; Xa5 ; B10 L3 L3 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? - - - L3 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? - L3 F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? L3 0.5 * > L3 0.5 * F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? ? - - - ; h ; 0.0 ; 1.0 ; L3 0.0 <= !
-p 0 + 44 ; B10 ; L0 ; h ; 0.0 ; 0.0 ; L3 0.0 <= ! L0 B10 > &
-p 0 - n ; 0.0 ; B9 ; h neg ; 0.0 ; 0.0 ; B9 0.0 >
-p 0 - 3 ; B9 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? + ; Xa7 ; h neg ; 0.0 ; 1.0 ; 
-p 0 - n ; Xa7 ; Xa6 Xa7 + 0.5 * ; h neg ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >=
-p 0 - 7! ; Xa3 ; Xa6 Xa7 + 0.5 * ; h neg ; 0.0 ; 1.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= !
-p 0 - 6 ; Xa6 Xa7 + 0.5 * ; Xa2 ; h neg ; 0.0 ; 1.0 ; 
-p 0 - 2! ; Xa7 ; L0 ; h neg ; 0.0 ; 1.0 ; 
-p 1 + n ; 0.0 ; B11 ; h ; 0.0 ; 0.0 ; L3 0.0 <= ! B11 0.0 > &
-p 1 + 0 ; L3 0.0 <= 0.0 B11 ? ; Xb8 ; h ; 0.0 ; 1.0 ; 
-p 1 + n ; Xb8 ; Xb10 Xb8 + 0.5 * ; h ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >=
-p 1 + 8 ; Xb0 ; Xb10 Xb8 + 0.5 * ; h ; 0.0 ; 1.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= !
-p 1 + 10 ; Xb10 Xb8 + 0.5 * ; Xb2 ; h ; 0.0 ; 1.0 ; 
-p 1 + 2 ; Xb10 ; L1 ; h ; 0.0 ; 1.0 ; 
-p 1 - 1! ; 0.0 Xb9 100000000.0 - max ; Xb9 ; h neg ; 0.0 ; 1.0 ; 
-p 1 - 9! ; Xb1 ; Xb9 Xb11 + 0.5 * ; h neg ; 0.0 ; 1.0 ; 
-p 1 - n ; Xb9 Xb11 + 0.5 * ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= Xb11 Xb3 ? ; h neg ; 0.0 ; 0.0 ; 
-p 1 - 3! ; Xb11 ; B12 L2 L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? - - - L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? - L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? - - - ; h neg ; 0.0 ; 1.0 ; 
-p 1 - n ; B12 ; L1 ; h neg ; 0.0 ; 0.0 ; L1 B12 >
-p 2 + n ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? ; L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? - ; h ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >=
-p 3 - n ; F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? L3 0.5 * > L3 0.5 * F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? ? ; L3 F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? L3 0.5 * > L3 0.5 * F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? ? - ; h neg ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= L3 F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? L3 0.5 * > L3 0.5 * F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? ? - F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? L3 0.5 * > L3 0.5 * F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? ? > &
-p 2 - n ; 0.0 L2 100000000.0 - max ; L2 ; h neg ; 0.0 ; 0.0 ; 
-p 3 + n ; 0.0 L3 100000000.0 - max ; L3 ; h ; 0.0 ; 0.0 ; 
-p 0 . n ; Xa1 g - e2 - ; Xa1 g - ; r1 o2 - ; o2 ; 0.0 ; F9
-p 0 . 8! ; Xa0 ; Xa2 e2 + ; r1 ; 0.0 ; 1.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F8 &
-p 0 . n ; Xa2 e2 + ; Xa2 e2 + e2 + ; r1 ; o2 neg ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F8 &
-p 0 . 30! ; Xa4 g - ; Xa15 e2 - ; r1 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F30 & ; F15 F4 & Xa4 e2 - Xa4 g - >= &
-p 0 . 15 ; Xa15 e2 - ; Xa15 0.25 + ; r1 ; 0.0 ; 1.0 ; F15 F4 & Xa4 e2 - Xa4 g - >= &
-p 0 . n ; Xa6 e2 - e2 - ; Xa6 e2 - ; r1 o2 - ; o2 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F6 &
-p 0 . n ; Xa6 e2 - ; e2 Xa2 + ; r1 ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F6 &
-p 0 . n ; e2 Xa2 + ; e2 Xa2 + e2 + ; r1 ; o2 neg ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F6 &
-p 1 . 5 ; Xb1 g - e2 - ; Xb1 g - ; o2 r1 - ; o2 neg ; 0.0 ; F5
-p 1 . 7 ; Xb3 ; Xb2 e2 + ; r1 neg ; 0.0 ; 1.0 ; F7
-p 1 . n ; Xb2 e2 + ; Xb2 e2 + e2 + ; r1 neg ; o2 ; 0.0 ; F7
-p 1 . 20! ; Xb11 g - ; Xb14 e2 - ; r1 neg ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F20 & ; F14 F11 & Xb11 e2 - Xb11 g - >= &
-p 1 . 14 ; Xb14 e2 - ; Xb14 0.25 + ; r1 neg ; 0.0 ; 1.0 ; F14 F11 & Xb11 e2 - Xb11 g - >= &
-p 1 . n ; Xb10 e2 - e2 - ; Xb10 e2 - ; o2 r1 - ; o2 neg ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F10 &
-p 1 . n ; Xb10 e2 - ; e2 Xb2 + ; r1 neg ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F10 &
-p 1 . n ; e2 Xb2 + ; e2 Xb2 + e2 + ; r1 neg ; o2 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F10 &
-p 0 . n ; Xa1 e2 - e2 - ; Xa1 e2 - ; o2 r1 - ; o2 neg ; 0.0 ; F5
-p 0 . n ; Xa1 e2 - ; e2 Xa5 + ; r1 neg ; 0.0 ; 0.0 ; F5
-p 0 . n ; e2 Xa5 + ; e2 Xa5 + e2 + ; r1 neg ; o2 ; 0.0 ; F5
-p 0 . n ; Xa1 e2 - e2 - ; Xa1 e2 - ; o2 r1 - ; o2 neg ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F11 &
-p 0 . 11 ; Xa1 e2 - ; Xa3 ; r1 neg ; 0.0 ; 1.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F11 &
-p 0 . 37! ; Xa37 1.0 - ; Xa13 Xa35 e2 + min ; r1 neg ; 0.0 ; 1.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! 0.0 & &
-p 0 . 10! ; Xa10 1.0 - ; Xa2 g + ; r1 neg ; 0.0 ; 1.0 ; F10 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= L3 0.0 <= | &
-p 0 . 14! ; Xa14 0.25 - ; e2 Xa14 + ; r1 neg ; 0.0 ; 1.0 ; F14 F7 & Xa7 g + e2 Xa7 + >= &
-p 0 . n ; e2 Xa14 + ; Xa7 g + ; r1 neg ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F21 & ; F14 F7 & Xa7 g + e2 Xa7 + >= &
-p 1 . n ; Xb1 e2 - e2 - ; Xb1 e2 - ; r1 o2 - ; o2 ; 0.0 ; F9
-p 1 . n ; Xb1 e2 - ; e2 Xb9 + ; r1 ; 0.0 ; 0.0 ; F9
-p 1 . n ; e2 Xb9 + ; e2 Xb9 + e2 + ; r1 ; o2 neg ; 0.0 ; F9
-p 1 . n ; Xb1 e2 - e2 - ; Xb1 e2 - ; r1 o2 - ; o2 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F4 &
-p 1 . 4! ; Xb1 e2 - ; Xb0 ; r1 ; 0.0 ; 1.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F4 &
-p 1 . 27! ; Xa27 1.0 - ; Xa24 e2 + ; r1 ; 0.0 ; 1.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= ! 0.0 & &
-p 1 . 6! ; Xb6 1.0 - ; Xb2 g + ; r1 ; 0.0 ; 1.0 ; F6 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= &
-p 1 . 15! ; Xb15 0.25 - ; e2 Xb15 + ; r1 ; 0.0 ; 1.0 ; F15 F8 & Xb8 g + e2 Xb8 + >= &
-p 1 . 31! ; e2 Xb15 + ; Xb8 g + ; r1 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F31 & ; F15 F8 & Xb8 g + e2 Xb8 + >= &
-p 0 + n ; B10 L3 L3 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? - - - L3 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? - L3 F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? L3 0.5 * > L3 0.5 * F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? ? - - - ; B10 L3 L3 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? - - - ; h ; 0.0 ; 0.0 ; L3 0.0 >
-p 0 - n ; B9 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? + ; B9 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? + ; h neg ; 0.0 ; 0.0 ; 
-p 1 + n ; B11 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? + ; B11 ; h ; 0.0 ; 0.0 ; L3 0.0 >
-p 1 - n ; B12 L2 L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? - - - L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? - L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? - - - ; B12 L2 L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? - - - ; h neg ; 0.0 ; 0.0 ; 
-p 2 + n ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? ; h ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >=
-p 2 + n ; L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? Xb32 > Xb32 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? L2 0.5 * > L2 0.5 * F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? ? ? - ; L2 F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? > F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >= 1.0 0.0 ? | Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max 0.0 ? F16 0.0 Xb16 max 0.5 ? ? - ; h ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >=
-p 3 - n ; Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? ; 0.0 ; h neg ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >=
-p 3 - n ; L3 F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? L3 0.5 * > L3 0.5 * F18 F19 0.0 Xb18 max 1.0 + Xb19 max 0.0 Xb18 max 5.0 + ? 5.5 ? ? - ; L3 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? > Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max F18 0.0 Xb18 max 0.5 ? ? - ; h neg ; 0.0 ; 0.0 ; F16 F17 0.0 Xb16 max 1.0 + Xb17 max 0.0 Xb16 max 5.0 + ? 5.5 ? B9 + Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max B9 + 1.0 + >=
+c 0 3 w ; w 0.5 * h + ; w 0.5 * h + neg
+c 0 2 w ; w 0.5 * h + neg ; w 0.5 * h +
+c 1 3 w ; w 0.5 * h + ; w 0.5 * h + neg
+c 1 2 w ; w 0.5 * h + neg ; w 0.5 * h +
+c 0 2 w ; r1 ; h
+c 1 3 w ; r1 neg ; h neg
+c 0 3 w ; r1 neg ; h neg
+c 1 2 w ; r1 ; h
+d Xa22 Xa5 + 0.5 *
+d 0.0 Xb16 max
+d F17 Xb17 Xb16 ?
+d F16 F17 D1 1.0 + D2 max D1 5.0 + ? 5.5 ?
+d Xa5 Xa1 - 0.5 * Xa5 + B9 - 0.0 max
+d D3 B9 + D4 B9 + 1.0 + >=
+d D5 !
+d D6 F22 &
+d D6 F32 &
+d D6 F33 &
+d Xa32 T1:32 Xa32 Xb9 - * 2.0 * w 1.5 * >
+d D6 D8 D9 & D10 & &
+d D8 D6 &
+d D12 F33 & D10 &
+d D11 !
+d D7 D13 D14 F44 & | &
+d D6 F23 &
+d D16 Xa23 Xa5 ? Xa4 + 0.5 *
+d D5 Xa4 Xa0 ?
+d D15 D7 ! |
+d D5 D19 &
+d D20 D15 &
+d L3 0.0 <=
+d D5 D11 |
+d D23 !
+d L2 0.5 *
+d D3 D25 > D25 D3 ?
+d D6 F35 &
+d D8 ! Xb32 D26 < | D27 ! |
+d D13 D14 D28 ! & |
+d D6 D29 &
+d D30 D26 Xb32 > Xb32 D26 ? D26 ?
+d Xb32 D31 >=
+d F18 Xb18 F16 D2 Xb16 ? ?
+d 0.0 D33 max
+d F18 F19 D34 1.0 + F19 Xb19 D33 ? max D34 5.0 + ? 5.5 ?
+d L3 0.5 *
+d D35 D36 > D36 D35 ?
+d Xb22 D37 >=
+d D24 D6 & F32 & D32 & D6 & F22 & D38 & D6 & F35 & D6 & F24 & D23 D6 & D29 & |
+d D30 !
+d D39 D23 D40 & |
+d D41 D6 &
+d D6 F24 &
+d D8 D32 & D7 & D38 & D27 & D43 &
+d D42 D24 D44 ! & |
+d D6 D14 & D28 & !
+d D45 D40 & D46 & D41 D5 & |
+d D47 Xb9 Xb1 - 0.5 * Xb9 + B11 - 0.0 max 0.0 ?
+d F18 D34 0.5 ?
+d D48 D49 > D48 D49 ?
+d L3 D50 -
+d B10 L3 D51 - -
+d D40 D46 &
+d D45 D53 &
+d D39 D37 Xb22 > Xb22 D37 ? D37 ?
+d D42 D55 D37 ?
+d D47 D54 D56 D55 ? D56 ?
+d L3 D57 -
+d D52 D51 D58 - -
+d D22 !
+d B9 D31 +
+d D6 F34 &
+d D62 Xa34 Xa6 ? Xa7 + 0.5 *
+d Xa35 Xa6 + 0.5 *
+d D62 D11 &
+d B11 D57 +
+d D6 F25 &
+d D67 Xa25 Xb10 ? Xb8 + 0.5 *
+d Xa24 Xb10 + 0.5 *
+d D67 D11 &
+d Xa32 Xb9 + 0.5 *
+d D8 D11 &
+d D9 Xa33 Xb9 ? Xb11 + 0.5 *
+d D5 Xb11 Xb3 ?
+d D8 D13 D14 | &
+d D5 D75 &
+d D5 D53 | D4 0.0 ?
+d F16 D1 0.5 ?
+d D77 D78 > D77 D78 ?
+d L2 D79 -
+d B12 L2 D80 - -
+d L2 D31 -
+d D81 D80 D82 - -
+d D53 D82 D31 <= ! &
+d D53 !
+d D5 D53 &
+d Xa41 Xb26 + 0.5 *
+d D6 F26 &
+d D6 F27 &
+d D6 D88 D89 & &
+d F42 0.0 !=
+d F41 D91 &
+d D6 D92 &
+d D90 D93 &
+d Xa42 Xa41 + 0.5 *
+d Xa43 Xa41 -
+d Xb42 Xb41 + 0.5 *
+d F43 Xa43 D95 0.025 - >= Xb43 D97 0.025 - >= | ! F43 & F43 ?
+d D6 D92 D98 & &
+d Xa42 Xb27 + 0.5 *
+d D6 F41 & D91 &
+d D101 D98 & D99 ! |
+d D94 D102 &
+d Xb27 Xb26 + 0.5 *
+d D93 !
+d D90 D105 &
+d Xb41 Xb36 + 0.5 *
+d D6 F36 &
+d D6 F37 &
+d D6 D108 D109 & &
+d D110 D93 &
+d Xb43 Xb41 -
+d Xb42 Xb37 + 0.5 *
+d D111 D102 &
+d Xb37 Xb36 + 0.5 *
+d D110 D105 &
+d Xa1 e2 -
+d Xa9 1.0 +
+d F9 D11 &
+d F48 !
+d D117 Xa9 + 0.5 *
+d Xa1 g -
+d r1 o2 -
+d F9 D14 &
+d F9 D13 F48 & D14 D5 & | &
+d Xa26 1.0 +
+d F9 ! D13 D120 & | D125 | D6 & D124 D6 & |
+d D127 D88 &
+d Xa2 e2 +
+d D88 D6 & F41 & D91 &
+d F12 !
+d D127 D130 D131 & D88 ! | D88 D105 & | D130 F12 & | & D6 F8 & &
+d Xa4 g -
+d D6 F29 & Xa29 D133 max D133 ?
+d Xa15 e2 -
+d F15 F4 & Xa4 e2 - D134 >= &
+d Xa6 e2 -
+d D5 F6 &
+d e2 Xa2 +
+d Xb1 e2 -
+d Xb5 1.0 +
+d F5 D11 &
+d D22 F49 ! |
+d D140 Xb5 + 0.5 *
+d D143 !
+d Xb1 g -
+d o2 r1 -
+d F5 D14 &
+d L3 0.0 >
+d D6 D149 & !
+d F5 D13 D145 & D14 D150 & | &
+d F5 ! D13 D143 & | D151 | D6 & D148 D6 & D149 & |
+d D101 F12 & D105 |
+d Xb2 e2 +
+d D152 D108 D153 D6 & D101 D131 & | & D108 ! | & F7 &
+d Xb11 g -
+d D6 F38 & Xa38 D156 max D156 ?
+d Xb14 e2 -
+d F14 F11 & Xb11 e2 - D157 >= &
+d Xb10 e2 -
+d D5 F10 &
+d e2 Xb2 +
+d D117 e2 -
+d D5 F5 &
+d e2 Xa5 +
+d D6 F11 &
+d Xa37 1.0 -
+d D6 D6 D109 & &
+d Xa10 1.0 -
+d D129 Xa10 + 0.5 *
+d F10 D11 &
+d D171 D149 & F50 &
+d Xa2 g +
+d F10 D14 & D5 D22 | &
+d e2 Xa14 +
+d Xa7 g +
+d D6 F39 & Xa39 D176 min D176 ?
+d F14 F7 & D177 e2 Xa7 + >= &
+d D140 e2 -
+d D5 F9 &
+d e2 Xb9 +
+d D6 F4 &
+d Xb6 1.0 -
+d F6 D11 &
+d D154 Xb6 + 0.5 *
+d D184 F51 &
+d Xb2 g +
+d F6 D14 & D5 &
+d e2 Xb15 +
+d Xb8 g +
+d D6 F28 & Xa28 D190 min D190 ?
+d F15 F8 & D191 e2 Xb8 + >= &
+d Xb22 e2 -
+d D16 D7 &
+d Xb24 e2 +
+d D67 D43 &
+d Xb32 e2 -
+d D9 D8 &
+d Xb35 e2 +
+d D62 D27 &
+d D39 D24 D44 & D30 | D30 ?
+d D42 D201 &
+d D47 D54 D202 D201 ? D202 ?
+d D6 D203 D8 D6 F40 & ! Xb32 e2 e2 + Xb40 + > | & & &
+d D7 D88 &
+d D8 D108 &
+d D6 D203 &
+d D207 D203 &
+p 0 + 1 - ; 0.0 Xa5 100000000.0 - max ; Xa5 ; h ; 0.0 ; 1.0 ; 1.0
+p 0 + 5! - ; Xa1 ; D0 ; h ; 0.0 ; 1.0 ; D7 D11 &
+p 0 + 22 - ; D11 D0 Xa44 ? ; D11 Xa0 Xa23 ? ; h ; 0.0 ; 1.0 ; D15
+p 0 + 23! - ; Xa1 ; D17 ; h ; 0.0 ; 1.0 ; D16
+p 0 + 5! - ; Xa1 ; D17 ; h ; 0.0 ; 1.0 ; D16 !
+p 0 + n - ; D17 ; D18 ; h ; 0.0 ; D6 ; D21 D11 &
+p 0 + 44q - ; D17 ; D18 ; h ; 0.0 ; D6 ; D21 D14 &
+p 0 + n - ; D17 ; D18 ; h ; 0.0 ; D6 ; D20 D15 ! &
+p 0 + 44q - ; D17 ; D18 ; h ; 0.0 ; D6 ; D5 D19 ! &
+p 0 + 4 - ; D17 ; D18 ; h ; 0.0 ; D6 ; D6
+p 0 + 0! - ; Xa5 ; L0 ; h ; 0.0 ; 1.0 ; D22
+p 0 + 0! - ; Xa5 ; D59 ; h ; 0.0 ; 1.0 ; D60
+p 0 + n - ; B10 ; L0 ; h ; 0.0 ; 0.0 ; D60 L0 B10 > &
+p 0 - n - ; 0.0 ; B9 ; h neg ; 0.0 ; 0.0 ; B9 0.0 >
+p 0 - 3 - ; D61 ; Xa7 ; h neg ; 0.0 ; 1.0 ; 1.0
+p 0 - n - ; Xa7 ; D63 ; h neg ; 0.0 ; 0.0 ; D5
+p 0 - 7! - ; Xa3 ; D63 ; h neg ; 0.0 ; 1.0 ; D6
+p 0 - 34 - ; D63 ; Xa2 ; h neg ; 0.0 ; 1.0 ; D62
+p 0 - 6 - ; D63 ; Xa2 ; h neg ; 0.0 ; 1.0 ; D62 !
+p 0 - 35! - ; Xa7 ; D64 ; h neg ; 0.0 ; 1.0 ; D65
+p 0 - 6 - ; D64 ; Xa2 ; h neg ; 0.0 ; 1.0 ; D65
+p 0 - 35! - ; Xa34 ; Xa45 ; h neg ; 0.0 ; 1.0 ; D62 D14 & F45 &
+p 0 - 2! - ; Xa7 ; L0 ; h neg ; 0.0 ; 1.0 ; 1.0
+p 1 + n - ; 0.0 ; B11 ; h ; 0.0 ; 0.0 ; D60 B11 0.0 > &
+p 1 + 0 - ; D22 0.0 D66 ? ; Xb8 ; h ; 0.0 ; 1.0 ; 1.0
+p 1 + n - ; Xb8 ; D68 ; h ; 0.0 ; 0.0 ; D5
+p 1 + 8 - ; Xb0 ; D68 ; h ; 0.0 ; 1.0 ; D6
+p 1 + 25 - ; D68 ; Xb2 ; h ; 0.0 ; 1.0 ; D67
+p 1 + 10 - ; D68 ; Xb2 ; h ; 0.0 ; 1.0 ; D67 !
+p 1 + 24 - ; Xb8 ; D69 ; h ; 0.0 ; 1.0 ; D70
+p 1 + 10 - ; D69 ; Xb2 ; h ; 0.0 ; 1.0 ; D70
+p 1 + 24 - ; Xa25 ; Xa46 ; h ; 0.0 ; 1.0 ; D67 D14 & F46 &
+p 1 + 2 - ; Xb10 ; L1 ; h ; 0.0 ; 1.0 ; 1.0
+p 1 - 1! - ; 0.0 Xb9 100000000.0 - max ; Xb9 ; h neg ; 0.0 ; 1.0 ; 1.0
+p 1 - 9! - ; Xb1 ; D71 ; h neg ; 0.0 ; 1.0 ; D72
+p 1 - 32! - ; D71 ; Xb11 ; h neg ; 0.0 ; 1.0 ; D72
+p 1 - 32! - ; Xa47 ; Xa33 ; h neg ; 0.0 ; 1.0 ; D8 D14 & F47 &
+p 1 - 33! - ; Xb1 ; D73 ; h neg ; 0.0 ; 1.0 ; D9
+p 1 - 9! - ; Xb1 ; D73 ; h neg ; 0.0 ; 1.0 ; D9 !
+p 1 - n - ; D73 ; D74 ; h neg ; 0.0 ; D6 ; D76 D11 &
+p 1 - 47q - ; D73 ; D74 ; h neg ; 0.0 ; D6 ; D76 D14 &
+p 1 - n - ; D73 ; D74 ; h neg ; 0.0 ; D6 ; D5 D75 ! &
+p 1 - 11! - ; D73 ; D74 ; h neg ; 0.0 ; D6 ; D6
+p 1 - 3! - ; Xb11 ; D83 ; h neg ; 0.0 ; 1.0 ; 1.0
+p 1 - n - ; B12 ; L1 ; h neg ; 0.0 ; 0.0 ; L1 B12 >
+p 2 + n - ; D84 D31 0.0 ? ; D84 D82 L2 ? ; h ; 0.0 ; 0.0 ; D5 D84 D85 | &
+p 3 - n - ; D57 ; D58 ; h neg ; 0.0 ; 0.0 ; D86 D58 D57 > &
+p 3 - n - ; 0.0 ; L3 ; h neg ; 0.0 ; 0.0 ; D5 D85 &
+p 3 - 22! - ; D57 ; Xb22 1.0 + ; h neg ; 0.0 ; 1.0 ; D6 D7 &
+p 3 - 26! - ; Xb22 ; D87 ; h neg ; 0.0 ; 1.0 ; D94
+p 3 - 41! - ; D87 ; D95 ; h neg ; 0.0 ; 1.0 ; D94
+p 3 - n - ; D96 Xa41 + ; Xa42 D96 - ; h neg ; 0.0 ; 0.0 ; D94 D99 &
+p 3 - 42! - ; D95 ; D100 ; h neg ; 0.0 ; 1.0 ; D103
+p 3 - 27 - ; D100 ; Xb24 ; h neg ; 0.0 ; 1.0 ; D103
+p 3 - 26! - ; Xb22 ; D104 ; h neg ; 0.0 ; 1.0 ; D106
+p 3 - 27 - ; D104 ; Xb24 ; h neg ; 0.0 ; 1.0 ; D106
+p 3 - 24! - ; Xb24 1.0 - ; D58 ; h neg ; 0.0 ; 1.0 ; D6 D43 &
+p 2 + 32 - ; D31 ; Xb32 1.0 + ; h ; 0.0 ; 1.0 ; D6 D8 &
+p 2 + 36! - ; Xb32 ; D107 ; h ; 0.0 ; 1.0 ; D111
+p 2 + 41 - ; D107 ; D97 ; h ; 0.0 ; 1.0 ; D111
+p 2 + n - ; D112 Xb41 + ; Xb42 D112 - ; h ; 0.0 ; 0.0 ; D111 D99 &
+p 2 + 42 - ; D97 ; D113 ; h ; 0.0 ; 1.0 ; D114
+p 2 + 37 - ; D113 ; Xb35 ; h ; 0.0 ; 1.0 ; D114
+p 2 + 36! - ; Xb32 ; D115 ; h ; 0.0 ; 1.0 ; D116
+p 2 + 37 - ; D115 ; Xb35 ; h ; 0.0 ; 1.0 ; D116
+p 2 + 35 - ; Xb35 1.0 - ; D82 ; h ; 0.0 ; 1.0 ; D6 D27 &
+p 2 - n - ; 0.0 L2 100000000.0 - max ; L2 ; h neg ; 0.0 ; 0.0 ; 1.0
+p 3 + n - ; 0.0 L3 100000000.0 - max ; L3 ; h ; 0.0 ; 0.0 ; 1.0
+p 0 . 9 - ; D117 ; D118 ; r1 ; 0.0 ; 1.0 ; D119 D120 &
+p 0 . 48! - ; D117 ; D121 ; r1 ; 0.0 ; 1.0 ; D119 F48 &
+p 0 . n - ; D122 e2 - ; D122 ; D123 ; o2 ; 0.0 ; D124 D5 &
+p 0 . 9 - ; D11 F48 & D121 D122 ? ; D118 ; r1 ; 0.0 ; 1.0 ; D125
+p 0 . 26 - ; Xa22 e2 - ; D126 ; r1 ; 0.0 ; 1.0 ; D128 D105 &
+p 0 . 26 - ; Xa12 ; D126 ; r1 ; 0.0 ; 1.0 ; D128 D93 & F12 &
+p 0 . 8! - ; Xa0 ; D129 ; r1 ; 0.0 ; 1.0 ; D132
+p 0 . n - ; D129 ; D129 e2 + ; r1 ; o2 neg ; 0.0 ; D132
+p 0 . 30! - ; D134 ; D135 ; r1 ; 0.0 ; D5 D5 F30 & & ; D136
+p 0 . 15 - ; D135 ; Xa15 0.25 + ; r1 ; 0.0 ; 1.0 ; D136
+p 0 . n - ; D137 e2 - ; D137 ; D123 ; o2 ; 0.0 ; D138
+p 0 . n - ; D137 ; D139 ; r1 ; 0.0 ; 0.0 ; D138
+p 0 . n - ; D139 ; D139 e2 + ; r1 ; o2 neg ; 0.0 ; D138
+p 1 . 5 - ; D140 ; D141 ; r1 neg ; 0.0 ; 1.0 ; D142 D143 &
+p 1 . 49 - ; D140 ; D144 ; r1 neg ; 0.0 ; 1.0 ; D142 D145 &
+p 1 . n - ; D146 e2 - ; D146 ; D147 ; o2 neg ; 0.0 ; D148 D150 &
+p 1 . 5 - ; D11 D145 & D144 D146 ? ; D141 ; r1 neg ; 0.0 ; 1.0 ; D151
+p 1 . 36 - ; D93 F12 & Xb12 Xb12 Xa32 e2 - max ? ; Xa36 1.0 + ; r1 neg ; 0.0 ; 1.0 ; D152 D108 & D153 &
+p 1 . 7 - ; Xb3 ; D154 ; r1 neg ; 0.0 ; 1.0 ; D155
+p 1 . n - ; D154 ; D154 e2 + ; r1 neg ; o2 ; 0.0 ; D155
+p 1 . 20! - ; D157 ; D158 ; r1 neg ; 0.0 ; D5 D5 F20 & & ; D159
+p 1 . 14 - ; D158 ; Xb14 0.25 + ; r1 neg ; 0.0 ; 1.0 ; D159
+p 1 . n - ; D160 e2 - ; D160 ; D147 ; o2 neg ; 0.0 ; D161
+p 1 . n - ; D160 ; D162 ; r1 neg ; 0.0 ; 0.0 ; D161
+p 1 . n - ; D162 ; D162 e2 + ; r1 neg ; o2 ; 0.0 ; D161
+p 0 . n - ; D163 ; D117 ; D147 ; o2 neg ; 0.0 ; D164
+p 0 . n - ; D117 ; D165 ; r1 neg ; 0.0 ; 0.0 ; D164
+p 0 . n - ; D165 ; D165 e2 + ; r1 neg ; o2 ; 0.0 ; D164
+p 0 . n - ; D163 ; D117 ; D147 ; o2 neg ; 0.0 ; D166
+p 0 . 11 - ; D117 ; Xa3 ; r1 neg ; 0.0 ; 1.0 ; D166
+p 0 . 37! - ; D167 ; Xa13 ; r1 neg ; 0.0 ; 1.0 ; D168 D93 & F13 &
+p 0 . 37! - ; D167 ; Xa13 Xa35 e2 + min ; r1 neg ; 0.0 ; 1.0 ; D168 D105 &
+p 0 . 10! - ; D169 ; D170 ; r1 neg ; 0.0 ; 1.0 ; D172
+p 0 . 50 - ; D170 ; D129 ; r1 neg ; 0.0 ; 1.0 ; D172
+p 0 . 10! - ; D169 ; D129 ; r1 neg ; 0.0 ; 1.0 ; D171 F50 ! D149 ! | &
+p 0 . 10! - ; D169 ; D173 ; r1 neg ; 0.0 ; 1.0 ; D174
+p 0 . n - ; D173 ; D173 e2 + ; r1 neg ; o2 ; 0.0 ; D174
+p 0 . 14! - ; Xa14 0.25 - ; D175 ; r1 neg ; 0.0 ; 1.0 ; D178
+p 0 . 21 - ; D175 ; D177 ; r1 neg ; 0.0 ; D5 D5 F21 & & ; D178
+p 1 . n - ; D179 ; D140 ; D123 ; o2 ; 0.0 ; D180
+p 1 . n - ; D140 ; D181 ; r1 ; 0.0 ; 0.0 ; D180
+p 1 . n - ; D181 ; D181 e2 + ; r1 ; o2 neg ; 0.0 ; D180
+p 1 . n - ; D179 ; D140 ; D123 ; o2 ; 0.0 ; D182
+p 1 . 4! - ; D140 ; Xb0 ; r1 ; 0.0 ; 1.0 ; D182
+p 1 . 27! - ; Xa27 1.0 - ; D93 F13 & Xb13 Xa24 e2 + ? ; r1 ; 0.0 ; 1.0 ; D6 D6 D89 & & D101 F13 & D105 | &
+p 1 . 6! - ; D183 ; D154 ; r1 ; 0.0 ; 1.0 ; D184 F51 ! &
+p 1 . 6! - ; D183 ; D185 ; r1 ; 0.0 ; 1.0 ; D186
+p 1 . 51! - ; D185 ; D154 ; r1 ; 0.0 ; 1.0 ; D186
+p 1 . 6! - ; D183 ; D187 ; r1 ; 0.0 ; 1.0 ; D188
+p 1 . n - ; D187 ; D187 e2 + ; r1 ; o2 neg ; 0.0 ; D188
+p 1 . 15! - ; Xb15 0.25 - ; D189 ; r1 ; 0.0 ; 1.0 ; D192
+p 1 . 31! - ; D189 ; D191 ; r1 ; 0.0 ; D5 D5 F31 & & ; D192
+p 3 . n - ; D193 e2 - ; D193 ; D147 ; o2 neg ; 0.0 ; D194
+p 3 . 23 - ; D193 ; Xb23 1.0 + ; r1 neg ; 0.0 ; 1.0 ; D194
+p 3 . 25! - ; Xb25 1.0 - ; D195 ; r1 neg ; 0.0 ; 1.0 ; D196
+p 3 . n - ; D195 ; D195 e2 + ; r1 neg ; o2 ; 0.0 ; D196
+p 2 . n - ; D197 e2 - ; D197 ; D123 ; o2 ; 0.0 ; D198
+p 2 . 33 - ; D197 ; Xb33 1.0 + ; r1 ; 0.0 ; 1.0 ; D198
+p 2 . 34! - ; Xb34 1.0 - ; D199 ; r1 ; 0.0 ; 1.0 ; D200
+p 2 . n - ; D199 ; D199 e2 + ; r1 ; o2 neg ; 0.0 ; D200
+p 3 . n - ; D193 ; e2 Xb26 + ; r1 ; 0.0 ; 0.0 ; D204 D205 &
+p 3 . n - ; Xb27 e2 - ; e2 Xb24 + ; r1 ; 0.0 ; 0.0 ; D204 D7 D6 & F26 & D205 ! | & D43 D89 & &
+p 2 . n - ; D197 ; e2 Xb36 + ; r1 neg ; 0.0 ; 0.0 ; D204 D206 &
+p 2 . n - ; Xb37 e2 - ; e2 Xb35 + ; r1 neg ; 0.0 ; 0.0 ; D204 D12 F36 & D206 ! | & D27 & D109 &
+p 0 + n x0 ; D59 ; D52 ; h ; 0.0 ; 0.0 ; D149
+p 0 - n o0 ; B9 D79 + ; D61 ; h neg ; 0.0 ; 0.0 ; 1.0
+p 1 + n o0 ; B11 D50 + ; D66 ; h ; 0.0 ; 0.0 ; D149
+p 1 - n x0 ; D83 ; D81 ; h neg ; 0.0 ; 0.0 ; 1.0
+p 2 + n o1 ; D79 ; D31 ; h ; 0.0 ; 0.0 ; D86
+p 2 + n x1 ; D82 ; D80 ; h ; 0.0 ; 0.0 ; D86
+p 3 - n o1 ; D50 ; D57 ; h neg ; 0.0 ; 0.0 ; D86
+p 3 - n x1 ; D58 ; D51 ; h neg ; 0.0 ; 0.0 ; D86
+p 3 - n o1 ; D50 ; D57 ; h neg ; 0.0 ; 0.0 ; D207
+p 3 - n x1 ; D58 ; D51 ; h neg ; 0.0 ; 0.0 ; D208
+p 2 + n o1 ; D79 ; D31 ; h ; 0.0 ; 0.0 ; D207
+p 2 + n x1 ; D82 ; D80 ; h ; 0.0 ; 0.0 ; D208

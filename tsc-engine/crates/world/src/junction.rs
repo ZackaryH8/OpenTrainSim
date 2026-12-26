@@ -13,11 +13,13 @@ use crate::{Curve, HeightPoint, point_at};
 mod crossing;
 mod joined;
 mod pieces;
+mod profile;
 mod rails;
 mod rowtext;
 mod slip;
 mod threeway;
 
+use rails::{BladeSpan, LineRails};
 pub use rails::{GuardRules, RailLeg};
 
 /// Centre lines closer than this share a junction. Parallel tracks are further apart.
@@ -126,13 +128,31 @@ pub struct SingleSlip {
 /// A rail that moves with the points, from its tip to the heel it turns about.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Blade {
-    /// Which of the switches, and which of its exits the blade closes for.
+    /// Which of the switches, and which of its exits the blade closes for (if `open` is `None`).
     pub switch: usize,
     pub exit: usize,
     /// 0 for the left rail, 1 for the right.
     pub side: usize,
     pub tip: f32,
     pub heel: f32,
+    /// Which part of the rail's section is left at the tip: -1 its left edge, 1 its right.
+    pub lean: f32,
+    /// The states of the points in which it stands open, a bit for each, where the exit does not say.
+    pub open: Option<u8>,
+}
+
+impl Blade {
+    fn new(switch: usize, exit: usize, span: &BladeSpan) -> Self {
+        Self {
+            switch,
+            exit,
+            side: span.side,
+            tip: span.tip,
+            heel: span.heel,
+            lean: span.lean,
+            open: span.open,
+        }
+    }
 }
 
 /// A short rail inside one of the running rails, as points along the line and to the right of it.
@@ -340,6 +360,19 @@ fn merged(mut ranges: Vec<[f32; 2]>, gap: f32) -> Vec<[f32; 2]> {
     joined
 }
 
+/// Gives each of `own`, the lines of one junction, the rails that were `laid` for it.
+fn dress(dressed: &mut [Dressed], own: &[(usize, bool)], laid: &[LineRails]) {
+    for (&(line, _), rails) in own.iter().zip(laid) {
+        let mine = &mut dressed[line];
+        let others = own.iter().map(|arm| arm.0).filter(|&other| other != line);
+        mine.partners.extend(others);
+        for (cuts, more) in mine.cuts.iter_mut().zip(&rails.cuts) {
+            cuts.extend_from_slice(more);
+        }
+        mine.legs.extend_from_slice(&rails.legs);
+    }
+}
+
 /// The junctions among `lines`, one entry for each. `switches` says where there are points.
 pub fn overlaps(
     lines: &[TrackLine],
@@ -353,97 +386,48 @@ pub fn overlaps(
     // Found first, because a rail that moves does not stand in for one lying under it.
     let mut blades = vec![Vec::new(); lines.len()];
     let mut dressed = vec![Dressed::default(); lines.len()];
+    let at = |(line, from_start): (usize, bool)| (&lines[line], from_start);
     for crossing in crossings {
-        let arms = crossing
-            .arms
-            .map(|(line, from_start)| (&lines[line], from_start));
-        let Some(laid) = crossing::crossing(arms) else {
-            continue;
-        };
-        for (slot, rails) in laid.iter().enumerate() {
-            let own = &mut dressed[crossing.arms[slot].0];
-            own.partners.extend(
-                crossing
-                    .arms
-                    .iter()
-                    .map(|arm| arm.0)
-                    .filter(|&l| l != crossing.arms[slot].0),
-            );
-            for side in 0..2 {
-                own.cuts[side].extend_from_slice(&rails.cuts[side]);
-            }
-            own.legs.extend_from_slice(&rails.legs);
+        if let Some(laid) = crossing::crossing(crossing.arms.map(at)) {
+            dress(&mut dressed, &crossing.arms, &laid);
         }
     }
-    let mut laid_lines: Vec<usize> = Vec::new();
-    for three in three_ways {
-        let arms = three
-            .arms
-            .map(|(line, from_start)| (&lines[line], from_start));
-        let Some(laid) = threeway::three_way(arms) else {
-            continue;
+    // The lines of the junctions that have blades of their own.
+    let mut own_blades: Vec<usize> = Vec::new();
+    let mut lay = |own: &[(usize, bool)], laid: Option<&[LineRails]>| {
+        let Some(laid) = laid else {
+            return;
         };
-        laid_lines.extend(three.arms.iter().map(|arm| arm.0));
-        for (slot, rails) in laid.iter().enumerate() {
-            let own = &mut dressed[three.arms[slot].0];
-            own.partners.extend(
-                three
-                    .arms
-                    .iter()
-                    .map(|arm| arm.0)
-                    .filter(|&l| l != three.arms[slot].0),
-            );
-            for side in 0..2 {
-                own.cuts[side].extend_from_slice(&rails.cuts[side]);
+        dress(&mut dressed, own, laid);
+        let lines_of: Vec<usize> = own.iter().map(|arm| arm.0).collect();
+        let inside = |s: &Switch| s.exits.iter().all(|exit| lines_of.contains(&exit.0));
+        // The points at each toe of a junction all have its state, so any of them will do.
+        let switch = switches.iter().position(inside);
+        for (&line, rails) in lines_of.iter().zip(laid) {
+            for span in &rails.blades {
+                match switch {
+                    Some(switch) => blades[line].push(Blade::new(switch, 0, span)),
+                    // With nothing to move it the rail just stands there.
+                    None => dressed[line].legs.push(span.closed(lines[line].half)),
+                }
             }
-            own.legs.extend_from_slice(&rails.legs);
         }
+        own_blades.extend(lines_of);
+    };
+    for three in three_ways {
+        let laid = threeway::three_way(three.arms.map(at));
+        lay(&three.arms, laid.as_ref().map(<[_; 3]>::as_slice));
     }
     for slip in double_slips {
-        let ribbons = slip
-            .ribbons
-            .map(|(line, from_start)| (&lines[line], from_start));
-        let Some(laid) = slip::double_slip(&ribbons) else {
-            continue;
-        };
-        for (slot, rails) in laid.iter().enumerate() {
-            let own = &mut dressed[slip.ribbons[slot].0];
-            own.partners.extend(
-                slip.ribbons
-                    .iter()
-                    .map(|arm| arm.0)
-                    .filter(|&l| l != slip.ribbons[slot].0),
-            );
-            for side in 0..2 {
-                own.cuts[side].extend_from_slice(&rails.cuts[side]);
-            }
-            own.legs.extend_from_slice(&rails.legs);
-        }
+        let laid = slip::double_slip(&slip.ribbons.map(at));
+        lay(&slip.ribbons, laid.as_ref().map(<[_; 10]>::as_slice));
     }
     for slip in single_slips {
-        let ribbons = slip
-            .ribbons
-            .map(|(line, from_start)| (&lines[line], from_start));
-        let Some(laid) = slip::single_slip(&ribbons) else {
-            continue;
-        };
-        for (slot, rails) in laid.iter().enumerate() {
-            let own = &mut dressed[slip.ribbons[slot].0];
-            own.partners.extend(
-                slip.ribbons
-                    .iter()
-                    .map(|arm| arm.0)
-                    .filter(|&l| l != slip.ribbons[slot].0),
-            );
-            for side in 0..2 {
-                own.cuts[side].extend_from_slice(&rails.cuts[side]);
-            }
-            own.legs.extend_from_slice(&rails.legs);
-        }
+        let laid = slip::single_slip(&slip.ribbons.map(at));
+        lay(&slip.ribbons, laid.as_ref().map(<[_; 7]>::as_slice));
     }
     for (index, switch) in switches.iter().enumerate() {
-        // Rails that are laid as pieces have no blades of their own.
-        if switch.exits.len() == 3 && switch.exits.iter().all(|e| laid_lines.contains(&e.0)) {
+        if switch.exits.iter().all(|exit| own_blades.contains(&exit.0)) {
             continue;
         }
         if let [main, branch] = switch.exits[..]
@@ -454,27 +438,10 @@ pub fn overlaps(
                 &lines[branch.0].guard,
             )
         {
-            for (exit, (line, rails)) in [(branch.0, &laid[0]), (main.0, &laid[1])]
-                .into_iter()
-                .enumerate()
-            {
-                let exit = 1 - exit;
-                let own = &mut dressed[line];
-                own.partners
-                    .extend([branch.0, main.0].into_iter().filter(|&l| l != line));
-                for side in 0..2 {
-                    own.cuts[side].extend_from_slice(&rails.cuts[side]);
-                }
-                own.legs.extend_from_slice(&rails.legs);
-                if let Some(span) = rails.blade {
-                    blades[line].push(Blade {
-                        switch: index,
-                        exit,
-                        side: span.side,
-                        tip: span.tip,
-                        heel: span.heel,
-                    });
-                }
+            dress(&mut dressed, &[branch, main], &laid);
+            for (exit, line, rails) in [(1, branch.0, &laid[0]), (0, main.0, &laid[1])] {
+                let own = rails.blades.iter();
+                blades[line].extend(own.map(|span| Blade::new(index, exit, span)));
             }
             continue;
         }
@@ -487,6 +454,8 @@ pub fn overlaps(
                         side,
                         tip,
                         heel,
+                        lean: -sign * rails::DEFAULT_LEAN as f32,
+                        open: None,
                     });
                 }
             }
