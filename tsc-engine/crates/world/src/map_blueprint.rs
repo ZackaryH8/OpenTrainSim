@@ -146,6 +146,9 @@ pub struct MapBlueprint {
     pub whistle: MapSprite,
     pub player_train: MapSprite,
     pub player_carriage: MapSprite,
+    /// The same for the other trains.
+    pub other_train: MapSprite,
+    pub other_carriage: MapSprite,
     pub diesel: MapSprite,
     pub coal: MapSprite,
     pub container: MapSprite,
@@ -179,6 +182,8 @@ impl MapBlueprint {
                 whistle: sprite("WhistleSignDescriptor"),
                 player_train: sprite("PlayerTrainDescriptor"),
                 player_carriage: sprite("PlayerCarriageDescriptor"),
+                other_train: sprite("AITrainDescriptor"),
+                other_carriage: sprite("AICarriageDescriptor"),
                 diesel: sprite("DieselFuelPointDescriptor"),
                 coal: sprite("CoalFuelPointDescriptor"),
                 container: sprite("ContainerPointDescriptor"),

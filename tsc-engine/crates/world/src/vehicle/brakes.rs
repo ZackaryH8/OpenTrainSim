@@ -21,7 +21,7 @@ pub(super) fn read_brakes(owner: View<'_>) -> BrakeBlueprints {
             vacuum.max_force_percent = air.max_force_percent;
         }
     } else if let Some(brake) = data(train) {
-        if matches!(brake.equipment_type, 4 | 5 | 9) {
+        if brake.is_vacuum {
             brakes.vacuum = Some(brake);
         } else {
             brakes.air = Some(brake);
@@ -85,6 +85,8 @@ pub(super) fn read_air_brake(data: View<'_>) -> Option<AirBrakeBlueprint> {
     });
     Some(AirBrakeBlueprint {
         equipment_type: data.find_text("EquipmentType").map_or(0, equipment_type),
+        // The game picks the brake by its class (IDA 0x180be97f0), not by `EquipmentType`.
+        is_vacuum: data.class().contains("VacuumBrake"),
         max_force_percent: data
             .find_f32("MaxForcePercentOfVehicleWeight")
             .unwrap_or(0.0),

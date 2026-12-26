@@ -294,6 +294,14 @@ impl TrackGraph {
         })
     }
 
+    /// The state of the points at `toe`.
+    pub fn state_at(&self, toe: (Guid, End)) -> Option<u8> {
+        match self.joins.get(&toe)? {
+            Join::Points { junction, .. } => self.state(*junction),
+            Join::Fixed(_) => None,
+        }
+    }
+
     /// The way the points at `toe` are set to lead.
     pub fn exit(&self, toe: (Guid, End)) -> Option<(Guid, End)> {
         match self.joins.get(&toe)? {

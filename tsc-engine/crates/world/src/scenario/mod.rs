@@ -70,6 +70,10 @@ pub struct ScenarioProperties {
     /// The event chains scripts can start.
     pub weather_extension: Option<BlueprintId>,
     pub rating: i32,
+    /// Such as `LOCO_CLASS_DIESEL`.
+    pub engine_class: String,
+    /// Its Workshop tags, with commas between them.
+    pub tags: String,
     pub trains: Vec<ListedTrain>,
     /// The products whose files the scenario uses.
     pub products: Vec<BlueprintSet>,
@@ -178,6 +182,8 @@ pub struct Instruction {
     pub success_event: String,
     pub failure_event: String,
     pub delay_seconds: i32,
+    /// The targets of a coupling job are to be done one after another (`OperationOrder`).
+    pub in_order: bool,
     pub active: bool,
     /// Seconds since midnight. 0 if not set.
     pub arrive: i32,
@@ -213,6 +219,8 @@ pub struct Target {
     pub operation: String,
     /// The numbers of the vehicles the job is about.
     pub vehicles: Vec<String>,
+    /// The vehicles must stand in the order listed (`TrainOrder`).
+    pub train_order: bool,
     /// What to call those vehicles, if anything (`GroupName`).
     pub group: LocalisedText,
     /// Tell their numbers too when they are called `group`.

@@ -6,6 +6,8 @@
 //! World axes: X east, Y up, Z north, in metres.
 
 mod animations;
+mod install;
+pub use install::{detect_install_dir, find_game_in, install_dir, is_game_dir, set_install_dir};
 mod blueprint;
 mod cab;
 mod consist_blueprint;
@@ -16,6 +18,7 @@ mod ground;
 mod input_mapper;
 mod junction;
 mod map_blueprint;
+mod metadata;
 mod network;
 mod path;
 mod route;
@@ -54,6 +57,7 @@ pub use junction::{
 };
 pub use lan::read_strings;
 pub use map_blueprint::{Cargo, MapBlueprint, MapSize, MapSprite};
+pub use metadata::{GroupMetadata, read_group_metadata};
 pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
@@ -79,9 +83,10 @@ pub use types::{
 };
 pub use vehicle::{
     AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
-    BrakeControlBlueprint, CabCamera, CouplingBlueprint, CouplingConnection, CouplingEnd,
-    CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint, HeadOutCamera,
-    Traction, VehicleBlueprint, Viewpoint, read_curve, read_numbering_list,
+    BrakeControlBlueprint, CabCamera, Compatibility, CouplingBlueprint, CouplingConnection,
+    CouplingEnd, CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint,
+    HeadOutCamera, Joint, Traction, VehicleBlueprint, VehicleCard, Viewpoint, matching_connection,
+    read_curve, read_numbering_list,
 };
 pub use weather::{
     CLEAR, EventChain, Fog, LoopMode, OVERCAST, PRECIPITATION_HAIL, PRECIPITATION_RAIN,
@@ -89,14 +94,3 @@ pub use weather::{
     SilverLiningWeather, WeatherBlueprint, WeatherEvent, WeatherExtension, WeatherPattern,
     WeatherType,
 };
-
-/// The game's folder: `RAILWORKS_DIR`, or where Steam puts it on Linux.
-pub fn install_dir() -> std::path::PathBuf {
-    std::env::var_os("RAILWORKS_DIR").map_or_else(
-        || {
-            let home = std::env::var_os("HOME").unwrap_or_default();
-            std::path::Path::new(&home).join(".local/share/Steam/steamapps/common/RailWorks")
-        },
-        Into::into,
-    )
-}

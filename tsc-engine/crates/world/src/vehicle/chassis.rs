@@ -25,11 +25,114 @@ impl CouplingBlueprint {
                                 Some("eReceivingPoint") => CouplingPivot::ReceivingPoint,
                                 _ => CouplingPivot::Pivot,
                             },
+                            joint: Joint::read(connection),
+                            manual: connection.flag("ManualCoupling"),
                         }
                     })
                     .collect(),
             })
         })
+    }
+}
+
+impl Default for Joint {
+    /// What the game uses for numbers that are not in the file, and between couplings that have
+    /// no connections at all (IDA 0x1805fb620 and 0x181293c80).
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 0.1,
+            target: 0.05,
+            spring: 0.0,
+            damping: 0.0,
+            max_force: f32::MAX,
+        }
+    }
+}
+
+impl Joint {
+    fn read(connection: View) -> Self {
+        let number = |field, otherwise| connection.find_f32(field).unwrap_or(otherwise);
+        let default = Self::default();
+        Self {
+            min: number("MinDistance", default.min),
+            max: number("MaxDistance", default.max),
+            target: number("TargetDistance", default.target),
+            spring: number("SpringCoefficient", default.spring),
+            damping: number("Damping", default.damping),
+            max_force: number("MaxForce", default.max_force),
+        }
+    }
+
+    /// The joint between two vehicles, from the couplings that face each other: `front` is on
+    /// the one ahead (spec: `consist.md`, "Joint").
+    pub fn between(front: Option<&CouplingBlueprint>, behind: Option<&CouplingBlueprint>) -> Self {
+        let front = front.map_or(&[][..], |coupling| &coupling.connections);
+        let behind = behind.map_or(&[][..], |coupling| &coupling.connections);
+        let kinds = |list: &[CouplingConnection]| -> Vec<String> {
+            list.iter().map(|c| c.kind.clone()).collect()
+        };
+        matching_connection(&kinds(front), &kinds(behind))
+            .map(|index| &front[index])
+            .or(front.first())
+            .or(behind.first())
+            .map_or(Self::default(), |connection| connection.joint)
+    }
+}
+
+/// Which of a coupling's connections joins it to another: the first whose type is, whatever the
+/// case, one of the `other`'s.
+pub fn matching_connection<T: AsRef<str>>(own: &[T], other: &[T]) -> Option<usize> {
+    own.iter().position(|own| {
+        other
+            .iter()
+            .any(|other| own.as_ref().eq_ignore_ascii_case(other.as_ref()))
+    })
+}
+
+/// Whether two couplings that meet can be joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compatibility {
+    /// They have no type in common.
+    None,
+    /// They join as they touch.
+    Automatic,
+    /// They touch and wait for someone to join them.
+    Manual,
+}
+
+impl Compatibility {
+    /// Of the two couplings that face each other (spec: `consist.md`, rule 16). A vehicle with
+    /// no coupling there joins by itself. With `any_type`, all types count as the same
+    /// (the player's `GameplayCouplingOverride` option).
+    pub fn between(
+        own: Option<&CouplingBlueprint>,
+        other: Option<&CouplingBlueprint>,
+        any_type: bool,
+    ) -> Self {
+        let (Some(own), Some(other)) = (own, other) else {
+            return Self::Automatic;
+        };
+        let pair = own.connections.iter().find_map(|own| {
+            let mut others = other.connections.iter();
+            Some((
+                own,
+                others.find(|other| any_type || own.kind.eq_ignore_ascii_case(&other.kind))?,
+            ))
+        });
+        match pair {
+            None => Self::None,
+            Some((own, other)) if own.manual || other.manual => Self::Manual,
+            Some(_) => Self::Automatic,
+        }
+    }
+}
+
+impl CouplingBlueprint {
+    /// Whether this coupling is never undone: its one connection is a `bar` (spec: `consist.md`,
+    /// rule 18).
+    pub fn is_fixed(&self) -> bool {
+        matches!(&self.connections[..], [only] if only.kind.eq_ignore_ascii_case("bar"))
     }
 }
 

@@ -26,6 +26,8 @@ impl ScenarioProperties {
                 weather: BlueprintId::find(root, "WeatherBlueprint"),
                 weather_extension: BlueprintId::find(root, "WeatherExtensionBlueprint"),
                 rating: root.find_i32("Rating").unwrap_or_default(),
+                engine_class: word("LocoClass"),
+                tags: word("WorkshopTags"),
                 trains: root
                     .objects("FrontEndDriverList")
                     .map(|train| ListedTrain {
@@ -164,6 +166,7 @@ pub(super) fn read_instruction(instruction: View) -> Result<Instruction, Error> 
         success_event: word("SuccessEvent"),
         failure_event: word("FailureEvent"),
         delay_seconds: instruction.find_i32("SecondsDelay").unwrap_or_default(),
+        in_order: instruction.flag("OperationOrder"),
         active: instruction.flag("Active"),
         arrive: read_time(instruction, "ArriveTime")?,
         depart: read_time(instruction, "DepartTime")?,
@@ -197,6 +200,7 @@ pub(super) fn read_target(target: View) -> Result<Target, Error> {
         group_numbers: target.flag("ShowRVNumbersWithGroup"),
         hidden: target.flag("Hidden"),
         picking_up: target.flag("PickingUp"),
+        train_order: target.flag("TrainOrder"),
     })
 }
 

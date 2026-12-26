@@ -73,6 +73,26 @@ fn reads_dual_loco_and_dynamic_brakes() {
 }
 
 #[test]
+fn a_vacuum_brake_is_known_by_its_class() {
+    // The 7F tender's vacuum brake calls itself `eAirSinglePipe`.
+    let read = |class: &str| {
+        let xml = format!(
+            r#"<cBlueprintLoader {HEADER}><Blueprint><cEngineSimBlueprint><EngineSimComponent>
+            <cComponent><SubSystem><cOther><TrainBrakeAssembly><cTrain><BrakeType><{class}>
+              <EquipmentType d:type="cDeltaString">eAirSinglePipe</EquipmentType>
+              <MaxSystemPressure d:type="sFloat32">21</MaxSystemPressure>
+            </{class}></BrakeType></cTrain></TrainBrakeAssembly></cOther></SubSystem></cComponent>
+            </EngineSimComponent></cEngineSimBlueprint></Blueprint></cBlueprintLoader>"#
+        );
+        EngineSimBlueprint::read(xml.as_bytes()).unwrap().brakes
+    };
+    let vacuum = read("cTrainVacuumBrakeDataBlueprint");
+    assert!(vacuum.air.is_none() && vacuum.vacuum.is_some());
+    let air = read("cTrainAirBrakeDataBlueprint");
+    assert!(air.air.is_some() && air.vacuum.is_none());
+}
+
+#[test]
 fn reads_a_bogie() {
     let xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?><cBlueprintLoader {HEADER}><Blueprint><cBogeyBlueprint>

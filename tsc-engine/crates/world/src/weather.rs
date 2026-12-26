@@ -90,8 +90,7 @@ pub struct SilverLiningWeather {
     pub transitions: Vec<SilverLiningTransition>,
     /// Such as `eWeatherTypeRain`.
     pub archetype: String,
-    /// `FogOverrideEnabled`, `FogColour`, `FogEnd`. Read, but no reader of them was found in the
-    /// game (spec: silverlining, Fog), so nothing uses them.
+    /// `FogColour` and `FogEnd` when `FogOverrideEnabled` (spec: silverlining, Fog).
     pub fog_override: Option<(Rgb, f32)>,
     pub terrain_shadows: bool,
     /// `(GMTOffset, DSTOffset)` hours when `TimeZoneOverrideEnabled`.

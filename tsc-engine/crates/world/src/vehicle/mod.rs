@@ -14,6 +14,9 @@ use crate::{BlueprintId, Error};
 mod brakes;
 mod chassis;
 use chassis::*;
+pub use chassis::{Compatibility, matching_connection};
+mod card;
+pub use card::VehicleCard;
 mod driver;
 use driver::*;
 mod engine;
@@ -81,6 +84,8 @@ pub struct VehicleBlueprint {
     /// The sound control each bogie plays (`BogieAudioControlName`), in the form of a
     /// `ProxyName`. Empty for none.
     pub bogie_audio: String,
+    /// The sound control of its couplings (`CouplingAudioControlName`), the same way.
+    pub coupling_audio: String,
     /// How much the cab shuts the outside sound out (`CabOcclusion` of the interior interface).
     pub cab_occlusion: Option<BlueprintId>,
 }
@@ -116,6 +121,25 @@ pub struct CouplingConnection {
     pub coupled: String,
     pub receiving: String,
     pub pivot: CouplingPivot,
+    pub joint: Joint,
+    /// The player joins it by hand; otherwise it joins on contact.
+    pub manual: bool,
+}
+
+/// The slack and the spring between two joined vehicles, by the distance between their pivots.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Joint {
+    /// Metres.
+    pub min: f32,
+    pub max: f32,
+    /// Where the spring pulls to, metres.
+    pub target: f32,
+    /// kN/m; 0 for no spring, and then no damping either.
+    pub spring: f32,
+    /// kN·s/m.
+    pub damping: f32,
+    /// What it breaks at, kN.
+    pub max_force: f32,
 }
 
 /// A coupling (`cCouplingTypeBlueprint`).
@@ -302,6 +326,10 @@ impl VehicleBlueprint {
                     .find_text("BogieAudioControlName")
                     .unwrap_or_default()
                     .to_owned(),
+                coupling_audio: body
+                    .find_text("CouplingAudioControlName")
+                    .unwrap_or_default()
+                    .to_owned(),
                 animations: animations::read(vehicle, vehicle.find("ControlContainerComponent")),
                 mappers: ["StopgoRemapper", "IntermediateRemapper", "ExpertRemapper"]
                     .map(|field| body.find_text(field).unwrap_or_default().to_owned()),
@@ -411,6 +439,8 @@ pub struct DistributorBlueprint {
 pub struct AirBrakeBlueprint {
     /// `EquipmentType` as the game numbers it (`eAirSinglePipe` 2, `eAirTwinPipe` 3, ...), 0 if unknown.
     pub equipment_type: u32,
+    /// The blueprint is of a vacuum brake class; `EquipmentType` does not always agree.
+    pub is_vacuum: bool,
     pub max_force_percent: f32,
     pub control: Option<BrakeControlBlueprint>,
     /// `Handbrake` `MaxForce`, pounds force; 0 without one.
