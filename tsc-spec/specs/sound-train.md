@@ -76,7 +76,7 @@ Disable the proxy, destroy it (its instances stop as when a proxy goes inactive)
      ⌊100·v⌋/100 of the vehicle's four values: the slot 90 object is the rail vehicle's embedded
      `cRailVehicle::cBrakeAudioControllers` (at +0x30, plain storage of four floats; getters slots 0..3
      for those four names in that order, setters slots 4..7). The generic rail-vehicle brake step
-     (0x180c08d00) sets `BrakeAmount` and `TrainBrakeAmount` to the train brake assembly's value
+     (0x180c08d00) sets `BrakeAmount` and `TrainBrakeAmount` to the train brake assembly's force
      over its maximum (a vehicle without one uses the second assembly) and `LocoBrakeAmount` to 0;
      engines and the wheel-slip setter (`WheelSlipAmount`) were not traced to their sources (Q59);
    - `ControlType` = the player profile's option 0 (`cOptions` slot 7 with 0 →
@@ -140,7 +140,8 @@ slot 33), `s` the running sum of lengths before it.
 6. **Couplings**: the coupling with the smallest `|along − pos|` is the live one; if it
    changed, the old one is switched off; the live one is updated.
 7. Derailment, pending coupling / uncoupling (not researched).
-8. Speed and acceleration: `speed` (+0x35C) := consist speed (its slot 15); with `dt`
+8. Speed and acceleration: `speed` (+0x35C) := speed of the vehicle nearest the camera (object `+40`,
+   its `GetSpeed`; not the consist's, see consist.md "Speeds"); with `dt`
    (+0x3A4) the frame time, `Acceleration` (+0x370) := (speed − previous speed) / dt if
    `dt > 0`, else 0.
 9. Sources A gets `DistanceToConsist` := `D`, and `JetFighter` := −1 if the consist is the
@@ -219,8 +220,9 @@ Joints are points running along the train, in metres from the front, kept in a l
   switch time; on reaching 1 the proxy is removed (Q34).
 - **Coupling** (`cAudioConsist::doPendingCoupling` 0x180d32460, `doPendingUncoupling` 0x180d32250): the
   `CouplingState` controller of the chosen coupling's proxy is set to +1 when coupled and -1 when uncoupled
-  (once; it stays there). The pending flags (+0x3A8 couple, +0x3A9 uncouple) and index (+0x3AC) are set
-  elsewhere (not traced).
+  (once; it stays there). The pending flags (+0x3A8 couple, +0x3A9 uncouple) and index (+0x3AC) are set by
+  `cConsistManager::Couple` and `AttemptUncoupling` (consist.md). The proxies come from each vehicle blueprint's
+  `CouplingAudioControlName`: number 0 at the front of the train from the first vehicle, then one behind each vehicle.
 - **Derailment** (`cAudioConsist::vf12`): the consist-wide derailment proxy gets `DerailImpactCount` =
   a counter (+0x390) incremented by `cAudioConsist::onDerailImpact` 0x180d329d0 (slot 6) and once more
   at one other point of `vf5` when a flag (+0xB) is clear.

@@ -105,6 +105,8 @@ How the game's menus are built, how they change screen, and what they ask the ga
     true, which the Scaleform player sets. Otherwise they use built-in dummy data.
 22. The reply to a request (rule 8) takes one boolean argument. The master opens its first screen by
     itself (rule 14), without waiting for `GoToSubMenu`.
+    Frames, panels and many buttons are sprites with a `scale9Grid`, so the player must draw
+    9-slice scaling.
 23. Text such as `$Store` is translated by the player through the game; strings built at run time
     go through `GetLocalisedString(key)` and `GetDynamicString(key, values…)`.
 
@@ -129,6 +131,34 @@ and Era (1024 historic, 2048 heritage, 4096 modern); 0 is "None". Picking a grou
 consists (`GetConsists(group)`), sorted by `consistName`. The route grid then asks
 `RequestRoutes(consist)`, and start and end come from that route and consist.
 
+A metadata entry (`cBlueprintGroupMetaDataEntry`) holds `BrowseFiltering`, `GroupDisplayName`,
+`ThumbnailTexture` and the `BlueprintID` of one rail vehicle (seen in the shipped files).
+
+**How `FilterTags` of a loco group is built** (`cQuickDriveLocoGroup` constructor). It is OR-ed over the
+group's consists (those with flag 8 at consist `+0x44`, a group name, and `+0x48 > -1`).
+- Type, from the consist's engine type: 0 gives 128 (steam), 2 gives 512 (electric), any other 256 (diesel).
+- Continent and Era come from the pack's metadata blueprints (`cMetadataBlueprint` files in `PreLoad`):
+  the `BrowseFiltering` booleans of a `cBlueprintGroupMetaDataEntry`. The entry is found by the consist's
+  blueprint ID (provider, product, path), ignoring case.
+
+| Boolean | Bit | Boolean | Bit |
+|---|---|---|---|
+| `Africa` | 0x1 | `Historic` | 0x400 |
+| `Asia` | 0x2 | `Heritage` | 0x800 |
+| `Australia` | 0x4 | `Modern` | 0x1000 |
+| `Europe` | 0x8 | `Plains` | 0x2000 |
+| `NorthAmerica` | 0x10 | `Mountains` | 0x4000 |
+| `SouthAmerica` | 0x20 | `Urban` | 0x8000 |
+| | | `Countryside` | 0x10000 |
+
+  The last four have no drop-down, and their bits assume the fields are read in XML order.
+- Metadata with none of `Historic`, `Heritage`, `Modern` set counts as all three. No continent set gives
+  no continent bit.
+- A consist without metadata, or a custom one (flag 0x10), adds 0x1C40 (all eras and "other" 64).
+- Only the first consist of a group that has metadata adds its metadata bits.
+- With metadata, the group's name is the entry's `GroupDisplayName`, and its picture and crop come from
+  `ThumbnailTexture`. Entries with the same display name are one group.
+
 ### Scenario lists
 Career, Standard and Free Roam (`DriverTabData`) list scenarios from `GetScenarioDetails`, with
 `scenarioName`, `routeName`, `duration`, `difficulty`, `description`, `hours`, `mins`, `season`,
@@ -138,8 +168,102 @@ Column headers sort it (name, driver's loco `locoName`, numeric `duration`, comp
 ascending or descending; within that, rows are grouped by `routeName`, or by `locoGroup` when
 the list is filtered to a route. Favourites come first.
 
+The scenario type is the scenario's class (`eScenarioClasses`): 0 free roam, 1 standard, 2 timetable,
+3 career, 4 tutorial, 5 template, 6 relay, 7 invalid (the default of a database record). So classes 4 to 7
+are on none of the three lists. `SearchScenarios` matches the class exactly and leaves out provider `TSA`;
+`SearchTutorialScenarios` ignores the class and returns only `TSA` content.
+
+Template scenarios are the sources of Quick Drive. The scenario generated from one and driven has class 1.
+
 Season, shown values: 1 spring, 2 summer, 3 autumn, 4 winter. Weather, shown values: 1 clear,
 2 cloudy, 3 foggy, 4 rain, 5 stormy, 6 overcast, 7 cloudy snow.
+
+The shapes below are from the ActionScript and have run in `menu-ui`:
+
+| Call | Arguments and result |
+|---|---|
+| `QueryScenarios` | route GUID, loco blueprint path, provider, product, scenario type, add-on; empty or -1 for any. Returns scenario IDs. |
+| `GetScenarioDetails(id)` | `routeName`, `routeID`, `routeGUID`, `scenarioName`, `scenarioID`, `description`, `duration` (minutes), `difficulty`, `flags`, `dlcID`, `hours`, `mins`, `weather` (0 clear), `season`, `completion`, `score`, `workshopTag`, `workshopFlags`, `locoID`, `clonedDLC`, `favouriteIndex`. `difficulty` and `season` are the database field + 1 |
+| `GetAttachedScenarioAssets(id)` | `locos` (`locoThumb`, `locoName`, `locoBPID`, `locoProviderID`, `locoProductID`, `locoGroupName`, `locoGroupThumb`, `locoFilterFlags`, `locoXML`) and `route` (`routeGUID`, `routeName`, `routeThumb`, `routeFilterFlags`) |
+| `GetRoutes` (Build) | objects with `Name`, `ID` |
+| `GetRouteBuildDetails(id)` | `author`, `filepath`, `image`, `lat`, `long` |
+| `GetScenarioBuildDetails(id)` | `name`, `id`, `author`, `filepath`, `type` |
+| `QueryDLCList` | type (1 route, 2 loco), then filters. Returns add-on numbers. |
+| `GetDLCDetails(n)` | array: title, thumbnail, flags, tag, initial price, final price, discount, owned, promotion, invisible, buyable, related, promotion foreground, background |
+| `RequestImageLoad(file, callback)` | true if the movie may load the file at once |
+
+### Weather numbers
+
+`GetWeatherBlueprintForType`: 0 clear, 1 overcast, 2 rain, 3 storm, 4 cloudy, 5 foggy, 6 snow (not the
+order Quick Drive shows). Blueprints are in `Kuju/RailSimulatorCore/Weather`: `SL_*` with dynamic
+clouds, else `RW_Night_*` at night and `RW_*` by day.
+
+### Academy
+
+- `QueryTSAScenarios(engine blueprint, product, provider, tag)`; the original lists only provider `TSA`.
+- The movie groups lessons by `workshopTag`: `tsa_controls`, `tsa_driving`, `tsa_objectives`,
+  `tsa_safety`, `tsa_signalling`. A null tag makes it throw.
+- `GetTrainType`: 1 electric, 2 diesel, 3 steam.
+
+### Consist editor
+
+From the ActionScript, and run in `menu-ui`:
+
+| Call | Arguments and result |
+|---|---|
+| `BeginUpdateDatabase`, `GetUpdateDatabaseProgress` | start the vehicle search; its progress |
+| `GetRailVehicleNames(type)`, `GetRailVehicle(type, index)` | the list, and one vehicle |
+| `CanRailVehiclesCouple` | provider, product, ID, flipped; twice |
+| `SaveConsist` | returns a list of errors; empty if saved |
+| `ReplacePreviewImage` | provider, product, ID, width, height, reverse, target picture |
+| `RequestLivePreviewImage` | the game answers with `root.replaceLiveImage()`, no arguments |
+| `ReplaceLivePreviewImage(target)`, `RotateLivePreview(20, 0, radians, 0.31416)` | the large picture |
+
+Also `CreateEditorConsist`, `GetCustomConsists`, `DeleteConsist`, `IsConsistNameUnique`,
+`RequestPreviewImage`. The Save button is enabled only once the name has been edited.
+
+### Option numbers
+
+The settings movie names options by number. Their fields in `Content/PlayerProfiles.bin`:
+
+0 `GameplayControlMethod`, 2 `GameplayScored`, 3 `GameplayNavigationBoards`, 4 `GameplayUserHints`,
+5 `GameplayCouplingOverride`, 6 `GameplayAutoFireman`, 7 `GameplayScenarioAlert`, 8
+`GameplayFreeRoamAI`, 9 `GameplayAutoCoupling`, 10 `GameplayScenarioMarker`, 11
+`GameplayTrainJumpAlert`, 12 `GameplayPassengerCharacters`, 13 `GameplayLanguageDialogDismissed`, 14
+`GameplayExceedPermissibleBrakes`, 15 `GameplayExitOnSPAD`, 16 `GameplayShowWarningIcons`, 17
+`GameplayHUDState`, 18 `GameplayHUDOpacity`, 19 `GameplayPauseMessages`, 20 `ShowVideo`, 21
+`GraphicsBrightness`, 22 `DetailHighDetailShadows`, 23 `DetailParticles`, 24
+`DetailPassengerCharacters`, 25 `DetailLowDetailShadows`, 26 `DetailViewDistance`, 27 `DetailWater`,
+28 `DetailProceduralFlora`, 29 `DetailObjectLOD`, 30 `DetailShadowQuality`, 31
+`DetailTerrainTexture`, 32 `DetailObjectTexture`, 33 `DetailShaders`, 35 `DetailPostProcessingBL`,
+36 `DetailPostProcessingDOF`, 37 `DetailHeadLightFlares`, 38 `LegacyShader`, 39 `MasterDetail`, 40
+`ScreenResX`, 41 `ScreenResY`, 42 `ScreenLayout`, 43 `FullScreen`, 44 `Antialiasing`, 45
+`TextureFiltering`, 46 `TSXEnabled`, 47 `SoundMasterVolume`, 48 `SoundAmbientVolume`, 49 `SoundEAX`,
+50 `SoftwareMixing`, 51 `BackgroundMusic`, 52 `ControllerType`, 53 `ControllerSensitivity`, 54
+`ControllerInvertY`, 55 `ControllerVibration`, 56 `DynamicCloudsEnabled`, 57 `SSAOEnabled`, 58
+`CamDofLevel`, 59 `CamMotionBlurEnabled`, 60 `AmbientLevel`, 61 `ContrastLevel`, 62 `LightLevel`, 63
+`FOV`, 64 `BloomLevel`.
+
+5 lets any two types of coupling join, 9 joins on contact those that otherwise wait for the player (consist.md, rules 16 and 17).
+
+### Player record
+
+- Experience is the Steam statistic `experience`. Level = floor((sqrt(5625 + 300 XP) - 75) / 150);
+  level n starts at 75 n (n + 1) XP.
+- `GetPlayerDetails`: array of name (Steam persona), avatar, unused, XP, level, bronze, silver and
+  gold medals.
+- `GetScenariosPlayed`: array of played, succeeded and authored by the player.
+- `GetTotalDistanceTravelled` sums float statistics, shown as miles; they are
+  `loco.<name>.DistanceTravelled.<unit>` (and `sce.<GUID>...`, `dlc.<id>...`).
+- `GetScenarioDetails` `completion`: 0 not played, 1 failed, 3 plus medals if succeeded.
+- `QueryAchievements(which, oldestFirst, prefix?)`: which 0 all, 1 unlocked, 2 locked; hidden ones
+  are left out; sorted by unlock time. Returns indices.
+- `GetAchievementDetails(i)`: array of name, description, picture, global percentage, hidden,
+  unlocked, unlock time.
+- Medal totals are `BronzeMedals` etc. of `cScenarioDatabase` in `Content/SDBCache.bin`; each
+  `sSDScenario` there has `Completion`, `Score` and `MedalsAwarded`.
+
+`en.lan` keys carry an `rs_txt_` prefix that the movies' `$KEY` texts leave out, and have underscores where the texts may have spaces.
 
 `GetPlayerDetails` is read as an array whose items 3 and 4 are XP and level.
 
@@ -180,6 +304,9 @@ DTL_IsEnabled, DTL_IsRegEnabled, DTL_IsLoggedIn, DTL_IsInitialised, DTL_Initiali
 ## IDA references
 | Rule | Function | Address | What is there |
 |---|---|---|---|
+| Player record | `ScaleformAPI::GetPlayerDetails` | 0x180EA6890 | What the array holds. |
+| Player record | `ScaleformAPI::GetScenariosPlayed` | 0x180EA5C20 | The three counts. |
+| Player record | `cCareerModel::GetLevelForXP`, `cCareerModel::GetXPForLevel` | 0x180C67210, 0x180C67270 | Level from XP, XP from level. |
 | 2 | `kWin::cGameDesktop::createAllDialogs` | 0x180D74C20 | Every dialog class name. |
 | 3 | `kWin::ShowSubMenu` | 0x180E56540 | Loads the master movie, calls `root.GoToSubMenu`. |
 | 3 | `kWin::cScreenFrontEndBase::vf94` | 0x180FCDA50 | Goes to the home screen. |
@@ -198,9 +325,16 @@ DTL_IsEnabled, DTL_IsRegEnabled, DTL_IsLoggedIn, DTL_IsInitialised, DTL_Initiali
 | 12 | `kWin::ShowPostScenarioSubMenu` | 0x180E57100 | Debrief parameters. |
 | 12 | `kWin::ShowQuickDriveErrorSubMenu` | 0x180D7AAF0 | |
 | 12 | `kWin::ShowStoreSubMenu` | 0x180E56750 | |
+| Filter tags | `cQuickDriveLocoGroup` constructor | 0x180CE2A50 | Group `+0x18`. |
+| Filter tags | `cMetadataVisitor::getBrowseFilterTags`, `cMetadataDatabase::vf8` | 0x180819840, 0x180818DB0 | Booleans to bits; lookup by ID. |
+| Scenario lists | `eScenarioClasses` name table | 0x181621168 | Record class at `+0x40`, properties `+0x2B0`. |
+| Scenario lists | `ScaleformAPI::SearchScenarios`, `SearchTutorialScenarios` | 0x180E9E800, 0x180EB4960 | |
+| Scenario lists | `cScenarioDatabase::addQuickDriveTemplate` | 0x180CCA3C0 | Class 5 only. |
+| Scenario lists | `cQuickDriveManager::vf29` | 0x180CD7140 | Sets class 1 on the generated scenario. |
+| Scenario lists | `ScaleformAPI::GetScenarioDetails` | 0x180E9EBD0 | |
+| Weather numbers | `cWeatherController::GetWeatherBlueprintForType` | 0x1809AF2B0 | |
 
 ## Open questions
-- Return shapes of `SearchScenarios` and `GetScenarioDetails`. The quick drive shapes above are not
-  checked against the game's handlers in IDA.
+- The call shapes above are not checked against the game's handlers in IDA.
 - Not yet read: the Build, Collection, Store, Live, TSA and settings movies beyond their navigation.
 - What happens from start-up to the master movie; the in-drive menus (pause, options).

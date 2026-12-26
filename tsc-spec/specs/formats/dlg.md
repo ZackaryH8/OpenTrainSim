@@ -10,10 +10,10 @@ Position and contents of older dialogs, screens and flyouts. Newer menus use Fla
 ## `.dlg`, what is known (little-endian)
 1. u8 = 1, u32 design width, u32 design height: 640 × 480 in 271 files, 1024 × 768
    in one.
-2. Two bytes: flag, and a number that varies from 2 to 4 (4 with the first flag 0,
-   usually).
+2. u8 version, 2 to 4. Version 4 has a u8 after it, and versions 3 and 4 then an i32 (−1 in `TaskList.dlg`).
 3. Layout name: u16 length + text. It equals the file name in about 40 % of files.
 4. A control count, window settings, then the controls.
+5. An `XDOC` (rich text) record is its version, a u8, then the common control part.
 
 Each control carries a four-letter type stored reversed:
 

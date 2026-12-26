@@ -11,9 +11,9 @@ Keep "Open questions" short; details live in the spec file.
 | Lua API surface (catalogue) | draft | specs/lua-api/README.md | 177 names; args/returns from public docs for most; the 52 without one were read in IDA (unconfirmed by captures). 13 of 18 object types and all 5 `SysCall` managers traced (S02). |
 | Controls & control values | draft | specs/controls.md | `ApplyToConsist`, analogue input, defaults of controls without a cab element? |
 | Train physics (traction, resistance, adhesion) | draft | specs/physics.md | Electric traction, resistance and gradient traced (T07, T08, T13, T14); adhesion and diesel static only. Small force loss on the Class 166 unexplained. Slip onset? |
-| Brakes (air, vacuum, dynamic) | draft (all kinds but steam from IDA; air first car checked against captures) | specs/brakes.md | Followers and other kinds unchecked; gauge writers; steam brake |
+| Brakes (air, vacuum, dynamic) | draft (all kinds but steam from IDA; air first car checked against captures) | specs/brakes.md | No capture of followers (the application grows along the train), vacuum, dual or loco brakes; gauge writers; steam brake |
 | Steam simulation | none | specs/steam.md | — |
-| Consist, coupling & consist messages | draft (bogie and body placement, vehicle numbering); stub otherwise | specs/consist.md | How axle followers move with the PhysX bodies; coupling, reversing; message delivery order and direction? |
+| Consist, coupling & consist messages | draft (bogie and body placement, follower movement, coupling, uncoupling, collisions, reversing, vehicle numbering) | specs/consist.md | Coupling not captured; message delivery order and direction? |
 | Signalling & signal scripts | draft | specs/signalling.md | One Quick Drive capture. Plate text, GetId and OnConsistPass facing read in IDA. 10/11 unseen at run time; link speed unit; approach control values. |
 | Level crossings | draft | specs/level-crossings.md | When `SetState` is called; road traffic; no capture with a train near. |
 | Track, routing & junctions | stub | specs/track.md | Class survey and script queries for limits and curvature done. Follower overrides, node ribbon choice, which dispatcher runs, how consists use followers. |
@@ -21,7 +21,7 @@ Keep "Open questions" short; details live in the spec file.
 | AI traffic | none | specs/ai-traffic.md | — |
 | Time, weather & environment | draft | specs/environment.md | Lighting, weather changes and legacy fog done. SilverLining atmosphere model and fog, sky drawing; no capture. |
 | SilverLining integration | draft | specs/silverlining.md | Colour model equations, cloud drawing, fog override use. |
-| Lights (lamps, headlights, glare) | draft | specs/lights.md | Blueprint fields known; falloff, cone angles, glare and night switching are our own design (Q93–Q96). |
+| Lights (lamps, headlights, glare) | draft | specs/lights.md | Lamp falloff, cones, night flag, head/tail lights, glare and lens ghosts from IDA; not compared with a capture (Q94, Q113). |
 | Terrain drawing (ground textures) | draft | specs/terrain.md | Triangle diagonal? Detail and distant textures. |
 | Antialiasing (FXAA, MSAA, SSAA) | draft (static) | specs/antialiasing.md | HUD order; not checked against the running game. |
 | Animation, nodes & cab display | draft | specs/animation.md | — |
@@ -29,6 +29,7 @@ Keep "Open questions" short; details live in the spec file.
 | Camera & input | draft (every player camera read statically) | specs/camera-input.md | Base FOV; cinematic, untethered and derailment cameras; nothing checked against a capture. |
 | Cab mouse input (click, drag, hover) | draft (static) | specs/cab-input.md | Does a drag skip `OnControlValueChange`? Ray origin matrix not traced to the camera. |
 | Route map (full-screen 2D map) | draft (static) | specs/route-map.md | Hide conditions of mileposts and signals; nothing checked against a capture. |
+| Task list and action buttons (F1) | draft (static) | specs/task-list.md | Scaling, long briefings, a time offset; nothing checked against a capture. |
 | Front-end menus (Scaleform) | draft (screen flow and call API; static) | specs/menus.md | Return shapes of scenario and quick drive queries; in-drive menus. |
 | Save / load | none | specs/save-load.md | — |
 | SERZ container (`.bin` and most data) | draft | specs/serz.md | Game's reaction to bad files? |

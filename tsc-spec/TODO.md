@@ -27,7 +27,7 @@ Skip editor and render classes (`*Editing`, `*Renderer`, `*Gizmo`, `*Save`, `kWi
 ## Follow-ups
 
 - C01: capture a Class 166 throttle drag (`OnControlValueChange`?); trace who calls `cControlContainer::SetCabTransforms`
-- E10: how axle followers move with the PhysX bodies; coupling and reversing → consist.md
+- E10: capture a coupling and an uncoupling (speeds, pivot gap) → consist.md
 - S01: repeat the Lua probe in a signal and a scenario script; find where errors are reported
 - Lua API: capture to check the statically read specs: `OnConsistApproach`, `GetControlTargetValue`, sub-component `Get`
 - Track queries: which consist flag picks the secondary limit → track.md

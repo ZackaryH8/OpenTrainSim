@@ -1,0 +1,119 @@
+# Task list and action buttons (F1 while driving)
+
+Status: draft (static; not checked against the running game)
+Related Lua API: none
+Evidence: IDA, the stock `Drive Mode.xml`, `Dialogs/TaskList.dlg`, `TaskListItem.dlg`, `ContextualIcons.dlg`, `en.lan`. No trace.
+
+## Purpose
+F1 opens two windows over the drive: at the top left the scenario's name, briefing and tasks (the stopping pattern with
+its times), at the top right buttons for what can be done now. The drive goes on under them.
+
+## Inputs
+| Input | Units | Range | Source |
+|---|---|---|---|
+| Key | | F1 pressed, no Shift | `Drive Mode.xml`, event `DialogAssignment` |
+| Name, briefing | text | | scenario properties; the briefing in the player's language, else English |
+| Targets | | | the driver's active instructions (formats/bin-scenario.md) |
+| Target state | enum | 2 arrived, 3 stopped, 4 loading, 5 succeeded, 6 failed | `cDriverInstructionTarget::getState` |
+
+The event is named after `Dialogs/DialogAssignment.dlg` (tabs Description, Assignments, Controls). That dialog is still
+loaded, but the key does not open it.
+
+## Behaviour
+
+### Opening
+1. The key and the Close button (id 103) show or hide both windows together. When shown, the keyboard goes to the list if it
+   has rows, else to the buttons if one is enabled.
+2. The map and the pause windows hide them and bring them back when closed.
+
+### Left window
+3. `TaskList.dlg` is 320 × 546 px. From the top: the name (font 4, dots if too long), "Briefing" (font 14), the briefing
+   (font 2, wrapped to 288), a line, "Task List" (font 14), the list. The briefing is as high as its text; all below
+   moves with it, and the list gets what is left of 413 px.
+4. Every target that is neither `Waypoint` nor `Hidden` has a numbered row, with these differences from the map's list
+   (route-map.md): several targets of one `PickUpFuelOrFreight` at the same entity with the same `PickingUp` are one row
+   that says " (xN) ", N counting all of them. It is ticked once none is left.
+5. A row is 256 px wide and as high as its text + 5, at least 44: number (font 6), sentence (184 px wide), and a tick or
+   cross (19 × 19, alpha 60/128) once it succeeded or failed.
+6. The sentence has the map's words in white, font 4, with the place in (.9, .71, 0). Once over it is all grey .25 in font 3
+   and the number is grey .4.
+7. A `Timetabled` target ends with "Arr HH:MM Dep HH:MM". Departure is scenario start + `DueTime`, arrival is `Duration`
+   earlier, both mod 86 400 s. Formats: `RS_TXT_WINDOWSMANAGER_DIALOGASSIGNMENTDETAILS_ARRIVALTIMES`, `…_DEPARTURETIMES`.
+8. The current target's row is selected. The list is made again when the driver or the current target changes.
+9. Clicking a row: with the map open, the map goes there. Else the label in the world (name and distance) marks that
+   target in place of the current one until it succeeds or fails.
+
+### Buttons
+10. 80 × 80 px each in a column with room for 6, pictures from `2013_ui_HUD_Action_Icons` (cells of 80 px, 85 px apart,
+    from 3 px). A disabled one has half the alpha. Words are `RS_TXT_CTXT_*`.
+
+| No. | Words | Cell (column, row) | Does |
+|---|---|---|---|
+| 0 | `NONE` | 0, 0 | nothing |
+| 1 | `LOAD_PASSENGERS` | 2, 0 | loads |
+| 2 | `LOAD_FREIGHT` | 3, 0 | loads |
+| 3 | `UNLOAD_FREIGHT` | 4, 0 | unloads |
+| 4, 5 | `REQUEST_SPAD_AHEAD`, `_BEHIND` | 5, 0; 0, 1 | asks to pass the signal at danger |
+| 6 | `COUPLE_WAGONS` | 1, 1 | manual couple |
+| 7 | `UNCOUPLE_WAGONS` | 2, 1 | uncouples |
+| 8, 9 | `SWITCH_JUNCTION_AHEAD`, `_BEHIND` | 3, 1; 4, 1 | switches the points |
+| 10 | `CYCLE_CABS` | 3, 3 | goes to the next cab |
+| 11 | `STOP_AT_DESTINATION` ("Wait") | 1, 3 | nothing |
+| 12 | `LOAD_FUEL` | 1, 2 | loads |
+
+11. First comes the current target's job, while its state is 2 to 4:
+    - passengers: 1, enabled in state 3;
+    - a stop that is no waypoint and has `MinSpeed` 0: 11, never enabled;
+    - freight: 2 or 3, or 12 for coal, diesel and water; enabled in state 3;
+    - `AddToFront`, `AddToBack`: 6, enabled with a vehicle to couple to. `Marshall`: 7, enabled in state 2.
+      `DropOffRailVehicle`: 7, enabled.
+    - A coupling job goes on while the train moves, so its state changes without a stop: 3 is not used, 2 is "reached" (rule 16).
+12. Then what a free roam scenario offers to load or couple. If there is still nothing, 0, disabled.
+13. Always after those: 4 and 5, enabled if the next signal that way within 250 m is at stop (basic state 2, pro state 3);
+    8 and 9, enabled if there are points that way within 250 m that are not locked; 10, enabled below 0.1 m/s if the train
+    has another cab.
+
+### When a coupling job is done
+`cConsistOperations`, checked each update. "Listed" are the vehicle numbers of a target.
+14. The targets of an instruction are looked at from the last to the first. With `OperationOrder` only the current one counts, one
+    after another; else they can be done in any order. One is done once its condition has held for 1 s more.
+15. The consist that holds the first listed vehicle is taken, then by operation:
+    - `Marshall`: it has exactly the listed vehicles. With `TrainOrder` each is at its place in the list, or all are the other way round.
+    - `AddToFront`, `AddToBack`: it is the driver's. Counted from that end of the train towards the driver's vehicle, all listed are there;
+      with `TrainOrder` in the order of the list or the other way round. Front and back are as the driver faces; if the driven vehicle
+      has only one cab, either end will do. In front, the vehicles of a `Marshall` target already done count as well.
+    - `DropOffRailVehicle`: every listed vehicle exists, in a consist that is not the driver's, at the place.
+16. **At the place**: at least half the listed vehicles (rounded down, never below one) have every bogie on the target's marker.
+    State 2 is a train made up as asked but not at the place, or for a drop-off, all listed vehicles still in the driver's train.
+17. A coupling job only fails by being too late for a `Timetabled` target.
+
+## Timing
+Every frame while shown. The drive is not paused.
+
+## Edge cases
+- A scenario with no driver instructions has the name and briefing and an empty list.
+
+## IDA references
+| Rule | Function | Address | What is there |
+|---|---|---|---|
+| 1 | `kWin::cDriverInterface::toggleTaskList` | 0x180DBEDA0 | |
+| 2 | `cScreenDrive::showModal` | 0x180D97290 | case 1 |
+| 4–8 | `kWin::cTaskList::rebuildList` | 0x180F3A6F0 | |
+| 6, 7 | (unnamed), `addSentenceOneName`, `addSentenceTwoNames` | 0x180F3B650, 0x180F3CB20, 0x180F3CEC0 | sentence, times |
+| 6 | `cTextElement::vf8` | 0x18114C440 | colours are stored B, G, R, A |
+| 9 | `kWin::cTaskList::showTargetOfLink`, `cInteractiveDriverOverlay::setTarget`, `drawTarget` | 0x180F3B1D0, 0x180F05510, 0x180F05530 | |
+| 10 | `kWin::cContextSensitiveMenu::rebuildIcons` | 0x180F3E820 | |
+| 11–13 | `kWin::cContextSensitiveMenu::collectActions` | 0x180F3EAE0 | |
+| 13 | `findJunction`, `isSignalAtDanger`, `canCycleCab` | 0x180F3FD10, 0x180F408D0, 0x180F40CC0 | |
+| 10 | `kWin::cContextSensitiveMenu::runAction` | 0x180F3FB20 | |
+| 14 | `cConsistOperations::UpdateTargets`, `UpdateTarget`, `CheckTarget` | 0x1808C4250, 0x1808C29F0, 0x1808C30B0 | |
+| 15 | `cConsistOperations::IsConsistMarshalled`, `IsVehicleAtTargetIndex` | 0x1808C4770, 0x1808C3FB0 | |
+| 15 | `cConsistOperations::AreVehiclesInFrontOfDriver`, `AreVehiclesBehindDriver`, `IsInMarshalledTarget` | 0x1808C4F30, 0x1808C5100, 0x1808C52C0 | only the first asks the third |
+| 15 | `cConsistOperations::AreVehiclesDroppedOff`, `cConsist::ContainsRailVehicle` | 0x1808C49C0, 0x180C26A00 | |
+| 16 | `cConsist::IsAtDestination` | 0x180C26120 | |
+| — | `cDriverInstructionTarget::getState`, `setState`, `getRailVehicleNumbers` | 0x1808A1CE0, 0x1808A1B20, 0x1808A1EF0 | |
+
+## Open questions
+- The scenario manager adds an offset to the times of rule 7; what sets it was not followed.
+- How the windows scale with the screen, and what a briefing too long for the window does.
+- The texts have colour 0 in their dialogs; taken as white.

@@ -22,6 +22,8 @@ Subsystem: [physics](../physics.md)
 ## Behaviour
 Returns the mean change of consist speed per second over the last 5 ticks. All vehicles of the
 train return the same value and sign, whichever way they face.
+The speed is the consist driver's (consist.md "Speeds"). Without a driver, the last value is kept
+(*static*; it also updates only in vehicle mode 32).
 
 ## Timing
 Any time. Updated once per running tick.

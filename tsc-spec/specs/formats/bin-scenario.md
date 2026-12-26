@@ -115,8 +115,8 @@ Evidence: static analysis in IDA (2026-12-22). Field offsets are those of the cl
 * **Q80, cargo and consist operations.** `cPickUpFuelOrFreight::RuntimeUpdate` 0x1808C6750 does not just wait: in its
   loading state it walks the consist's vehicles and compares each load/tank state with `PickingUp`, so it completes
   when the cargo has actually been moved. `cConsistOperations` is handled in `cDriver::OnDestinationReached` only for AI
-  (instruction type 8; target `Operation` (+0x24) 2 or 3 calls `sub_1808B99D0`, 4 calls `sub_1808B93E0`; anything else asserts "Unsupported AI consist op"). Not read for
-  the player: **unsettled**, stopping and waiting is a fair approximation.
+  through these calls (instruction type 8; target `Operation` (+0x24) 2 or 3 calls `sub_1808B99D0`, 4 calls `sub_1808B93E0`; anything else asserts "Unsupported AI consist op"). For the player they are
+  done once the vehicles really are where they belong: task-list.md, "When a coupling job is done".
 * **Q79, controls at takeover.** `cControlContainer` is serialized in `Scenario.bin` with only `Time`, `FrameTime` and
   `CabEndWithKey` (class dictionary), no reverser reset on takeover was found (the reverser strings are used by the engine
   simulation 0x180BEC830.., the controller remappers 0x180C40EA0 and the HUD only). Nothing contradicts "blueprint

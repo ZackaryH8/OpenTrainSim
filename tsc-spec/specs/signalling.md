@@ -50,7 +50,8 @@ Route (`Networks/Tracks.bin`):
   strings is non-empty, `WriteSignalText` (0x180AE4FC0) writes on the signal's own scenery render: `ClientData` alone as
   the primary text when it is non-empty, else `Area` as primary and `Number` as secondary. Otherwise nothing is written,
   and the plate stays blank (see [SetText](lua-api/SetText.md): a model's text starts as empty, every digits group
-  hidden). A speed sign (`cSpeedLimitHolder` at component `+112`) gets its primary and secondary limits as `%d` instead
+  hidden). The text goes only to a renderer of the signal's own entity, never to a child blueprint's: a plate
+  that is a child stays blank unless a script writes it (`Call("Child:SetText", …)`). Speed signs do the same. A speed sign (`cSpeedLimitHolder` at component `+112`) gets its primary and secondary limits as `%d` instead
   (`WriteSpeedSignText` 0x180AE5FD0, limits from `cSpeedLimitHolder::GetSpeedLimit` 0x180B4A8C0). A plain speed sign
   (`cSpeedLimitSignComponent`, holder at `+72`) does the same at load (`cSpeedLimitSignComponent::WriteSpeedSignText`
   0x180B03210). **The limits** are the track's where the sign's property stands (`cTrackRibbon::GetSpeedLimitAt`
@@ -238,7 +239,7 @@ The numbers and the senders are IDA facts. The mapping of 0, 1 and 3 to the SDK 
 not confirmed. The names come from memory of the SDK, not from a document checked in this pass.
 
 **10 and 11 are about trains appearing and disappearing, not moving.** `vf89` (10) is called when a consist is created,
-spawned (`cScenarioManager::placeConsistAtSpawn`) or coupled/uncoupled (`cConsistManager`), `vf90` (11) before
+spawned (`cScenarioManager::placeConsistAtSpawn`) or coupled/uncoupled (`cConsistManager`; consist.md, rules 17 and 18), `vf90` (11) before
 coupling/uncoupling or removal. `vf111` (1 and 3) is called by the consist manager (`vf62`).
 
 **Which links (`vf89`, `vf90`, `vf111`, same shape).** Two walks, one from each end of the consist, going through it and on.
@@ -394,6 +395,7 @@ IDB names are used where they exist; the `sub_` ones listed here were renamed in
 | Consist walk step | `cConsist::FindNextSignalLink` | 0x180C37170 | next link of a facing |
 | Enum tables | JunctionType, ControlMode | 0x181620568 | 24-byte rows: name pointer, value |
 | Plate text | `Network::cSignalComponent::WriteSignalText`, `WriteSignalTextTask` | 0x180AE4FC0, 0x180AE98F0 | ClientData, else Area / Number, to the own render's Primary/SecondaryText |
+| Plate text | `cEntity::QueryInterface`, `cSceneryRender::SetText` | 0x1806F9B00, 0x1808E6910 | own entity and components only; text is not passed on |
 | Speed sign text | `Network::cSignalComponent::WriteSpeedSignText`, `Network::cSpeedLimitHolder::GetSpeedLimit` | 0x180AE5FD0, 0x180B4A8C0 | primary/secondary limits written as `%d` |
 | `GetId` | `Network::cSignalComponent::Lua_GetId` | 0x180AE8A00 | Area `+136` then Number `+144` |
 | Limited to yellow | `Network::cSignalComponent::Lua_GetLinkLimitedToYellow` | 0x180AE8030 | record `+16`, pushed as an integer |

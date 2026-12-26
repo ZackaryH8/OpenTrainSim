@@ -156,6 +156,8 @@ Wherever `IncreaseControlStart/Stop`, `DecreaseControlStart/Stop` and `ToggleCon
    `class66_mapper_expert.bin`. `US_Expert.bin` also calls itself `Default_Expert`; which of the two wins is not settled.
 2. `<name>_<two letters>` is tried first, then `<name>`. The letters are the first two of a text a DLL returns,
    probably the language; no installed mapper has such a name.
+   A vehicle that names none for the player's level gets `Default_StopGo`, `Default_Intermediate` or `Default_Expert`
+   (`getInputMapperName`, 0x180d997f0), as the stock Class 47 does.
 3. An entry fires when its device, button state (down or up), button and modifiers all match (`cInputMapper::vf7`,
    0x180884940). The modifiers are those held at that moment, for a release as for a press: a button that springs
    back with `ButtonUp` + `DecreaseControlStart` on Shift+P needs Shift still held.

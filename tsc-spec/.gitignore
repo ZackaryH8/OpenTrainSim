@@ -17,3 +17,4 @@ tools/tq/target/
 tools/hook/target/
 # Contains internal layouts of the game
 tools/hook/selftest/
+tools/junction-rows/raw/

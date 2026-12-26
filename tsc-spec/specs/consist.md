@@ -1,9 +1,8 @@
 # Consist and followers
 
-Status: draft (bogie and body placement, vehicle numbering); stub for the rest
+Status: draft (bogie and body placement, follower movement, coupling, uncoupling, collisions, reversing, vehicle numbering)
 Related Lua API: GetConsistLength, GetConsistType, SendConsistMessage (specs/lua-api/)
-Evidence: static analysis in IDA only (2026-12-20; bogie placement 2026-12-21). Nothing traced. Answers G05 in part: the question "one follower per what?" is
-answered for the data model, not for how the physics moves the vehicles.
+Evidence: static analysis in IDA only (2026-12-20; bogie placement 2026-12-21; movement, coupling and reversing 2026-12-25; uncoupling, collisions and what the player does 2026-12-26). Nothing traced.
 
 ## Purpose
 A consist is a train: an ordered list of rail vehicles on the track. This page records how the game ties a consist to the
@@ -71,9 +70,9 @@ network, because the engine has to choose between one follower per vehicle, per 
      the bogie's physics forward, only if it exceeds 0.005 rad.
    - Wheel supports: `cPhysicalConsist::SetWheelSupportFromTrack` puts each axle's kinematic support at that axle's own track
      follower: forward = track tangent, rolled by the track's cant (negated when the follower faces against the ribbon).
-     `physWheel_checkOffTrack` flags the vehicle for resync when the support is more than 0.5 m sideways from the follower.
+     The followers themselves are moved by rule 10.
 9. **Geometric path** (`cRailVehicle::CalculateWorldPosition`, slot 75; callers are virtual and not traced, probably vehicles
-   not in a physics consist). It needs no physics and is the one to copy:
+   not in a physics consist; see rule 11). It needs no physics and is the one to copy:
 
    **Bogie** (`cBogey::CalculateWorldPosition`, slot 36). Let `a_f`, `a_r` be the world positions of the first and last axle's
    track followers (track centre line), `o_r` the last axle's `HorizontalOffset`, `c_f`, `c_r` their cant angles (sign as rule 8).
@@ -96,6 +95,130 @@ network, because the engine has to choose between one follower per vehicle, per 
      origin `O = P_f − (p_0 + k_0)·D`.
    - The model matrix is only rewritten if an element changed by more than 1e-4.
    - So the model origin sits at railhead height (+0.00875 m), and `BogeyPivotY` plays no part.
+
+## Moving the followers
+
+*Static (IDA, 2026-12-25).*
+
+10. **In the physics consist** the track follows the wheels, not the other way round. Each physics step, for every bogie and then
+    every axle, with `p` the position PhysX gave it, `f` its follower's position and `t` the follower's tangent:
+    - the follower moves by `s = (p − f) · t` along the track;
+    - the vehicle is flagged off the track if `|(p_x − f_x)·t_z − (p_z − f_z)·t_x| > 0.5 m`, or if more than 1 m of `s` was left over
+      because the track ended.
+    The axle's support (rule 8) is then put at the moved follower. So axles are **not** kept at exactly rigid spacing along the
+    track; they track the rigid bodies, and on a curve the arc between two axles is slightly longer than the chord.
+11. **Outside the physics consist** `cConsist::MoveAlongTrack(d)` moves every vehicle by the same `d` (`−d` for a flipped vehicle):
+    both end followers, every bogie follower and every axle follower. Any that runs out of track makes the move fail. The poses then
+    come from rule 9.
+12. **Placing a vehicle**: the front end follower is at the blueprint's `FrontPivotX`, the rear one at `BackPivotX`
+    (`BackPivotX − FrontPivotX` along the track from it). So the two vehicle followers are the **coupling pivots**. A bogie's follower
+    is at its `BogeyPivotX`, an axle's at the bogie plus `HorizontalOffset`. In the physics consist the end followers afterwards
+    move by the distance the first and last axle followers have moved.
+
+## Coupling
+
+*Static (IDA, 2026-12-25). Field names from the blueprint; values from the stock files.*
+
+### Data: `cCouplingConnectionBlueprint`
+`Type`, `MinDistance`, `MaxDistance`, `TargetDistance`, `SpringCoefficient`, `Damping`, `MaxForce`, `ManualCoupling`. A coupling has a list.
+
+| Stock coupling | Type | Min–Max (m) | Target | Spring | Damping | Manual |
+|---|---|---|---|---|---|---|
+| 3-link default, screw | `3link` | 0–0.05 | 0.025 | 0 | 50 | yes |
+| 3-link chain | `3link` | 0–0.05 | 0.05 | 0 | 0 | yes |
+| 3-link German (all) | `3link` | 0–0.03 | 0.015 | 850 | 800 | yes |
+| Buckeye | `buckeye` | 0–0.03 | 0.015 | 850 | 800 | no |
+| Buckeye drop-down, 2nd entry | `3link` | 0–0.05 | 0.025 | 750 | 600 | yes |
+| Automatic default | `automatic` | 0–0.1 | 0.05 | 50 | 25 | no |
+| Automatic inner | `automatic` | 0–0 | 0.025 | 50 | 25 | no |
+| Bar | `bar` | 0–0 | 0 | 0 | 0 | no |
+
+`MaxForce` is 3.4e38 (no limit) in all of them.
+
+### Joint
+13. **Which connection.** For two facing couplings: the first connection of the first whose `Type` equals, ignoring case, one of the
+    second's; its numbers are used. No match: the first coupling's first entry, else the second's first. No entries at all: 0, 0.1, 0.05, no
+    spring. An entry that leaves a number out gets the same values (`MaxForce`: no limit). The old stock files `Automatic Coupling.bin`
+    and `Buckeye Coupling.bin` have no entries, only fields from an earlier format.
+14. **The coupler is a distance joint between the two car bodies**, anchored at the coupling pivots (each anchor is 1 m inside its pivot,
+    and 2 m is added to every length to match). Let `x` be the distance between the pivots:
+    - `x` is held within `[MinDistance, MaxDistance]` as a hard limit both ways: `Max` is the pulling side, `Min` the buffing side;
+    - only if `SpringCoefficient > 0`, a spring and damper pull `x` towards `TargetDistance` (limited to `[Min, Max]`). `Damping` alone
+      does nothing;
+    - the joint breaks above `min(MaxForce, 4 000 000)`, in kN (the scene is in tonnes, metres and seconds, see physics.md,
+      so the spring is in kN/m and the damping in kN·s/m); no real train reaches it. `buildJoints` and `Consist::addToRear` set it alike.
+    Only the coupler has slack, so run-in and run-out come from 0–10 cm per coupling.
+
+### When trains couple
+15. **Contact.** `cConsistManager::OnConsistContact` gets a pair of consists with the gap `g`, both speeds `v1`, `v2` along the first
+    one's direction, and the time to contact. For a gap along the track:
+    - coupling is considered if one consist is the player's and is in the physics, `g < 0.1 m`, `|v1|`, `|v2|` and `|v1 − v2|` all `< 2.7 m/s`;
+    - otherwise it is a collision if the bodies overlap at a junction, or if `g < 0.5 m` and `|v1 − v2| ≥ 6.75 m/s`;
+    - anything between is only a bump.
+16. **Compatible?** `CheckCouplingCompatibility` compares the two facing couplings' lists: no common `Type` = no; common and neither side
+    `ManualCoupling` = joins by itself; common and either side manual = manual. A missing coupling counts as joining by itself. A
+    player option (`GameplayCouplingOverride`, option 5, also set by `-IgnoreCoupling`) accepts any types: the first pair of entries then
+    decides between by itself and manual.
+17. **Joining.** Candidates (one at each end of the player's train) are cleared every frame before the contacts are looked at; a
+    compatible contact sets one. If the two are closing they join at once when the type joins by itself, or when `GameplayAutoCoupling`
+    (option 9, also set by `-ManualCoupling`) is on, or when the manager's coupling mode is 1 (`SetCouplingMode`). Otherwise the candidate
+    waits for `RequestCoupling`, which is carried out at the manager's next update: the front candidate, or the rear one if there is none.
+
+    | Player's end | Other's end | Turned round (rule 24) | The other's vehicles go |
+    |---|---|---|---|
+    | front | front | the player's | behind |
+    | front | rear | none | in front |
+    | rear | front | none | behind |
+    | rear | rear | the other's | behind |
+
+    The physics consists are merged with a new joint. Signals get message 11 for both trains before and 10 for the new one after
+    (signalling.md). The other consist is removed.
+18. **Uncoupling.** The number asked for is that of a vehicle, and the cut is in front of it. Refused if that vehicle's coupling there has
+    exactly one connection and it is of type `bar`. The part with the driver stays the same consist; the rest becomes a new one. Both keep
+    their speed. Signals get 11 before and 10 after for both parts. A new part with an engine in it gets an AI driver.
+    `UncoupleConsist` does the same for AI trains, without the `bar` check.
+19. **Several at once.** Requests are kept in a list until the next update. Those behind the driver's vehicle are done from the last to the
+    first, then those up to it from the first to the last, each corrected for the vehicles already cut off.
+20. **Brakes after a cut.** Every vehicle keeps its own pipe pressures and brake state. Pressures are handed along the train only from the
+    driven vehicle (`distributeBrakePipe`, brakes.md), so a part without a driver holds the brake it had. A consist that is not
+    in the physics has its brakes set to pipes at 0 and fully on (`setBrakesUnsimulated`).
+21. **A broken joint** (`cPhysicsManager::onJointBreak`): in the player's train it asks for an uncoupling there (rule 18, so a `bar` holds
+    on paper); any other train is split at once. No installed coupling has a limit (all 31 loose coupling files, 2026-12-26), so it does not
+    happen with them.
+22. **Collision** (rule 15): the player's consist is marked derailed, takes no more contacts, and the derail screen comes up
+    (`RS_TXT_DERAIL_DERAILED`) with a reason: `RS_TXT_DERAIL_` + `AI_COLLISION`, `JUNCTION`, `PLAYER_COLLISION`, `CONSIST_TILT`,
+    `PLAYER_DERAIL` or `UNKNOWN`. A click ends the drive (`RS_TXT_DERAIL_CLICK_TO_EXIT`). A scenario fails with the reason
+    `TRAINDERAILMENT`. Bodies that overlap where tracks run together collide at any speed.
+23. **What the player can do.**
+    - Key: input `ManualCouple`, Ctrl+Shift+C, asks for coupling.
+    - Mouse, outside the cab: a click on a joint of the player's train asks to uncouple there; on an open end of it, to couple. On a
+      train without a driver, an open coupling within √2 m of an end of the player's train also asks to couple. The pointer is
+      `cursor_couple.ani` (contextual cursor 4) or `cursor_uncouple.ani` (5).
+    - F1 buttons (task-list.md): 6 does what the key does; 7 puts the HUD's track profile in its consist view, where a click on the front
+      or rear half of a vehicle cuts in front of or behind it.
+
+## Reversing
+24. **`cConsist::Reverse` reverses the vehicle order and toggles every vehicle's flipped flag**, swaps each vehicle's front and rear
+    neighbours, then does the same to the physics consist (cars, bogies, joints). Nothing moves on the track. It was found only as part of
+    coupling. Driving backwards does not use it: the speed is negative, and the consist keeps the last direction
+    (`cConsist` +512: 1 above 0.1 m/s, 2 below −0.1).
+
+## Speeds
+Readers differ in which speed they take.
+- **Vehicle speed** (`+376`): each physics update copies each body's linear velocity to its vehicle
+  (`+380`), with the length signed against the vehicle's own front follower. Vehicles facing opposite ways
+  have opposite signs. The same vector is sent to the vehicle's sound components (message 4). The copy is
+  skipped when physics consist byte `+0x259` is set (meaning not traced).
+- **Consist speed**: the velocity of the first car in the list along that car's forward axis. Read through
+  the driver, its sign is that of the driven vehicle's facing (which entity is the driven one is inferred).
+
+| Reader | Takes |
+|---|---|
+| Script `GetSpeed`, engine simulation, HUD speed readout (absolute) | vehicle speed |
+| Sound component `Speed`, `AbsoluteSpeed`, `DistanceTravelled` | vehicle speed, magnitude |
+| Script `GetAcceleration` | consist speed, mean change over 5 updates |
+| HUD line-limit comparison, track monitor, rail joints, bogie curvature gate | consist speed |
+| Audio consist `Acceleration` | change of the speed of the vehicle nearest the camera |
 
 ## IDA references
 | Rule | Function | Address | What is there |
@@ -128,7 +251,7 @@ network, because the engine has to choose between one follower per vehicle, per 
 | 8 | `cBogey::SetPoseFromPhysics` | 0x180C4FCC0 | 0.005 rad threshold. |
 | 8 | `cPhysicalConsist_update` | 0x180B60C00 | Per vehicle, bogie, axle: fills the wheel records. |
 | 8 | `cPhysicalConsist::SetWheelSupportFromTrack` | 0x180B651B0 | Support frame from the follower. |
-| 8 | `physWheel_checkOffTrack` | 0x180B661D0 | 0.5 m test. |
+| 10 | `moveFollowerToPhysicsPosition` | 0x180B661D0 | Projection, 0.5 m and 1 m tests. |
 | 9 | `cBogey::CalculateWorldPosition` | 0x180C50B70 | Bogie pose from axles, yaw +180. Returns at once (success, pose untouched) when the bogie has fewer than 2 axles, so such a bogie keeps whatever pose it had before. |
 | 9 | `cBogey::ApplyYawToNode` | 0x180C50400 | Node yaw. |
 | 9 | `cRailVehicle::CalculateWorldPosition` | 0x180C0F880 | Body pose from bogies. |
@@ -144,18 +267,44 @@ network, because the engine has to choose between one follower per vehicle, per 
 | 6 | `cScenarioManager::placeConsistAtSpawn` | 0x180CA5A00 | |
 | 7 | `cRailVehicle::vf7_o8` | 0x180C058D0 | Loads/caches the NumberingList CSV container, chooses a random least-used row, assigns its `Name`, and increments that row's use count. |
 
+| 11 | `cConsist::MoveAlongTrack` / `cRailVehicle::MoveFollowers` / `cBogey::MoveFollowers` | 0x180C1DB80 / 0x180C07BF0 / 0x180C4F860 | Same distance for all. |
+| 12 | `cRailVehicle::PlaceFollowers` / `cConsist::PlaceOnTrack` | 0x180C0EFA0 / 0x180C1D290 | End followers +248/+264; first and last axle followers +280/+296. |
+| 12 | `cRailVehicle::vf63` | 0x180C07900 | Moves the end followers by the axle followers' counters (unnamed in the IDB). |
+| 13 | `ConsistCreateInfoBuilder::findCouplingConnection` | 0x180B75DD0 | Match and defaults (0x181293C80). |
+| 13 | `cCouplingConnectionBlueprint` constructor / `::Create` | 0x1805FB620 / 0x1806065D0 | Values for missing fields. |
+| 14 | `ConsistBuilder::buildJoints` / `ConsistCreateInfoBuilder::setupVehiclesAndCouplings` | 0x180B7A9E0 / 0x180B76C50 | 136-byte joint records. |
+| 14 | `Consist::addToRear` / `addToFront` / `split` | 0x180B6F470 / 0x180B70220 / 0x180B713E0 | Joining and splitting in the physics. |
+| 15 | `cConsistManager::OnConsistContact` / `cConsistContact::initFromGap` | 0x180BC3C30 / 0x180C42CB0 | Thresholds; gap +40, time +52, closing +56. |
+| 16 | `cConsistManager::CheckCouplingCompatibility` | 0x180BBDA50 | 0 no, 1 by itself, 2 manual. |
+| 17 | `cConsistManager::Couple` / `GetCouplingCandidate` / `RequestCoupling` / `Update` | 0x180BBE4C0 / 0x180BBD9C0 / 0x180BBFE20 / 0x180BC4FB0 | |
+| 17 | `cConsistManager::SetCouplingMode` | 0x180BBB7C0 | +216, 1 joins manual types at once |
+| 18 | `cConsistManager::AttemptUncoupling` / `UncoupleConsist` / `cConsist::Split` | 0x180BBE8B0 / 0x180BBF480 / 0x180C1B430 | |
+| 19 | `cConsistManager::RequestUncoupling` / `HasPendingUncoupling` | 0x180BBFA80 / 0x180BC4290 | |
+| 20 | `cConsist::distributeBrakePipe` / `setBrakesUnsimulated` | 0x180C330B0 / 0x180C33570 | |
+| 21 | `cPhysicsManager::onJointBreak` | 0x180B5BF90 | |
+| 22 | `cConsist::SetDerailed` / `cPhysicalConsist::IsDerailed` / `SetDerailed` / `kWin::cScreenDrive::showDerailScreen` | 0x180C219A0 / 0x180B60990 / 0x180B609A0 / 0x180D94970 | |
+| 23 | `cScenarioManager::inGamePlayerPick` / `GetContextualCursorType` / `cConsistManager::FindCouplingByNode` | 0x180C98630 / 0x180C98ED0 / 0x180BBFE50 | |
+| 23 | `kWin::cTrackProfile::setConsistViewMode` / `onConsistClick` | 0x180F08660 / 0x180F10E60 | |
+| 24 | `cConsist::Reverse` / `cConsistEntityList::Reverse` / `Consist::reverse` | 0x180C1C1A0 / 0x180C54EF0 / 0x180B71090 | |
+| Speeds | `cPhysicalConsist_update` / `cRailVehicle::SetVelocity` | 0x180B60C00 / 0x180C05260 | vehicle speed |
+| Speeds | `cRailVehicle::Update` | 0x180C07900 | acceleration ring `+416`, result `+436`; mode 32 with a driver only |
+| Speeds | `cConsist::GetSpeed_o` / `Consist::GetSpeed` | 0x180C27270 / 0x180B6F090 | consist speed |
+| Speeds | `kWin::cHUDControls::Update` | 0x180EFF7D0 | HUD readouts |
+| Speeds | `cAudioConsist::vf12` / `findClosestForWholeConsist` | 0x180D2CE40 / 0x180D2DD30 | nearest vehicle (object `+40`) |
+
 ## Engine notes
 The engine has no rigid-body physics, so build E10 on rule 9 (the game's own non-physics path): put a track follower at each
 axle, at the vehicle's track distance plus `BogeyPivotX + HorizontalOffset` (flipped for a reversed vehicle), then derive
 bogie and body poses as rule 9 says. With rigid spacing this matches what PhysX settles to on track, except for suspension
 movement. Body roll comes from the front bogie's cant only.
 
+**Coupling.** One speed and position per vehicle along the track is enough: give each coupling its pivot gap `x`, kept in `[Min, Max]`
+(inelastic, momentum kept), with an implicit spring and damper. The engine solves all speeds of the train together
+(`physics`, `consist/couplers.rs`; joining and cutting in `consist/joining.rs`). This is not how PhysX solves it; check it against a capture. Reuse the thresholds of rule 15 as they are.
+
 ## Open questions
-- How the axle followers are first placed and then moved each step (rule 9 assumes rigid spacing from the vehicle's position;
-  the code that moves them with the PhysX bodies is not read).
 - Where the body offsets at vehicle +240 / +244 (rule 8) come from.
-- Which callers use the geometric path (rule 9) and when.
-- Where the two vehicle followers are (end buffers, or the bogey pivots)?
-- Coupling and uncoupling: what `AttemptUncoupling` checks, and how the lists and the physics consist are joined.
-- Reversing: whether the consist flips its direction flag or its vehicle order. Per vehicle the flag is `cRailVehicle` +0x15C (`GetFlipped`/`SetFlipped`/`ToggleFlipped`, 0x180C04E40/50/60; saved as `IsFlipped`); a flipped vehicle swaps its two end followers (`cRailVehicle::vf11`). See physics.md, "Which way a vehicle faces".
-- What the two counters at +136 / +140 of `cConsistFollower` are (probably distance moved forward and in total).
+- Coupling: how much the hard limits bounce or give in PhysX (the solver, not read).
+- Coupling: who sets the manager's coupling mode (`SetCouplingMode`, rule 17) is not read.
+- Capture to confirm: speeds just before and after coupling, and the pivot gap while pulling and pushing.
+- What the two counters at +136 / +140 of `cConsistFollower` are for (both add up the distance moved).

@@ -85,11 +85,11 @@ The cube map slot of a model names a texture called `dummy`; the game supplies t
 ## Named fixed-function shaders (`dev/StandardShaders.shaders`, IDA)
 The game reads this file when the display starts, from the install's `Dev` folder, and builds every
 `Shader` whose `PlatformShader` has `Platform="PC"`. These definitions are what the older materials
-that are **not** replaced (above) draw with. The file is game data, so the engine should read it
-too instead of guessing from the shader name.
+that are **not** replaced (above) draw with. The file is game data, and the engine reads it
+too (`assets::NamedShaders`) instead of guessing from the shader name.
 
-The file is XML with entities for `,` `;` `|` and similar, and a `d:` namespace prefix that is never
-declared, so strict XML parsers reject it. 61 shaders. Per shader: `PlatformShader` (`VertexFormat`),
+The file is XML with entities for `,` `;` `|` and similar, and an `ext:` namespace prefix (on the schema's
+attributes) that is never declared, so strict XML parsers reject it. 61 shaders. Per shader: `PlatformShader` (`VertexFormat`),
 one or more `Technique`s (tried in order; `Requirements` text such as `TextureStages,2;`), each with
 `RenderPass`es of `RenderStage`s (`UVChannel`, `TextureIndex`, optional `TextureTransformFlags`) holding
 `D3DTextureStageVars` (`ColorOp`, `ColorArg1`, `ColorArg2`, `AlphaOp`, `AlphaArg1`, `AlphaArg2` as Direct3D 9
@@ -98,9 +98,40 @@ numbers: `D3DTOP_*`, `D3DTA_*`). Also `VertexShader` names (10) and `Lights` (19
 Example, `PrelitDualLightmap`: stage 0 selects texture 0 (UV 0); stage 1 multiplies by texture 1 (UV 1),
 alpha from texture 1.
 
+How the game turns a technique into states (IDA, confirmed):
+- A stage **with** `D3DTextureStageVars` sets every attribute that the file's own schema lists for that
+  element, each to the state number in its `ext:textureStageStatePC` (1 `COLOROP`, 2 `COLORARG1`, 3
+  `COLORARG2`, 4 `ALPHAOP`, 5 `ALPHAARG1`, 6 `ALPHAARG2`, 24 `TEXTURETRANSFORMFLAGS`), from the schema's
+  `default` where the element leaves it out: `MODULATE(DIFFUSE, TEXTURE)` for colour and alpha, flags 0.
+- A stage **without** it gets a fixed set: `MODULATE(TEXTURE, CURRENT)` for colour and alpha, flags 0.
+- `TextureIndex` picks the material's texture (schema default 0; negative for none).
+- `UVChannel` sets `TEXCOORDINDEX`: a number is that vertex set; `NORMAL` and `REFLECTION` (any case) are
+  camera-space normal (0x10000) and reflection vector (0x30000), and these also force
+  `TEXTURETRANSFORMFLAGS` to `COUNT2` (2).
+- For such a stage `ApplyPass` also sets the stage's texture matrix (data 0x181633F20), overriding any animated material's:
+  **u = 0.5·x + 0.5, v = 0.5·y + 0.5**, with x, y of the camera-space vector (x right, y up; v not flipped; the reading
+  as u, v follows standard Direct3D 9 rules). No scroll.
+- A `RenderPass`'s `AlphaOp` gives blend factors: NONE one/zero, ADD source alpha/one, BLEND source alpha/
+  one minus source alpha, MODULATE zero/source colour, MULALPHA zero/source alpha, ADDDESTINATION
+  destination alpha/one. MODULATE2X, in the schema, is not in the list. Three shaders have a second pass,
+  all ADD: `PrelitDualAdd`, `PrelitDualAddReflectmap`, `Lit3DirDualUVOffsetAdditivemap`. (This counts first techniques;
+  fallback techniques have later passes with BLEND and MODULATE2X, the latter leaving its factors unset.)
+- **First pass** (`cHcExplicitStateMaterial::ApplyState`): if the material has an alpha mode, its blend is used, and the
+  pass's factors must be NONE or the same (else error "First pass alpha mode conflict", blend unset). If it has none, the
+  pass's factors apply (NONE: opaque). Five single-pass stencil shaders, e.g. `PrelitDualStencilmap`, say `BLEND`.
+  Later passes enable blending with their own factors.
+- `Lights` entries: POINT, SPOT, anything else directional. A technique with lights is lit by them
+  (`D3DTA_DIFFUSE` is the lit colour); without, the vertex colour is the light (prelit).
+- `VertexShader="X"` loads `Dev/Shaders/X.vsh`.
+
+The ops the file uses are 2, 4, 5, 7, 12, 13, 16 and 18 (`SELECTARG1`, `MODULATE`, `MODULATE2X`, `ADD`,
+`BLENDDIFFUSEALPHA`, `BLENDTEXTUREALPHA`, `BLENDCURRENTALPHA`, `MODULATEALPHA_ADDCOLOR`); arguments
+`DIFFUSE`, `CURRENT`, `TEXTURE`, and `TEXTURE` or `CURRENT` with `ALPHAREPLICATE`. Some shaders use UV sets
+2 and 3. The first technique of every shader needs at most 4 texture stages or vertex shader 1.1.
+
 ## Open questions
 - Which shipped models keep a named shader (blended, under a Z sorter), and which names they use.
-- How a `Technique`'s `Requirements` is checked, and what `Lights` and `VertexShader` do on PC.
+- How a `Technique`'s `Requirements` is checked.
 - The same for the other shaders. Most used by models: `SkinDiffuse.fx` (173 materials),
   `TrainEmissiveGlow.fx` (96), `TrainPostDPPObjectDiffuse.fx` (96), `LoftTexDiff.fx` (80).
 - What the emissive colour adds to older materials that are not replaced.
@@ -113,3 +144,7 @@ alpha from texture 1.
 | Replacement | `cHcGeometry::IsMaterialUnderZSorter` | `0x180762070` | which materials keep their shader |
 | Named shaders | `LoadNamedShaderFile` | `0x180785dd0` | reads `<root><dir>\<name>.shaders`, keeps `Platform="PC"` |
 | Named shaders | `InitDisplayAndShaders` | `0x18078f3c0` | display start; calls the above with `Dev`, `StandardShaders` |
+| Named shaders | `cHcShaderTechniqueDx::cHcShaderTechniqueDx` | `0x18078dd70` | builds a technique: passes, stages, states, lights |
+| Named shaders | `cHcShaderTechniqueDx::ApplyPass`, `cHcExplicitStateMaterial::ApplyState` | `0x18078d2b0`, `0x180772710` | texture matrix, pass blending |
+| Named shaders | (data) | `0x181633e40` | the 7 states of a stage without `D3DTextureStageVars` |
+| Named shaders | (data) | `0x181634600` | pass `AlphaOp` names and their blend factors |

@@ -129,6 +129,8 @@ Fields of `cWeatherPatternBP`:
     drives it; taken as zero, inferred).
 
 ## Drawing the fog
+This is the legacy (`RW_…`) weather's path. SilverLining weather sets its own, far thinner fog: silverlining.md "TSC integration".
+
 The weather controller hands start, end and colour to `cGraphicsEngine::SetFog`, which stores the
 density 1 / (end − start). The shaders that fog do it by `1 − exp(−density · distance)`
 (`PostTrainVolumetricFog.fx`, `TrainGlass.fx`), towards the fog colour; neither uses the start.
@@ -283,5 +285,4 @@ Lights and sky colours are recomputed by the time-of-day update; the clock advan
 - SilverLining integration: see silverlining.md (Unknowns).
 - Capture or screenshot comparison of the whole chain.
 - The SilverLining atmosphere model (sun, moon, ambient colours) and its sky and cloud drawing.
-- Fog in SilverLining weather: where `FogOverrideEnabled`, `FogColour`, `FogEnd` are used.
 - Location events (local storms): how they move and draw. Where lightning colour is set.

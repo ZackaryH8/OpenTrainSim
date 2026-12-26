@@ -82,13 +82,21 @@ Precipitation selection (`SetWeatherType`, CONFIRMED): over the new type's layer
 strength = min(1, rate/30) (negative rate counts as 0). It replaces the best so far when its strength is larger, **or** when the best so far is not rain and this layer is rain.
 Type is mapped by the weather controller table above.
 
-Precipitation ramp (`Update`, CONFIRMED structure): the target is the type's strength while the camera is inside one of the current type's
-layers (a library test on a camera at the game camera's position, `FarOriginTile.z × 1024` added to the height) and not covered by a location event; otherwise 0.
-The amount (+0x44) moves towards the target by the frame step per second — one unit per second — and never overshoots.
-- UNKNOWN: whether the step is the real frame time or the game clock's (the controller passes `iTimeModule` slot 10's value; slot 10 of `cTimeOfDay` as listed
-  returns a pointer, so the slot used is another). The engine uses game-clock time (Q101).
-- HYPOTHESIS: the loop over `iWeatherController` location events (count at vf +224, event at vf +232) switches the SL precipitation off while an event covers the
-  camera (event result ≠ 2) and its own range is ≤ 20 m (constant `0x181658298` = 20.0). Not implemented.
+Precipitation ramp (`Update`, CONFIRMED): the target is the type's strength while the camera is inside one of the current
+type's layers (precipitating or not) and not covered by a location event; otherwise 0. The camera position given to the test
+is (x, y, z + `FarOriginTile.z × 1024`): the offset is on the horizontal z, none on x or the height. The amount (+0x44) moves
+towards the target by the frame step per second, one unit per second, and never overshoots.
+- Step (CONFIRMED): real frame time, `min(QueryPerformanceCounter delta, 1/15)` s (`iTimeModule` slot 10, `cTimeModule`
+  field +0x18; raw delta at +0x1C), with no time scale. The wind blend's elapsed time (+0x68) uses the same step.
+  `SetWeatherType` calls `Update` with 0. Whether `Update` runs while paused is UNKNOWN.
+- Inside test: all shipped layers are infinite (`IsInfinite=eTrue`) and every precipitating one is stratus. For those there
+  is no horizontal test: the layer must be enabled and the camera lower than the per-camera value at +0x168, with no lower
+  bound. HYPOTHESIS: that value is 1000 m whatever `BaseAltitude` says (the only writer found is the `CloudLayerTcsUserData`
+  constructor; `SetBaseAltitude` writes +0x118). Test: `SL_Stormy` (base 2000) with the camera between 1000 and 2000 m.
+- Other layer types need altitude below that value plus the thickness, and the camera inside the footprint of the layer and
+  of one cloud; no shipped precipitating layer is one.
+- Class numbers of the factory (0x18107BA40): 0 cirrocumulus, 2 cirrus, 3 stratus, 4 cumulus mediocris, 5 cumulus
+  congestus, 7 cumulonimbus, 8 stratocumulus.
 
 ## Weather simulation (what the engine reproduces)
 CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/src/silver.rs`):
@@ -107,23 +115,26 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
 ## TSC integration
 - Which weather runs and the substitute without the library: environment rules 9 and 10. Sound: `Weather_Type` stays 0 with SilverLining.
 - Weather controller's SL branch (`cWeatherController::Update`, `0x1809ad6e0`): CONFIRMED that it only takes density, wind speed and precipitation type from the library
-  and feeds the five sound controls; it sets no fog.
-- Fog: `FogOverrideEnabled` (+0xD0), `FogColour` (+0xD4), `FogEnd` (+0xE4) are only touched by the blueprint's property accessors (`0x1806d18a0`, `…80`, `…90`, data references only);
-  a scan of the weather, graphics and time-of-day address ranges found no reader. SUPPORTED: they do nothing in the shipped build (`SL_Foggy` sets the override to true and
-  `FogEnd` 500, so a game that used it would look foggy; this needs a screenshot to settle, Q102).
+  and feeds the five sound controls; it sets no fog itself (the depth pass does, below).
+- Fog: CONFIRMED in code: `cSilverLiningWeather::cDepthPass::vf1` (`0x180a29720`, call at `0x180a2a5fb`) calls `cGraphicsEngine::SetFog` each time it draws, with start 0 and
+  sky amount 0. The sky blueprint's `FogStart` / `FogEnd` / `FogColour` are never used with SilverLining. End and colour:
+  1. `FogOverrideEnabled` (+0xD0) true: `FogEnd` (+0xE4), and `FogColour` (+0xD4) times the library's ambient colour. Only this case also passes the fog on to the clouds.
+  2. else, when the library reports fog of its own (`0x18106d320`, values from `0x18106d340`): end = 1 / its density, limited to 1–20000 m, and its colour.
+  3. else 20000 m and a colour from the library (`0x18106d5e0`, taken to be the horizon's).
+  With 20000 m the fog is 5% at 1 km and 10% at 2 km, so ordinary weather shows no visible haze; that agrees with the user's view of the game. `SL_Foggy` (override, 500 m) is foggy.
+  When the library reports fog is not known (`apply-fog-from-cloud-precipitation = yes` in `SilverLining.config` suggests rain and snow).
 
 ## Unknowns
 - The atmosphere colour model (sun, moon, ambient) — location known, equations not read. The engine keeps the stand-in of DIFFERENCES D02.
 - Cloud drawing and shading, precipitation drawing, the effect of `CrepuscularEffect`, `TerrainShadows`, `NearClipAdjustment`.
-- Library cloud-type names for the numbers 0, 2, 3, 4, 5, 7, 8.
 - Whether the precipitation step is scaled by the time scale, location-event interplay, in-cab behaviour of the gating call at `iWeatherController` vf +184.
 
 ## Implementation requirements
-1. Precipitation of a SilverLining type = the selection rule; changes at the transition's start; amount ramps at 1/s.
+1. Precipitation of a SilverLining type = the selection rule; changes at the transition's start; amount ramps at 1/s of real frame time (capped at 1/15 s a frame).
 2. Wind blends linearly over `TransitionTime` minutes (done in the engine's `silver_lining`).
 3. Darkening 0.5, precipitation speed 1.
 4. Parse every layer field (done); expose layers for a future renderer.
-5. Do not use `FogOverrideEnabled`, `FogColour`, `FogEnd` until a reader is found.
+5. Fog from the rules above, not from the sky blueprint (done, except the library's own fog).
 
 ## Verification
 | Case | Expected (source) | State |

@@ -50,7 +50,7 @@ On black, from the bottom; in a layer lines come before pictures, and those befo
 | 12 | Signals, turned; id (area, number) at `TextOffset` times the way it faces |
 | 13 | Points: all in a free roam scenario, else those worked by hand. Highlighted under the pointer |
 | 15 | The player's vehicles: true length, turned to 1 of 256 ways. Engines `PlayerTrain`, others `PlayerCarriage`. The service's name at the driven one |
-| 16 | Other trains |
+| 16 | Other trains, always drawn: engines `AITrainDescriptor`, others `AICarriageDescriptor`; no name |
 | 17 | Transfer points by `CargoType` with their names, stopping points |
 | 18 | Portals with their names |
 | 21 | The selected task at its place, Exo Bold 24, on seven black copies at a quarter of its alpha |
@@ -59,6 +59,7 @@ On black, from the bottom; in a layer lines come before pictures, and those befo
    three-way: 50 m of the connection the state picks. Single slip, state 0: 40 m of the first node's third
    connection; others: 25 m of each of the four ribbons at the middle node. Double slip, states 0 and 1: 40 m of
    both curves; 2 and 3: 25 m of the second connection of each of the four outer nodes.
+   Turntables, traversers and road junctions draw no way and no points picture (their track is drawn as usual).
 
 ### Signals
 9. The pro state decides if it is not −1, else the basic one. `SignalDescriptor` pictures:
@@ -122,9 +123,10 @@ Every frame while shown. The drive is not paused. The HUD is hidden.
 | 5–6 | `c2DMapBluePrint::cSpriteDescriptor::loadTextures`, `c2DMap::addSprite` | 0x1809aa170, 0x1809a2200 | |
 | Layers | `c2DMap::render`, `drawGrid`, `drawTrackAndLinkedObjects` | 0x180999860, 0x18099d3c0, 0x18099c990 | |
 | Layers | `cUberEnumerator::EnumerateRibbon`, `EnumerateProperty` | 0x1809a4550, 0x1809a46a0 | tunnels, items, signals (9) |
+| 8 | `cUberEnumerator::Enumerate` | 0x1809a3450 | way lines and points pictures; junction slot `+0xC0` gates them |
 | 6 | `c2DMap::drawPathAhead` | 0x18099fbe0 | |
 | 7, 8 | `c2DMap::drawTrackMarker` | 0x18099f6a0 | |
-| 15 | `c2DMap::drawRailVehicle` | 0x18099ea10 | |
+| 15, 16 | `c2DMap::drawRailVehicle` | 0x18099ea10 | |
 | 8 | `c2DMap::addRibbonLineForDistance` | 0x1809a1750 | |
 | 21 | `c2DMap::drawObjectiveLabel` | 0x1809a0820 | |
 | 10 | `kWin::cFullScreen2dMap::rebuildTaskList` | 0x180ef4a60 | |

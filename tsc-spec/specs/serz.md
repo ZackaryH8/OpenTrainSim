@@ -81,6 +81,13 @@ record), or a single byte 0–254 (a **repeat**, see Record table).
 5. **Child count is advisory.** It normally counts direct children, but shipped
    files do not count a blob, the shipped converter does, and scenario save roots
    say 0. Readers should rely on the close record.
+   **The close record's name is advisory too** (IDA). The game keeps the opening name. If
+   the close name differs, it looks it up in a table of alternate type names; not found
+   means the object loads as normal. The table has one entry, `cHcMaterial` =
+   `cHcAnimatedMaterial`, so the load fails only if something other than a
+   `cHcAnimatedMaterial` is closed as `cHcMaterial`. Objects of unknown types are skipped
+   by counting open and close records, without looking at names. Some third-party
+   blueprints are reported to have such mismatches.
 6. The `C` record is a size hint, not part of the tree. The game's reader accepts
    it before any record, reads it, passes it to a hook that is empty and returns
    the record after it, so **skip it wherever it is**. It takes a slot like any new
@@ -148,3 +155,6 @@ record), or a single byte 0–254 (a **repeat**, see Record table).
 | `cDeltaSerializationStream::OnSizeHint` | `0x1807294a0` | Calls a global pointer, null or `nullsub_96` (`0x1811359c0`, set at `0x181135828`) |
 | `cDeltaSerializer::SaveObject` / `SaveDocument` | `0x18110e0d0` / `0x18110dfb0` | Calculate the hint, then write it through `vf15` (`0x1811122f0`) |
 | `cDeltaSerializer::CalcSizeHint` | `0x18110fc60` | The sum described above; blobs through `cDeltaBlobOwner` |
+| `cDeltaSerializer::LoadObjectFields` | `0x18110e6b0` | Reads an object's records up to its close; the close name check |
+| `cDeltaSerializer::SkipObject` | `0x18110f460` | Skips an unknown object by depth |
+| `cDeltaMetaDataRegistry::FindAlias` / `AddAlias` | `0x18071c3b0` / `0x18071c290` | Alternate type names; the only entry is added at `0x18078f61e` |
