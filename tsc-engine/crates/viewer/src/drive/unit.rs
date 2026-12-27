@@ -16,6 +16,8 @@ pub struct Unit {
     pub(super) opened: Rc<Opened>,
     /// What is in its holds and tanks.
     pub(super) loads: Vec<Load>,
+    /// The speed of each power unit while the computer drives.
+    pub(super) rpm: Vec<f32>,
 }
 
 /// What a vehicle's blueprint file gives every vehicle of its kind.
@@ -24,6 +26,7 @@ pub(super) struct Opened {
     pub blueprint: VehicleBlueprint,
     pub sim_script: Option<String>,
     pub stores: Stores,
+    pub dials: Dials,
     names: Option<HashSet<String>>,
     wheels: Vec<(String, f32)>,
     /// At its own front and back.
@@ -56,7 +59,7 @@ impl Opener {
             return Ok(opened.clone());
         }
         let library = &self.library;
-        let (car, blueprint, sim_script, stores) = open_car(library, path)?;
+        let (car, blueprint, sim_script, stores, dials) = open_car(library, path)?;
         let opened = Rc::new(Opened {
             names: child_names(library, path),
             wheels: wheels_of(library, &blueprint),
@@ -68,6 +71,7 @@ impl Opener {
             blueprint,
             sim_script,
             stores,
+            dials,
         });
         self.opened.insert(path.to_owned(), opened.clone());
         Ok(opened)
@@ -122,6 +126,7 @@ impl Opener {
             }
             object.child_names = opened.names.clone();
             object.state.is_engine = opened.car.engine.is_some();
+            object.state.is_dead = vehicle.disabled;
             add_cab_parts(&self.library, &vehicle.blueprint, &mut object);
             Animator::new(
                 &self.library,
@@ -136,6 +141,7 @@ impl Opener {
             animator,
             axes: Mat3::IDENTITY,
             path: vehicle.blueprint.clone(),
+            rpm: opened.dials.units.iter().map(|u| u.idle_rpm).collect(),
             loads: loads(&opened.stores.holds, vehicle.cargo.as_ref()),
             opened,
         })

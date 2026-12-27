@@ -93,7 +93,7 @@ pub use vehicle::{
     AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
     BrakeControlBlueprint, CabCamera, Compatibility, CouplingBlueprint, CouplingConnection,
     CouplingEnd, CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint,
-    FuelUse, HeadOutCamera, Joint, Traction, VehicleBlueprint, VehicleCard, Viewpoint,
+    FuelUse, HeadOutCamera, Joint, PowerUnit, Traction, VehicleBlueprint, VehicleCard, Viewpoint,
     matching_connection, read_curve, read_numbering_list,
 };
 pub use way::{Leg, LineUse, Router, Stop, Traffic, points_along};

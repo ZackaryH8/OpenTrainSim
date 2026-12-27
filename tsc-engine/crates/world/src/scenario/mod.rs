@@ -157,6 +157,8 @@ pub struct Vehicle {
     pub loaded: bool,
     /// How full each of its cargoes is.
     pub cargo: Vec<f32>,
+    /// An engine out of use (`DisabledEngine`).
+    pub disabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -263,6 +265,8 @@ pub struct Target {
     /// `duration` was set by the scenario's author, not left as it was.
     pub duration_set: bool,
     pub due: f32,
+    /// Seconds after the scenario's start before which no AI train leaves here, 0 for any time.
+    pub earliest_departure: f32,
     /// `Default`, or the coupling job: `AddToBack`, `DropOffRailVehicle` or `Marshall`.
     pub operation: String,
     /// The numbers of the vehicles the job is about.

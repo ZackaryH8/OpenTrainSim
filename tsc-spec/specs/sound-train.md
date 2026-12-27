@@ -150,10 +150,16 @@ slot 33), `s` the running sum of lengths before it.
 
 ### Rail vehicle switch on / off
 - `switchOn`: for each of its sound components, `switchOn` then `setActive(1)`.
-- `switchOff`: for each, `switchOff`; if the rail vehicle's +0x40 flag is set, also
-  `setActive(0)`. Setup sets the flag for an engine (`cEngine`) unless a consist flag, probably
-  "is the player's", is set (engine +920 also forces it; not identified). So the player's
-  engines stay switched on once they have been among the three, and coaches and wagons do not.
+- `switchOff`: for each, `switchOff`; if the rail vehicle is **silent** (+0x40), also `setActive(0)`. `switchOn` on a
+  silent one does the same as `switchOff`.
+- Setup makes an engine (`cEngine`) silent if it is out of use (`DisabledEngine`) or its consist has no driver
+  (`cConsist::GetDriver`). Coaches and wagons never are. So engines with a driver, the player or the computer, stay switched on
+  once they have been among the three, and coaches and wagons do not.
+
+### Which consists are heard
+Every consist has its audio consist, the player's or not. `cAudioConsist::vf12` does nothing for one that
+- stands still (speed exactly 0) and has no driver, or
+- has both its front and its rear follower more than 2 tiles from the camera's tile, on either axis.
 
 ### Bogies (`cAudioBogie::update`)
 - `Curvature`: target `k` = |curvature of the track at the bogie| (1/m, the follower's ribbon,
@@ -231,6 +237,5 @@ Joints are points running along the train, in metres from the front, kept in a l
 ## Not researched yet
 - Which proxies the consist sources hold (`addTrackProxy`: the track blueprints'
   `RumbleAudioControlName`, `TingleAudioControlName`, …) and how `D` (+0x10) is computed.
-- Engine +920 and the consist flag behind the audio rail vehicle's +0x40.
 - Exact meaning of the camera manager slots (cab camera slot 15, passenger slot 16, inside
   flag +0x188, type slot 22) and the camera types 4, 5 and 13.

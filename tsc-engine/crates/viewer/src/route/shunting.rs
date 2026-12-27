@@ -43,6 +43,13 @@ pub(super) struct Shunting {
     pub auto: bool,
 }
 
+impl Shunting {
+    /// The trains are counted anew: what could be coupled is found again.
+    pub fn forget_candidate(&mut self) {
+        self.candidate = None;
+    }
+}
+
 /// What a click on a coupling does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CouplingPick {
@@ -215,6 +222,8 @@ impl Train {
         self.leave_signals(None);
         self.leave_signals(Some(touch.other));
         let other = self.others.remove(touch.other);
+        // Its driver gets off.
+        self.traffic.dispatcher.remove(other.number);
         println!("coupled to {} vehicles", other.cars.len());
         let rails = Rails {
             graph: &self.graph,
@@ -284,15 +293,21 @@ impl Train {
         }
     }
 
-    /// Moves the trains without a driver that are rolling.
+    /// Moves the trains the computer drives, and those without a driver that are rolling.
     pub(super) fn roll_others(&mut self, seconds: f64) {
+        self.direct(seconds);
         for other in 0..self.others.len() {
             let slope = self.others[other].slope(self.rails());
+            let motion = self.computer_drives(other, seconds);
             let Some(drive) = &mut self.drive else { return };
-            if !drive.is_rolling(other) {
-                continue;
-            }
-            let moved = drive.roll(other, seconds, slope) as f32;
+            let moved = match motion {
+                Some(motion) if motion.metres != 0.0 || drive.is_rolling(other) => {
+                    drive.carry(other, motion);
+                    motion.metres
+                }
+                None if drive.is_rolling(other) => drive.roll(other, seconds, slope) as f32,
+                _ => continue,
+            };
             if self.others[other].roll(&self.graph, moved) > 0.0 {
                 drive.halt_other(other);
             }
@@ -355,7 +370,7 @@ impl Train {
         cars.collect()
     }
 
-    fn leave_signals(&mut self, train: Option<usize>) {
+    pub(super) fn leave_signals(&mut self, train: Option<usize>) {
         let speed = self.drive.as_ref().map_or(0.0, |d| d.speed_of(train));
         let stock = train.map_or(&self.stock, |other| &self.others[other]);
         if let Some(signals) = &mut self.signals {

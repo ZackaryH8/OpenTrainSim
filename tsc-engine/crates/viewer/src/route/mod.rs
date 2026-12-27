@@ -73,6 +73,7 @@ mod signs;
 mod source;
 mod stock;
 mod task_list;
+mod traffic;
 use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
@@ -112,8 +113,8 @@ struct Started {
     player: Option<Consist>,
     /// What else there is to that train if it starts on the move.
     rolling: Option<world::RollingStart>,
-    /// The other trains it starts with on the track.
-    others: Vec<Consist>,
+    /// The other trains it starts with on the track, and which of those in its file each is.
+    others: Vec<(Option<usize>, Consist)>,
     /// What it adds to the track.
     added: Vec<(Guid, Property)>,
     words: Rc<Words>,
@@ -404,6 +405,8 @@ struct Train {
     whereabouts: Rc<RefCell<Whereabouts>>,
     /// The way to where the scenario sends it.
     guide: guide::Guide,
+    /// The trains the computer drives.
+    traffic: traffic::Traffic,
 }
 
 type Properties = HashMap<Guid, Vec<Property>>;
@@ -841,7 +844,9 @@ impl RouteView {
         self.crowd.advance(seconds as f32);
         self.crowd.set_time(time, &self.source.loader);
         self.watch_permission();
+        let began = self.scenario.as_ref().map_or(0.0, |of| of.began);
         if let Some(train) = &mut self.train {
+            train.traffic.now = self.clock - began;
             train.advance(seconds);
             if let Some(signals) = &mut train.signals {
                 signals.dress_changed(&mut self.crowd, &self.source.loader);

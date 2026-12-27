@@ -10,7 +10,7 @@ Skip editor and render classes (`*Editing`, `*Renderer`, `*Gizmo`, `*Save`, `kWi
 
 - **G02** Plugin initialisers: unnamed callers of `cSingletonManager::Register`, managers per plugin, interface id lookup → architecture.md
 - **G07** Signalling: specified and implemented. Left: capture with AI trains or coupling (10/11); link `SpeedLimit` unit and `ApproachControl` values from a route that has them → signalling.md. Level crossings: specified; capture a drive over one (`OnConsistApproach` args, `SetState`) → level-crossings.md
-- **G08** Dispatcher and driver AI: how AI trains run to the times of their way, rescheduling (finding the way and setting points: dispatcher.md) → ai-traffic.md
+- **G08** AI trains: where at a marker they stop, rescheduling, starting in portals, coupling jobs → ai-traffic.md
 - **G10** Distant trains: `cSimLiteEngine*`, `cSimLiteVehicle` → physics.md
 - **G11** SilverLining atmosphere and fog, location events, sky drawing (lowest) → environment.md
 

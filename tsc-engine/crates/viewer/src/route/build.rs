@@ -87,6 +87,7 @@ impl Train {
                 number: 0,
                 service: String::new(),
                 class: 0,
+                order: None,
                 ends: [follower; 2],
                 awake: true,
                 trail: vec![ribbon],
@@ -150,6 +151,7 @@ impl Train {
             chart,
             whereabouts: Rc::default(),
             guide: Default::default(),
+            traffic: Default::default(),
         };
         train.place_cars();
         train.start_signals(signals, library);
@@ -164,7 +166,7 @@ impl Train {
         renderer: &mut Renderer,
         train: &fleet::Train,
         stand: Stand<'_>,
-        others: &[(Consist, fleet::Train)],
+        others: &[Placed],
         points: PointsSaved<'_>,
         throttle: f32,
     ) -> Result<Self> {
@@ -215,6 +217,7 @@ impl Train {
                     Stand::Placed(consist) => class_of(consist),
                     Stand::Spawn(_) => 0,
                 },
+                order: None,
                 cars,
                 ends: [follower; 2],
                 follower,
@@ -249,6 +252,7 @@ impl Train {
             chart,
             whereabouts: Rc::default(),
             guide: Default::default(),
+            traffic: Default::default(),
         };
         train.place_cars();
         for other in 0..train.others.len() {
@@ -364,6 +368,14 @@ impl TrainCar {
     }
 }
 
+/// A train the scenario has on the route.
+pub(super) struct Placed {
+    /// Which of the other trains in its file it is. `None` for one made in the game.
+    pub order: Option<usize>,
+    pub consist: Consist,
+    pub train: fleet::Train,
+}
+
 /// Where a scenario has a train of this length: its front, and the ribbons under it.
 fn placed(
     graph: &TrackGraph,
@@ -392,6 +404,7 @@ fn driven_as(train: &fleet::Train) -> Vec<Vehicle> {
         flipped: vehicle.flipped,
         number: vehicle.number.clone(),
         cargo: vehicle.cargo.clone(),
+        disabled: vehicle.disabled,
     });
     vehicles.collect()
 }
@@ -514,24 +527,20 @@ impl Builder<'_> {
     }
 
     /// The scenario's other trains, given to the drive too. Those not on the track are left out.
-    fn others(
-        &mut self,
-        trains: &[(Consist, fleet::Train)],
-        graph: &TrackGraph,
-        drive: &mut Drive,
-    ) -> Vec<Stock> {
-        let vehicles: Vec<_> = trains.iter().map(|(_, train)| driven_as(train)).collect();
+    fn others(&mut self, trains: &[Placed], graph: &TrackGraph, drive: &mut Drive) -> Vec<Stock> {
+        let vehicles: Vec<_> = trains.iter().map(|of| driven_as(&of.train)).collect();
         let on_track: Vec<_> = trains
             .iter()
             .zip(vehicles)
-            .filter_map(|((consist, train), vehicles)| {
+            .filter_map(|(of, vehicles)| {
+                let Placed { consist, train, .. } = of;
                 let length = train.vehicles.iter().map(|vehicle| vehicle.length).sum();
                 let place = placed(graph, consist, length);
                 if place.is_none() {
                     eprintln!("a train is left out: it is not on the track");
                 }
                 let service = consist.driver.as_ref().map(|driver| driver.service.any());
-                let service = (service.unwrap_or_default(), class_of(consist));
+                let service = (service.unwrap_or_default(), class_of(consist), of.order);
                 Some((train, vehicles, (place?, service)))
             })
             .collect();
@@ -541,18 +550,19 @@ impl Builder<'_> {
             .unzip();
         let there = drive.add_trains(&vehicles);
         let opened = places.into_iter().zip(there).filter(|(_, there)| *there);
-        let stocks = opened
-            .zip(1..)
-            .map(|(((train, (place, (service, class))), _), number)| Stock {
+        let stocks = opened.zip(1..).map(
+            |(((train, (place, (service, class, order))), _), number)| Stock {
                 number,
                 service: service.to_owned(),
                 class,
+                order,
                 cars: self.cars(&train.vehicles),
                 ends: [place.0; 2],
                 follower: place.0,
                 trail: place.1,
                 awake: false,
-            });
+            },
+        );
         stocks.collect()
     }
 }

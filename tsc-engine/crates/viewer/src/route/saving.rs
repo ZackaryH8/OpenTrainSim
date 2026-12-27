@@ -3,6 +3,7 @@
 //! The trains come first in the file: they have to be made and their scripts loaded before the
 //! rest can be put back.
 
+use dispatcher::{Progress, State};
 use saves::Archive;
 use world::{Entity, Follower, Vehicle, VehicleKind};
 
@@ -31,6 +32,10 @@ struct SavedTrain {
     service: String,
     /// Its driver's `ServiceClass`.
     class: i32,
+    /// Which of the scenario's other trains it is.
+    order: Option<usize>,
+    /// How far the computer has got with driving it.
+    progress: Option<Progress>,
     /// Which vehicle is driven.
     driver: usize,
     front: TrackFollower,
@@ -45,6 +50,8 @@ struct SavedVehicle {
     engine: bool,
     flipped: bool,
     number: String,
+    /// An engine out of use.
+    disabled: bool,
 }
 
 const SEASONS: [&str; 4] = [
@@ -78,11 +85,53 @@ impl Head {
     }
 }
 
+/// Saves how far the computer has got with a train, or puts it back.
+fn keep_progress(archive: &mut Archive, progress: &mut Option<Progress>) {
+    let (mut state, mut time) = match progress.map(|progress| progress.state) {
+        None => (String::new(), 0.0),
+        Some(State::Waiting) => ("waiting".to_owned(), 0.0),
+        Some(State::Running) => ("running".to_owned(), 0.0),
+        Some(State::Standing { until }) => ("standing".to_owned(), until),
+        Some(State::Lost { retry }) => ("lost".to_owned(), retry),
+        Some(State::Finished | State::Gone) => ("finished".to_owned(), 0.0),
+    };
+    archive.value("driving", &mut state);
+    let state = match state.as_str() {
+        "waiting" => State::Waiting,
+        "running" => State::Running,
+        "standing" => State::Standing { until: 0.0 },
+        "lost" => State::Lost { retry: 0.0 },
+        "finished" => State::Finished,
+        _ => {
+            *progress = None;
+            return;
+        }
+    };
+    let mut own = progress.unwrap_or(Progress {
+        call: 0,
+        state,
+        front_leads: true,
+        speed: 0.0,
+    });
+    archive.value("until", &mut time);
+    archive.value("call", &mut own.call);
+    archive.value("front-leads", &mut own.front_leads);
+    archive.value("speed", &mut own.speed);
+    own.state = match state {
+        State::Standing { .. } => State::Standing { until: time },
+        State::Lost { .. } => State::Lost { retry: time },
+        other => other,
+    };
+    *progress = Some(own);
+}
+
 impl Default for SavedTrain {
     fn default() -> Self {
         Self {
             service: String::new(),
             class: 0,
+            order: None,
+            progress: None,
             driver: 0,
             front: NOWHERE,
             trail: Vec::new(),
@@ -95,6 +144,8 @@ impl SavedTrain {
     fn keep(&mut self, archive: &mut Archive) {
         archive.value("service", &mut self.service);
         archive.value("class", &mut self.class);
+        archive.value("order", &mut self.order);
+        keep_progress(archive, &mut self.progress);
         archive.value("driver", &mut self.driver);
         archive.value("ribbon", &mut self.front.ribbon.0);
         archive.value("at", &mut self.front.at);
@@ -112,6 +163,7 @@ impl SavedTrain {
             a.value("engine", &mut vehicle.engine);
             a.value("flipped", &mut vehicle.flipped);
             a.value("number", &mut vehicle.number);
+            a.value("disabled", &mut vehicle.disabled);
         });
     }
 
@@ -137,6 +189,7 @@ impl SavedTrain {
             },
             number: own.number.clone(),
             flipped: own.flipped,
+            disabled: own.disabled,
             mass: 0.0,
             speed: 0.0,
             followers: Vec::new(),
@@ -229,7 +282,13 @@ impl RouteView {
         player.driver = tasks.and_then(|own| own.driver.clone());
         scenario.player = Some(player);
         scenario.rolling = None;
-        scenario.others = trains.collect();
+        let drivers: Vec<_> = scenario.others.drain(..).map(|(_, of)| of.driver).collect();
+        let orders = head.trains.iter().skip(1).map(|saved| saved.order);
+        let others = trains.zip(orders).map(|(mut consist, order)| {
+            consist.driver = order.and_then(|at| drivers.get(at)?.clone());
+            (order, consist)
+        });
+        scenario.others = others.collect();
         let states = head.points.bytes().map(|state| state.wrapping_sub(b'0'));
         scenario.states = states.collect();
         self.midnight_offset = head.time - self.clock;
@@ -250,6 +309,9 @@ impl RouteView {
             stock.class = saved.class;
             if saved.trail.contains(&saved.front.ribbon) {
                 stock.trail.clone_from(&saved.trail);
+            }
+            if let Some(progress) = saved.progress {
+                train.traffic.dispatcher.restore(stock.number, progress);
             }
         }
         // The weather moves on by the time that has passed since it was last looked at.
@@ -280,17 +342,20 @@ impl RouteView {
         let assets = self.library.root();
         let describe = |stock: &Stock, which: Option<usize>| {
             let vehicles = drive.stock(which).into_iter().zip(&stock.cars);
-            let vehicles = vehicles.map(|((file, flipped, number), car)| {
+            let vehicles = vehicles.map(|((file, flipped, number, disabled), car)| {
                 Some(SavedVehicle {
                     blueprint: blueprint_of(&file, assets)?,
                     engine: car.engine,
                     flipped,
                     number,
+                    disabled,
                 })
             });
             Some(SavedTrain {
                 service: stock.service.clone(),
                 class: stock.class,
+                order: stock.order,
+                progress: train.traffic.dispatcher.progress(stock.number),
                 driver: if which.is_none() { train.driver } else { 0 },
                 front: stock.follower,
                 trail: stock.trail.clone(),
@@ -353,10 +418,18 @@ mod tests {
             engine,
             flipped,
             number: format!("{path} 1"),
+            disabled: engine,
         };
         SavedTrain {
             service: "1A01".into(),
             class: 2,
+            order: Some(4),
+            progress: Some(Progress {
+                call: 3,
+                state: State::Standing { until: 65.5 },
+                front_leads: false,
+                speed: 0.0,
+            }),
             driver: 2,
             front: TrackFollower {
                 ribbon: Guid([u64::MAX, 7]),

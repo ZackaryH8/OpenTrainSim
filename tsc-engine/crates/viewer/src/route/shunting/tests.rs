@@ -67,6 +67,7 @@ fn stock(front: f32, forward: bool, lengths: &[f32], rails: Rails) -> Stock {
     let mut stock = Stock {
         service: String::new(),
         class: 0,
+        order: None,
         number: 0,
         cars: lengths.iter().map(|&length| car(length)).collect(),
         follower,

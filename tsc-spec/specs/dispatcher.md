@@ -1,6 +1,6 @@
 # Route setting and dispatcher
 
-Status: draft (finding and setting the player's way; what AI trains do with theirs is item G08)
+Status: draft (what AI trains do with their way: [ai-traffic.md](ai-traffic.md))
 Related Lua API: none
 Evidence: static analysis in IDA (2026-12-26). In the engine, 131 of the 131 installed scenarios with stops reach them all.
 
@@ -64,4 +64,4 @@ rescheduling, 12 to 14 temporary, 15 at the destination, 16 all done, 17 deraile
 | 12 | `cPathFinder::TryReversing` | 0x181195340 |
 
 ## Open questions
-- How AI trains run to the times of their way, and rescheduling (G08).
+- Rescheduling (G08, ai-traffic.md).

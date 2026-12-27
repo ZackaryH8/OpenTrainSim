@@ -2,6 +2,7 @@
 name = "viewer"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [lints]
@@ -12,6 +13,7 @@ saves = { version = "0.1.0", path = "../saves" }
 animation = { version = "0.1.0", path = "../animation" }
 assets = { version = "0.1.0", path = "../assets" }
 controls = { version = "0.1.0", path = "../controls" }
+dispatcher = { version = "0.1.0", path = "../dispatcher" }
 environment = { version = "0.1.0", path = "../environment" }
 glam = "0.34.3"
 physics = { version = "0.1.0", path = "../physics" }

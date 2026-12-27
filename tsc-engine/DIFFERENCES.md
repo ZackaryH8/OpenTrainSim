@@ -127,3 +127,14 @@ Agreed: 2026-12-24, for speed. The picture is meant to stay the same; only the w
 - **Near to far.** Solid models are drawn from the nearest to the farthest and the ground after them, so that what is
   hidden costs little. Where the ground and a model are at exactly the same depth, the model shows.
 - **Parts out of view** are left out one by one, not only whole models.
+
+## AI trains take their track as they go
+2026-12-27 (E47). Spec: `ai-traffic.md` rules 1, 16 to 19.
+
+- **No timetable ahead.** The original works out when each train is where for its whole way, and rests on that. Ours asks for the
+  track to the next signal shortly before it would have to brake for want of it. Speeds, stops, departure times and
+  who goes first follow the same rules, so times are the same where nobody waits, and may differ where trains do.
+- **Single lines.** Instead of planning around each other, a train is let in only as far as a signal where no other
+  train still has to come the other way over the track it would stand on.
+- **A train held up** stops 10 m short of the signal.
+- **Steam engines** pull at 0.25 m/s² up to 27 m/s, as long as their simulation is not read.

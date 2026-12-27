@@ -28,7 +28,7 @@ const STANDING: f32 = 0.1;
 #[derive(Default)]
 pub(super) struct Guide {
     /// What each ribbon is for. Read once, when the first way is looked for.
-    lines: HashMap<Guid, LineUse>,
+    pub lines: HashMap<Guid, LineUse>,
     /// Whether each junction is worked by hand, and so left to the player.
     pub by_hand: Vec<bool>,
     way: Vec<Leg>,
@@ -53,7 +53,7 @@ enum Notice {
 
 impl Guide {
     /// The way still to go, from the ribbon the train is on.
-    fn ahead(&self) -> &[Leg] {
+    pub fn ahead(&self) -> &[Leg] {
         self.way.get(self.gone..).unwrap_or_default()
     }
 
@@ -139,6 +139,7 @@ impl Train {
             let place = self.stock.end(self.rails(), front);
             wanted.extend(trailing(&self.graph, place, ROAM));
         }
+        wanted.retain(|(at, _)| !self.traffic.dispatcher.holds(*at));
         self.set_points(&wanted);
     }
 
@@ -170,8 +171,15 @@ impl Train {
             }
         }
         let wanted = points_along(&self.graph, self.guide.ahead());
-        let manual = |junction: usize| self.guide.by_hand.get(junction).copied().unwrap_or(false);
-        let wanted: Vec<_> = wanted.into_iter().filter(|(at, _)| !manual(*at)).collect();
+        let left_alone = |junction: usize| {
+            let by_hand = self.guide.by_hand.get(junction).copied();
+            // Another train has the use of them first.
+            by_hand.unwrap_or(false) || self.traffic.dispatcher.holds(junction)
+        };
+        let wanted: Vec<_> = wanted
+            .into_iter()
+            .filter(|(at, _)| !left_alone(*at))
+            .collect();
         self.set_points(&wanted);
         notice
     }
@@ -212,7 +220,7 @@ impl Train {
 
     /// Moves each of these points to the first of the states listed for it, if it is in none of
     /// them. Not under a train.
-    fn set_points(&mut self, wanted: &[(usize, Vec<u8>)]) {
+    pub(super) fn set_points(&mut self, wanted: &[(usize, Vec<u8>)]) {
         let wrong = wanted.iter().filter(|(junction, states)| {
             let state = self.graph.state(*junction);
             state.is_some_and(|state| !states.contains(&state))
@@ -297,7 +305,11 @@ fn trailing(graph: &TrackGraph, place: TrackFollower, distance: f32) -> Vec<(usi
 }
 
 /// What each ribbon is for.
-fn line_uses(graph: &TrackGraph, properties: &Properties, rules: &Rules) -> HashMap<Guid, LineUse> {
+pub(super) fn line_uses(
+    graph: &TrackGraph,
+    properties: &Properties,
+    rules: &Rules,
+) -> HashMap<Guid, LineUse> {
     let uses = properties.iter().filter_map(|(&ribbon, list)| {
         let rule = list.iter().find_map(|property| match &property.kind {
             PropertyKind::TrackRule(Some(id)) => rules.get(id),

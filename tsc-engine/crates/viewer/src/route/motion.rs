@@ -11,6 +11,7 @@ impl Train {
             drive.place_sounds(library, None, sounds);
         }
         self.guide.by_hand = motors.iter().map(|&(by_hand, _)| by_hand).collect();
+        self.traffic.signals = traffic::stopping_signals(&setups.signals);
         let motors = motors.into_iter().map(|(_, seconds)| seconds).collect();
         let (length, speed) = self.size_and_speed();
         let stock = &self.stock;
@@ -123,6 +124,7 @@ impl Train {
         self.roll_others(seconds);
         self.run_signals(seconds);
         self.move_nodes();
+        self.leave_by_portals();
         if let Some(drive) = &self.drive {
             self.stock.open_gaps(drive.gaps());
         }
@@ -144,10 +146,9 @@ impl Train {
                 }
             })
             .collect();
-        let under = self.under();
+        self.feel_track();
         let line = self.scripts_line();
         if let Some(drive) = &mut self.drive {
-            drive.set_track(under);
             if let Some((profile, places, train)) = line {
                 drive.set_line(profile, places, train);
             }
@@ -249,27 +250,43 @@ impl Train {
         Some((profile.clone(), places, (since - length, *since)))
     }
 
-    /// What the track under the driven train is like, for its sounds.
-    pub(super) fn under(&mut self) -> Under {
-        let Some(drive) = &self.drive else {
-            return Under::default();
+    /// Tells the drive what the track is like under the trains that are heard.
+    fn feel_track(&mut self) {
+        let Some(drive) = &self.drive else { return };
+        let heard = drive.heard();
+        let own = (None, drive.bogie_places().to_vec());
+        let others = heard.into_iter().map(|(at, bogies)| (Some(at), bogies));
+        for (train, bogies) in std::iter::once(own).chain(others).collect::<Vec<_>>() {
+            let under = self.under(train, &bogies);
+            if let Some(drive) = &mut self.drive {
+                drive.set_track(train, under);
+            }
+        }
+    }
+
+    /// What the track under a train is like, for its sounds: `None` is the driven one, and
+    /// `bogies` are how far behind its front they are.
+    fn under(&mut self, train: Option<usize>, bogies: &[f32]) -> Under {
+        let stock = match train {
+            None => &self.stock,
+            Some(other) => &self.others[other],
         };
         let back = |behind: f32| {
-            let mut follower = self.stock.follower;
-            follower.advance_preferring(&self.graph, -behind, |id| self.stock.trail.contains(&id));
+            let mut follower = stock.follower;
+            follower.advance_preferring(&self.graph, -behind, |id| stock.trail.contains(&id));
             follower
         };
-        let curvatures = drive
-            .bogie_places()
-            .iter()
-            .map(|&behind| {
-                let follower = back(behind);
-                self.shapes
-                    .get(&follower.ribbon)
-                    .map_or(0.0, |(curves, _)| world::curvature_at(curves, follower.at))
-            })
-            .collect();
-        let length = drive.length();
+        let curvatures = bogies.iter().map(|&behind| {
+            let follower = back(behind);
+            let shape = self.shapes.get(&follower.ribbon);
+            shape.map_or(0.0, |(curves, _)| world::curvature_at(curves, follower.at))
+        });
+        let curvatures = curvatures.collect();
+        let drive = self.drive.as_ref();
+        let length = match train {
+            None => drive.map_or(0.0, Drive::length),
+            Some(_) => stock.length(),
+        };
         let ends =
             [back(0.0), back(length)].map(|follower| self.track_sounds.at(&self.graph, &follower));
         Under { ends, curvatures }

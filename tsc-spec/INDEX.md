@@ -17,9 +17,9 @@ Keep "Open questions" short; details live in the spec file.
 | Signalling & signal scripts | draft | specs/signalling.md | One Quick Drive capture. Plate text, GetId and OnConsistPass facing read in IDA. 10/11 unseen at run time; link speed unit; approach control values. |
 | Level crossings | draft | specs/level-crossings.md | When `SetState` is called; road traffic; no capture with a train near. |
 | Track, routing & junctions | stub | specs/track.md | Class survey and script queries for limits and curvature done. Follower overrides, node ribbon choice, how consists use followers. |
-| Route setting & dispatcher | draft (static) | specs/dispatcher.md | How AI trains run to the times of their way (G08). |
+| Route setting & dispatcher | draft (static) | specs/dispatcher.md | - |
+| AI trains | draft (static) | specs/ai-traffic.md | Stopping place, rescheduling, portals, coupling (G08). |
 | Scenarios, timetables & instructions | draft (static) | specs/scenarios.md | Relay scenarios and achievements not read. |
-| AI traffic | none | specs/ai-traffic.md | — |
 | Time, weather & environment | draft | specs/environment.md | Lighting, weather changes and legacy fog done. SilverLining atmosphere model and fog, sky drawing; no capture. |
 | SilverLining integration | draft | specs/silverlining.md | Colour model equations, cloud drawing, fog override use. |
 | Lights (lamps, headlights, glare) | draft | specs/lights.md | Lamp falloff, cones, night flag, head/tail lights, glare and lens ghosts from IDA; not compared with a capture (Q94, Q113). |

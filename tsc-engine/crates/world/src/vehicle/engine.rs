@@ -123,6 +123,8 @@ impl EngineSimBlueprint {
                     .find_f32("AntiSlipBrakeCylinderPressure")
                     .unwrap_or(0.0),
                 fuel: read_fuel_use(system),
+                max_current: system.find_f32("MaxCurrent").unwrap_or_default(),
+                power_units: system.objects("PowerUnit").map(read_power_unit).collect(),
                 air_system: system
                     .find("AirSystem")
                     .and_then(|air| {
@@ -133,6 +135,16 @@ impl EngineSimBlueprint {
                 script: read_script(simulation),
             })
         })
+    }
+}
+
+fn read_power_unit(unit: View) -> PowerUnit {
+    let number = |field| unit.find_f32(field).unwrap_or_default();
+    PowerUnit {
+        idle_rpm: number("IdleRpm"),
+        max_rpm: number("MaxRpm"),
+        rpm_rate: number("MaxRpmChangePerSecond"),
+        activation_speed: number("ActivationSpeed"),
     }
 }
 

@@ -49,8 +49,9 @@ pub struct VehicleBlueprint {
     /// game adds it to the Z of cab and passenger camera positions (IDA:
     /// `cCabCameraUpdate` 0x180984700 adds `cRailVehicle::GetCollisionCentre`'s X).
     pub collision_centre_x: f32,
-    /// The collision box across and along, metres.
+    /// The collision box across, up and along, metres.
     pub collision_width: f32,
+    pub collision_height: f32,
     pub collision_length: f32,
     /// Number list from the rail-vehicle component, relative to `Assets` and without extension.
     pub numbering_list: Option<String>,
@@ -248,6 +249,7 @@ impl VehicleBlueprint {
                 collision_centre: body.find_f32("CollisionCentreY").unwrap_or(0.0),
                 collision_centre_x: body.find_f32("CollisionCentreX").unwrap_or(0.0),
                 collision_width: body.find_f32("CollisionWidth").unwrap_or(0.0),
+                collision_height: body.find_f32("CollisionHeight").unwrap_or(0.0),
                 collision_length: body.find_f32("CollisionLength").unwrap_or(0.0),
                 numbering_list: body
                     .find("NumberingList")
@@ -371,6 +373,17 @@ impl FuelUse {
     pub fn at(&self, share: f32) -> f32 {
         self.least + (self.most - self.least) * share.max(0.0)
     }
+}
+
+/// A power unit of a diesel engine, as far as its speed goes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PowerUnit {
+    pub idle_rpm: f32,
+    pub max_rpm: f32,
+    /// `MaxRpmChangePerSecond`.
+    pub rpm_rate: f32,
+    /// `ActivationSpeed`, mph: slower than this it is off.
+    pub activation_speed: f32,
 }
 
 /// How an engine turns its controls into force.
@@ -531,6 +544,9 @@ pub struct EngineSimBlueprint {
     /// `AntiSlipBrakeCylinderPressure`.
     pub anti_slip_pressure: f32,
     pub fuel: FuelUse,
+    /// `MaxCurrent`, amperes.
+    pub max_current: f32,
+    pub power_units: Vec<PowerUnit>,
     pub air_system: Option<AirSystemBlueprint>,
     /// The engine simulation's Lua script, same form as [`VehicleBlueprint::script`].
     pub script: Option<String>,

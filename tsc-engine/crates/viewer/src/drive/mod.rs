@@ -4,8 +4,8 @@
 //! the cars from blueprints, `input` turns keys and the mouse into control changes, `brakes` runs the
 //! brake system and AWS, `cargo` the freight and fuel, `doors` the passenger doors, and `report` what
 //! the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
-//! watches how well it is driven. `unit` is one vehicle's scripted half, and `trains` the trains
-//! without a driver.
+//! watches how well it is driven. `unit` is one vehicle's scripted half, `trains` the trains
+//! the player does not drive and `gauges` what their engines show, and `hearing` what the camera hears.
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
@@ -30,7 +30,7 @@ use world::{
 };
 
 use crate::animate::{Animator, Update};
-use crate::audio::{Audio, AudioVehicle, Under};
+use crate::audio::{Audio, AudioVehicle, TrainSound, Under};
 use crate::cab_input::CabInput;
 use crate::coupler::read_coupling;
 use crate::hud::{Lever, Reading};
@@ -41,7 +41,9 @@ mod brakes;
 mod cargo;
 mod conduct;
 mod doors;
+mod gauges;
 pub mod headlights;
+mod hearing;
 mod input;
 mod report;
 mod saving;
@@ -53,6 +55,7 @@ use brakes::*;
 use cargo::*;
 pub use conduct::Around;
 use conduct::{Cause, Conduct};
+use gauges::Dials;
 use saving::objects;
 use trains::Other;
 pub use trains::{Join, cutting_order};
@@ -84,6 +87,8 @@ pub struct Vehicle {
     pub number: Option<String>,
     /// What a scenario has in it: whether its freight is loaded, and the level of each hold.
     pub cargo: Option<(bool, Vec<f32>)>,
+    /// An engine out of use.
+    pub disabled: bool,
 }
 
 /// The notches the `EmergencyBrake` button moves a brake lever to, the first one it has
@@ -215,7 +220,14 @@ impl Drive {
     /// The head and tail lights asked of a vehicle. A train without a driver has none on
     /// (spec: `lights.md`).
     pub fn channels(&self, train: Option<usize>, car: usize) -> headlights::Channels {
-        let channels = self.channels.get(car).filter(|_| train.is_none());
+        let channels = match train {
+            None => Some(&self.channels),
+            Some(other) => {
+                let lit = self.others.get(other).and_then(|other| other.lit.as_ref());
+                lit.map(|(_, channels)| channels)
+            }
+        };
+        let channels = channels.and_then(|channels| channels.get(car));
         channels.copied().unwrap_or_default()
     }
 
@@ -255,6 +267,7 @@ impl Drive {
             flipped: false,
             number: None,
             cargo: None,
+            disabled: false,
         };
         Self::open_consist(library, &[vehicle], 0, throttle)
     }
@@ -576,6 +589,10 @@ impl Drive {
             moved
         };
         self.show_brake_gauges();
+        if seconds > 0.0 {
+            let others = self.others.iter_mut().filter(|other| other.awake);
+            others.for_each(|other| other.show_gauges(seconds as f32));
+        }
         self.animate(seconds as f32, moved);
         if let Some(audio) = &mut self.audio {
             let cars: Vec<f32> = (0..self.fleet.len())
@@ -584,19 +601,6 @@ impl Drive {
             audio.feed(seconds, self.consist.speed() as f32, &cars);
         }
         moved
-    }
-
-    /// Plays the train's sounds as heard from the camera, which may be `inside` a vehicle: which
-    /// one, and whether it is the driver's cab and not the passenger view.
-    pub fn listen(&mut self, camera: &render::Camera, inside: Option<(usize, bool)>) {
-        self.tell_camera(inside);
-        if let Some(audio) = &mut self.audio {
-            let objects = self.fleet.iter().map(|unit| unit.object.borrow());
-            let objects: Vec<_> = objects.collect();
-            let axes = self.fleet.iter().map(|unit| unit.axes);
-            let vehicles: Vec<_> = objects.iter().map(|object| &**object).zip(axes).collect();
-            audio.listen(camera, inside.map(|(vehicle, _)| vehicle), &vehicles);
-        }
     }
 
     /// Whether the driver's vehicle runs on electricity.
@@ -620,7 +624,9 @@ impl Drive {
 
     /// Metres from the front of the train to each bogie that makes a sound.
     pub fn bogie_places(&self) -> &[f32] {
-        self.audio.as_ref().map_or(&[], Audio::bogie_places)
+        self.audio
+            .as_ref()
+            .map_or(&[], |audio| audio.own().bogie_places())
     }
 
     /// Sounds by the line, heard with the train's: those of a scenery `tile`, or with `None`
@@ -649,10 +655,17 @@ impl Drive {
         }
     }
 
-    /// What the track under the train is like, for its sounds.
-    pub fn set_track(&mut self, under: Under) {
-        if let Some(audio) = &mut self.audio {
-            audio.set_track(under);
+    /// What the track under a train is like, for its sounds.
+    pub fn set_track(&mut self, train: Option<usize>, under: Under) {
+        let sound = match train {
+            None => self.audio.as_mut().map(Audio::own_mut),
+            Some(other) => {
+                let other = self.others.get_mut(other);
+                other.and_then(|other| other.sound.as_mut())
+            }
+        };
+        if let Some(sound) = sound {
+            sound.set_track(under);
         }
     }
 
@@ -770,41 +783,6 @@ impl Drive {
             unit.object.borrow_mut().state.track_speed_limit = limit;
         }
         self.line = Some((profile, places));
-    }
-
-    /// Tells the scripts when the camera goes into a vehicle or out of it.
-    ///
-    /// The game does this for the cab and the passenger view alone: in the head-out view the
-    /// camera is outside. The cab end is 1 in the cab driven from, which here is always the A end,
-    /// and 0 in every other vehicle.
-    fn tell_camera(&mut self, inside: Option<(usize, bool)>) {
-        let inside = inside.and_then(|(vehicle, is_cab)| {
-            let object: script::ObjectRef = self.fleet.get(vehicle)?.object.clone();
-            Some((object, !is_cab))
-        });
-        let same = match (&self.camera_inside, &inside) {
-            (Some((old, was_passenger)), Some((new, is_passenger))) => {
-                Rc::ptr_eq(old, new) && was_passenger == is_passenger
-            }
-            (old, new) => old.is_none() && new.is_none(),
-        };
-        if same {
-            return;
-        }
-        if let Some((left, _)) = std::mem::replace(&mut self.camera_inside, inside) {
-            let leave = Callback::new("OnCameraLeave", vec![]);
-            self.host.deliver_to_object(&left, &leave);
-        }
-        if let Some((entered, is_passenger)) = &self.camera_inside {
-            let driven: script::ObjectRef = self.vehicle.clone();
-            let end = f32::from(u8::from(Rc::ptr_eq(entered, &driven)));
-            let passenger = f32::from(u8::from(*is_passenger));
-            let enter = Callback::new(
-                "OnCameraEnter",
-                vec![Value::Num(end), Value::Num(passenger)],
-            );
-            self.host.deliver_to_object(entered, &enter);
-        }
     }
 
     /// Moves every vehicle's animations on, and notes what that changed.

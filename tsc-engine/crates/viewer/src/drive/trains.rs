@@ -1,12 +1,13 @@
-//! The trains nobody drives: standing on the route, joined to the driven one and cut from it
+//! The trains the player does not drive: standing on the route, moved by the computer, joined to the driven one and cut from it
 //! (spec: `consist.md`, "When trains couple").
 
-use physics::Contact;
+use dispatcher::{Hauled, Motion, Performance};
+use physics::{Car, Contact};
 use world::Compatibility;
 
 use super::*;
 
-/// A train without a driver.
+/// A train the player does not drive.
 pub(super) struct Other {
     pub consist: Consist,
     pub fleet: Vec<Unit>,
@@ -14,6 +15,27 @@ pub(super) struct Other {
     pub awake: bool,
     /// Metres it rolled since its wheels were last turned.
     pub moved: f64,
+    /// How it goes with the computer driving it.
+    pub able: Performance,
+    /// Each vehicle's head and tail lights, and whether the front leads, while it is driven.
+    pub lit: Option<(bool, Vec<headlights::Channels>)>,
+    /// It has a driver, though it may not have set off yet.
+    pub manned: bool,
+    /// Its speed at the last step, for the gauges.
+    pub last_speed: f32,
+    /// What it sounds like, while it is heard.
+    pub sound: Option<TrainSound>,
+}
+
+impl Other {
+    /// Gives its scripts the speed of each vehicle.
+    fn tell_speeds(&self) {
+        for (index, unit) in self.fleet.iter().enumerate() {
+            let facing = if unit.flipped { -1.0 } else { 1.0 };
+            let state = &mut unit.object.borrow_mut().state;
+            state.speed = self.consist.car_speed(index) as f32 * facing;
+        }
+    }
 }
 
 /// How two trains go together when one end of the driven one meets an end of another.
@@ -98,14 +120,24 @@ impl Drive {
     /// Takes a train off the route.
     pub fn remove_train(&mut self, other: usize) {
         if other < self.others.len() {
-            self.others.remove(other);
+            self.take_other(other);
             self.list_trains();
         }
+    }
+
+    /// Takes a train out of the list, its sound off.
+    fn take_other(&mut self, other: usize) -> Other {
+        let mut train = self.others.remove(other);
+        if let (Some(audio), Some(mut sound)) = (&mut self.audio, train.sound.take()) {
+            audio.silence(&mut sound);
+        }
+        train
     }
 
     fn open_other(&mut self, vehicles: &[Vehicle]) -> Result<Other> {
         let mut consist = self.opener.consist(vehicles)?;
         consist.park();
+        let able = self.able(vehicles, &consist)?;
         let fleet = vehicles
             .iter()
             .map(|vehicle| self.opener.unit(vehicle, None))
@@ -113,8 +145,13 @@ impl Drive {
         Ok(Other {
             consist,
             fleet,
+            able,
             awake: false,
             moved: 0.0,
+            lit: None,
+            manned: false,
+            last_speed: 0.0,
+            sound: None,
         })
     }
 
@@ -134,6 +171,7 @@ impl Drive {
         };
         train.awake = true;
         for unit in &train.fleet {
+            unit.object.borrow_mut().state.near_camera = true;
             unit.load_script(&mut self.host, ScriptKind::Engine);
         }
         if self.resumed {
@@ -186,12 +224,74 @@ impl Drive {
         let levers = Controls::default();
         let moved = train.consist.advance(seconds, levers, slope);
         train.moved += moved;
-        for (index, unit) in train.fleet.iter().enumerate() {
-            let facing = if unit.flipped { -1.0 } else { 1.0 };
-            let state = &mut unit.object.borrow_mut().state;
-            state.speed = train.consist.car_speed(index) as f32 * facing;
-        }
+        train.tell_speeds();
         moved
+    }
+
+    /// What a train can do, from what its blueprints say (`cConsist::CalculatePerformance`).
+    fn able(&mut self, vehicles: &[Vehicle], consist: &Consist) -> Result<Performance> {
+        let hauled = consist.cars.iter().map(|car| {
+            let (max_force, max_speed, power) = match &car.engine {
+                Some(Engine::Electric(it)) => (it.max_force, Some(it.max_speed), 0.0),
+                Some(Engine::Diesel(it)) => (it.max_force, Some(it.max_speed), it.power),
+                Some(Engine::Geared(it)) => (it.max_force, Some(it.max_speed), 0.0),
+                None => (0.0, None, 0.0),
+            };
+            Hauled {
+                mass: car.mass + car.cargo,
+                max_force,
+                brake_force: car.brake * car.mass,
+                max_speed: max_speed.map(|mph| mph * 0.447_04),
+                power,
+                rolling: car.resistance.rolling,
+            }
+        });
+        let hauled: Vec<_> = hauled.collect();
+        let mut drag = 0.0;
+        if let (Some(vehicle), Some(car)) = (vehicles.first(), consist.cars.first()) {
+            let opened = self.opener.open(&vehicle.blueprint)?;
+            let size = &opened.blueprint;
+            drag = car.resistance.drag * size.collision_width * size.collision_height;
+        }
+        Ok(Performance::of(&hauled, drag))
+    }
+
+    /// What a train without the player can do, and whether it needs electricity.
+    pub fn abilities(&self, other: usize) -> Option<(Performance, bool)> {
+        let train = self.others.get(other)?;
+        let electric = |car: &Car| matches!(car.engine, Some(Engine::Electric(_)));
+        Some((train.able, train.consist.cars.iter().any(electric)))
+    }
+
+    /// Moves a train the computer drives: all its vehicles go as fast as each other.
+    pub fn carry(&mut self, other: usize, motion: Motion) {
+        if let Some(train) = self.others.get_mut(other) {
+            let speed = f64::from(motion.speed);
+            train
+                .consist
+                .start_moving(train.fleet.iter().map(|_| speed));
+            train.moved += f64::from(motion.metres);
+            train.tell_speeds();
+        }
+    }
+
+    /// Lights the ends of a train the computer drives; `leading` is whether its front goes first,
+    /// or `None` if nobody drives it.
+    pub fn light_ends(&mut self, other: usize, leading: Option<bool>) {
+        let Some(train) = self.others.get_mut(other) else {
+            return;
+        };
+        if train.lit.as_ref().map(|lit| lit.0) == leading {
+            return;
+        }
+        train.lit = leading.map(|front| {
+            let flipped: Vec<_> = train.fleet.iter().map(|unit| unit.flipped).collect();
+            let request = headlights::Request::Driving {
+                forward: front != flipped.first().copied().unwrap_or(false),
+                state: 0,
+            };
+            (front, request.channels(&flipped, 0))
+        });
     }
 
     /// Stops a train at the end of the track.
@@ -259,7 +359,7 @@ impl Drive {
         }
         // Its vehicles act as the player's from now on.
         self.wake(other);
-        let mut other = self.others.remove(other);
+        let mut other = self.take_other(other);
         let join = Join::of(own_front, other_front);
         if join.turn_own {
             self.consist.reverse();
@@ -321,10 +421,16 @@ impl Drive {
             unit.object.borrow_mut().state.is_player = false;
         }
         self.others.push(Other {
+            // Nobody drives it.
+            able: Performance::of(&[], 0.0),
+            lit: None,
             consist,
             fleet,
             awake: true,
             moved: 0.0,
+            manned: false,
+            last_speed: 0.0,
+            sound: None,
         });
         let first = if ahead { at } else { 0 };
         let sounds: Vec<_> = (first..first + self.fleet.len()).map(Some).collect();
@@ -372,6 +478,7 @@ impl Unit {
             path: &self.path,
             blueprint: &self.opened.blueprint,
             flipped: self.flipped,
+            disabled: self.object.borrow().state.is_dead,
         }
     }
 }

@@ -63,6 +63,8 @@ pub struct Placed {
     pub number: Option<String>,
     /// What a scenario has in it: whether its freight is loaded, and the level of each hold.
     pub cargo: Option<(bool, Vec<f32>)>,
+    /// An engine that a scenario has out of use.
+    pub disabled: bool,
 }
 
 /// An expanded train, front to back.
@@ -242,6 +244,7 @@ pub fn placed(library: &Library, consist: &world::Consist) -> Result<Train> {
         if let Some(placed) = vehicles.last_mut() {
             placed.number = Some(vehicle.number.trim_end().to_owned());
             placed.cargo = Some((vehicle.loaded, vehicle.cargo.clone()));
+            placed.disabled = vehicle.disabled;
         }
     }
     if vehicles.is_empty() {
@@ -312,6 +315,7 @@ fn expand(
                 origin: vehicle.origin_behind_middle(),
                 number: None,
                 cargo: None,
+                disabled: false,
             });
             Ok(())
         }

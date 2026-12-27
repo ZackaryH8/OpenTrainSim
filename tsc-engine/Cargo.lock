@@ -744,6 +744,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dispatcher"
+version = "0.1.0"
+dependencies = [
+ "world",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3266,6 +3273,7 @@ dependencies = [
  "animation",
  "assets",
  "controls",
+ "dispatcher",
  "environment",
  "glam",
  "image",

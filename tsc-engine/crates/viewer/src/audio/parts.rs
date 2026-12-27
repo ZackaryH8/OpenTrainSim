@@ -1,0 +1,126 @@
+//! What the vehicles' files say about their sounds: the sound components and the sound control
+//! files they play (specs: `sound-train.md`, `sound.md`).
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use assets::Library;
+use glam::Vec3;
+use sound::{ProxyControl, ProxyId};
+use world::{BlueprintId, BogieBlueprint, ObjectBlueprint, SoundPlace};
+
+/// A sound component of a vehicle. It has a proxy only while it runs.
+#[derive(Clone)]
+pub(super) struct Component {
+    pub name: String,
+    /// The child's name in the vehicle blueprint: what `SetParameter` is called on.
+    pub child: String,
+    pub control: Arc<ProxyControl>,
+    /// Where it sits on the vehicle: X right, Y up, Z forwards.
+    pub offset: Vec3,
+    pub place: SoundPlace,
+    pub proxy: Option<ProxyId>,
+}
+
+impl Component {
+    /// Whether the camera lets it run.
+    pub fn hears(&self, in_this_cab: bool) -> bool {
+        match self.place {
+            SoundPlace::Cab => in_this_cab,
+            // There is no passenger view yet.
+            SoundPlace::Passenger => false,
+            SoundPlace::Ambient | SoundPlace::RailVehicle => true,
+        }
+    }
+}
+
+/// What has been read of the vehicles' sounds so far.
+#[derive(Default)]
+pub(super) struct Controls {
+    /// The sound control files, by `ProxyName`. `None` for one that would not load.
+    read: BTreeMap<String, Option<Arc<ProxyControl>>>,
+    /// The sound components of each kind of vehicle, none of them running.
+    components: HashMap<PathBuf, Vec<Component>>,
+}
+
+impl Controls {
+    pub fn load(&mut self, library: &Library, name: &str) -> Option<Arc<ProxyControl>> {
+        if name.is_empty() {
+            return None;
+        }
+        self.read
+            .entry(name.to_owned())
+            .or_insert_with(|| {
+                load_proxy(library, name)
+                    .map(Arc::new)
+                    .map_err(|error| eprintln!("sound {name}: {error}"))
+                    .ok()
+            })
+            .clone()
+    }
+
+    /// The sound components among a vehicle's children.
+    pub fn components(&mut self, library: &Library, path: &Path) -> Vec<Component> {
+        if let Some(known) = self.components.get(path) {
+            return known.clone();
+        }
+        let components = components(library, path, self);
+        self.components.insert(path.to_owned(), components.clone());
+        components
+    }
+}
+
+/// The sound components among a vehicle's children.
+fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Component> {
+    let blueprint = assets::read_file(path)
+        .ok()
+        .and_then(|bytes| ObjectBlueprint::read(&bytes).ok());
+    blueprint
+        .iter()
+        .flat_map(|object| &object.children)
+        .filter_map(|child| {
+            let id = &child.blueprint;
+            let bytes = library
+                .read_blueprint(&id.provider, &id.product, &id.path)?
+                .ok()?;
+            let sound = world::read_sound_blueprint(&bytes).ok().flatten()?;
+            let [.., x, y, z, _] = child.matrix;
+            Some(Component {
+                control: controls.load(library, &sound.proxy)?,
+                name: sound.proxy,
+                child: child.name.clone(),
+                offset: Vec3::new(x, y, z),
+                place: sound.place,
+                proxy: None,
+            })
+        })
+        .collect()
+}
+
+/// Where a bogie's axles are, metres forwards of its middle.
+pub(super) fn axle_offsets(library: &Library, id: &BlueprintId) -> Vec<f32> {
+    let Some(bytes) = library.read_blueprint(&id.provider, &id.product, &id.path) else {
+        return Vec::new();
+    };
+    bytes
+        .ok()
+        .and_then(|bytes| BogieBlueprint::read(&bytes).ok())
+        .map(|bogie| bogie.axles.iter().map(|axle| axle.offset).collect())
+        .unwrap_or_default()
+}
+
+/// A control file from its `ProxyName`, in either form.
+fn load_proxy(library: &Library, name: &str) -> Result<ProxyControl, String> {
+    let stem = name.replace('\\', "/");
+    let bytes = [".proxyxml", ".proxybin"]
+        .iter()
+        .find_map(|ending| {
+            library
+                .read(&format!("{stem}{ending}"))
+                .and_then(Result::ok)
+                .filter(|bytes| !bytes.is_empty())
+        })
+        .ok_or("no control file")?;
+    ProxyControl::read(&bytes).map_err(|e| e.to_string())
+}

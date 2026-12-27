@@ -293,7 +293,7 @@ pub(super) fn wheels_of(library: &Library, blueprint: &VehicleBlueprint) -> Vec<
 pub(super) fn open_car(
     library: &Library,
     path: &Path,
-) -> Result<(Car, VehicleBlueprint, Option<String>, Stores)> {
+) -> Result<(Car, VehicleBlueprint, Option<String>, Stores, Dials)> {
     let read = |path: &Path| {
         assets::read_file(path).map_err(|error| format!("{}: {error}", path.display()))
     };
@@ -338,6 +338,7 @@ pub(super) fn open_car(
         car.brake = brake.max_force_percent / 100.0;
     }
     let mut sim_script = None;
+    let mut dials = Dials::default();
     if let Some(id) = &vehicle.engine_simulation {
         // With no bogie to read, assume it pulls rather than strand the train.
         let bogies = bogies_of(library, &vehicle);
@@ -361,6 +362,10 @@ pub(super) fn open_car(
         };
         sim_script = simulation.script.clone();
         stores.fuel = simulation.fuel;
+        dials = Dials {
+            max_current: simulation.max_current,
+            units: simulation.power_units.clone(),
+        };
         if let Some(percent) = simulation.brake_percent {
             car.brake = percent / 100.0;
         }
@@ -453,7 +458,7 @@ pub(super) fn open_car(
             }
         }
     }
-    Ok((car, vehicle, sim_script, stores))
+    Ok((car, vehicle, sim_script, stores, dials))
 }
 
 /// A script's path, which starts at the game's folder, as a path in `Assets`.

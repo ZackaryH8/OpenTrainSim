@@ -19,6 +19,8 @@ pub(super) struct Stock {
     /// The `ServiceClass` of its driver: 0 special, 1 light engine, 2 express passenger, 3 stopping
     /// passenger, 4 to 8 freight, 9 empty stock, 10 international. 0 if it has none.
     pub class: i32,
+    /// Which of the scenario's other trains it is, if it is one of them.
+    pub order: Option<usize>,
     pub cars: Vec<TrainCar>,
     /// The front of the train.
     pub follower: TrackFollower,
@@ -111,7 +113,7 @@ impl Stock {
     }
 
     /// The ribbons it stands on, front to back, each once.
-    fn ribbons(&self, rails: Rails) -> Vec<Guid> {
+    pub fn ribbons(&self, rails: Rails) -> Vec<Guid> {
         let mut ribbons: Vec<_> = self.spans(rails).into_iter().map(|span| span.0).collect();
         ribbons.dedup();
         ribbons
@@ -209,6 +211,7 @@ impl Stock {
             number,
             service: String::new(),
             class: 0,
+            order: None,
             cars: self.cars.split_off(at),
             follower,
             trail: self.trail.clone(),

@@ -13,34 +13,19 @@ const LOADING: f64 = 35.0;
 /// Seconds a stop without passengers takes.
 const STANDING_TIME: f64 = 20.0;
 
-/// The `Duration` a target has when nobody set it.
-const DURATION_UNSET: i32 = 10;
-
 /// Seconds after which the last stop of all is done if it is early.
 const LAST_STOP: f64 = 60.0;
-
-/// The speed of someone walking the platform there and back, metres per second, as the game
-/// counts the time a plain marker takes.
-const WALKING: f32 = 17.9;
 
 const MPH: f32 = 2.236_936;
 
 impl Timetable {
-    /// Seconds loading at the current target takes: its `Duration` if that is over [`LOADING`],
-    /// else the marker's own wait time if it has one, else [`LOADING`].
+    /// Seconds loading at the current target takes, or the least it can if there is none.
     pub(super) fn loading_time(&self) -> f64 {
         let instruction = self.instructions.get(self.current);
-        let Some(target) = instruction.and_then(|i| i.targets.get(self.target)) else {
-            return LOADING;
-        };
-        let duration = f64::from(target.duration);
-        if duration > LOADING {
-            return duration;
-        }
-        match self.marker(target).wait {
-            wait if wait > 0 => f64::from(wait),
-            _ => LOADING,
-        }
+        let target = instruction.and_then(|i| i.targets.get(self.target));
+        target.map_or(LOADING, |target| {
+            dispatcher::loading_time(target, self.marker(target).wait)
+        })
     }
 
     fn marker(&self, target: &Target) -> Marker {
@@ -51,16 +36,7 @@ impl Timetable {
     /// Seconds a stop without passengers is due to take, for telling when to arrive.
     pub(super) fn standing_time(&self, target: &Target) -> f64 {
         let marker = self.marker(target);
-        if let Some(length) = marker.plain_length {
-            return f64::from(marker.wait) + f64::from(2.0 * length / WALKING).trunc();
-        }
-        if target.min_speed > 0 {
-            0.0
-        } else if target.duration_set || target.duration != DURATION_UNSET {
-            f64::from(target.duration)
-        } else {
-            STANDING_TIME
-        }
+        dispatcher::standing_time(target, marker.wait, marker.plain_length)
     }
 
     /// Follows the train onto the marker and off it. `Some` if it left too soon.

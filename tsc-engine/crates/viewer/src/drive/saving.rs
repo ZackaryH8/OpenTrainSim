@@ -103,12 +103,15 @@ impl Drive {
         self.show_log();
     }
 
-    /// What each vehicle of a train is: its blueprint file, whether it faces the back, and its
-    /// number.
-    pub fn stock(&self, train: Option<usize>) -> Vec<(PathBuf, bool, String)> {
+    /// What each vehicle of a train is: its blueprint file, whether it faces the back, its
+    /// number, and whether it is an engine out of use.
+    pub fn stock(&self, train: Option<usize>) -> Vec<(PathBuf, bool, String, bool)> {
         let units = self.units(train).iter();
         units
-            .map(|unit| (unit.path.clone(), unit.flipped, unit.number()))
+            .map(|unit| {
+                let disabled = unit.object.borrow().state.is_dead;
+                (unit.path.clone(), unit.flipped, unit.number(), disabled)
+            })
             .collect()
     }
 }

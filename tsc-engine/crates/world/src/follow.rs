@@ -1,6 +1,6 @@
 //! Moving along the track (spec: `track.md`, "Behaviour (follower)").
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::{Curve, End, Guid, JunctionSave, Network, SavedState, point_at};
 
@@ -9,8 +9,8 @@ use crate::{Curve, End, Guid, JunctionSave, Network, SavedState, point_at};
 pub struct TrackGraph {
     lengths: HashMap<Guid, f32>,
     joins: HashMap<(Guid, End), Join>,
-    /// The ribbon ends on a node where more than two ribbons meet.
-    branching: HashSet<(Guid, End)>,
+    /// The ribbon ends on a node where more than two ribbons meet, and which place that is.
+    branching: HashMap<(Guid, End), usize>,
     /// Per junction, the state of its points (spec `track.md`, G03).
     states: Vec<u8>,
     /// Per junction, how many states it has. 0 for kinds that are not decoded.
@@ -72,10 +72,13 @@ impl TrackGraph {
         let count = network.junctions.len();
         let mut state_counts = vec![0u8; count];
         let mut branches = vec![Vec::new(); count];
-        let mut branching = HashSet::new();
-        for node in &network.nodes {
+        let mut branching = HashMap::new();
+        for (number, node) in network.nodes.iter().enumerate() {
             if node.connections.len() > 2 {
-                branching.extend(node.connections.iter().map(|c| (c.ribbon, c.end)));
+                let place = node
+                    .junction
+                    .map_or(count + number, |(junction, _)| junction);
+                branching.extend(node.connections.iter().map(|c| ((c.ribbon, c.end), place)));
             }
             // The game appends connections in file order when it loads a node, so the file's
             // order is the index the patterns use (IDA, G03).
@@ -291,7 +294,13 @@ impl TrackGraph {
 
     /// Whether more than two ribbons meet at this end.
     pub fn branches_at(&self, ribbon: Guid, end: End) -> bool {
-        self.branching.contains(&(ribbon, end))
+        self.branching.contains_key(&(ribbon, end))
+    }
+
+    /// Which place where lines meet or cross this end is at, if it is at one. All the nodes of one
+    /// set of points or one crossing are the same place.
+    pub fn meeting_at(&self, ribbon: Guid, end: End) -> Option<usize> {
+        self.branching.get(&(ribbon, end)).copied()
     }
 
     pub fn length(&self, ribbon: Guid) -> Option<f32> {

@@ -1,7 +1,10 @@
 //! Starting a scenario on the route, and what it shows over the drive.
 
+use std::collections::HashSet;
+
 use world::TransferPoint;
 
+use super::build::Placed;
 use super::running::{Loader, Spot, touches};
 use super::*;
 use crate::career::Career;
@@ -35,6 +38,8 @@ impl RouteView {
             .filter(|consist| !is_player(consist) && consist.portal.is_empty())
             .filter(|consist| consist.front.is_some() && !consist.vehicles.is_empty())
             .cloned()
+            .enumerate()
+            .map(|(order, consist)| (Some(order), consist))
             .collect();
         let places = scenario.places().unwrap_or_else(|error| {
             eprintln!("the scenario's named objects: {error}");
@@ -78,14 +83,18 @@ impl RouteView {
 
     /// The scenario's trains other than the player's. Those with vehicles that are not installed
     /// are left out.
-    pub(super) fn other_trains(&self) -> Vec<(Consist, fleet::Train)> {
+    pub(super) fn other_trains(&self) -> Vec<Placed> {
         let Some(scenario) = &self.scenario else {
             return Vec::new();
         };
-        let trains = scenario.others.iter().filter_map(|consist| {
+        let trains = scenario.others.iter().filter_map(|(order, consist)| {
             let train = fleet::placed(&self.library, consist);
             let train = train.inspect_err(|error| eprintln!("a train is left out: {error}"));
-            Some((consist.clone(), train.ok()?))
+            Some(Placed {
+                order: *order,
+                consist: consist.clone(),
+                train: train.ok()?,
+            })
         });
         trains.collect()
     }
@@ -94,6 +103,7 @@ impl RouteView {
     /// ask about and starts it.
     pub(super) fn begin(&mut self, consist: Option<&Consist>) {
         self.task = consist.and_then(|consist| self.task_of(consist));
+        self.start_traffic();
         let (Some(scenario), Some(train)) = (&mut self.scenario, &mut self.train) else {
             return;
         };
@@ -123,24 +133,25 @@ impl RouteView {
         drive.load_scenario_script(&scenario.folder);
     }
 
+    /// What stands along the track, with what the scenario adds.
+    pub(super) fn trackway(&self) -> Option<Trackway> {
+        let (train, scenario) = (self.train.as_ref()?, self.scenario.as_ref()?);
+        let own = train.properties.iter();
+        let own = own.flat_map(|(ribbon, list)| list.iter().map(move |one| (*ribbon, one)));
+        let added = scenario.added.iter();
+        let added = added.map(|(ribbon, property)| (*ribbon, property));
+        let mut places = Trackway::default();
+        for (ribbon, property) in own.chain(added) {
+            places.add(ribbon, property, &self.library);
+        }
+        Some(places)
+    }
+
     /// The timetable of the driver of `consist` and where its places are.
     fn task_of(&self, consist: &Consist) -> Option<Task> {
         let driver = consist.driver.as_ref()?;
-        let train = self.train.as_ref()?;
         let scenario = self.scenario.as_ref()?;
-        let properties = train.properties.iter();
-        let properties = properties
-            .flat_map(|(ribbon, list)| list.iter().map(move |property| (ribbon, property)))
-            .chain(
-                scenario
-                    .added
-                    .iter()
-                    .map(|(ribbon, property)| (ribbon, property)),
-            );
-        let mut places = Trackway::default();
-        for (ribbon, property) in properties {
-            places.add(*ribbon, property, &self.library);
-        }
+        let places = self.trackway()?;
         let mut instructions = driver.instructions.clone();
         let mut order = Vec::new();
         let mut count = 0;
@@ -258,9 +269,11 @@ impl RouteView {
 
 /// What a scenario's tasks need to know of what stands along the track.
 #[derive(Default)]
-struct Trackway {
-    markers: Markers,
-    waits: HashMap<String, Marker>,
+pub(super) struct Trackway {
+    pub markers: Markers,
+    pub waits: HashMap<String, Marker>,
+    /// The markers at which trains leave the route.
+    pub portals: HashSet<String>,
     platforms: Vec<Platform>,
     stopping: HashMap<String, Vec<Spot>>,
     boards: Vec<Spot>,
@@ -309,6 +322,9 @@ impl Trackway {
         let Some(label) = label else { return };
         let stretches = self.markers.entry(label.clone()).or_default();
         stretches.push((ribbon, from, to));
+        if class == "Portal" {
+            self.portals.insert(label.clone());
+        }
         if class == "StoppingPoint" {
             self.stopping.entry(label.clone()).or_default().push(spot);
         }

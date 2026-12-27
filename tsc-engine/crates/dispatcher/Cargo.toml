@@ -1,0 +1,12 @@
+[package]
+name = "dispatcher"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+world = { version = "0.1.0", path = "../world" }

@@ -141,6 +141,7 @@ fn the_156_sounds_follow_the_camera() {
             flipped: vehicle.flipped,
             number: None,
             cargo: None,
+            disabled: false,
         })
         .collect();
     let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 1.0).unwrap();
@@ -158,10 +159,11 @@ fn the_156_sounds_follow_the_camera() {
         fov: 1.0,
     };
     for frame in 0..1200 {
-        drive.set_track(crate::audio::Under {
+        let under = crate::audio::Under {
             ends: [end.clone(), end.clone()],
             curvatures: vec![0.0; places.len()],
-        });
+        };
+        drive.set_track(None, under);
         drive.advance(1.0 / 60.0, 0.0);
         // As if it ran at 10 m/s: 200 m in all.
         drive.audio.as_mut().unwrap().feed(0.0, 10.0, &[10.0]);
@@ -234,6 +236,7 @@ fn the_156_knows_when_the_camera_is_in_its_cab() {
             flipped: vehicle.flipped,
             number: None,
             cargo: None,
+            disabled: false,
         })
         .collect();
     let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap();
@@ -375,6 +378,7 @@ fn scripts_drive_the_train() {
                 flipped: vehicle.flipped,
                 number: None,
                 cargo: None,
+                disabled: false,
             })
             .collect();
         Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap()
@@ -586,6 +590,7 @@ fn hauled_trains_run_smoothly_on_their_couplers() {
                 flipped: vehicle.flipped,
                 number: None,
                 cargo: None,
+                disabled: false,
             })
             .collect();
         let mut consist = Drive::open_consist(&library, &vehicles, train.driver, 0.0)

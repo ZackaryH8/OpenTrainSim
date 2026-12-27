@@ -106,7 +106,8 @@ pub struct Leg {
 }
 
 impl Leg {
-    fn entered(self) -> (Guid, End) {
+    /// The end it is entered by.
+    pub fn entered(self) -> (Guid, End) {
         let end = if self.forward {
             End::Start
         } else {
@@ -115,11 +116,13 @@ impl Leg {
         (self.ribbon, end)
     }
 
-    fn left(self) -> (Guid, End) {
+    /// The end it is left by.
+    pub fn left(self) -> (Guid, End) {
         self.turned().entered()
     }
 
-    fn turned(self) -> Self {
+    /// The same ribbon the other way.
+    pub fn turned(self) -> Self {
         Self {
             forward: !self.forward,
             ..self
@@ -169,7 +172,13 @@ impl Router<'_> {
     /// The way by all of `stops` in turn, setting off from one of `starts`. It ends early at the
     /// last stop that can be reached.
     pub fn way(&self, starts: &[TrackFollower], stops: &[Stop]) -> Vec<Leg> {
+        self.way_by_stop(starts, stops).0
+    }
+
+    /// As [`Self::way`], with how many of the legs lead up to and over each stop reached.
+    pub fn way_by_stop(&self, starts: &[TrackFollower], stops: &[Stop]) -> (Vec<Leg>, Vec<usize>) {
         let mut way: Vec<Leg> = Vec::new();
+        let mut reached = Vec::new();
         for stop in stops {
             let from: Vec<_> = match way.last() {
                 // At a stop the train can turn round.
@@ -195,8 +204,9 @@ impl Router<'_> {
                 way.pop();
             }
             way.append(&mut found);
+            reached.push(way.len());
         }
-        way
+        (way, reached)
     }
 
     /// What a metre of a ribbon counts for. Fast lines are better, but for freight slow ones.

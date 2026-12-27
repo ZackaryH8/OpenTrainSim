@@ -101,6 +101,7 @@ pub(super) fn read_vehicle(entity: View) -> Result<Vehicle, Error> {
         kind,
         number: component.text("UniqueNumber")?.to_owned(),
         flipped: component.flag("Flipped"),
+        disabled: component.flag("DisabledEngine"),
         mass: component.f32("TotalMass")?,
         speed: component.f32("Speed")?,
         followers: component
@@ -210,6 +211,7 @@ pub(super) fn read_target(target: View) -> Result<Target, Error> {
         duration: target.find_i32("Duration").unwrap_or_default(),
         duration_set: target.flag("DurationSet"),
         due: target.find_f32("DueTime").unwrap_or_default(),
+        earliest_departure: target.find_f32("EarliestDepartureTime").unwrap_or_default(),
         operation: target.text("Operation")?.to_owned(),
         vehicles: target.text_list("RailVehicleNumber"),
         group: LocalisedText::read(target, "GroupName"),

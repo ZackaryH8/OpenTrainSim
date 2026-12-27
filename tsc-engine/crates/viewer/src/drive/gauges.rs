@@ -1,0 +1,145 @@
+//! The gauges of engines the computer drives. Nothing simulates them, so what their sounds and
+//! scripts go by is worked out from how the train moves (spec: `ai-traffic.md`, "What its engines show").
+
+use physics::{Car, Consist};
+use world::PowerUnit;
+
+use super::*;
+
+/// What an engine's blueprint says about its gauges.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Dials {
+    /// Amperes at full force.
+    pub max_current: f32,
+    pub units: Vec<PowerUnit>,
+}
+
+/// How a train without the player moves, and what it is made of.
+#[derive(Debug, Clone, Copy)]
+struct Haul {
+    /// Metres per second, whichever way it goes.
+    speed: f32,
+    /// Metres per second squared, positive as it gets faster.
+    acceleration: f32,
+    vehicles: usize,
+    /// Tonnes each engine pulls besides itself.
+    trailing: f32,
+}
+
+impl Haul {
+    fn of(consist: &Consist, acceleration: f32) -> Self {
+        let mass = |car: &Car| car.mass + car.cargo;
+        let cars = consist.cars.iter();
+        let trailing: f32 = cars.filter(|car| car.engine.is_none()).map(mass).sum();
+        let engines = consist.cars.iter().filter(|car| car.engine.is_some());
+        Self {
+            speed: consist.speed().abs() as f32,
+            acceleration,
+            vehicles: consist.cars.len(),
+            trailing: trailing / engines.count().max(1) as f32,
+        }
+    }
+
+    /// The part of its greatest force an engine of `mass` tonnes gives, 0 to 1.
+    fn effort(&self, mass: f32, max_force: f32, max_speed: f32) -> f32 {
+        if self.acceleration < 0.0 || max_force <= 0.0 || max_speed <= 0.0 {
+            return 0.0;
+        }
+        // The game mixes metres per second with mph here, and tonnes with pounds.
+        let rolling = max_force * self.speed / max_speed * (self.vehicles as f32 * 0.5 + 1.0);
+        let gaining = self.acceleration * (mass + self.trailing);
+        ((rolling + gaining) / max_force).min(1.0)
+    }
+}
+
+/// Moves the speed of a power unit on for `seconds` at this part of its engine's force.
+fn turn(rpm: f32, unit: &PowerUnit, effort: f32, speed: f32, seconds: f32) -> f32 {
+    let target = if speed < unit.activation_speed * 0.447_04 {
+        0.0
+    } else {
+        unit.idle_rpm + (unit.max_rpm - unit.idle_rpm) * effort
+    };
+    // The game takes this step twice a frame.
+    let step = 2.0 * unit.rpm_rate.max(0.0) * seconds;
+    rpm + (target - rpm).clamp(-step, step)
+}
+
+impl Other {
+    /// Shows on its engines' gauges how it goes.
+    pub(super) fn show_gauges(&mut self, seconds: f32) {
+        let speed = self.consist.speed() as f32;
+        let gained = (speed.abs() - self.last_speed.abs()) / seconds;
+        let acceleration = if speed < 0.0 { -gained } else { gained };
+        self.last_speed = speed;
+        let haul = Haul::of(&self.consist, gained);
+        for (unit, car) in self.fleet.iter_mut().zip(&self.consist.cars) {
+            let object = &mut unit.object.borrow_mut();
+            object.state.acceleration = acceleration;
+            let (max_force, max_speed) = match &car.engine {
+                Some(Engine::Electric(it)) => (it.max_force, it.max_speed),
+                Some(Engine::Diesel(it)) => (it.max_force, it.max_speed),
+                Some(Engine::Geared(it)) => (it.max_force, it.max_speed),
+                None => continue,
+            };
+            let effort = haul.effort(car.mass + car.cargo, max_force, max_speed);
+            let dials = &unit.opened.dials;
+            let force = max_force * effort;
+            let controls = &mut object.controls;
+            controls.apply("TractiveEffort", if speed < 0.0 { -force } else { force });
+            controls.apply("Current", effort * dials.max_current);
+            for (index, (rpm, kind)) in unit.rpm.iter_mut().zip(&dials.units).enumerate() {
+                *rpm = turn(*rpm, kind, effort, speed.abs(), seconds);
+                match index {
+                    0 => controls.apply("RPM", *rpm),
+                    _ => controls.apply(&format!("RPM{}", index + 1), *rpm),
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HAUL: Haul = Haul {
+        speed: 0.0,
+        acceleration: 0.0,
+        vehicles: 4,
+        trailing: 100.0,
+    };
+
+    #[test]
+    fn effort_is_full_pulling_away_part_at_speed_and_none_braking() {
+        let effort = |speed, acceleration| {
+            let haul = Haul {
+                speed,
+                acceleration,
+                ..HAUL
+            };
+            haul.effort(40.0, 15.0, 100.0)
+        };
+        assert_eq!(effort(0.0, 0.0), 0.0);
+        assert_eq!(effort(5.0, 0.5), 1.0);
+        assert!((effort(20.0, 0.0) - 0.6).abs() < 1e-6);
+        assert_eq!(effort(20.0, -0.5), 0.0);
+    }
+
+    #[test]
+    fn a_power_unit_takes_its_time_and_is_off_below_its_own_speed() {
+        let unit = PowerUnit {
+            idle_rpm: 600.0,
+            max_rpm: 1600.0,
+            rpm_rate: 100.0,
+            activation_speed: 0.0,
+        };
+        assert_eq!(turn(600.0, &unit, 1.0, 0.0, 1.0), 800.0);
+        assert_eq!(turn(1550.0, &unit, 1.0, 0.0, 1.0), 1600.0);
+        assert_eq!(turn(700.0, &unit, 0.0, 10.0, 1.0), 600.0);
+        let late = PowerUnit {
+            activation_speed: 20.0,
+            ..unit
+        };
+        assert_eq!(turn(100.0, &late, 1.0, 5.0, 1.0), 0.0);
+    }
+}

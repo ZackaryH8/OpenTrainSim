@@ -17,10 +17,12 @@ Subsystem: (tbd)
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
-| 1 | boolean | - | true if the camera is within 4 km |
+| 1 | number | - | 1 if the camera is near the consist, else 0 |
 
 ## Behaviour
-(tbd)
+*Static* (`cConsist::IsNearCamera` 0x180c2e390): 1 when the tile (1024 m) of the vehicle's consist is at most 4 tiles from the
+camera's on both axes, so the same for all its vehicles; 0 otherwise or without a consist. Pushed as a number.
+Packs do their work for AI trains only then: the AP Class 317 leaves every lamp node as its model has it, lit, until it is 1.
 
 ## Timing
 (tbd)
