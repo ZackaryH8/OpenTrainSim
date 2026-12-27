@@ -49,6 +49,8 @@ pub enum Hit {
     Settings,
     Controls,
     Quit,
+    /// The update button.
+    Update,
     Back,
     /// Opens the screen that asks for the game's folder.
     Folder,

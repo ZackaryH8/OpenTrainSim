@@ -23,6 +23,7 @@ script = { version = "0.1.0", path = "../script" }
 signalling = { version = "0.1.0", path = "../signalling" }
 render = { version = "0.1.0", path = "../render" }
 serz = { version = "0.1.0", path = "../serz" }
+update = { version = "0.1.0", path = "../update" }
 wgpu = "31.0.1"
 winit = "0.30"
 world = { version = "0.1.0", path = "../world" }

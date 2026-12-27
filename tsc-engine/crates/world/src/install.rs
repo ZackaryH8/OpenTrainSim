@@ -104,6 +104,7 @@ fn places() -> (Vec<PathBuf>, Vec<PathBuf>) {
     let steams = std::env::var_os("HOME").map_or_else(Vec::new, |home| {
         [
             ".local/share/Steam",
+            "Library/Application Support/Steam",
             ".steam/steam",
             ".var/app/com.valvesoftware.Steam/.local/share/Steam",
             "snap/steam/common/.local/share/Steam",

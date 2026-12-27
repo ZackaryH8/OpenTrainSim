@@ -1,0 +1,18 @@
+[package]
+name = "update"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sha2 = "0.10"
+
+# Windows has its own TLS. ureq's default library needs extra tools to cross-build for it.
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = "3"

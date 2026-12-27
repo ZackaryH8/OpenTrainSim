@@ -1,7 +1,6 @@
-//! Getting the mixed sound out: a WAV file, or a pipe to the system's player.
+//! Writing the mixed sound to a WAV file. Playing it is `pipe` on Linux and `device` elsewhere.
 
 use std::io::{self, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
 
 /// Writes interleaved stereo float samples as a 16-bit PCM WAV file.
 pub fn write_wav<W: Write>(mut w: W, rate: u32, samples: &[f32]) -> io::Result<()> {
@@ -24,77 +23,8 @@ pub fn write_wav<W: Write>(mut w: W, rate: u32, samples: &[f32]) -> io::Result<(
     Ok(())
 }
 
-fn to_i16(s: f32) -> i16 {
+pub(crate) fn to_i16(s: f32) -> i16 {
     (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
-}
-
-/// Plays raw 16-bit stereo through whichever of `pw-cat`, `paplay` or `aplay` is installed. The
-/// machine this is built on has no sound-library development files, so nothing is linked.
-pub struct Player {
-    child: Child,
-    stdin: Option<ChildStdin>,
-}
-
-impl Player {
-    pub fn start(rate: u32) -> io::Result<Self> {
-        let rate_s = rate.to_string();
-        let rate_flag = format!("--rate={rate}");
-        let candidates: [(&str, Vec<&str>); 3] = [
-            (
-                "pw-cat",
-                vec![
-                    "--playback",
-                    "--format",
-                    "s16",
-                    "--rate",
-                    &rate_s,
-                    "--channels",
-                    "2",
-                    "-",
-                ],
-            ),
-            (
-                "paplay",
-                vec!["--raw", "--format=s16le", "--channels=2", &rate_flag],
-            ),
-            (
-                "aplay",
-                vec!["-q", "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", &rate_s],
-            ),
-        ];
-        let mut last = io::Error::new(io::ErrorKind::NotFound, "no audio player found");
-        for (program, args) in candidates {
-            match Command::new(program)
-                .args(&args)
-                .stdin(Stdio::piped())
-                .spawn()
-            {
-                Ok(mut child) => {
-                    let stdin = child.stdin.take();
-                    return Ok(Self { child, stdin });
-                }
-                Err(e) => last = e,
-            }
-        }
-        Err(last)
-    }
-
-    pub fn write(&mut self, samples: &[f32]) -> io::Result<()> {
-        let Some(stdin) = self.stdin.as_mut() else {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        };
-        let mut buf = Vec::with_capacity(samples.len() * 2);
-        for s in samples {
-            buf.extend_from_slice(&to_i16(*s).to_le_bytes());
-        }
-        stdin.write_all(&buf)
-    }
-
-    /// Lets what was written finish playing.
-    pub fn finish(mut self) -> io::Result<()> {
-        drop(self.stdin.take());
-        self.child.wait().map(|_| ())
-    }
 }
 
 #[cfg(test)]

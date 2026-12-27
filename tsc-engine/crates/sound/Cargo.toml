@@ -9,3 +9,7 @@ workspace = true
 
 [dependencies]
 serz = { version = "0.1.0", path = "../serz" }
+
+# Linux pipes to the system's player instead: cpal would need the ALSA development files there.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.18"

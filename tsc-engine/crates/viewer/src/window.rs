@@ -381,6 +381,7 @@ impl View {
             .map_or_else(world::install_dir, |route| route.game_folder().to_owned());
         let cursors = Cursors::load(Some(&game), event_loop);
         let mut ui = Ui::new(&game, settings);
+        ui.update.start();
         // Without a train chosen on the command line, ask.
         let ask = args.loco.is_none()
             && args.consist.is_none()
@@ -468,6 +469,14 @@ impl View {
             Request::Restart => match restart() {
                 Ok(()) => return true,
                 Err(error) => eprintln!("cannot start again: {error}"),
+            },
+            // The same command line and environment: only the program is newer.
+            Request::Relaunch(program) => match std::process::Command::new(program)
+                .args(std::env::args_os().skip(1))
+                .spawn()
+            {
+                Ok(_) => return true,
+                Err(error) => eprintln!("cannot start the update: {error}"),
             },
         }
         false

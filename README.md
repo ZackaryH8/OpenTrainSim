@@ -14,7 +14,22 @@ project is not affiliated with or endorsed by Dovetail Games or any add-on publi
 
 The routes and trains in these pictures are separately installed game and add-on content, and are not included.
 
-## Run it
+## Download
+
+Get the newest build for Windows, Linux or macOS from
+[Releases](https://github.com/ZackaryH8/OpenTrainSim/releases/latest). Builds are numbered, not
+versioned. When there is a newer one, an update button appears at the top of the menu.
+
+- **Windows:** unzip and run `OpenTrainSim.exe`. It is not signed, so SmartScreen may ask: choose
+  *More info*, then *Run anyway*.
+- **Linux:** unpack and run `./OpenTrainSim`.
+- **macOS:** unzip, then in a terminal run `xattr -d com.apple.quarantine OpenTrainSim` once, as it
+  is not signed. Train Simulator Classic has no macOS version, so choose a copy of its `RailWorks`
+  folder. Not yet tried on a Mac.
+
+Sound has not yet been tried on Windows or macOS.
+
+## Build it
 
 With a recent stable [Rust](https://rustup.rs) toolchain (developed on Linux):
 

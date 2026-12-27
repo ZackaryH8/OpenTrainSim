@@ -8,7 +8,7 @@ mod pictures;
 pub mod settings;
 mod setup;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use assets::Library;
 use render::{Antialiasing, Overlay, Renderer};
@@ -53,6 +53,8 @@ pub enum Request {
     Browse,
     /// Start again, on the game folder just chosen.
     Restart,
+    /// Start the updated program at this path.
+    Relaunch(PathBuf),
 }
 
 pub struct Ui {
@@ -75,6 +77,8 @@ pub struct Ui {
     /// The route being loaded.
     loading: String,
     folder: Folder,
+    /// Off until the window starts it, so a screenshot asks nothing of the network.
+    pub update: update::Updater,
 }
 
 const PAUSE: [(&str, Hit); 6] = [
@@ -104,6 +108,7 @@ impl Ui {
             wheel: 0.0,
             loading: String::new(),
             folder: Folder::default(),
+            update: update::Updater::default(),
         }
     }
 
@@ -172,12 +177,13 @@ impl Ui {
 
     /// Takes what the other threads have read. True if there is something new to draw.
     pub fn poll(&mut self) -> bool {
+        let updated = self.update.poll();
         let new = self.catalog.poll();
         if new {
             self.setup
                 .choose_defaults(&mut self.catalog, &self.settings);
         }
-        new
+        new || updated
     }
 
     /// Waits until everything on the setup screen has been read.
@@ -257,6 +263,7 @@ impl Ui {
             Hit::Settings => self.open(Screen::Settings),
             Hit::Controls => self.open(Screen::Controls),
             Hit::Quit => return Some(Request::Quit),
+            Hit::Update => return self.update.press().map(Request::Relaunch),
             Hit::Back => self.open(self.back),
             Hit::Folder => self.ask_folder(false),
             Hit::Browse => return Some(Request::Browse),
@@ -409,7 +416,11 @@ impl Ui {
             Screen::Setup => {
                 let pad = canvas.s(16.0);
                 let top = canvas.s(56.0);
-                canvas.bold(pad, canvas.s(18.0), 20.0, TEXT, "OpenTrainSim");
+                let title = match update::build() {
+                    Some(build) => format!("OpenTrainSim  build {build}"),
+                    None => "OpenTrainSim".to_owned(),
+                };
+                canvas.bold(pad, canvas.s(18.0), 20.0, TEXT, &title);
                 let mut right = width - pad;
                 let mut buttons = vec![
                     ("Quit", Hit::Quit),
@@ -419,6 +430,10 @@ impl Ui {
                 if self.driving {
                     buttons.push(("Back to drive", Hit::Resume));
                 }
+                let update = self.update.label();
+                if let Some(label) = &update {
+                    buttons.push((label, Hit::Update));
+                }
                 for (label, hit) in buttons {
                     let wide = canvas.bold_width(15.0, label) + canvas.s(28.0);
                     right -= wide;
@@ -426,7 +441,7 @@ impl Ui {
                         [right, canvas.s(13.0), wide, canvas.s(32.0)],
                         label,
                         hit,
-                        false,
+                        hit == Hit::Update,
                     );
                     right -= canvas.s(8.0);
                 }
