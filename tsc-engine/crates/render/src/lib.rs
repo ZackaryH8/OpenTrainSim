@@ -12,6 +12,7 @@ mod model;
 mod overlay;
 mod pick;
 mod renderer;
+mod sky;
 mod stages;
 mod texture;
 
@@ -27,4 +28,5 @@ pub use renderer::{
     Antialiasing, Batch, Environment, Light, REQUIRED_FEATURES, Renderer, Scene, Uploader,
     most_samples,
 };
+pub use sky::{Sky, SkySprite};
 pub use texture::GpuTexture;

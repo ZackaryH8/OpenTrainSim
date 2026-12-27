@@ -9,5 +9,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glam = "0.34.3"
 saves = { version = "0.1.0", path = "../saves" }
 world = { version = "0.1.0", path = "../world" }

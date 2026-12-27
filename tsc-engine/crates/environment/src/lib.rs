@@ -2,8 +2,13 @@
 //!
 //! Spec: `tsc-spec/specs/environment.md`; rule numbers below are from there.
 
+mod drift;
 mod lighting;
+mod stand_in;
 mod weather;
+
+pub use drift::CloudDrift;
+pub use stand_in::stand_in_weather;
 
 pub use lighting::{Levels, Light, Lighting, colours_at, is_night, light, sky_fog};
 pub use weather::{Conditions, WeatherController};

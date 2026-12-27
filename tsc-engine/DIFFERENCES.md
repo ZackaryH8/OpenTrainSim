@@ -40,6 +40,10 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
   has the original's distances (Q71), but without an override its colour is the sky blueprint's. Superseded in part (2026-12-23): the library's integration is now specified in
   `silverlining.md`; precipitation follows the original's target and ramp. Only the colour model and
   clouds are still a stand-in, until their equations are read.
+- **Sky (2026-12-27):** in place of the library's sky we draw the game's own dome, clouds, sun and moon as the
+  game shows them with SilverLining off (`environment.md` rule 10 and "The sky dome"): the substitute legacy
+  weather for the archetype and the hour at load gives the cloud layers and the dome colours' darkening. The
+  lights, wind, precipitation and fog stay those described above.
 
 ## D03 Own front end and HUD
 

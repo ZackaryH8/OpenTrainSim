@@ -744,10 +744,11 @@ impl GpuModel {
 
     fn is_visible(&self, node: Option<usize>, pose: Option<&NodePose>, night: bool) -> bool {
         node.is_none_or(|index| {
-            pose.map_or(self.nodes[index].visible, |pose| !pose.off && pose.visible[index])
-                && self.nodes[index]
-                    .only_at_night
-                    .is_none_or(|only| only == night)
+            pose.map_or(self.nodes[index].visible, |pose| {
+                !pose.off && pose.visible[index]
+            }) && self.nodes[index]
+                .only_at_night
+                .is_none_or(|only| only == night)
         })
     }
 

@@ -41,6 +41,15 @@ pub struct Lighting {
     /// The sky at the horizon and overhead.
     pub lower_sky: Rgb,
     pub upper_sky: Rgb,
+    /// What the sky dome shows round the sun, and how tight it is.
+    pub sun_glare: Rgb,
+    pub glare_amount: f32,
+    /// See [`SkyColours::gradient_height`].
+    pub gradient_height: f32,
+    pub cloud: Rgb,
+    /// Unit vectors towards the sun and the moon themselves, also while they are down.
+    pub sun: [f32; 3],
+    pub moon: [f32; 3],
 }
 
 /// The sky blueprint's colours at `time`, seconds since midnight (rule 4).
@@ -71,6 +80,10 @@ pub fn colours_at(sky: &SkyBlueprint, time: f32) -> SkyColours {
         back_fill: colour(from.back_fill, to.back_fill),
         up_light: colour(from.up_light, to.up_light),
         ambient: colour(from.ambient, to.ambient),
+        sun_glare: colour(from.sun_glare, to.sun_glare),
+        glare_amount: mix(from.glare_amount, to.glare_amount, weight),
+        gradient_height: mix(from.gradient_height, to.gradient_height, weight),
+        cloud: colour(from.cloud, to.cloud),
         fog: colour(from.fog, to.fog),
         fog_start: mix(from.fog_start, to.fog_start, weight),
         fog_end: mix(from.fog_end, to.fog_end, weight),
@@ -152,6 +165,12 @@ pub fn light(sky: &SkyBlueprint, time: f32, darkening: f32, levels: Levels) -> L
         ambient: clamped(colours.ambient, strength * level),
         lower_sky: dimmed(colours.lower_sky),
         upper_sky: dimmed(colours.upper_sky),
+        sun_glare: dimmed(colours.sun_glare),
+        glare_amount: colours.glare_amount,
+        gradient_height: colours.gradient_height,
+        cloud: colours.cloud,
+        sun,
+        moon: position(&sky.moon, time),
     }
 }
 
@@ -184,6 +203,7 @@ mod tests {
                 azimuth: 0.5,
             },
             colours: vec![entry(6.0, 0.2), entry(12.0, 0.8)],
+            ..Default::default()
         }
     }
 

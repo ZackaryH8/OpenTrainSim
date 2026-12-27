@@ -840,6 +840,7 @@ impl RouteView {
         self.clock += seconds;
         let time = self.midnight_offset + self.clock;
         self.surroundings.update(time.rem_euclid(86400.0) as f32);
+        self.surroundings.drift(seconds as f32);
         self.tell_train(seconds);
         self.crowd.advance(seconds as f32);
         self.crowd.set_time(time, &self.source.loader);
@@ -1110,6 +1111,7 @@ impl RouteView {
         for (model, _) in &self.crowd.models {
             renderer.prepare(model);
         }
+        self.surroundings.prepare_sky(&self.library, renderer);
         renderer.set_environment(self.surroundings.environment());
         let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
         let crowd_poses = self.crowd.poses();

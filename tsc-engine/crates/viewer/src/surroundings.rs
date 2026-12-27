@@ -1,14 +1,19 @@
 //! The route's sky and weather: what gets lit how, as the clock runs.
 
 use assets::Library;
-use environment::{Conditions, Levels, WeatherController, is_night, light, sky_fog};
+use environment::{
+    CloudDrift, Conditions, Levels, Lighting, WeatherController, is_night, light, sky_fog,
+    stand_in_weather,
+};
 use glam::Vec3;
-use render::{Environment, Light};
+use render::{Environment, Light, Renderer, Sky};
 use saves::Archive;
 use world::{
     BlueprintId, RouteProperties, ScenarioProperties, SkyBlueprint, WeatherBlueprint,
     WeatherExtension,
 };
+
+mod dome;
 
 /// The core set's blueprints, used where a route or scenario names none.
 const CORE: &str = "Kuju/RailSimulatorCore";
@@ -24,6 +29,10 @@ pub struct Surroundings {
     season: usize,
     time: f32,
     conditions: Conditions,
+    /// How the wind has turned the cloud layers.
+    drift: CloudDrift,
+    /// The sky model and pictures the renderer was last given.
+    given: Option<String>,
 }
 
 fn read(library: &Library, id: &BlueprintId) -> Option<Vec<u8>> {
@@ -66,6 +75,8 @@ impl Surroundings {
             season: SUMMER,
             time,
             conditions: Conditions::default(),
+            drift: CloudDrift::default(),
+            given: None,
         };
         new.load(library, None, None, time);
         new
@@ -114,7 +125,22 @@ impl Surroundings {
                     .ok()
             })
             .unwrap_or_default();
+        // The sky dome shows the clouds of the weather the game would fall back on.
+        let stand_in = match &weather {
+            WeatherBlueprint::SilverLining(silver) => {
+                let name = stand_in_weather(&silver.archetype, time);
+                let path = format!("Weather/{name}.xml");
+                match load(library, None, &path, WeatherBlueprint::read) {
+                    WeatherBlueprint::Pattern(pattern) => Some(pattern),
+                    WeatherBlueprint::SilverLining(_) => None,
+                }
+            }
+            WeatherBlueprint::Pattern(_) => None,
+        };
         self.weather = WeatherController::new(weather, extension, time);
+        if let Some(pattern) = stand_in {
+            self.weather.set_stand_in(pattern);
+        }
         self.update(time);
     }
 
@@ -124,6 +150,25 @@ impl Surroundings {
         self.conditions = self
             .weather
             .update(self.time, sky_fog(&self.sky, self.time));
+    }
+
+    /// Lets the wind turn the clouds for `seconds`.
+    pub fn drift(&mut self, seconds: f32) {
+        let Conditions {
+            wind_direction,
+            wind_speed,
+            ..
+        } = self.conditions;
+        self.drift.advance(seconds, wind_direction, wind_speed);
+    }
+
+    /// Gives the renderer the dome this sky is drawn on, if it has not got it.
+    pub fn prepare_sky(&mut self, library: &Library, renderer: &mut Renderer) {
+        let key = dome::key(&self.sky);
+        if self.given.as_ref() != Some(&key) {
+            dome::load(library, &self.sky, renderer);
+            self.given = Some(key);
+        }
     }
 
     /// Saves how far the weather has got, or puts it back.
@@ -170,6 +215,13 @@ impl Surroundings {
             self.conditions.darkening,
             Levels::default(),
         );
+        // The same, but with the darkening of the sky the dome shows.
+        let dome = light(
+            &self.sky,
+            self.time,
+            self.conditions.sky_darkening,
+            Levels::default(),
+        );
         let mut fog = self.conditions.fog;
         if self.conditions.fog_takes_ambient {
             fog.colour = std::array::from_fn(|i| fog.colour[i] * lit.ambient[i]);
@@ -179,19 +231,63 @@ impl Surroundings {
         // Only fog that ends within a kilometre reaches into the sky.
         let near = ((1000.0 - fog.end) / 1000.0).clamp(0.0, 1.0);
         let in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
+        // The distant haze takes its colour from the sky; only thick fog shows the weather's.
+        if !self.conditions.silver_lining {
+            let sky = sky_fog(&self.sky, self.time).colour;
+            fog.colour = haze(sky, dome.upper_sky, fog.colour, in_sky);
+        }
         Environment {
             light: Light {
                 towards: Vec3::from(lit.main.towards),
                 colour: lit.main.colour,
             },
             ambient: lit.ambient,
-            // There is no sky dome yet: the horizon's colour all round.
+            // ASSUMPTION(Q120): below the dome's rim, the horizon's colour.
             background: std::array::from_fn(|i| {
-                lit.lower_sky[i] + (fog.colour[i] - lit.lower_sky[i]) * in_sky
+                dome.lower_sky[i] + (fog.colour[i] - dome.lower_sky[i]) * in_sky
             }),
             fog_colour: fog.colour,
             fog_density: if depth > 0.0 { 1.0 / depth } else { 0.0 },
             night: is_night(&self.sky, self.time),
+            sky: Some(self.sky_of(&dome, in_sky)),
         }
+    }
+
+    fn sky_of(&self, lit: &Lighting, fog_amount: f32) -> Sky {
+        Sky {
+            upper: lit.upper_sky,
+            lower: lit.lower_sky,
+            glare: lit.sun_glare,
+            glare_amount: lit.glare_amount,
+            gradient_height: lit.gradient_height,
+            cloud: lit.cloud,
+            sun: Vec3::from(lit.sun),
+            moon: Vec3::from(lit.moon),
+            cloud_alphas: self.conditions.cloud_alphas,
+            high_turn: self.drift.high(),
+            storm_turn: self.drift.storm(),
+            fog_amount,
+        }
+    }
+}
+
+/// The colour of the fog in deferred mode: from the sky blueprint's fog colour times the upper
+/// sky's, towards the weather's as `amount` goes from 0 to 1.
+fn haze(sky_fog: [f32; 3], upper_sky: [f32; 3], weather: [f32; 3], amount: f32) -> [f32; 3] {
+    std::array::from_fn(|i| {
+        let distant = sky_fog[i] * upper_sky[i];
+        distant + (weather[i] - distant) * amount
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn haze_goes_from_the_skys_colour_to_the_weathers() {
+        let (sky, upper, weather) = ([1.0, 0.5, 0.0], [0.5; 3], [0.25; 3]);
+        assert_eq!(haze(sky, upper, weather, 0.0), [0.5, 0.25, 0.0]);
+        assert_eq!(haze(sky, upper, weather, 1.0), [0.25; 3]);
     }
 }

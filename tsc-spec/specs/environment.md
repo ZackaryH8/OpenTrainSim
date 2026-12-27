@@ -1,6 +1,6 @@
 # Environment: time of day, lights, reflection
 
-Status: draft (lighting and weather; read in IDA 2026-12-21, not checked against a capture)
+Status: draft (lighting and weather read in IDA 2026-12-21, sky dome 2026-12-27; not checked against a capture)
 Related Lua API: [GetTimeOfDay](lua-api/GetTimeOfDay.md); `SysCall` `WeatherController:SetCurrentWeatherEventChain`,
 `GetCurrentPrecipitationType`, `GetPrecipitationDensity`, `GetPrecipitationSpeed`
 Evidence: IDA; `Core_Summer.bin`, weather blueprints and `dev/Shaders` in the install.
@@ -144,7 +144,17 @@ FOGTABLEMODE = linear, FOGSTART, FOGEND), so geometry drawn without a fogging sh
 reached at 1000 m and 86% at 2000 m: that is as the original does it (still not compared with a screenshot).
 `SetFog` also fogs the sky, only when
 the end is under 1000 m: with v = clamp01((1000 − end)/1000), the amount is 2v³ + 3v² (limit taken
-as 1).
+as 1). How the sky takes it: "The sky dome", rule 37.
+
+**Haze colour in deferred mode.** With Deferred Mode on, `SetFog` does not use the weather's fog colour as it
+stands, for geometry or for the sky:
+
+`colour = A + (weather colour − A) · amount`
+
+`amount` is the sky amount above. `A` is, component by component, the sky blueprint's `FogColour` at time `t`
+(rule 4) times the dome's upper sky colour (rule 5). So in fog ending beyond 1000 m the distance haze takes the
+sky's colour, and only fog ending at 500 m or less shows the weather's colour unchanged. With SilverLining
+active, `A` comes from the library instead.
 
 ## Weather event chains (`cWeatherPatternExtensionBlueprint`)
 The extension adds named chains that scripts start over the top of the legacy pattern. It has `Weather`
@@ -227,7 +237,8 @@ The sun, moon and ambient colours themselves come from the library's physical at
 (spectral transmission for latitude, date, time, then tone mapping); it has not been specified.
 Only the weather controller reaches the library (through `cSilverLiningWeather`); legacy weather,
 the sky blueprint and the lights do not depend on it. The engine uses a stand-in (a departure, not
-the original): the sky blueprint's sun, moon and ambient colours and sun direction with `c` = 0.5.
+the original): the sky blueprint's sun, moon and ambient colours and sun direction with `c` = 0.5. For the sky it
+draws the dome as the game does with SilverLining off.
 
 ## Reflection cube map
 The game loads `dev/cubemap.dds` (128×128 DXT1, all six faces, mipmaps) once, as the texture
@@ -242,6 +253,69 @@ traced).
     `WinterCubeTextureID`. In `GameManagerVC64.dll` nothing reads them: only the class's own
     construction, destruction and file loading touch them. A set one therefore does nothing; ignore them.
     (Checked by searching the code for reads of the four fields; no unpacked installed route sets one.)
+
+## The sky dome
+Drawn by `cSkyDomeSingleton` only while SilverLining is not active; otherwise the library draws the sky
+(silverlining.md) and nothing here applies. With SilverLining off, a SilverLining weather has been replaced by
+a legacy one (rule 10), so the dome, its darkening `c` and its cloud alphas are that pattern's.
+
+### Data
+Sky blueprint fields:
+
+| Field | Content (core set) |
+|---|---|
+| `skyDomeMesh` | model, `Kuju\RailSimulatorCore\Environment\Sky\[00]sky` |
+| `skyDomeTex` | 32×32 texture, not used by the shader |
+| `SunTexture`, `MoonTexture` | DXT3, 256 and 512 pixels square; the moon is a single picture |
+| `SunRadius`, `MoonRadius` | 35, 35 |
+| `SunScaleVal`, `MoonScaleVal` | 5, 1 |
+| `NumberOfMoonPhases` | absent: 1 |
+
+Each `cTODColour` also has `SkyGradientHeight` (summer: 35, 40, 80, 80, 60, 40, 20, 30), `SunGlareColour`,
+`SunGlareAmount` (100, 500, 1000, 1000, 1000, 500, 0, 0) and `CloudColour`.
+
+The model's nodes: `skyhack` (root, translated (0.0099, 6.044, 0); the dome, shader `TrainSkyDome.fx`, about
+95.7 in radius, y −24.29 to 57.43) and three children translated (−0.0099, −86.044, 0): `cloud_storm` (about
+100 in radius), `cloud_wispy` (94) and `cloud_thick` (97), the last two also turned 90° about Z. The cloud
+spheres use `Lit3DirSingle`, blended, two-sided, without depth writes; their normals point inwards and their
+UVs tile. Material diffuse 1, ambient 1, emissive 0. No installed model has the `stars` or `cloudband_1`..`3`
+nodes the code looks for.
+
+### Rules
+28. The dome is centred on the camera and scaled (16, 8, 16). A node's matrix is, applied to a vertex in this
+    order: the node's turn (rules 33, 34), its local matrix, the root's local matrix, the scale, the move to
+    the camera.
+29. Order: dome, sun, moon, storm layer, thick layer, wispy layer. All at the farthest depth
+    (viewport MinZ = MaxZ = 1), with no depth writes. A layer whose alpha is 0 is not drawn.
+30. Dome colour. Per vertex: `lerp(lower, upper, clamp01((y + 20) / SkyGradientHeight))`, `y` in the mesh's own
+    units. Per pixel, added: `pow(clamp01(dot(sun, view)), SunGlareAmount) · glare`, `view` the unit vector from
+    the camera to the pixel, `sun` towards the **sun** at all hours. Direct3D's `pow(0, 0)` is 1, so an amount
+    of 0 adds the whole glare colour everywhere. Upper, lower and glare are those of rule 5;
+    `SkyGradientHeight` and `SunGlareAmount` are interpolated as rule 4.
+31. Sun and moon: a square facing the camera at `camera + radius · P` (rule 2), half size the `ScaleVal`, so the
+    sun's picture (its glow included) spans 16° and the moon's 3.3°. Texture coordinates run left to right and
+    top to bottom, half a texel inset. White, straight alpha blend with the texture's alpha. Drawn also below
+    the horizon; terrain hides them. The moon's phase cell is only set by `SetBodyPhase`, which nothing was
+    found to call: cell 0.
+32. Cloud layers are fixed-function. Per vertex: `lit = clamp01(ambient + light · max(0, N·L))` with the
+    deferred mode's one light (rule 7); N normalised. Pixel: `rgb = lit · texture · CloudColour`,
+    `a = texture alpha · layer alpha`, blended by source alpha. The layer alphas are the pattern's
+    `WispyLayerAlpha`, `ThickCloudLayerAlpha`, `StormLayerAlpha`, blended as rule 14. The alpha of
+    `CloudColour` is replaced. The `Clouds.fx` scattering path is bound only for materials whose name starts
+    with "clouds", which none of these do. In deferred mode no fixed-function fog applies to them.
+33. Wispy and thick layers share one accumulated turn. Each frame, with `d` = frame time × wind speed and `φ`
+    the wind direction (radians): first a turn about Z by −sin φ · d · 0.003, then about X by −cos φ · d · 0.003
+    (Direct3D row matrices `Rz · Rx`), appended after the turn so far.
+34. Storm layer: a turn about X by the sum of d · 0.003, wrapped at 2π.
+
+### Fog on the sky
+35. Sky pixels (dome, sun, moon and clouds together) are fogged by the same post pass as the scene
+    (`PostTrainVolumetricFog.fx`).
+36. They have no depth of their own, so the pass takes the view depth `z = amount · (50000 − 0.05) + 0.05`
+    (`VIEWPLANES` keeps the shader's default; the DLL never sets it).
+37. Distance = `z / cos(angle from the camera's forward)`, fog = `1 − exp(−density · distance)`, towards the haze
+    colour of "Drawing the fog". `amount` 0 leaves the sky clear. With SilverLining active the amount is 0.
+    The shader's sun glare term uses light 1, which deferred mode does not have: it adds nothing.
 
 ## Timing
 Lights and sky colours are recomputed by the time-of-day update; the clock advances by frame time ×
@@ -279,9 +353,22 @@ Lights and sky colours are recomputed by the time-of-day update; the clock advan
 | SL colours | `cTimeOfDay::UpdateLighting`; `cSilverLiningWeather::GetSunColour`, `GetMoonColour`, `GetAmbientColour` | `0x18060d6f0`; `0x180a2c700`, `0x180a2c830`, `0x180a2c5a0` | |
 | SL colours | `SilverLining::Atmosphere::GetSunColor`, `GetMoonColor`, `GetAmbientColor` | `0x18106e9e0`, `0x18106d750`, `0x18106c8a0` | library |
 | 27 | `cRouteBlueprint` | | fields +0x190, +0x198, +0x1A0, +0x1A8 |
+| Haze colour | `cGraphicsEngine::SetFog`; `cWeatherController::GetDistantFogColour`, `GetSkyTint`; `cSkyDomeSingleton::GetUpperSkyColour` | `0x1809080a0`; `0x1809ad5a0`, `0x1809ad540`; `0x180d0f6b0` | |
+| 28 | `cSkyDomeSingleton::Render`, `::ComputeNodeMatrices` | `0x180d10040`, `0x180d12110` | |
+| 29 | `cSkyDomeSingleton::DrawDome`, `::DrawClouds` | `0x180d10b60`, `0x180d10dc0` | |
+| 30 | `cSkyDomeSingleton::SetColours`, `::SetGradientHeight`; `TrainSkyDome.fx` | `0x180d126d0`, `0x180d12720` | |
+| 31 | `cSkyBody::Init`, `::Draw`, `::SetRenderStates`, `::FillQuad`; `cSkyDomeSingleton::AddBody`, `::SetBodyPhase` | `0x180d12c10`, `0x180d131e0`, `0x180d134e0`, `0x180d12fa0`, `0x180d0f540`, `0x180d0f630` | |
+| 32 | `cHcShaderTechniqueDx::ApplyPass` (tables `0x181633E3C`), `cHcMaterialAlphaModifier::vf0`, `cGraphicsEngine::vf31` | `0x18078d2b0`, `0x181137cb0`, `0x1809077c0` | texture factor = (cloud colour, layer alpha) |
+| 32 | `cSkyDomeSingleton::FindSpecialMaterials`, `::SetCloudScattering` | `0x180d11de0`, `0x180d11a30` | unused with the installed models |
+| 33, 34 | `cSkyDomeSingleton::Update`; `cWeatherController::GetWindDirection`, `GetWindSpeed` | `0x180d0f780`, `0x1809ab260`, `0x1809ab2b0` | |
+| 35–37 | `cGraphicsEngine::SetFog`, `PostTrainVolumetricFog.fx` | `0x1809080a0` | |
 | Reflection | `cGraphicsEngine::vf7` | `0x180903e80` | loads `dev/cubemap.dds` |
 
 ## Open questions
+- Which cull state the dome is drawn with. Its triangles face outwards in Direct3D terms as we read the model,
+  yet it is seen from inside; the engine culls nothing.
+- What shows below the dome's rim (the cleared target) and its colour.
+- What the flag at `cGraphicsEngine` +432, switched off while the sky draws, changes.
 - SilverLining integration: see silverlining.md (Unknowns).
 - Capture or screenshot comparison of the whole chain.
 - The SilverLining atmosphere model (sun, moon, ambient colours) and its sky and cloud drawing.

@@ -28,14 +28,36 @@ pub struct SkyColours {
     pub back_fill: Rgb,
     pub up_light: Rgb,
     pub ambient: Rgb,
+    /// What brightens the sky round the sun.
+    pub sun_glare: Rgb,
+    /// How tight the glare is: the power the angle's cosine is raised to.
+    pub glare_amount: f32,
+    /// How high up the dome, in the model's units, the upper colour is reached.
+    pub gradient_height: f32,
+    pub cloud: Rgb,
     pub fog: Rgb,
     /// Metres.
     pub fog_start: f32,
     pub fog_end: f32,
 }
 
+/// The picture of the sun or the moon.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SkySprite {
+    /// A texture name from `Assets`, such as `Kuju\…\textures\[00]Object_Sun01`.
+    pub texture: String,
+    /// How far from the camera it is drawn.
+    pub radius: f32,
+    /// Half its width and height there.
+    pub half_size: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SkyBlueprint {
+    /// The dome and cloud layers' model, named from `Assets`.
+    pub dome: String,
+    pub sun_sprite: SkySprite,
+    pub moon_sprite: SkySprite,
     pub sun: SkyBody,
     pub moon: SkyBody,
     /// In order of time.
@@ -68,7 +90,16 @@ impl SkyBlueprint {
             }
             // Stable, so that of two entries at one time the later listed one counts.
             colours.sort_by(|a, b| a.time.total_cmp(&b.time));
+            let text = |field| sky.find_text(field).unwrap_or_default().to_owned();
+            let sprite = |texture, radius, size| SkySprite {
+                texture: text(texture),
+                radius: sky.find_f32(radius).unwrap_or_default(),
+                half_size: sky.find_f32(size).unwrap_or_default(),
+            };
             Ok(Self {
+                dome: text("skyDomeMesh"),
+                sun_sprite: sprite("SunTexture", "SunRadius", "SunScaleVal"),
+                moon_sprite: sprite("MoonTexture", "MoonRadius", "MoonScaleVal"),
                 sun: read_body(bodies.object("InfoSun")?)?,
                 moon: read_body(bodies.object("InfoMoon")?)?,
                 colours,
@@ -112,6 +143,10 @@ fn read_colours(entry: View) -> Result<SkyColours, Error> {
         back_fill: colour("BackFillColour")?,
         up_light: colour("UplightColour")?,
         ambient: colour("AmbientColour")?,
+        sun_glare: colour("SunGlareColour")?,
+        glare_amount: entry.f32("SunGlareAmount")?,
+        gradient_height: entry.f32("SkyGradientHeight")?,
+        cloud: colour("CloudColour")?,
         fog: colour("FogColour")?,
         fog_start: entry.f32("FogStart")?,
         fog_end: entry.f32("FogEnd")?,
@@ -138,6 +173,8 @@ mod tests {
             "BackFillColour",
             "UplightColour",
             "AmbientColour",
+            "SunGlareColour",
+            "CloudColour",
             "FogColour",
         ]
         .iter()
@@ -146,7 +183,7 @@ mod tests {
         })
         .collect();
         format!(
-            "<{name}><cTODColour>{}{colours}<FogStart d:type=\"sFloat32\">10</FogStart><FogEnd d:type=\"sFloat32\">20</FogEnd></cTODColour></{name}>",
+            "<{name}><cTODColour>{}{colours}<SunGlareAmount d:type=\"sFloat32\">100</SunGlareAmount><SkyGradientHeight d:type=\"sFloat32\">35</SkyGradientHeight><FogStart d:type=\"sFloat32\">10</FogStart><FogEnd d:type=\"sFloat32\">20</FogEnd></cTODColour></{name}>",
             time("Time", hour)
         )
     }
@@ -161,11 +198,17 @@ mod tests {
         let text = format!(
             "<cBlueprintLoader xmlns:d=\"http://www.kuju.com/TnT/2003/Delta\"><Blueprint><cSkyInfoBP><SkyTimeInfo><cSkyTimeInfo>\
              <InfoSun>{body}</InfoSun><InfoMoon>{body}</InfoMoon></cSkyTimeInfo></SkyTimeInfo>\
+             <skyDomeMesh>a\\[00]sky</skyDomeMesh><SunTexture>a\\sun</SunTexture>\
+             <SunRadius d:type=\"sFloat32\">35</SunRadius><SunScaleVal d:type=\"sFloat32\">5</SunScaleVal>\
              {}{}</cSkyInfoBP></Blueprint></cBlueprintLoader>",
             entry("NoonTOD", 12),
             entry("MidnightTOD", 0)
         );
         let sky = SkyBlueprint::read(text.as_bytes()).unwrap();
+        assert_eq!(sky.dome, "a\\[00]sky");
+        let sun = &sky.sun_sprite;
+        assert_eq!((sun.radius, sun.half_size), (35.0, 5.0));
+        assert_eq!(sky.colours[0].gradient_height, 35.0);
         assert_eq!(sky.sun.rise, 5.5 * 3600.0);
         assert_eq!(sky.moon.azimuth, -1.0);
         assert_eq!(sky.colours[0].time, 1800.0);

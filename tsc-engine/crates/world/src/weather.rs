@@ -40,6 +40,8 @@ pub struct WeatherType {
     pub blend_in: f32,
     /// How much the clouds darken the light, 0 to 1.
     pub darkening: f32,
+    /// How solid the wispy, thick and storm cloud layers of the sky are, 0 to 1.
+    pub cloud_alphas: [f32; 3],
 }
 
 /// One entry of the weather's timetable.
@@ -191,16 +193,20 @@ fn read_type(object: View) -> Result<WeatherType, Error> {
         fog,
         blend_in: number("BlendInTime"),
         darkening: 0.0,
+        cloud_alphas: [0.0; 3],
     })
 }
 
-/// The darkening of a `cCloudDescription`, which may be in a field of an entry.
-fn read_darkening(cloud: View) -> Option<f32> {
-    cloud.find_f32("ColourDarkeningIntensity").or_else(|| {
+/// The darkening and layer alphas of a `cCloudDescription`, which may be in a field of an entry.
+fn read_clouds(cloud: View) -> (f32, [f32; 3]) {
+    let number = |field| {
         cloud
-            .find("CloudDescription")?
-            .find_f32("ColourDarkeningIntensity")
-    })
+            .find_f32(field)
+            .or_else(|| cloud.find("CloudDescription")?.find_f32(field))
+            .unwrap_or_default()
+    };
+    let layers = ["WispyLayerAlpha", "ThickCloudLayerAlpha", "StormLayerAlpha"];
+    (number("ColourDarkeningIntensity"), layers.map(number))
 }
 
 fn read_pattern(pattern: View) -> Result<WeatherPattern, Error> {
@@ -213,7 +219,8 @@ fn read_pattern(pattern: View) -> Result<WeatherPattern, Error> {
     ];
     for (kind, (weather, cloud)) in types.iter_mut().zip(fields) {
         *kind = read_type(pattern.object(weather)?)?;
-        kind.darkening = pattern.find(cloud).and_then(read_darkening).unwrap_or(0.0);
+        let clouds = pattern.find(cloud).map(read_clouds).unwrap_or_default();
+        (kind.darkening, kind.cloud_alphas) = clouds;
     }
     let events = pattern
         .objects("WeatherEvent")
@@ -288,19 +295,18 @@ impl WeatherExtension {
         read(bytes, |root| {
             let extension = root.expect("cBlueprintLoader")?.object("Blueprint")?;
             let text = |object: View, field| object.find_text(field).unwrap_or_default().to_owned();
-            let clouds: Vec<(String, f32)> = extension
+            let clouds: Vec<_> = extension
                 .objects("CloudDescription")
-                .filter_map(|cloud| Some((text(cloud, "Name"), read_darkening(cloud)?)))
+                .map(|cloud| (text(cloud, "Name"), read_clouds(cloud)))
                 .collect();
             let weathers = extension
                 .objects("Weather")
                 .map(|weather| {
                     let mut kind = read_type(weather)?;
                     let cloud = weather.find_text("CloudDescription");
-                    kind.darkening = clouds
-                        .iter()
-                        .find(|(name, _)| Some(name.as_str()) == cloud)
-                        .map_or(0.0, |(_, darkening)| *darkening);
+                    let found = clouds.iter().find(|(name, _)| Some(name.as_str()) == cloud);
+                    (kind.darkening, kind.cloud_alphas) =
+                        found.map(|(_, read)| *read).unwrap_or_default();
                     Ok((text(weather, "Name"), kind))
                 })
                 .collect::<Result<_, Error>>()?;
@@ -354,7 +360,8 @@ mod tests {
         };
         let text = blueprint(&format!(
             "<cWeatherPatternBP>{}{}{}{}<CloudRain><cCloudDescription>\
-             <ColourDarkeningIntensity d:type=\"sFloat32\">0.5</ColourDarkeningIntensity></cCloudDescription>\
+             <ColourDarkeningIntensity d:type=\"sFloat32\">0.5</ColourDarkeningIntensity>\
+             <ThickCloudLayerAlpha d:type=\"sFloat32\">0.75</ThickCloudLayerAlpha></cCloudDescription>\
              </CloudRain><WeatherEvent><cWeatherEvent><Type>eWeatherTypeRain</Type><Time d:type=\"sFloat32\">5</Time>\
              </cWeatherEvent></WeatherEvent></cWeatherPatternBP>",
             kind("WeatherTypeClear", "eFalse"),
@@ -368,6 +375,7 @@ mod tests {
         assert_eq!(pattern.types[CLEAR].fog, None);
         assert_eq!(pattern.types[RAIN].fog.map(|fog| fog.end), Some(3.0));
         assert_eq!(pattern.types[RAIN].darkening, 0.5);
+        assert_eq!(pattern.types[RAIN].cloud_alphas, [0.0, 0.75, 0.0]);
         assert_eq!(pattern.types[RAIN].precipitation_type, PRECIPITATION_SNOW);
         assert_eq!(
             pattern.events,

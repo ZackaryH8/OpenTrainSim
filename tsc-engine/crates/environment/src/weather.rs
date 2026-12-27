@@ -22,6 +22,12 @@ pub struct Conditions {
     pub wind_speed: f32,
     /// The clouds' `c`, 0 to 1.
     pub darkening: f32,
+    /// The `c` of the sky dome's colours: a SilverLining weather's dome is that of its stand-in.
+    pub sky_darkening: f32,
+    /// Of the wispy, thick and storm cloud layers of the sky.
+    pub cloud_alphas: [f32; 3],
+    /// The SilverLining library draws this weather, so the game's own fog rules give way.
+    pub silver_lining: bool,
     pub fog: Fog,
     /// The fog's colour is a SilverLining blueprint's own, to be multiplied by the ambient light.
     pub fog_takes_ambient: bool,
@@ -52,6 +58,8 @@ pub struct WeatherController {
     /// SilverLining: the precipitation amount now, and the time of day it was last moved.
     ramp: f32,
     last_time: Option<f32>,
+    /// The legacy pattern whose cloud layers a SilverLining weather shows.
+    stand_in: Option<WeatherPattern>,
 }
 
 /// Minutes of time of day from `from` to `to`.
@@ -96,6 +104,9 @@ fn blend(from: Conditions, to: Conditions, weight: f32) -> Conditions {
         wind_direction: (from.wind_direction + turn * weight).rem_euclid(TAU),
         wind_speed: number(from.wind_speed, to.wind_speed),
         darkening: number(from.darkening, to.darkening),
+        sky_darkening: number(from.sky_darkening, to.sky_darkening),
+        cloud_alphas: mix3(from.cloud_alphas, to.cloud_alphas, weight),
+        silver_lining: if later { to } else { from }.silver_lining,
         fog: Fog {
             colour: mix3(from.fog.colour, to.fog.colour, weight),
             start: number(from.fog.start, to.fog.start),
@@ -114,6 +125,9 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
         darkening: kind.darkening,
+        sky_darkening: kind.darkening,
+        cloud_alphas: kind.cloud_alphas,
+        silver_lining: false,
         fog: kind.fog.unwrap_or(sky_fog),
         fog_takes_ambient: false,
     }
@@ -174,6 +188,9 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
         darkening: 0.5,
+        sky_darkening: 0.5,
+        cloud_alphas: [0.0; 3],
+        silver_lining: true,
         fog: Fog {
             colour,
             start: 0.0,
@@ -200,7 +217,14 @@ impl WeatherController {
             wanted: None,
             ramp: 0.0,
             last_time: None,
+            stand_in: None,
         }
+    }
+
+    /// Gives a SilverLining weather the cloud layers of `pattern`, the one the game would show
+    /// in its place without the library (rule 10).
+    pub fn set_stand_in(&mut self, pattern: WeatherPattern) {
+        self.stand_in = Some(pattern);
     }
 
     /// `SetCurrentWeatherEventChain` (rules 16 and 22).
@@ -258,6 +282,11 @@ impl WeatherController {
                     (self.ramp - step).max(target)
                 };
                 result.precipitation_density = self.ramp;
+                if let Some(pattern) = &self.stand_in {
+                    let shown = legacy(pattern, passed, sky_fog);
+                    result.cloud_alphas = shown.cloud_alphas;
+                    result.sky_darkening = shown.darkening;
+                }
                 result
             }
             WeatherBlueprint::Pattern(pattern) => {

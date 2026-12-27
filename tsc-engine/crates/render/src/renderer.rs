@@ -1,15 +1,15 @@
 //! The renderer: the device, the frame's passes, and the light and air around everything.
 //!
 //! This file holds the `Renderer` and `render`. The children: `pipelines` builds the render pipelines,
-//! `frame` plans a frame and makes its buffers and bind groups, and `post` is the antialiasing.
+//! `frame` plans a frame and makes its buffers and bind groups, `post` is the antialiasing,
+//! `environment` is the light and air, and `uploader` puts things on the GPU.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use assets::{AlphaBlend, NamedShaders};
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
-use wgpu::util::DeviceExt;
+use glam::Mat4;
 
 use crate::camera::{Camera, View};
 use crate::ground::{Ground, GroundTile};
@@ -17,69 +17,33 @@ use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::model::{
     GpuDraw, GpuModel, GpuVertex, Look, Mark, NodePose, PipelineKey, Placement, Shape, Stage,
 };
-use crate::stages::MAX_TEXTURES;
-use crate::texture::{self, GpuTexture};
+use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
+use crate::texture;
 
+mod environment;
 mod flares;
 mod frame;
 mod pipelines;
 mod post;
+mod uploader;
+pub use environment::{Environment, Light};
 use flares::Flares;
 use frame::*;
 pub(crate) use pipelines::layout;
 use pipelines::*;
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
+pub use uploader::Uploader;
 
 /// Features the device must be created with. The game's textures are block-compressed, and decals
 /// need a mark beside the depth.
 pub const REQUIRED_FEATURES: wgpu::Features =
     wgpu::Features::TEXTURE_COMPRESSION_BC.union(wgpu::Features::DEPTH32FLOAT_STENCIL8);
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32FloatStencil8;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32FloatStencil8;
 
 /// The mark of pixels whose surface is unlit; others have 0.
 const UNLIT_MARK: u32 = 1;
-
-/// A light that comes from one direction everywhere.
-#[derive(Debug, Clone, Copy)]
-pub struct Light {
-    /// Towards where it comes from.
-    pub towards: Vec3,
-    pub colour: [f32; 3],
-}
-
-/// The light and air around everything.
-#[derive(Debug, Clone, Copy)]
-pub struct Environment {
-    /// The sun or the moon.
-    pub light: Light,
-    pub ambient: [f32; 3],
-    /// What shows where nothing is drawn.
-    pub background: [f32; 3],
-    pub fog_colour: [f32; 3],
-    /// Of exponential fog, per metre; 0 for none.
-    pub fog_density: f32,
-    /// Whether it is night: models switch their `night` and `_day` parts with it.
-    pub night: bool,
-}
-
-impl Default for Environment {
-    /// A clear midday, for looking at models.
-    fn default() -> Self {
-        Self {
-            light: Light {
-                towards: Vec3::new(0.45, 0.7, 0.55),
-                colour: [0.75, 0.72, 0.66],
-            },
-            ambient: [0.42, 0.44, 0.48],
-            background: [0.62, 0.72, 0.82],
-            fog_colour: [0.0; 3],
-            fog_density: 0.0,
-            night: false,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -148,19 +112,6 @@ struct Call<'a> {
     instances: std::ops::Range<u32>,
 }
 
-/// Puts things on the GPU. Copies share everything, and can be used on other threads.
-#[derive(Clone)]
-pub struct Uploader {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    material_layout: wgpu::BindGroupLayout,
-    pub(crate) grey: GpuTexture,
-    pub(crate) white: GpuTexture,
-    pub(crate) flat_normal: GpuTexture,
-    /// The game's named shaders, which older blended materials are drawn by.
-    named_shaders: Arc<NamedShaders>,
-}
-
 pub struct Renderer {
     uploader: Uploader,
     format: wgpu::TextureFormat,
@@ -175,6 +126,8 @@ pub struct Renderer {
     lamp_list: wgpu::Buffer,
     sampler: wgpu::Sampler,
     flares: Flares,
+    sky_pipelines: SkyPipelines,
+    sky_meshes: Option<SkyMeshes>,
     environment: Environment,
     instances: wgpu::Buffer,
     antialiasing: Antialiasing,
@@ -182,53 +135,6 @@ pub struct Renderer {
     most_samples: u32,
     post: Post,
     targets: Option<Targets>,
-}
-
-impl Uploader {
-    pub fn device(&self) -> &wgpu::Device {
-        &self.device
-    }
-
-    /// `None` if the GPU cannot take it.
-    pub fn texture(&self, texture: &assets::Texture) -> Option<GpuTexture> {
-        texture::upload(&self.device, &self.queue, texture)
-    }
-
-    pub(crate) fn named_shaders(&self) -> &NamedShaders {
-        &self.named_shaders
-    }
-
-    /// `textures` are the material's in order; the first may be one frame of several.
-    pub(crate) fn material_bind_group(
-        &self,
-        uniform: &[u8],
-        textures: [&GpuTexture; MAX_TEXTURES],
-    ) -> wgpu::BindGroup {
-        let uniform = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("material"),
-                contents: uniform,
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-        let mut entries = vec![wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniform.as_entire_binding(),
-        }];
-        entries.extend(
-            (1..)
-                .zip(textures)
-                .map(|(binding, texture)| wgpu::BindGroupEntry {
-                    binding,
-                    resource: wgpu::BindingResource::TextureView(&texture.0),
-                }),
-        );
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("material"),
-            layout: &self.material_layout,
-            entries: &entries,
-        })
-    }
 }
 
 impl Renderer {
@@ -309,8 +215,11 @@ impl Renderer {
             &material_layout,
             antialiasing.samples,
         );
+        let sky_pipelines = SkyPipelines::new(&device, format, &frame_layout, antialiasing.samples);
         Self {
             flares,
+            sky_pipelines,
+            sky_meshes: None,
             instances: instance_buffer(&device, 1024),
             uploader: Uploader {
                 grey: texture::solid(&device, &queue, [128, 128, 128, 255]),
@@ -365,6 +274,12 @@ impl Renderer {
                 &self.uploader.material_layout,
                 antialiasing.samples,
             );
+            self.sky_pipelines = SkyPipelines::new(
+                &self.uploader.device,
+                self.format,
+                &self.frame_layout,
+                antialiasing.samples,
+            );
         }
     }
 
@@ -376,6 +291,19 @@ impl Renderer {
     /// The light and air of the frames from now on.
     pub fn set_environment(&mut self, environment: Environment) {
         self.environment = environment;
+    }
+
+    /// The dome the sky is drawn on, with its cloud layers, and the sun and moon. `textures`
+    /// gives the picture of a material's texture name in the model.
+    pub fn set_sky_model(
+        &mut self,
+        model: &assets::Model,
+        textures: &mut dyn FnMut(&str) -> Option<assets::Texture>,
+        sun: &SkySprite,
+        moon: &SkySprite,
+    ) {
+        let meshes = SkyMeshes::new(&self.uploader, model, textures, sun, moon);
+        self.sky_meshes = Some(meshes);
     }
 
     /// The picture that shiny surfaces reflect.
@@ -502,6 +430,10 @@ impl Renderer {
                 .targets(self.device(), self.format, self.antialiasing, size);
             self.targets = Some(targets);
         }
+        let sky = self.sky_meshes.as_ref().zip(self.environment.sky.as_ref());
+        if let Some((meshes, sky)) = sky {
+            meshes.upload(&self.uploader.queue, sky);
+        }
         let Some(targets) = &self.targets else {
             return;
         };
@@ -551,6 +483,10 @@ impl Renderer {
             self.draw_calls(&mut pass, &calls[..solid], time);
             if let Some((ground, tiles)) = scene.ground {
                 ground.draw(self, &mut pass, &seen, tiles.iter().copied());
+            }
+            // Before anything see-through, which leaves no depth to keep the sky off it.
+            if let Some((meshes, sky)) = sky {
+                self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
             self.draw_calls(&mut pass, &calls[solid..], time);
             // Glare is added over everything, so it comes last.
