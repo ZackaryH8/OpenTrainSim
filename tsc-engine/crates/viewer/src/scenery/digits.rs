@@ -16,11 +16,6 @@ impl Loader {
         })
     }
 
-    /// The characters a model can be written with, from its blueprint.
-    pub(super) fn text_face(&self, source: &(String, Vec<u8>)) -> Option<Digits> {
-        self.digits(&source.0, &source.1).ok()
-    }
-
     /// The model with `primary` and `secondary` written on it.
     pub(super) fn write(&self, digits: &Digits, primary: &str, secondary: &str) -> GpuModel {
         let mut model = digits.model.clone();
@@ -31,20 +26,41 @@ impl Loader {
         })
     }
 
+    /// The characters a model can be written with, from its blueprint.
+    pub(super) fn text_face(&self, source: &(String, Vec<u8>)) -> Option<Digits> {
+        self.digits(&source.0, &source.1).ok()
+    }
+
+    /// A model with `primary` and `secondary` written on it, made once however often it is
+    /// asked for. `None` if it has no characters to write with.
+    pub(super) fn written_model(
+        &self,
+        source: &(String, Vec<u8>),
+        primary: &str,
+        secondary: &str,
+    ) -> Option<Arc<GpuModel>> {
+        let (geometry, blueprint) = source.clone();
+        let key = (
+            geometry,
+            blueprint,
+            primary.to_owned(),
+            secondary.to_owned(),
+        );
+        self.written.get(key, || {
+            let face = self.text_face(source)?;
+            Some(Arc::new(self.write(&face, primary, secondary)))
+        })
+    }
+
     /// The object with `primary` and `secondary` written on its own model for good, as the
     /// game writes a speed sign's limits at load.
     pub fn written(&self, mut object: Object, primary: &str, secondary: &str) -> Object {
         let parts = object.parts.iter().map(|part| {
             let mut part = part.clone();
-            if let Some(source) = part.text.as_ref().filter(|_| part.child.is_empty()) {
-                let key = (source.0.clone(), primary.to_owned(), secondary.to_owned());
-                let model = self.written.get(key, || {
-                    let face = self.text_face(source)?;
-                    Some(Arc::new(self.write(&face, primary, secondary)))
-                });
-                if let Some(model) = model {
-                    part.model = model;
-                }
+            if let Some(source) = part.text.as_ref().filter(|_| part.child.is_empty())
+                && let Some(model) = self.written_model(source, primary, secondary)
+            {
+                part.model = model;
             }
             part
         });

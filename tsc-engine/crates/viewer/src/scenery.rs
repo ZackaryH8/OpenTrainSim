@@ -55,6 +55,9 @@ enum Face {
     Digits(Arc<Digits>),
 }
 
+/// A model's path, its blueprint, and the primary and secondary text written on it.
+type Written = (String, Vec<u8>, String, String);
+
 /// A digital clock's model before its digits are written.
 struct Digits {
     model: Model,
@@ -215,8 +218,9 @@ pub struct Loader {
     animations: Shared<String, Option<Arc<Animation>>>,
     sections: Shared<BlueprintId, Option<Arc<Section>>>,
     textures: Shared<PathBuf, Option<GpuTexture>>,
-    /// Models with fixed text written on them, by model and primary and secondary text.
-    written: Shared<(String, String, String), Option<Arc<GpuModel>>>,
+    /// Models with text written on them, by what they are made from and the primary and
+    /// secondary text.
+    written: Shared<Written, Option<Arc<GpuModel>>>,
 }
 
 impl Loader {
@@ -307,8 +311,6 @@ pub struct Crowd {
 /// A model of one object that scripts write text on.
 struct TextModel {
     source: Arc<(String, Vec<u8>)>,
-    /// Its characters, once they have been needed.
-    face: Option<Arc<Digits>>,
     /// What it shows now, the primary and the secondary text.
     shown: Option<(String, String)>,
 }

@@ -38,7 +38,6 @@ impl Crowd {
                             at,
                             TextModel {
                                 source: source.clone(),
-                                face: None,
                                 shown: None,
                             },
                         );
@@ -109,11 +108,10 @@ impl Crowd {
                 if wanted != (None, None) {
                     let wanted = (wanted.0.unwrap_or_default(), wanted.1.unwrap_or_default());
                     if text.shown.as_ref() != Some(&wanted) {
-                        if text.face.is_none() {
-                            text.face = loader.text_face(&text.source).map(Arc::new);
-                        }
-                        if let Some(face) = &text.face {
-                            self.models[*at].0 = Arc::new(loader.write(face, &wanted.0, &wanted.1));
+                        if let Some(model) =
+                            loader.written_model(&text.source, &wanted.0, &wanted.1)
+                        {
+                            self.models[*at].0 = model;
                         }
                         text.shown = Some(wanted);
                     }
