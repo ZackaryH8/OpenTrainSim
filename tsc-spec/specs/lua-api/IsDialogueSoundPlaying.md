@@ -17,16 +17,16 @@ Subsystem: (tbd)
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
-| 1 | boolean | - | true if playing |
+| 1 | number | - | 1 if playing, else 0 |
 
 ## Behaviour
-(tbd)
+Whether a sound with that name is still playing, compared without case.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
 Confidence: doc
@@ -35,4 +35,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

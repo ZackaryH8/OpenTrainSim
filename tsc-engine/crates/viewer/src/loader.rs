@@ -390,10 +390,14 @@ fn load_texture(folder: &Path, name: &str) -> Result<Texture> {
 }
 
 /// Starts what `--scenario`, `--consist` and `--spawn` ask for: the `--consist` train on a
-/// spawn point, or without one the train the scenario has placed.
+/// spawn point, or without one the train the scenario has placed. With `--resume`, goes on with the
+/// drive saved of the scenario.
 fn start_from_args(route: &mut RouteView, args: &Args, renderer: &mut Renderer) -> Result<()> {
     let scenarios = crate::ui::read_scenarios(&args.path);
     let fits = |scenario: &&ScenarioItem| match &args.consist {
+        _ if args.resume => {
+            crate::saved::file(&args.path, &scenario.folder).is_some_and(|file| file.is_file())
+        }
         Some(_) => !scenario.spawns.is_empty(),
         None => scenario.player.is_some(),
     };
@@ -407,6 +411,10 @@ fn start_from_args(route: &mut RouteView, args: &Args, renderer: &mut Renderer) 
         None => scenarios.iter().find(fits),
     }
     .ok_or("the route has no scenario like that to start this way")?;
+    if args.resume {
+        println!("resuming {}", scenario.name);
+        return route.resume(renderer, &scenario.folder);
+    }
     let spawn = args
         .consist
         .as_deref()

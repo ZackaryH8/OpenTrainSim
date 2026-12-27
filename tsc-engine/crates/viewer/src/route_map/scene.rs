@@ -384,14 +384,11 @@ fn picture(signal: &OnMap) -> usize {
         }
     };
     // The numbers of the game's pictures, which skip 4, less one.
-    if signal.mode == 0 {
-        [7, 5, 6, 4][aspect]
-    } else if signal.current_mode == 0 {
-        [12, 10, 11, 9][aspect]
-    } else if aspect == 3 {
-        if signal.current_mode == 2 { 18 } else { 8 }
-    } else {
-        FAILED
+    // It has others for signals whose present control mode is not automatic, but in play that never
+    // changes from automatic (spec: signalling.md, "Control mode").
+    match signal.mode {
+        0 => [7, 5, 6, 4][aspect],
+        _ => [12, 10, 11, 9][aspect],
     }
 }
 
@@ -401,26 +398,17 @@ mod tests {
 
     #[test]
     fn signals_have_the_picture_of_their_state() {
-        let shown = |state, pro_state, mode, current_mode| {
+        let shown = |state, pro_state, mode| {
             picture(&OnMap {
                 state,
                 pro_state,
                 mode,
-                current_mode,
             })
         };
         // Without a pro state: red, amber, green, and failed before any is given.
-        assert_eq!(
-            [2, 1, 0, -1].map(|state| shown(state, -1, 0, 0)),
-            [0, 1, 2, 3]
-        );
-        assert_eq!([0, 1, 2, 3].map(|pro| shown(0, pro, 0, 0)), [7, 5, 6, 4]);
-        assert_eq!(
-            [0, 10, 11, 3].map(|pro| shown(0, pro, 1, 0)),
-            [12, 10, 11, 9]
-        );
-        assert_eq!((shown(0, 3, 1, 1), shown(0, 3, 1, 2)), (8, 18));
-        assert_eq!(shown(0, 0, 1, 1), 3);
+        assert_eq!([2, 1, 0, -1].map(|state| shown(state, -1, 0)), [0, 1, 2, 3]);
+        assert_eq!([0, 1, 2, 3].map(|pro| shown(0, pro, 0)), [7, 5, 6, 4]);
+        assert_eq!([0, 10, 11, 3].map(|pro| shown(0, pro, 1)), [12, 10, 11, 9]);
     }
 
     #[test]

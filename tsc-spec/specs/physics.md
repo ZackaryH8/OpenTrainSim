@@ -97,7 +97,8 @@ Read from IDA, not traced (`cEngineSimDieselElectric::calcTractiveForce`, `cEngi
      per second; reductions and sign changes are immediate.
 4. Electric rules 4 and 5 also apply.
 5. There is no separate "start-up" model for force, but `cEngineSimDiesel::updateStartupProcess` runs the start sequence
-   (engine state 2 = running); out of fuel the unit sets the state to 3 and delivers nothing.
+   (engine state 2 = running); out of fuel the unit sets the state to 3 and delivers nothing. Fuel use:
+   [scenarios.md](scenarios.md), "Freight and fuel".
 
 ## Traction: diesel-geared and diesel-hydraulic vehicles
 Read from IDA (`cEngineSimDieselGeared::calcTractiveForce`, `cDieselGearedPowerUnit::calcGearForce`,
@@ -195,7 +196,7 @@ engine simulation: in the AP Class 317 only the MSO has powered bogies (75 kN fo
 `M` includes cargo, fuel among it: a vehicle's mass is its blueprint `Mass` plus its cargo, and
 `GetConsistTotalMass` returns the sum (*static*). The Class 156 reported 79.9 t against 79.0 t in the blueprints. The
 Class 166 reported 122.33 t against 119.24 t: three cars with a `Capacity` of 1030 (diesel fuel) each, which
-adds 3.09 t, so fuel counts as 1 kg per unit. The mass falls as fuel is used, and the physics follows in
+adds 3.09 t, so fuel counts as 1 kg per unit (other cargo: [scenarios.md](scenarios.md), "Freight and fuel"). The mass falls as fuel is used, and the physics follows in
 steps of 0.001 t (*static*).
 
 Inside the physics, half the blueprint mass belongs to the bogies and the rest, with all the cargo, to the body

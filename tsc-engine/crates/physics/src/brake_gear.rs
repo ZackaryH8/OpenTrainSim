@@ -4,6 +4,7 @@
 //! Spec: `tsc-spec/specs/brakes.md`.
 
 use controls::BrakeLever;
+use saves::Archive;
 
 use crate::{AirBrake, AirBrakeData, BrakeRates, HandleValve, VacuumBrake, VacuumData};
 
@@ -127,6 +128,25 @@ pub struct BrakeGear {
 }
 
 impl BrakeGear {
+    pub(crate) fn keep(&mut self, archive: &mut Archive) {
+        let air = self.air.iter_mut();
+        archive.each("air", air, |archive, unit| unit.state.keep(archive));
+        let vacuum = self.vacuum.iter_mut();
+        archive.each("vacuum", vacuum, |archive, unit| unit.state.keep(archive));
+        archive.value("use-air", &mut self.use_air);
+        archive.value("air-pipe", &mut self.pipes.air);
+        archive.value("main-pipe", &mut self.pipes.main);
+        archive.value("vacuum-pipe", &mut self.pipes.vacuum);
+        archive.value("hand-brake", &mut self.hand_brake);
+        archive.value("fade", &mut self.fade);
+        archive.value("lock", &mut self.lock);
+        archive.each("valve", self.valve.iter_mut(), |archive, valve| {
+            valve.handle.keep(archive);
+            archive.value("reservoir", &mut valve.reservoir);
+            archive.value("compressor", &mut valve.compressor_on);
+        });
+    }
+
     pub fn new(data: AirBrakeData, force_per_tonne: f32) -> Self {
         let state = AirBrake::new(&data);
         let mut gear = Self::empty(force_per_tonne);

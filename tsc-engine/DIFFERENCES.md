@@ -110,6 +110,13 @@ Agreed: 2026-12-24, against flicker. The original draws these as they are modell
   from both sides. We draw such a pair one-sided, so that they do not flicker through each other. Every other strip
   shows from behind too, as in the original.
 
+## Saved games
+Agreed: 2026-12-27.
+
+- **Unread messages are saved.** The original does not save the messages on the screen, only which event each raises when it
+  is closed. So a scenario that waits for a message to be closed never goes on after loading. We save the messages
+  that have not been closed and show them again, and closing one raises its event as usual.
+
 ## Drawing order and lamps
 Agreed: 2026-12-24, for speed. The picture is meant to stay the same; only the way to it differs.
 

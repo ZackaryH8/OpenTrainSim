@@ -215,6 +215,15 @@ pub fn draw(
     }
 
     let reading = &situation.reading;
+    let frames = [[198.0, 50.0], [316.0, 98.0], [254.0, 50.0]];
+    for ([left, wide], _) in frames
+        .into_iter()
+        .zip(reading.pointed_out)
+        .filter(|(_, pointed_out)| *pointed_out)
+    {
+        pen.card([left - 2.0, 4.0, wide + 4.0, 90.0], ACCENT);
+        pen.card([left, 6.0, wide, 86.0], PANEL);
+    }
     lever(&mut pen, 204.0, "Power", reading.power);
     lever(&mut pen, 260.0, "Brake", reading.brake);
 

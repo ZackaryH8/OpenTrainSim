@@ -11,7 +11,7 @@ fields: [bin-class-dictionary.md](bin-class-dictionary.md)
 | `ScenarioProperties.xml` | `cScenarioProperties` | name, briefing, start time and date, season, weather, rating, player trains ([xml-files.md](xml-files.md)) |
 | `Scenario.bin` | `cRecordSet` of `cConsist` | every train at the start |
 | `InitialSave.bin` | `Scenario_<scenario id>` | starting state of junctions, turntables, traversers |
-| `StartingSave.bin` | save data | seen twice; not analysed |
+| `StartingSave.bin` | save data | the player's train for a rolling start: [save-load.md](../save-load.md) |
 | `ScenarioNetworkProperties.bin` | `cScenarioNetworkProperties` | track markers, spawn points and rule changes this scenario adds |
 | `Scenery/<tile>.bin` | as route scenery | extra objects |
 | `ScenarioScript.lua`, `.luac` | — | [script](luac-out.md) |
@@ -35,7 +35,8 @@ there is no `.bin`. No other file was seen in both forms. `Scenario.bin` may be 
   whether the player drives, and a list of instructions (stop at, pick up
   passengers, pick up fuel or freight, consist operations, trigger). Each has
   activation, texts, success and failure events, and one or more targets.
-- Times of day are hour/minute/second integers, or seconds as a float.
+- Times of day are hour/minute/second integers, or seconds as a float. Speeds are in m/s.
+- What the instructions do: [scenarios.md](../scenarios.md).
 
 ## InitialSave.bin
 Each entry is found by world position (four floats, not tile-based) and stores a
@@ -59,10 +60,8 @@ The slip and 3-way entries store both a current and a "from" state.
   rule, section…). Presumably these replace the route's own.
 
 ## Open questions
-- Save games made by the player (none were available). → specs/save-load.md
-- Units of speed fields; time base of float times (midnight?).
 - `DurationSecs` (+0x1C): no reader found; assumed unused.
-- Q79 (reverser at takeover), Q80 (how cargo/fuel loading and consist operations finish), Q24 (who reads the spawn point `Allow...Consists` flags): see "Driver instruction targets" below.
+- Q24: who reads the spawn point `Allow...Consists` flags ("Driver instruction targets" below).
 
 ## Driver instruction targets (`cDriverInstructionTarget`)
 Evidence: static analysis in IDA (2026-12-22). Field offsets are those of the class's serialization table (0x1816425A0..).
@@ -98,7 +97,7 @@ Evidence: static analysis in IDA (2026-12-22). Field offsets are those of the cl
   `DoorsOpenCloseRight` controls); in 4 the platform controller's passenger transfer (`vf76`, 0 until it is done) is waited for,
   then the stop succeeds once every door is shut. If the target is no longer reached (the train has left the marker) in
   states 2, 3 or 4, the instruction fails ("Driving away"). The loading time `vf35` above is the transfer's length. A late
-  arrival (`ArrivalTime` after `DueTime`, timetabled target) ends as "succeeded but late" or failed (Q92, not decoded).
+  arrival fails outside a career: [scenarios.md](../scenarios.md), "Passengers".
 * **The door key (T).** `cRailVehicle::OpenCloseDoors` 0x180C08790, per vehicle: standing (< 0.1 m/s) with a platform marker
   found by the nested `cPlatformListener` (0x180C143D0; marker component interface `qword_1823B78F8` whose type, `+72` slot 3,
   is 1 = `eTrackMarkerBlueprintType_Platform`), it toggles `DoorsOpenCloseRight` if the marker lies on the positive side of the
@@ -112,16 +111,14 @@ Evidence: static analysis in IDA (2026-12-22). Field offsets are those of the cl
   Positions are measured from the **rear** of the player's train (the walk starts there, 0x180F109D0), so the profile's window holds
   the train and what is ahead of it. A marker's stretch is cut off only at the rear: a train at a platform is inside its stretch,
   and the marker goes when the rear leaves it. The distance figure is (marker start - train length), left out when negative.
-* **Q80, cargo and consist operations.** `cPickUpFuelOrFreight::RuntimeUpdate` 0x1808C6750 does not just wait: in its
-  loading state it walks the consist's vehicles and compares each load/tank state with `PickingUp`, so it completes
-  when the cargo has actually been moved. `cConsistOperations` is handled in `cDriver::OnDestinationReached` only for AI
-  through these calls (instruction type 8; target `Operation` (+0x24) 2 or 3 calls `sub_1808B99D0`, 4 calls `sub_1808B93E0`; anything else asserts "Unsupported AI consist op"). For the player they are
+* **Q80, cargo and consist operations.** Freight and fuel: [scenarios.md](../scenarios.md), "Freight and fuel". `cConsistOperations` is
+  handled in `cDriver::OnDestinationReached` only for AI trains (instruction type 8; target `Operation` (+0x24) 2 or 3 calls
+  `sub_1808B99D0`, 4 calls `sub_1808B93E0`; anything else asserts "Unsupported AI consist op"). For the player they are
   done once the vehicles really are where they belong: task-list.md, "When a coupling job is done".
-* **Q79, controls at takeover.** `cControlContainer` is serialized in `Scenario.bin` with only `Time`, `FrameTime` and
-  `CabEndWithKey` (class dictionary), no reverser reset on takeover was found (the reverser strings are used by the engine
-  simulation 0x180BEC830.., the controller remappers 0x180C40EA0 and the HUD only). Nothing contradicts "blueprint
-  defaults"; no code forces neutral.
-* **Q72 / Q24 (driver side).** `cDriver` (Scenario.bin) has `ServiceClass` i32 (`cDriver` +0x194, `vf23`/`vf24`).
+* **Q79, controls at takeover.** `Scenario.bin` has no control values, only `Time`, `FrameTime` and `CabEndWithKey`. Every lever runs
+  in to its blueprint default at the start ([controls.md](../controls.md), rule 3a), the reverser too. Only a rolling start brings
+  its own values.
+* **Q72 / Q24 (driver side).** `cDriver` (Scenario.bin) has `ServiceClass` i32 (`cDriver` +0x194, `cDriver::GetServiceClass` 0x1808C15E0).
   Values (enum `eTrainType...` at 0x1812991C0): 0 Special, 1 LightEngine, 2 ExpressPassenger, 3 StoppingPassenger, 4
   HighSpeedFreight, 5 ExpressFreight, 6 StandardFreight, 7 LowSpeedFreight, 8 OtherFreight, 9 EmptyStock, 10
   International. `cDriver::vf25` 0x1808BFDE0 is true for 4-7 (freight) and picks the *secondary* speed limit, see

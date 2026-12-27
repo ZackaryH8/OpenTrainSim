@@ -10,6 +10,7 @@
 mod calls;
 mod links;
 mod load;
+mod pass;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,11 @@ use world::{End, Guid, TrackFollower, TrackGraph};
 
 pub use links::{Found, LinkId, Links, Place, Walk};
 pub use load::{PlacedSound, Setups, read_setups};
+use pass::Approval;
+pub use pass::{Beyond, Permission};
+
+/// The number of the player's train.
+const PLAYER: usize = 0;
 
 /// How far behind and ahead of a train its signal links are told where it is, metres (IDA).
 const PASS_REACH: f32 = 1250.0;
@@ -45,8 +51,6 @@ pub struct Setup {
     pub junction_type: i32,
     /// The blueprint's.
     pub control_mode: i32,
-    /// The route's.
-    pub current_control_mode: i32,
     pub aspect_limiting_speed: f32,
     pub client_data: String,
     /// What the game writes on its plate at load, primary and secondary.
@@ -84,7 +88,7 @@ pub struct Restrictive {
 /// Something a signal did that reaches outside the signalling.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Output {
-    /// `SendConsistMessage` to the train the signal is handling.
+    /// `SendConsistMessage` to the player's train, which the signal is handling.
     Consist { message: i32, argument: String },
 }
 
@@ -97,6 +101,8 @@ pub struct Train<'a> {
     pub trail: &'a [Guid],
     /// Metres per second.
     pub speed: f32,
+    /// The `ServiceClass` of its driver; 0 if it has none.
+    pub class: i32,
 }
 
 /// How a signal's parts look, as its script set them.
@@ -125,17 +131,39 @@ impl Setup {
     }
 }
 
+/// What the game has for every signal's present control mode, `GetCurrentControlMode`. Setting it
+/// tells the signal's script the new one, and then puts it back to this.
+const CURRENT_MODE: f32 = 0.0;
+
 struct Signal {
     setup: Setup,
     globals: Rc<RefCell<Table>>,
     wants_update: bool,
-    control_mode: i32,
     /// What `SetSignalState`, `Set2DMapSignalState` and `Set2DMapProSignalState` were given.
     state: i32,
     map_state: i32,
     map_pro_state: i32,
     crossing_state: i32,
     look: Look,
+}
+
+/// What signals can ask about the train they are handling.
+#[derive(Debug, Clone, Copy)]
+struct Handled {
+    /// It is the player's: signals' messages to other trains do nothing.
+    player: bool,
+    speed: f32,
+    class: i32,
+}
+
+impl Handled {
+    fn of(train: &Train, number: usize) -> Self {
+        Self {
+            player: number == PLAYER,
+            speed: train.speed,
+            class: train.class,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -145,9 +173,11 @@ struct Data {
     /// Where level crossings are on the lines; `link` numbers the lines of one.
     crossings: Links,
     graph: TrackGraph,
-    /// The train the signals are handling: its speed and whether it is the player's.
-    handled: Option<f32>,
+    /// The train the signals are handling.
+    handled: Option<Handled>,
     outputs: Vec<Output>,
+    /// Permission to pass a signal at danger.
+    approval: Option<Approval>,
     changed: HashSet<usize>,
     log: Vec<String>,
 }
@@ -274,7 +304,6 @@ impl Signalling {
                 let globals = own_globals(&base, self.next_address);
                 self.next_address += 0x20;
                 data.signals.push(Signal {
-                    control_mode: setup.current_control_mode,
                     setup,
                     globals,
                     wants_update: false,
@@ -297,10 +326,11 @@ impl Signalling {
 
     /// The route starts, with these trains on it. In the game's order (IDA and a capture): the
     /// trains take up the blocks around them (message 10), every signal is reset (0), which
-    /// forgets that, and then the trains set them to blocked (1) and prepared (3).
+    /// forgets that, and then the trains set them to blocked (1) and prepared (3). The player's
+    /// is the first.
     pub fn start(&mut self, trains: &[Train]) {
-        for train in trains {
-            self.tell_blocks(train, 10, false, 1);
+        for (number, train) in trains.iter().enumerate() {
+            self.tell_blocks(number, train, 10, false, 1);
         }
         for signal in 0..self.len() {
             if !self.shared.data.borrow().signals[signal]
@@ -313,22 +343,22 @@ impl Signalling {
             let head = LinkId { signal, link: 0 };
             calls::deliver(&mut self.lua, &self.shared, head, 0, "", 1);
         }
-        for train in trains {
-            self.tell_blocks(train, 1, false, 1);
-            self.tell_blocks(train, 3, true, -1);
+        for (number, train) in trains.iter().enumerate() {
+            self.tell_blocks(number, train, 1, false, 1);
+            self.tell_blocks(number, train, 3, true, -1);
         }
     }
 
     /// A train is there that was not, such as one of the parts of a train just uncoupled
     /// (message 10, `cConsist::vf89`).
-    pub fn occupy(&mut self, train: &Train) {
-        self.tell_blocks(train, 10, false, 1);
+    pub fn occupy(&mut self, number: usize, train: &Train) {
+        self.tell_blocks(number, train, 10, false, 1);
     }
 
     /// A train is about to be no more, as it is coupled or uncoupled (message 11,
     /// `cConsist::vf90`). `number` is what [`pass_train`](Self::pass_train) knew it by.
     pub fn vacate(&mut self, number: usize, train: &Train) {
-        self.tell_blocks(train, 11, false, 1);
+        self.tell_blocks(number, train, 11, false, 1);
         self.passing.remove(&number);
     }
 
@@ -434,11 +464,18 @@ impl Signalling {
     /// Sends `message` from each end of the train, through it and on, to the signal links
     /// that face the way of that walk (`same_way`) or against it: those under the train, told
     /// not to pass it on, and the first beyond.
-    fn tell_blocks(&mut self, train: &Train, message: i32, same_way: bool, direction: i32) {
+    fn tell_blocks(
+        &mut self,
+        number: usize,
+        train: &Train,
+        message: i32,
+        same_way: bool,
+        direction: i32,
+    ) {
         if train.length <= 0.0 {
             return;
         }
-        self.shared.data.borrow_mut().handled = Some(train.speed);
+        self.shared.data.borrow_mut().handled = Some(Handled::of(train, number));
         let mut rear = train.front;
         rear.advance_preferring(&self.shared.data.borrow().graph, -train.length, |id| {
             train.trail.contains(&id)
@@ -480,7 +517,7 @@ impl Signalling {
     /// What the track tells of a train near by, every frame: `OnConsistPass` for every signal
     /// link, with where the train's front and back are from it now and were the last time, and
     /// `OnConsistApproach` for every level crossing, with where they are now. `number` tells the
-    /// trains apart from one frame to the next.
+    /// trains apart from one frame to the next; 0 is the player's.
     pub fn pass_train(&mut self, number: usize, train: &Train) {
         let passing = self.passing.remove(&number).unwrap_or_default();
         let (near, crossings) = {
@@ -491,7 +528,7 @@ impl Signalling {
             )
         };
         let mut seen = HashMap::new();
-        self.shared.data.borrow_mut().handled = Some(train.speed);
+        self.shared.data.borrow_mut().handled = Some(Handled::of(train, number));
         for (id, front, facing) in near {
             if seen.contains_key(&id) {
                 continue;
@@ -534,6 +571,9 @@ impl Signalling {
     /// A frame: points that were moving arrive, then `Update` for the scripts that ask.
     pub fn frame(&mut self, seconds: f64) {
         self.time += seconds;
+        if let Some(approval) = &mut self.shared.data.borrow_mut().approval {
+            approval.left -= seconds;
+        }
         let time = self.time;
         let arrived: Vec<usize> = self
             .moving
@@ -557,38 +597,6 @@ impl Signalling {
                 );
             }
         }
-    }
-
-    /// The driver asks to pass the next signal ahead of `from` at danger (message 4). True if
-    /// it is at stop, and so was asked; false if it is not; `None` if there is no signal
-    /// within `reach` metres.
-    pub fn request_pass(&mut self, from: TrackFollower, reach: f32) -> Option<bool> {
-        let (signal, state) = self.next_head(from, reach)?;
-        // ASSUMPTION(Q87): permission is given whenever the signal is at stop.
-        if state == 2 {
-            let head = LinkId { signal, link: 0 };
-            calls::deliver(&mut self.lua, &self.shared, head, 4, "", 1);
-        }
-        Some(state == 2)
-    }
-
-    /// Whether the next signal ahead of `from` is at stop; `None` if there is none within `reach` metres.
-    pub fn is_at_danger(&mut self, from: TrackFollower, reach: f32) -> Option<bool> {
-        self.next_head(from, reach).map(|(_, state)| state == 2)
-    }
-
-    /// The next signal ahead of `from` for its way, and its state.
-    fn next_head(&mut self, from: TrackFollower, reach: f32) -> Option<(usize, i32)> {
-        let heads: Vec<usize> = self
-            .links_ahead(from, reach)
-            .into_iter()
-            .filter(|found| found.same_way && found.id.link == 0)
-            .map(|found| found.id.signal)
-            .collect();
-        // Signals with nothing to say, such as AWS ramps, are passed over.
-        heads
-            .into_iter()
-            .find_map(|signal| Some((signal, self.script_state(signal)?)))
     }
 
     /// The signals a train ahead of `from` may have to stop at, nearest first, within `reach`
@@ -617,6 +625,29 @@ impl Signalling {
                     state,
                     map_pro_state: pro,
                 })
+            })
+            .collect()
+    }
+
+    /// Where the speeds of the routes set begin and end, nearest first, within `reach` metres of
+    /// `from`: the distance to a signal whose way ahead has a speed, with that speed as the route
+    /// stores it, and to the link where that way ends, with `None`.
+    pub fn route_speeds(&self, from: TrackFollower, reach: f32) -> Vec<(f32, Option<i32>)> {
+        let found = self.links_ahead(from, reach);
+        let found = found.into_iter().filter(|found| found.same_way);
+        found
+            .filter_map(|found| {
+                let LinkId { signal, link } = found.id;
+                let set = calls::connected_link(&self.shared, signal, 0)?;
+                let data = self.shared.data.borrow();
+                let speed = data.signals[signal]
+                    .setup
+                    .links
+                    .get(set)?
+                    .record
+                    .speed_limit;
+                (set > 0 && speed > 0 && (link == 0 || link == set))
+                    .then_some((found.distance, (link == 0).then_some(speed)))
             })
             .collect()
     }
@@ -685,12 +716,28 @@ impl Signalling {
         ))
     }
 
-    /// A signal's control mode by its blueprint and its own one now: 0 automatic, 1 controlled,
-    /// 2 controlled with call on.
-    pub fn control_modes(&self, signal: usize) -> Option<(i32, i32)> {
+    /// A signal's control mode by its blueprint: 0 automatic, 1 controlled, 2 controlled with
+    /// call on.
+    pub fn control_mode(&self, signal: usize) -> Option<i32> {
         let data = self.shared.data.borrow();
-        let signal = data.signals.get(signal)?;
-        Some((signal.setup.control_mode, signal.control_mode))
+        Some(data.signals.get(signal)?.setup.control_mode)
+    }
+
+    /// A saved game goes on: every controlled signal is told its mode, which is always
+    /// [`CURRENT_MODE`].
+    pub fn resume(&mut self) {
+        for signal in 0..self.len() {
+            if self.control_mode(signal).is_some_and(|mode| mode != 0) {
+                let mode = vec![Value::Num(CURRENT_MODE)];
+                run(
+                    &mut self.lua,
+                    &self.shared,
+                    signal,
+                    "OnControlModeChange",
+                    mode,
+                );
+            }
+        }
     }
 
     /// Runs a piece of Lua with a signal's globals, as if it were part of its script (tools:

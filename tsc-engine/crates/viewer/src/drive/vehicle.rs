@@ -1,5 +1,7 @@
 //! Reads a vehicle's blueprint and builds its car: model children, number text, input mapper, wheels.
 
+use world::Hold;
+
 use super::*;
 
 /// The names of a vehicle blueprint's children and theirs, in lower case, as a script may
@@ -291,12 +293,17 @@ pub(super) fn wheels_of(library: &Library, blueprint: &VehicleBlueprint) -> Vec<
 pub(super) fn open_car(
     library: &Library,
     path: &Path,
-) -> Result<(Car, VehicleBlueprint, Option<String>)> {
+) -> Result<(Car, VehicleBlueprint, Option<String>, Stores)> {
     let read = |path: &Path| {
         assets::read_file(path).map_err(|error| format!("{}: {error}", path.display()))
     };
-    let vehicle = VehicleBlueprint::read(&read(path)?)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let bytes = read(path)?;
+    let vehicle =
+        VehicleBlueprint::read(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut stores = Stores {
+        holds: Hold::read_all(&bytes).unwrap_or_default(),
+        fuel: world::FuelUse::default(),
+    };
     let mut car = Car {
         mass: vehicle.mass,
         cargo: 0.0,
@@ -353,6 +360,7 @@ pub(super) fn open_car(
             Ok(Curve::new(points))
         };
         sim_script = simulation.script.clone();
+        stores.fuel = simulation.fuel;
         if let Some(percent) = simulation.brake_percent {
             car.brake = percent / 100.0;
         }
@@ -445,7 +453,7 @@ pub(super) fn open_car(
             }
         }
     }
-    Ok((car, vehicle, sim_script))
+    Ok((car, vehicle, sim_script, stores))
 }
 
 /// A script's path, which starts at the game's folder, as a path in `Assets`.

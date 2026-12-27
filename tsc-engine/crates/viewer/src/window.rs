@@ -29,6 +29,7 @@ use crate::ui::settings::Settings;
 use crate::ui::{From, Request, Screen, Start, Ui};
 
 mod couplings;
+mod lock;
 mod map;
 mod task_list;
 
@@ -163,6 +164,9 @@ impl ApplicationHandler for App<'_> {
                     {
                         return;
                     }
+                    if view.is_locked() {
+                        return;
+                    }
                     if !event.repeat {
                         view.press(key);
                     }
@@ -171,7 +175,10 @@ impl ApplicationHandler for App<'_> {
                     }
                     view.keys.insert(key);
                 } else {
-                    view.keys.remove(&key);
+                    // One that did nothing when it went down does nothing now.
+                    if !view.keys.remove(&key) {
+                        return;
+                    }
                     let modifiers = view.modifiers();
                     if let Some(arrow) = arrow(key) {
                         view.rig.release(arrow);
@@ -193,7 +200,7 @@ impl ApplicationHandler for App<'_> {
                     let pressed = state == ElementState::Pressed;
                     // Messages are over the task list.
                     let message = pressed && view.click_message(button);
-                    if !message && !view.click_tasks(button, pressed) {
+                    if !message && !view.is_locked() && !view.click_tasks(button, pressed) {
                         view.click(button, pressed);
                     }
                 } else if button == MouseButton::Left
@@ -212,7 +219,7 @@ impl ApplicationHandler for App<'_> {
                 }
                 if view.map_open() {
                     view.point_map();
-                } else if view.ui.screen == Screen::Closed {
+                } else if view.ui.screen == Screen::Closed && !view.is_locked() {
                     view.point();
                 }
             }
@@ -236,7 +243,7 @@ impl ApplicationHandler for App<'_> {
                     if let Some(tasks) = &mut view.tasks {
                         tasks.wheel(units / 120.0);
                     }
-                } else {
+                } else if !view.is_locked() {
                     view.rig.wheel(units);
                 }
             }
@@ -272,6 +279,7 @@ impl ApplicationHandler for App<'_> {
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let (Some(view), DeviceEvent::MouseMotion { delta: (x, y) }) = (&mut self.view, event)
             && view.looking
+            && !view.is_locked()
         {
             let fast = view.held().fast;
             view.rig.look(x as f32, y as f32, fast);
@@ -439,6 +447,10 @@ impl View {
                 self.ui.open(Screen::Closed);
                 self.drop_keys();
             }
+            Request::Save => {
+                self.save();
+                return self.obey(Request::Resume);
+            }
             Request::Apply => self.apply_settings(),
             Request::Drive(start) => self.pending = Some(start),
             Request::Browse => {
@@ -516,9 +528,11 @@ impl View {
         // They show the drive before.
         self.map = None;
         self.tasks = None;
-        route.start_scenario(&start.scenario, start.season, None)?;
-        if let Some(seconds) = start.time {
-            route.set_time_of_day(seconds);
+        if !matches!(start.from, From::Saved) {
+            route.start_scenario(&start.scenario, start.season, None)?;
+            if let Some(seconds) = start.time {
+                route.set_time_of_day(seconds);
+            }
         }
         match &start.from {
             From::Spawn { spawn, train } => {
@@ -526,6 +540,7 @@ impl View {
                 route.spawn(&mut self.renderer, &train, spawn, 0.0)?;
             }
             From::Placed => route.drive_placed(&mut self.renderer, 0.0)?,
+            From::Saved => route.resume(&mut self.renderer, &start.scenario)?,
         }
         // In the driver's seat. A train with no cab is seen from outside.
         self.rig = Rig::new(self.camera, self.rig.base_fov());
@@ -535,6 +550,15 @@ impl View {
         // Everything round the train is loaded before the loading screen goes.
         self.content.update(&mut self.renderer, &self.camera, true);
         Ok(())
+    }
+
+    /// Saves the drive, if there is one that can be.
+    fn save(&mut self) {
+        if let Some(route) = self.content.route_mut()
+            && let Err(error) = route.save(&mut self.rig)
+        {
+            eprintln!("not saved: {error}");
+        }
     }
 
     /// Whether the mouse works the cab: the view is from the driver's seat of a driven train.
@@ -652,6 +676,8 @@ impl View {
         match key {
             KeyCode::Digit9 => return self.toggle_map(),
             KeyCode::F1 => return self.toggle_tasks(),
+            // The game's key too.
+            KeyCode::F2 => return self.save(),
             // The HUD's key only closes the map while that is open.
             KeyCode::F5 if self.map_open() => return self.close_map(),
             KeyCode::F3 | KeyCode::F4 => {
@@ -675,12 +701,12 @@ impl View {
             self.rig.select(view);
             return;
         }
-        // The game's key for asking to pass a signal at danger.
-        if key == KeyCode::Tab && !self.held().ctrl {
-            if let Some(route) = self.content.route_mut()
-                && let Some(said) = route.request_pass(false)
-            {
-                println!("{said}");
+        // The game's keys for asking to pass a signal at danger: ahead, or with Control behind
+        // (`PassAtDangerAhead`, `PassAtDangerBehind`).
+        if key == KeyCode::Tab {
+            let behind = self.held().ctrl;
+            if let Some(route) = self.content.route_mut() {
+                route.request_pass(behind);
             }
             return;
         }
@@ -897,7 +923,8 @@ impl View {
             }
         }
         if let Some(drive) = self.content.drive_mut() {
-            drive.listen(&self.camera, in_cab);
+            let inside = self.rig.inside(drive.driver());
+            drive.listen(&self.camera, inside);
         }
         self.title_wait -= seconds;
         if self.title_wait <= 0.0 {

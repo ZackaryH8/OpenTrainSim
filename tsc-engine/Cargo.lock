@@ -466,6 +466,9 @@ dependencies = [
 [[package]]
 name = "controls"
 version = "0.1.0"
+dependencies = [
+ "saves",
+]
 
 [[package]]
 name = "core-foundation"
@@ -633,6 +636,7 @@ dependencies = [
 name = "environment"
 version = "0.1.0"
 dependencies = [
+ "saves",
  "world",
 ]
 
@@ -1829,6 +1833,7 @@ name = "physics"
 version = "0.1.0"
 dependencies = [
  "controls",
+ "saves",
 ]
 
 [[package]]
@@ -2196,6 +2201,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "saves"
+version = "0.1.0"
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2214,6 +2223,7 @@ dependencies = [
  "animation",
  "controls",
  "lua",
+ "saves",
 ]
 
 [[package]]
@@ -2721,6 +2731,7 @@ dependencies = [
  "pollster 1.0.3",
  "render",
  "rfd",
+ "saves",
  "script",
  "serz",
  "signalling",

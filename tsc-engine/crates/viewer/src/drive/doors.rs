@@ -28,11 +28,12 @@ impl Drive {
     /// opens the doors on the platform's side, found from which way the vehicle's right hand
     /// points; if its doors are open, or there is no platform, whatever is open shuts. The
     /// vehicle's script and mapper keys (the 365's release keys, say) are separate and only move
-    /// the door leaves. `platforms` are X and Z of the platform markers the train stands at;
-    /// each vehicle takes the nearest (IDA: `cRailVehicle::OpenCloseDoors` 0x180C08790).
-    pub fn toggle_doors(&mut self, platforms: &[[f64; 2]]) {
+    /// the door leaves. `platforms` has X and Z of the platform markers each vehicle stands at
+    /// (IDA: `cRailVehicle::OpenCloseDoors` 0x180C08790).
+    pub fn toggle_doors(&mut self, platforms: &[Vec<[f64; 2]>]) {
         let standing = self.gauges().speed.abs() < 0.1;
-        for unit in &self.fleet {
+        for (index, unit) in self.fleet.iter().enumerate() {
+            let platforms = platforms.get(index).map_or(&[][..], Vec::as_slice);
             let mut object = unit.object.borrow_mut();
             let [x, _, z] = object.position;
             let (right, left) = (DOORS[0], DOORS[1]);
@@ -61,6 +62,26 @@ impl Drive {
                 }
             }
         }
+    }
+
+    /// Shuts every door of the train, as when the passengers are in.
+    pub fn shut_doors(&mut self) {
+        for unit in &self.fleet {
+            let mut object = unit.object.borrow_mut();
+            for name in DOORS {
+                if object.controls.exists(name) {
+                    object.controls.set_value(name, 0.0);
+                }
+            }
+        }
+    }
+
+    /// Whether a vehicle has doors for passengers.
+    pub fn has_doors(&self, vehicle: usize) -> bool {
+        self.fleet.get(vehicle).is_some_and(|unit| {
+            let object = unit.object.borrow();
+            DOORS.into_iter().any(|name| object.controls.exists(name))
+        })
     }
 
     /// The key that works the doors: the vehicle's own for them, else the game's door key (T) if

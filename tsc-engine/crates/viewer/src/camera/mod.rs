@@ -1,6 +1,7 @@
 //! The game's player cameras (tsc-spec/specs/camera-input.md). Input is queued on the `Rig`
 //! and acted on at the next `update`, which knows where the train is.
 
+mod directed;
 mod external;
 mod free;
 mod head_out;
@@ -11,8 +12,11 @@ use std::f32::consts::FRAC_PI_2;
 
 use glam::{DVec3, Vec3};
 use render::{Camera, Placement};
+use saves::Archive;
 use world::{CabCamera, HeadOutCamera};
 
+use directed::{Path, Return};
+pub use directed::{Stop, Subject};
 use external::{End, External};
 use free::Free;
 use head_out::HeadOut;
@@ -55,6 +59,8 @@ pub enum View {
     Coupling,
     Yard,
     Free,
+    /// One that a scenario has placed. The player cannot choose it.
+    Placed,
 }
 
 impl View {
@@ -249,6 +255,12 @@ pub struct Rig {
     coupling: Coupling,
     yard: Yard,
     free: Free,
+    path: Path,
+    /// The camera a scenario's view gives way to.
+    back: Option<Return>,
+    /// Where the free camera is to go and what to look at, at the next `update`.
+    jump: Option<DVec3>,
+    turn_to: Option<DVec3>,
 }
 
 impl Rig {
@@ -269,11 +281,41 @@ impl Rig {
             coupling: Coupling::default(),
             yard: Yard::default(),
             free,
+            path: Path::default(),
+            back: None,
+            jump: None,
+            turn_to: None,
         }
     }
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// Saves where the player looks from, or goes there again.
+    pub fn keep(&mut self, archive: &mut Archive) {
+        let back = self.back.map(|back| back.view);
+        let view = back.filter(|_| self.view == View::Placed);
+        let mut name = view.unwrap_or(self.view).name().to_owned();
+        archive.value("view", &mut name);
+        let Camera {
+            position,
+            yaw,
+            pitch,
+            ..
+        } = &mut self.last;
+        let mut at = position.to_array();
+        archive.value("position", &mut at);
+        *position = at.into();
+        archive.value("yaw", yaw);
+        archive.value("pitch", pitch);
+        if archive.is_reading() {
+            self.fly_from(self.last);
+            let known = View::ALL.iter().find(|(_, own)| *own == name);
+            if let Some(&(view, _)) = known {
+                self.select(view);
+            }
+        }
     }
 
     pub fn base_fov(&self) -> f32 {
@@ -287,6 +329,7 @@ impl Rig {
 
     /// Asks for a camera. One the train has nothing for is passed over.
     pub fn select(&mut self, view: View) {
+        self.back = None;
         self.queue.push(Input::Select(view));
     }
 
@@ -319,7 +362,7 @@ impl Rig {
             View::Front | View::Rear => self.external.look(x, y),
             // Shift does not speed up the free camera's head.
             View::Free => self.free.look(x * LOOK[0] / speed, y * LOOK[0] / speed),
-            View::Trackside | View::Coupling | View::Yard => {}
+            View::Trackside | View::Coupling | View::Yard | View::Placed => {}
         }
     }
 
@@ -333,7 +376,7 @@ impl Rig {
             View::Front | View::Rear => self.external.lens.turn(by),
             View::Trackside => self.trackside.lens.turn(by),
             View::Free => self.free.lens.turn(by),
-            View::Coupling | View::Yard => {}
+            View::Coupling | View::Yard | View::Placed => {}
         }
     }
 
@@ -347,6 +390,7 @@ impl Rig {
     /// Where the camera is after `seconds`. Without a `scene` there is only the free camera.
     pub fn update(&mut self, seconds: f32, held: Held, scene: Option<&Scene>) -> Camera {
         let scene = scene.filter(|scene| !scene.vehicles.is_empty());
+        self.go_back(seconds);
         for input in std::mem::take(&mut self.queue) {
             match input {
                 Input::Select(view) => self.switch(view, scene),
@@ -354,6 +398,28 @@ impl Rig {
                 Input::Release(arrow) => self.released(arrow),
             }
         }
+        if self.view == View::Placed {
+            if let Some(camera) = self.path.update(seconds) {
+                self.last = camera;
+                return camera;
+            }
+            let back = self.back.map_or(View::Front, |back| back.view);
+            self.back = None;
+            self.view = back;
+            if back == View::Free {
+                // The free camera is where it was left.
+                self.last = self.free.update(0.0, Held::default(), scene);
+            }
+        }
+        if self.view == View::Free {
+            if let Some(position) = self.jump.take() {
+                self.free.move_to(position);
+            }
+            if let Some(point) = self.turn_to.take() {
+                self.free.turn_to(point);
+            }
+        }
+        (self.jump, self.turn_to) = (None, None);
         let shown = scene.and_then(|scene| match self.view {
             View::Cab => self.cab.update(seconds, held, scene, |v| v.cab.as_ref()),
             View::Passenger => self
@@ -364,7 +430,7 @@ impl Rig {
             View::Trackside => self.trackside.update(seconds, scene),
             View::Coupling => self.coupling.update(seconds, held, scene),
             View::Yard => self.yard.update(seconds, held, scene),
-            View::Free => None,
+            View::Free | View::Placed => None,
         });
         let shown = match shown {
             None if self.view == View::Free => Some(self.free.update(seconds, held, scene)),
@@ -414,7 +480,7 @@ impl Rig {
             View::Trackside => self.trackside.start(),
             View::Coupling => self.coupling = Coupling::default(),
             View::Yard => self.yard = Yard::default(),
-            View::Cab | View::Free => return,
+            View::Cab | View::Free | View::Placed => return,
         }
         if view == View::Cab {
             self.cab.vehicle = scene.driver;
@@ -494,7 +560,7 @@ pub(crate) mod test {
         }
     }
 
-    fn start() -> Rig {
+    pub fn start() -> Rig {
         start_with(BASE_FOV)
     }
 
@@ -579,5 +645,18 @@ pub(crate) mod test {
         let free = rig.update(0.0, Held::default(), Some(&scene(&train)));
         assert!(free.position.distance(outside.position) < 1e-4);
         assert!(free.forward().dot(outside.forward()) > 0.9999);
+    }
+
+    #[test]
+    fn a_saved_view_is_gone_back_to() {
+        let train = [vehicle(0.0, Mat3::IDENTITY)];
+        let mut first = start();
+        first.select(View::Front);
+        first.update(0.0, Held::default(), Some(&scene(&train)));
+        let mut second = start();
+        saves::transfer(&mut first, &mut second, Rig::keep);
+        let camera = second.update(0.0, Held::default(), Some(&scene(&train)));
+        assert_eq!(second.view(), View::Front);
+        assert!(camera.position.distance(first.last.position) < 1e-3);
     }
 }

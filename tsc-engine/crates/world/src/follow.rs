@@ -17,6 +17,8 @@ pub struct TrackGraph {
     state_counts: Vec<u8>,
     /// Per junction of a turnout or three-way, the ribbon each state leads to from the toe.
     branches: Vec<Vec<Guid>>,
+    /// The ribbons trains are only routed one way over: whether that is towards the finish.
+    one_way: HashMap<Guid, bool>,
 }
 
 /// What lies beyond one end of a ribbon.
@@ -146,7 +148,9 @@ impl TrackGraph {
             .iter()
             .map(|junction| initial_state(&junction.kind, &junction.state))
             .collect();
+        let one_way = network.ribbons.iter();
         Self {
+            one_way: one_way.filter_map(|r| Some((r.id, r.one_way?))).collect(),
             lengths,
             joins,
             branching,
@@ -255,6 +259,34 @@ impl TrackGraph {
             way.pop();
         }
         false
+    }
+
+    /// Every ribbon end this one can lead on to, however the points are set.
+    pub fn ways_on(&self, from: (Guid, End)) -> &[(Guid, End)] {
+        match self.joins.get(&from) {
+            Some(Join::Fixed(ways) | Join::Points { exits: ways, .. }) => ways,
+            None => &[],
+        }
+    }
+
+    /// Whether trains are routed over a ribbon this way.
+    pub fn is_open(&self, ribbon: Guid, forward: bool) -> bool {
+        self.one_way.get(&ribbon).is_none_or(|way| *way == forward)
+    }
+
+    /// The points between two ribbon ends that meet, from either side, and the states of them
+    /// that join the two. `None` if there are no points between them.
+    pub fn joining(&self, from: (Guid, End), to: (Guid, End)) -> Option<(usize, Vec<u8>)> {
+        [(from, to), (to, from)]
+            .into_iter()
+            .find_map(|(toe, branch)| {
+                let Join::Points { junction, exits } = self.joins.get(&toe)? else {
+                    return None;
+                };
+                let states = (0u8..).zip(exits).filter(|(_, exit)| **exit == branch);
+                let states: Vec<u8> = states.map(|(state, _)| state).collect();
+                (!states.is_empty()).then_some((*junction, states))
+            })
     }
 
     /// Whether more than two ribbons meet at this end.
@@ -511,6 +543,7 @@ mod tests {
             properties: vec![],
             curves: vec![],
             superelevated: false,
+            one_way: None,
         }
     }
 

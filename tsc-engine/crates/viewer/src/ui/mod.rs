@@ -44,6 +44,8 @@ pub enum Screen {
 pub enum Request {
     Drive(Box<Start>),
     Resume,
+    /// Save the drive.
+    Save,
     Quit,
     /// The settings changed.
     Apply,
@@ -75,8 +77,9 @@ pub struct Ui {
     folder: Folder,
 }
 
-const PAUSE: [(&str, Hit); 5] = [
+const PAUSE: [(&str, Hit); 6] = [
     ("Resume", Hit::Resume),
+    ("Save  (F2)", Hit::Save),
     ("Change route or train", Hit::Setup),
     ("Settings", Hit::Settings),
     ("Controls", Hit::Controls),
@@ -234,7 +237,8 @@ impl Ui {
             }
             Hit::Search(column) => self.setup.focus(column),
             Hit::List(_) => {}
-            Hit::Drive => return self.drive(),
+            Hit::Drive => return self.drive(self.setup.start(&self.catalog)),
+            Hit::Saved => return self.drive(self.setup.saved(&self.catalog)),
             Hit::Tab(tab) => {
                 self.setup.set_tab(tab, &mut self.catalog);
                 self.setup
@@ -248,6 +252,7 @@ impl Ui {
             Hit::Time(step) => self.setup.change_time(step),
             Hit::Season(step) => self.setup.change_season(step),
             Hit::Resume => return Some(Request::Resume),
+            Hit::Save => return Some(Request::Save),
             Hit::Setup => self.open(Screen::Setup),
             Hit::Settings => self.open(Screen::Settings),
             Hit::Controls => self.open(Screen::Controls),
@@ -265,8 +270,8 @@ impl Ui {
         None
     }
 
-    fn drive(&mut self) -> Option<Request> {
-        let start = self.setup.start(&self.catalog)?;
+    fn drive(&mut self, start: Option<Start>) -> Option<Request> {
+        let start = start?;
         self.setup
             .remember(&self.catalog, &start, &mut self.settings);
         self.settings.save();
@@ -286,7 +291,9 @@ impl Ui {
     pub fn key(&mut self, key: KeyCode, text: Option<&str>) -> Option<Request> {
         match self.screen {
             Screen::Setup => match key {
-                KeyCode::Enter | KeyCode::NumpadEnter => return self.drive(),
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    return self.drive(self.setup.start(&self.catalog));
+                }
                 _ => {
                     let used = self.setup.key(key, text, &self.catalog);
                     self.setup
@@ -436,7 +443,10 @@ impl Ui {
             Screen::Pause => {
                 let wide = canvas.s(300.0);
                 let row = canvas.s(44.0);
-                let (left, mut top) = (canvas.s(48.0), (height - row * 6.0) / 2.0);
+                let (left, mut top) = (
+                    canvas.s(48.0),
+                    (height - row * (PAUSE.len() + 1) as f32) / 2.0,
+                );
                 canvas.bold(left, top, 28.0, TEXT, "Paused");
                 top += canvas.s(52.0);
                 for (index, (label, hit)) in PAUSE.into_iter().enumerate() {
@@ -617,6 +627,7 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
             ("Esc", "Pause"),
             ("Ctrl + Q", "Quit"),
             ("F1", "Briefing and stops"),
+            ("F2", "Save the scenario"),
             ("9", "Route map"),
             ("F3 / F4", "Minimal / full HUD"),
             ("F5", "Engine data (HUD off)"),

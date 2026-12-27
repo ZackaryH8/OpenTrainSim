@@ -39,6 +39,13 @@ impl CabInput {
         self.held.is_some()
     }
 
+    /// The node of the cab model that works a control.
+    pub fn node_of(&self, control: &str) -> Option<&str> {
+        let mut elements = self.elements.iter();
+        let element = elements.find(|e| e.control.eq_ignore_ascii_case(control))?;
+        Some(&element.node)
+    }
+
     /// Whether `node` is one of the cab's inputs.
     pub fn takes(&self, node: &str) -> bool {
         self.elements.iter().any(|element| element.node == node)
@@ -144,6 +151,8 @@ impl CabInput {
 
 #[cfg(test)]
 mod tests {
+    use script::{Object, Value};
+
     use controls::{Difficulty, Lever, Notches, Setting};
 
     use super::*;
@@ -253,10 +262,16 @@ mod tests {
         assert_eq!(vehicle.controls.target("Horn"), Some(0.0));
     }
 
+    fn lock(vehicle: &mut VehicleObject, locked: bool) {
+        let locked = f32::from(u8::from(locked));
+        let args = [Value::str("Throttle"), Value::Num(0.0), Value::Num(locked)];
+        vehicle.call("", "LockControl", &args);
+    }
+
     #[test]
     fn a_locked_control_is_named_but_not_grabbed() {
         let (mut input, mut vehicle) = (input(Movement::UpDown), vehicle());
-        vehicle.set_all_locked(true);
+        lock(&mut vehicle, true);
         // Still the cab's click.
         assert!(input.press(Some("throttle"), [0.5; 2], &mut vehicle));
         assert!(!input.grabbed());
@@ -265,9 +280,9 @@ mod tests {
             Some("The Throttle")
         );
         // Locked in mid-drag: it stays held and stops moving.
-        vehicle.set_all_locked(false);
+        lock(&mut vehicle, false);
         input.press(Some("throttle"), [0.5; 2], &mut vehicle);
-        vehicle.set_all_locked(true);
+        lock(&mut vehicle, true);
         input.drag([0.5, 0.9], &mut vehicle);
         assert!(input.grabbed());
         assert_eq!(value(&vehicle, "Throttle"), 0.0);

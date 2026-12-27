@@ -715,6 +715,7 @@ end
             curvatures: vec![(-120.0, 0.001), (-20.0, 0.002), (0.0, 0.003)],
             end_ahead: Some(1500.0),
             end_behind: None,
+            signs: Vec::new(),
         }));
     }
     r.host.invoke(id, "Ask", vec![]);

@@ -20,13 +20,15 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Changes to that camera. The eight names are compared without case; any other name is a camera placed in the scenario
+([scenarios](../scenarios.md), "Named objects and placed cameras"). With a time above 0 the camera in use before comes back when
+it runs out.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+An empty or unknown name does nothing. Any other change of camera, also by the player, cancels the return.
 
 ## Evidence
 Confidence: doc
@@ -34,5 +36,8 @@ Confidence: doc
 
 Name: registered in GameManagerVC64.dll. Trace: offered by CameraManager (S02 captures).
 
+## IDA references
+- `cCameraManager::Lua_ActivateCamera` 0x18091C3A0
+
 ## Open questions
-- The docs spell one name TrackSideCamrea; the typings use TrackSideCamera.
+- None.

@@ -10,8 +10,14 @@ use crate::types::BlueprintSet;
 use crate::view::{View, read, read_records};
 use crate::{BlueprintId, Direction, Entity, Error, Guid, LocalisedText, Property};
 
+mod career;
+mod places;
 mod read;
+mod rolling;
+pub use career::CareerRules;
+pub use places::{Place, Shot};
 pub use read::{read_consists, read_junction_saves, read_network_changes};
+pub use rolling::{RollingStart, SavedControl};
 
 /// Everything a scenario sets up at its start, but for [extra objects](Self::scenery).
 #[derive(Debug, Clone)]
@@ -21,15 +27,24 @@ pub struct Scenario {
     pub consists: Vec<Consist>,
     pub junctions: Vec<JunctionSave>,
     pub network: NetworkChanges,
+    /// The player's train, if it starts on the move.
+    pub rolling: Option<RollingStart>,
 }
 
 impl Scenario {
     /// Opens a scenario's folder. Files other than the properties may be absent.
     pub fn open(folder: impl Into<PathBuf>) -> Result<Self, Error> {
         let folder = folder.into();
+        let properties = load(&folder, "ScenarioProperties", ScenarioProperties::read)?
+            .ok_or_else(|| Error::NoFile("ScenarioProperties").in_file(&folder))?;
+        // Some have the file and do not use it.
+        let rolling = match properties.rolling_start {
+            true => load(&folder, "StartingSave", RollingStart::read)?,
+            false => None,
+        };
         Ok(Self {
-            properties: load(&folder, "ScenarioProperties", ScenarioProperties::read)?
-                .ok_or_else(|| Error::NoFile("ScenarioProperties").in_file(&folder))?,
+            properties,
+            rolling,
             consists: load(&folder, "Scenario", read_consists)?.unwrap_or_default(),
             junctions: load(&folder, "InitialSave", read_junction_saves)?.unwrap_or_default(),
             network: load(&folder, "ScenarioNetworkProperties", read_network_changes)?
@@ -77,6 +92,12 @@ pub struct ScenarioProperties {
     pub trains: Vec<ListedTrain>,
     /// The products whose files the scenario uses.
     pub products: Vec<BlueprintSet>,
+    /// The names the scenario gives objects it has placed.
+    pub named: Vec<(String, Guid)>,
+    /// The player's train starts on the move, as a [`RollingStart`] says.
+    pub rolling_start: bool,
+    /// How a career scenario is scored. Career scenarios without rules use the game's defaults.
+    pub career_rules: Option<CareerRules>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -178,6 +199,9 @@ pub struct Instruction {
     pub text: LocalisedText,
     pub success_text: LocalisedText,
     pub failure_text: LocalisedText,
+    /// Whether `text`, `success_text` and `failure_text` become messages the player can play
+    /// again (`...ToBeSavedMessage`).
+    pub kept: [bool; 3],
     /// Passed to the scenario script.
     pub success_event: String,
     pub failure_event: String,
@@ -185,9 +209,31 @@ pub struct Instruction {
     /// The targets of a coupling job are to be done one after another (`OperationOrder`).
     pub in_order: bool,
     pub active: bool,
+    /// Of the active instructions left, the one with the highest level is worked on.
+    pub activation_level: i32,
+    /// A condition of the scenario script the instruction waits for, or empty.
+    pub condition: String,
+    /// The emergency brake goes on when the instruction ends.
+    pub stops_train: bool,
     /// Seconds since midnight. 0 if not set.
     pub arrive: i32,
     pub depart: i32,
+}
+
+impl Instruction {
+    /// What the player is told once the instruction is over, and whether it is kept to play again.
+    pub fn last_words(&self, succeeded: bool) -> (&LocalisedText, bool) {
+        let own = if succeeded {
+            (&self.success_text, self.kept[1])
+        } else {
+            (&self.failure_text, self.kept[2])
+        };
+        if own.0.any().is_empty() {
+            (&self.text, self.kept[0])
+        } else {
+            own
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -214,6 +260,8 @@ pub struct Target {
     // ASSUMPTION(Q07): both in seconds.
     /// How long to stay.
     pub duration: i32,
+    /// `duration` was set by the scenario's author, not left as it was.
+    pub duration_set: bool,
     pub due: f32,
     /// `Default`, or the coupling job: `AddToBack`, `DropOffRailVehicle` or `Marshall`.
     pub operation: String,
@@ -229,6 +277,10 @@ pub struct Target {
     pub hidden: bool,
     /// Freight is picked up here, not dropped off.
     pub picking_up: bool,
+    /// The driver may turn round on the way here (`ReversingAllowed`).
+    pub reversing: bool,
+    /// The driver has to keep to the way here (`HandleOffPath`).
+    pub keep_to_way: bool,
 }
 
 /// The state of a junction at the start, found by its place.

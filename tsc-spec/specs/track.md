@@ -32,11 +32,11 @@ approximate). Source files come from assert strings, so only the DLL folder is k
 | Folder | Holds | Used by |
 |---|---|---|
 | `NetworkManager\` | `Network::*` data model, followers, patterns, properties, components, `cDispatcherManager` | runtime (and editor) |
-| `Dispatcher\DispatcherV0\` | `Network::cDispatcher`, `cPathFinder`, `cSearchPath`, `cPathFollower`, occupation | runtime |
-| `Dispatcher\DispatcherV1\` | same file names, namespace `DispatcherV1::` | runtime (second version) |
+| `Dispatcher\DispatcherV0\` | `Network::cDispatcher`, `cPathFinder`, `cSearchPath`, `cPathFollower`, occupation | linked, not used |
+| `Dispatcher\DispatcherV1\` | same file names, namespace `DispatcherV1::` | runtime |
 | `Engine\` | `cNetworkRenderer`, `cNetworkGeometry`, `cNetworkBuilder`, junction and sleeper builders | render |
 
-Both dispatchers are built from the same file names. Which one the game uses is open (see below).
+Both dispatchers are built from the same file names. The game uses V1: [dispatcher.md](dispatcher.md).
 Interfaces (`i…`) are listed only where a class below needs them.
 
 **Network and manager (runtime)**
@@ -256,9 +256,15 @@ Evidence: static analysis in IDA (2026-12-21); nothing traced.
    `cRailVehicle::Lua_GetCurrentSpeedLimit` 0x180C12D90 and the HUD container code 0x180EFF7D0.
 3. `GetNextSpeedLimit` searches from the vehicle's **own** front follower forwards, or from its rear
    follower turned round backwards, starting `minDistance` further on, ribbon by ribbon as points are set.
-4. What counts first: a limit different from the one at the start (type 1); a speed sign within about
-   316 m of the track that faces the follower (type 2); a signal link's speed of route (type 3); the end of
-   the track (type 0, limit 0). Nothing within range: type -1, and the distance given is `maxDistance`.
+4. What comes first counts:
+   - the limit changes from the one at the start: type 1;
+   - a speed sign whose own Z axis points the way the search goes, less than √100000 ≈ 316 m from its place on the track:
+     type 2, with the track's limit there, even if that is no change;
+   - link 0 of a signal that faces the follower, if the link the points lead on to has a speed of route: type 3 with that speed;
+     then, at that link itself, type 3 with the largest number there is, which says that it ends;
+   - the end of the track: type 0, limit 0.
+   A sign or signal at the same distance as a change of limit wins. Nothing within range: type -1, and the distance given is
+   `maxDistance`. A sign or signal must be at least 0.01 m past `minDistance`.
 5. Curvature is that of the curve under the follower (0 on straights), negated when the follower runs
    against the ribbon: positive is to the right of the way it faces.
 
@@ -307,12 +313,10 @@ height at that distance, which is where the hanging (messenger) wire is held up.
 | curve | `cRailVehicle::Lua_GetCurvatureAhead` | 0x180c11a50 | front or rear follower, moved |
 
 ## Engine notes
-- Rules 1-5 are in `tsc-engine` (`script/src/track.rs`, `viewer/src/track_ahead.rs`), without signs and signals
-  (types 2 and 3), with the primary limit only, and reading the line every 10 m the train moves.
+- Rules 1-5 are in `tsc-engine` (`script/src/track.rs`, `viewer/src/route/ahead.rs`), reading the line every 10 m the train moves.
 `world::TrackFollower::advance` implements rules 1, 3, 4 and 7 (flag 0) for turnouts, three-ways, slips and crossings (no triggers). Traversers, turntables and road patterns take the first other connection: an assumption until they are decoded (Q10).
 
 ## Open questions
-- Traverser, turntable and road patterns: how the route file stores their entries and positions (G03 remainder). Slip and crossing flag 1 rules in full. How do scripts or the dispatcher call `setState`, and how does `setState` pick the state for a slip?
+- Traverser, turntable and road patterns: how the route file stores their entries and positions (G03 remainder). Slip and crossing flag 1 rules in full. How does `setState` pick the state for a slip?
 - What is the +528 / +520 callback on the ribbon (probably "follower left" / "follower entered")?
-- Which dispatcher does the game run, `Network::cDispatcher` (V0) or `DispatcherV1::cDispatcher`? Both are linked; check the creator (`cDispatcherManager`).
 - How do consists use followers (one per bogie or wheelset, or per vehicle)?

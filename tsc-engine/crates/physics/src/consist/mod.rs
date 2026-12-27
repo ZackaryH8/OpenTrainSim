@@ -4,6 +4,8 @@
 //! `braking` the brake system, `forces` traction, slope and resistance, `couplers` the slack
 //! between the cars and what passes through it, and `joining` trains that meet, couple and part.
 
+use saves::Archive;
+
 use crate::{BAR_PER_PSI, BrakeGear, Curve, DynamicBrake, Pipes, STEP};
 
 mod braking;
@@ -153,6 +155,21 @@ pub struct Car {
     pub reversed: bool,
 }
 
+impl Car {
+    fn keep(&mut self, archive: &mut Archive) {
+        archive.value("cargo", &mut self.cargo);
+        let gear = self.brake_gear.iter_mut();
+        archive.each("train-brake", gear, |archive, gear| gear.keep(archive));
+        let gear = self.loco_gear.iter_mut();
+        archive.each("loco-brake", gear, |archive, gear| gear.keep(archive));
+        let brake = self.dynamic_brake.iter_mut();
+        archive.each("dynamic-brake", brake, |archive, brake| brake.keep(archive));
+        if let Some(Engine::Geared(engine)) = &mut self.engine {
+            archive.section("geared", |archive| engine.keep(archive));
+        }
+    }
+}
+
 /// The lever positions that matter.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Controls {
@@ -248,6 +265,25 @@ impl Consist {
         }
     }
 
+    /// Saves how the train moves and its brakes and engines, or puts them back. The cars have to be
+    /// there already.
+    pub fn keep(&mut self, archive: &mut Archive) {
+        let cars = self.cars.len();
+        archive.value("unmanned", &mut self.unmanned);
+        archive.values("speeds", &mut self.speeds);
+        archive.values("gaps", &mut self.gaps);
+        archive.values("built", &mut self.built);
+        archive.value("acceleration", &mut self.acceleration);
+        archive.value("effort", &mut self.effort);
+        archive.value("spare", &mut self.spare);
+        archive.value("in-emergency", &mut self.in_emergency);
+        archive.each("car", &mut self.cars, |archive, car| car.keep(archive));
+        self.speeds.resize(cars, 0.0);
+        self.gaps.truncate(cars.saturating_sub(1));
+        self.built.truncate(cars);
+        self.spare = self.spare.clamp(0.0, crate::STEP);
+    }
+
     /// The emergency enter / leave events since the last call, oldest first.
     pub fn take_emergency_events(&mut self) -> Vec<EmergencyEvent> {
         std::mem::take(&mut self.emergency_events)
@@ -295,6 +331,13 @@ impl Consist {
     pub fn halt(&mut self) {
         self.speeds.fill(0.0);
         self.acceleration = 0.0;
+    }
+
+    /// The train is on the move already: the speed of each car, forwards along the train.
+    pub fn start_moving(&mut self, speeds: impl IntoIterator<Item = f64>) {
+        for (own, speed) in self.speeds.iter_mut().zip(speeds) {
+            *own = speed;
+        }
     }
 
     /// Total mass with cargo, tonnes.

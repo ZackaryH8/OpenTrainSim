@@ -5,6 +5,8 @@ use world::{Connection, End, Guid, Network, Node, Ribbon, TrackFollower, TrackGr
 
 use crate::{Link, Output, Place, Restrictive, Setup, Signalling, Train};
 
+mod pass;
+
 /// Keeps what it hears, passes message 20 on, answers a 21 with a 22.
 const SCRIPT: &str = r#"
     heard = ""
@@ -37,6 +39,7 @@ fn ribbon(id: u64) -> Ribbon {
         properties: Vec::new(),
         curves: Vec::new(),
         superelevated: false,
+        one_way: None,
     }
 }
 
@@ -182,6 +185,7 @@ fn a_passing_train_is_told_twice_over() {
         length: 60.0,
         trail: &[],
         speed: 10.0,
+        class: 3,
     };
     // The first sight of a link is only remembered.
     signals.pass_train(0, &train(90.0));
@@ -211,6 +215,7 @@ fn a_train_put_down_takes_up_its_blocks() {
         length: 60.0,
         trail: &[],
         speed: 0.0,
+        class: 3,
     }]);
     // Ahead of the train and facing back at it.
     assert_eq!(heard(&signals, 3), "10//1/0 0//1/0 1//1/0 ");
@@ -232,6 +237,7 @@ fn trains_are_told_apart() {
         length: 60.0,
         trail: &[],
         speed: 10.0,
+        class: 3,
     };
     // Another train at the signal is not the first one having jumped there.
     signals.pass_train(0, &train(90.0));
@@ -250,7 +256,7 @@ fn trains_are_told_apart() {
         signals.global(0, "passes").to_display(),
         "10,70,10,70 20,80,20,80 "
     );
-    signals.occupy(&train(300.0));
+    signals.occupy(1, &train(300.0));
     assert!(heard(&signals, 0).ends_with("10//1/1 "));
 }
 
@@ -276,15 +282,6 @@ fn lamps_and_texts_are_kept_for_drawing() {
         );
         assert_eq!(look.texts[&("head".to_owned(), 0)], "12");
     });
-}
-
-#[test]
-fn passing_a_signal_at_danger_is_asked_of_it() {
-    let mut signals = started();
-    assert_eq!(signals.request_pass(place(1, 200.0), 5000.0), Some(false));
-    tell(&mut signals, 1, "state = 2");
-    assert_eq!(signals.request_pass(place(1, 200.0), 5000.0), Some(true));
-    assert!(heard(&signals, 1).ends_with("4//1/0 "));
 }
 
 #[test]
@@ -333,6 +330,7 @@ fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
                 length: 60.0,
                 trail: &[],
                 speed: -10.0,
+                class: 3,
             },
         );
     }
@@ -390,6 +388,7 @@ fn a_link_facing_the_other_way_sees_the_train_from_its_far_side() {
                 length: 60.0,
                 trail: &[],
                 speed: 10.0,
+                class: 3,
             },
         );
     }
@@ -432,4 +431,39 @@ fn every_script_runs_the_files_it_requires_for_itself() {
         assert_eq!(signals.global(number, "FLASH").to_display(), "0.5");
         assert_eq!(signals.global(number, "runs").to_display(), "1");
     }
+}
+
+#[test]
+fn a_speed_of_route_holds_from_the_signal_to_the_end_of_its_way() {
+    let signals = started();
+    let ahead = place(1, 0.0);
+    assert_eq!(signals.route_speeds(ahead, 5000.0), []);
+    signals.shared.data.borrow_mut().signals[0].setup.links[1]
+        .record
+        .speed_limit = 25;
+    assert_eq!(
+        signals.route_speeds(ahead, 5000.0),
+        [(100.0, Some(25)), (110.0, None)]
+    );
+    // Not for trains going the other way.
+    let mut back = place(1, 400.0);
+    back.turn_round();
+    assert_eq!(signals.route_speeds(back, 5000.0), []);
+}
+
+#[test]
+fn a_saved_game_tells_only_the_controlled_signals_their_mode() {
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |_| {
+        Some(b"modes = '' function OnControlModeChange(mode) modes = modes .. mode end".to_vec())
+    });
+    let controlled = Setup {
+        control_mode: 1,
+        ..signal(&[place(1, 500.0)])
+    };
+    signals.load(vec![signal(&[place(1, 100.0)]), controlled]);
+    signals.start(&[]);
+    assert_eq!(signals.global(1, "modes").to_display(), "");
+    signals.resume();
+    assert_eq!(signals.global(0, "modes").to_display(), "");
+    assert_eq!(signals.global(1, "modes").to_display(), "0");
 }

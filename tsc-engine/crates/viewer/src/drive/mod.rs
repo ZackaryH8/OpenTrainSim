@@ -2,8 +2,10 @@
 //!
 //! This file holds the `Drive` type and what ties the parts together. The children: `vehicle` builds
 //! the cars from blueprints, `input` turns keys and the mouse into control changes, `brakes` runs the
-//! brake system and AWS, `doors` the passenger doors, and `report` what the driver reads. `unit` is
-//! one vehicle's scripted half, and `trains` the trains without a driver.
+//! brake system and AWS, `cargo` the freight and fuel, `doors` the passenger doors, and `report` what
+//! the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
+//! watches how well it is driven. `unit` is one vehicle's scripted half, and `trains` the trains
+//! without a driver.
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
@@ -36,14 +38,22 @@ use crate::loader::Result;
 use crate::placed_sound::Cycle;
 
 mod brakes;
+mod cargo;
+mod conduct;
 mod doors;
 pub mod headlights;
 mod input;
 mod report;
+mod saving;
+mod scenario;
 mod trains;
 mod unit;
 mod vehicle;
 use brakes::*;
+use cargo::*;
+pub use conduct::Around;
+use conduct::{Cause, Conduct};
+use saving::objects;
 use trains::Other;
 pub use trains::{Join, cutting_order};
 use unit::*;
@@ -72,6 +82,8 @@ pub struct Vehicle {
     pub flipped: bool,
     /// The running number to give it; `None` for one from its numbering list.
     pub number: Option<String>,
+    /// What a scenario has in it: whether its freight is loaded, and the level of each hold.
+    pub cargo: Option<(bool, Vec<f32>)>,
 }
 
 /// The notches the `EmergencyBrake` button moves a brake lever to, the first one it has
@@ -135,6 +147,8 @@ pub struct Drive {
     /// The trains nobody drives.
     others: Vec<Other>,
     opener: Opener,
+    /// How the train is being driven.
+    conduct: Conduct,
     /// The train is off the track: it goes nowhere any more.
     pub(crate) derailed: bool,
     /// The player's `GameplayCouplingOverride` option: any two types of coupling join.
@@ -142,10 +156,10 @@ pub struct Drive {
     host: ScriptHost,
     /// What the scripts' scenario and global calls see.
     scenario: Rc<RefCell<ScenarioState>>,
-    /// The driven vehicle has a script that handles its levers; otherwise the engine does it.
+    /// The driven vehicle has a script, for the report.
     scripted: bool,
-    /// The scenario's own script is loaded.
-    scenario_script: bool,
+    /// It goes on from a saved game, which its scripts are told.
+    resumed: bool,
     /// The scenario is a career one (`eCareerScenarioClass`).
     pub(crate) career: bool,
     /// The player's `GameplayExitOnSPAD` option.
@@ -180,8 +194,9 @@ pub struct Drive {
     /// What the `Headlights` control last asked, and each vehicle's channels for it.
     headlights: Option<headlights::Request>,
     channels: Vec<headlights::Channels>,
-    /// Whether the driven vehicle's scripts were last told the camera is in its cab.
-    camera_in_cab: bool,
+    /// The vehicle whose scripts were last told that the camera is inside, and whether that is the
+    /// passenger view.
+    camera_inside: Option<(script::ObjectRef, bool)>,
     /// The line, for the scripts, and each vehicle's front and rear on it.
     line: Option<(Rc<TrackProfile>, Places)>,
 }
@@ -239,6 +254,7 @@ impl Drive {
             blueprint: path.to_owned(),
             flipped: false,
             number: None,
+            cargo: None,
         };
         Self::open_consist(library, &[vehicle], 0, throttle)
     }
@@ -311,9 +327,12 @@ impl Drive {
                     .then_some("TrainBrakeControl"),
             )
         };
-        if power == Some("CombinedThrottleBrake") {
+        // Without a throttle to start with, the lever goes to its default like any other.
+        if throttle > 0.0 && power == Some("CombinedThrottleBrake") {
             controls.set_combined_throttle(throttle);
-        } else if let Some(power) = power {
+        } else if throttle > 0.0
+            && let Some(power) = power
+        {
             controls.set_value(power, throttle);
         }
         controls.set_value("Reverser", 1.0);
@@ -378,13 +397,14 @@ impl Drive {
             consist,
             others: Vec::new(),
             opener,
+            conduct: Conduct::default(),
             derailed: false,
             couple_any: false,
             vehicle,
             fleet,
             host,
             scripted,
-            scenario_script: false,
+            resumed: false,
             career: false,
             exit_on_spad: false,
             logged: 0,
@@ -403,54 +423,10 @@ impl Drive {
             last_throttle: 0.0,
             headlights: None,
             channels: Vec::new(),
-            camera_in_cab: false,
+            camera_inside: None,
             line: None,
         };
         Ok(drive)
-    }
-
-    /// Loads the `ScenarioScript` of the scenario in `folder`, if it has one. Its
-    /// `PlayerEngine` is the driven vehicle.
-    pub fn load_scenario_script(&mut self, folder: &Path) {
-        let found = ["out", "luac", "lua"].iter().find_map(|extension| {
-            let path = folder.join(format!("ScenarioScript.{extension}"));
-            Some((assets::read_file(&path).ok()?, path))
-        });
-        let Some((bytes, path)) = found else {
-            return;
-        };
-        let mut scenario = self.scenario.borrow_mut();
-        // Scripts name vehicles by their running numbers too. The player's own are given last,
-        // so that they win.
-        let others = self.others.iter().flat_map(|other| &other.fleet);
-        for unit in others.chain(&self.fleet) {
-            let number = unit.number();
-            if !number.is_empty() {
-                scenario.add_number(&number, unit.object.clone());
-            }
-        }
-        let player: script::ObjectRef = self.vehicle.clone();
-        scenario.add_object("PlayerEngine", player);
-        drop(scenario);
-        let name = path.display().to_string();
-        match self.host.load(&name, &bytes, ScriptKind::Scenario, None) {
-            Ok(_) => {
-                println!("scenario script: {name}");
-                self.scenario_script = true;
-                self.show_log();
-            }
-            Err(error) => eprintln!("script: {error}"),
-        }
-    }
-
-    /// The messages the scenario's script has shown since the last call.
-    pub fn take_messages(&mut self) -> Vec<Message> {
-        std::mem::take(&mut self.scenario.borrow_mut().messages)
-    }
-
-    /// Has the scenario script's `OnEvent(name)` called.
-    pub fn raise_event(&mut self, name: &str) {
-        self.scenario.borrow_mut().raise(name);
     }
 
     pub fn controls(&self) -> Ref<'_, ControlSet> {
@@ -471,7 +447,11 @@ impl Drive {
         self.cab.as_ref()
     }
 
-    /// The driver's throttle, 0 to 1, from the browser panel.
+    /// The reverser starts at its default, not forwards.
+    pub fn leave_reverser(&mut self) {
+        self.controls_mut().start_at_default("Reverser");
+    }
+
     /// Sets a control of the driven vehicle, as a script would.
     pub fn set_control(&mut self, name: &str, value: f32) {
         self.controls_mut().set_value(name, value);
@@ -502,6 +482,13 @@ impl Drive {
         if let Some(unit) = units.get_mut(vehicle) {
             unit.axes = axes;
             unit.object.borrow_mut().position = position;
+        }
+    }
+
+    /// What `GetConsistType` answers in the scripts of a train: its driver's `ServiceClass`.
+    pub fn set_class(&mut self, train: Option<usize>, class: i32) {
+        for unit in self.units(train) {
+            unit.object.borrow_mut().state.consist_type = class;
         }
     }
 
@@ -557,22 +544,23 @@ impl Drive {
     pub fn advance(&mut self, seconds: f64, slope: f32) -> f64 {
         self.cab_input.step(seconds);
         self.tell_scripts(slope);
-        if self.scripted || self.scenario_script {
-            self.host.frame(seconds);
-            self.show_log();
-        }
-        // The host moves the levers of every vehicle that has a script of any kind.
-        let driven: script::ObjectRef = self.vehicle.clone();
-        if !(self.scripted
-            || self.scenario_script && self.host.has_script(&driven, ScriptKind::EngineSim))
-        {
-            // The engine reads `Regulator` or `CombinedThrottleBrake` and nothing else: a lever
-            // that only a script turns into power (`ThrottleAndBrake`) gives none without one.
-            self.controls_mut().update(seconds);
+        self.host.frame(seconds);
+        self.show_log();
+        // The host moves the levers of every vehicle that has a script of any kind. The engine
+        // reads `Regulator` or `CombinedThrottleBrake` and nothing else: a lever that only a
+        // script turns into power (`ThrottleAndBrake`) gives none without one.
+        let others = self.others.iter().filter(|other| other.awake);
+        for unit in others.flat_map(|other| &other.fleet).chain(&self.fleet) {
+            if !self.host.is_scripted(&unit.listed().0) {
+                unit.object.borrow_mut().controls.update(seconds);
+            }
         }
         self.update_aws(seconds);
         self.update_headlights();
         self.work_brake_controls();
+        let (fuel, moved) = self.work_stores(seconds as f32);
+        self.conduct.fuel += fuel;
+        self.conduct.moved |= moved;
         self.apply_to_consist();
         self.apply_hand_brakes();
         self.apply_brake_failures();
@@ -598,16 +586,26 @@ impl Drive {
         moved
     }
 
-    /// Plays the train's sounds as heard from the camera, which may be in the driver's cab.
-    pub fn listen(&mut self, camera: &render::Camera, in_cab: bool) {
-        self.tell_camera(in_cab);
+    /// Plays the train's sounds as heard from the camera, which may be `inside` a vehicle: which
+    /// one, and whether it is the driver's cab and not the passenger view.
+    pub fn listen(&mut self, camera: &render::Camera, inside: Option<(usize, bool)>) {
+        self.tell_camera(inside);
         if let Some(audio) = &mut self.audio {
             let objects = self.fleet.iter().map(|unit| unit.object.borrow());
             let objects: Vec<_> = objects.collect();
             let axes = self.fleet.iter().map(|unit| unit.axes);
             let vehicles: Vec<_> = objects.iter().map(|object| &**object).zip(axes).collect();
-            audio.listen(camera, in_cab.then_some(self.driver), &vehicles);
+            audio.listen(camera, inside.map(|(vehicle, _)| vehicle), &vehicles);
         }
+    }
+
+    /// Whether the driver's vehicle runs on electricity.
+    pub fn is_electric(&self) -> bool {
+        let car = self.consist.cars.get(self.driver);
+        matches!(
+            car.and_then(|car| car.engine.as_ref()),
+            Some(Engine::Electric(_))
+        )
     }
 
     /// The couplers of the first vehicle to those of the last, metres, with the slack between.
@@ -664,11 +662,13 @@ impl Drive {
     }
 
     /// The signals on the line that show warning or stop: how far each is ahead of the front
-    /// of the train, or behind its rear. `train` as for [`set_line`](Self::set_line).
+    /// of the train, or behind its rear, and in `speeds` the same of the speeds of the routes
+    /// they are set for. `train` as for [`set_line`](Self::set_line).
     pub fn set_signals(
         &mut self,
         ahead: &[Restrictive],
         behind: &[Restrictive],
+        [speeds_ahead, speeds_behind]: [Vec<(f32, f32)>; 2],
         (back, front): (f32, f32),
     ) {
         let at = |signal: &Restrictive, at: f32| RestrictiveSignal {
@@ -679,6 +679,14 @@ impl Drive {
         let near = Rc::new(SignalsNear {
             forwards: ahead.iter().map(|s| at(s, front + s.distance)).collect(),
             backwards: behind.iter().map(|s| at(s, back - s.distance)).collect(),
+            speeds_forwards: speeds_ahead
+                .into_iter()
+                .map(|(distance, limit)| (front + distance, limit))
+                .collect(),
+            speeds_backwards: speeds_behind
+                .into_iter()
+                .map(|(distance, limit)| (back - distance, limit))
+                .collect(),
         });
         for unit in &self.fleet {
             unit.object.borrow_mut().state.signals = near.clone();
@@ -702,7 +710,7 @@ impl Drive {
             }
             // The built-in AWS (`cEngine::vf10`): nothing without an `AWSReset` control. A warning
             // starts a 3.7 s timer that the driver stops with `AWSReset`.
-            // The game acts on 11 and 12 only when its control type is 2, which is Expert
+            // The game acts on 11 only when its control type is 2, which is Expert
             // (`cEngineSimCabControls::selectController`); the player drives at `LEVEL`.
             11 if LEVEL == controls::Difficulty::Expert => {
                 let mut controls = self.controls_mut();
@@ -721,10 +729,12 @@ impl Drive {
                     self.aws = Aws::Warning(AWS_TIME);
                 }
             }
-            // TPWS (`cEngine::vf11`): these two arguments brake in emergency.
-            12 if LEVEL == controls::Difficulty::Expert
+            // TPWS (`cEngine::vf11`): these two arguments brake in emergency, above the simplest
+            // level (`GameplayControlMethod` over 0).
+            12 if controls::Difficulty::Intermediate.usable_at(LEVEL)
                 && matches!(argument, "blocked" | "overspeed2") =>
             {
+                self.conduct.cause = Cause::Safety;
                 self.controls_mut().set_value("EmergencyBrake", 1.0);
             }
             // A signal passed at danger (`cEngine::vf14`): the drive ends if the player's option
@@ -762,25 +772,39 @@ impl Drive {
         self.line = Some((profile, places));
     }
 
-    /// Tells the driven vehicle's scripts when the camera comes into its cab or goes out
-    /// (IDA `cControlContainer::vf3_o56` 0x180baa680): `OnCameraEnter(cab end, passenger view)`
-    /// and `OnCameraLeave()`. The cab end is the one `cConsist::MovedToCab` gave the vehicle: 1
-    /// for the A end, 2 for the B end (0 on the other vehicles). Scripts such as the Class 156's
-    /// set `InCab` here, and its sounds choose cab or outside samples by it.
-    // ASSUMPTION(Q57): only the cab and passenger cameras raise these, and the viewer always
-    // drives from the A end.
-    fn tell_camera(&mut self, in_cab: bool) {
-        if in_cab == self.camera_in_cab {
+    /// Tells the scripts when the camera goes into a vehicle or out of it.
+    ///
+    /// The game does this for the cab and the passenger view alone: in the head-out view the
+    /// camera is outside. The cab end is 1 in the cab driven from, which here is always the A end,
+    /// and 0 in every other vehicle.
+    fn tell_camera(&mut self, inside: Option<(usize, bool)>) {
+        let inside = inside.and_then(|(vehicle, is_cab)| {
+            let object: script::ObjectRef = self.fleet.get(vehicle)?.object.clone();
+            Some((object, !is_cab))
+        });
+        let same = match (&self.camera_inside, &inside) {
+            (Some((old, was_passenger)), Some((new, is_passenger))) => {
+                Rc::ptr_eq(old, new) && was_passenger == is_passenger
+            }
+            (old, new) => old.is_none() && new.is_none(),
+        };
+        if same {
             return;
         }
-        self.camera_in_cab = in_cab;
-        let callback = if in_cab {
-            Callback::new("OnCameraEnter", vec![Value::Num(1.0), Value::Num(0.0)])
-        } else {
-            Callback::new("OnCameraLeave", vec![])
-        };
-        let target: script::ObjectRef = self.vehicle.clone();
-        self.host.deliver_to_object(&target, &callback);
+        if let Some((left, _)) = std::mem::replace(&mut self.camera_inside, inside) {
+            let leave = Callback::new("OnCameraLeave", vec![]);
+            self.host.deliver_to_object(&left, &leave);
+        }
+        if let Some((entered, is_passenger)) = &self.camera_inside {
+            let driven: script::ObjectRef = self.vehicle.clone();
+            let end = f32::from(u8::from(Rc::ptr_eq(entered, &driven)));
+            let passenger = f32::from(u8::from(*is_passenger));
+            let enter = Callback::new(
+                "OnCameraEnter",
+                vec![Value::Num(end), Value::Num(passenger)],
+            );
+            self.host.deliver_to_object(entered, &enter);
+        }
     }
 
     /// Moves every vehicle's animations on, and notes what that changed.

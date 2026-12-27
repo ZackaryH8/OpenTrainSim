@@ -201,6 +201,7 @@ fn main() {
         length: LENGTH,
         trail: &trail,
         speed: SPEED,
+        class: 0,
     };
     sim.start(std::slice::from_ref(&train));
     for line in sim.take_log() {
@@ -230,6 +231,7 @@ fn main() {
             length: LENGTH,
             trail: &trail,
             speed: SPEED,
+            class: 0,
         };
         sim.pass_train(0, &train);
         sim.frame(STEP);

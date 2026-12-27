@@ -6,6 +6,7 @@
 //! World axes: X east, Y up, Z north, in metres.
 
 mod animations;
+mod cargo;
 mod install;
 pub use install::{detect_install_dir, find_game_in, install_dir, is_game_dir, set_install_dir};
 mod blueprint;
@@ -21,6 +22,7 @@ mod map_blueprint;
 mod metadata;
 mod network;
 mod path;
+mod projection;
 mod route;
 mod scenario;
 mod signal;
@@ -33,6 +35,7 @@ mod track_rules;
 mod types;
 mod vehicle;
 mod view;
+mod way;
 mod weather;
 
 mod lan;
@@ -45,6 +48,7 @@ pub use blueprint::{
     SectionBlueprint, SoundBlueprint, SoundPlace, TrackSoundBlueprint, read_sound_blueprint,
 };
 pub use cab::{CabElement, Movement};
+pub use cargo::{Cargo, Hold, TransferPoint};
 pub use consist_blueprint::{ConsistBlueprint, ConsistEntry};
 pub use crossing::CrossingBlueprint;
 pub use error::Error;
@@ -56,7 +60,7 @@ pub use junction::{
     ThreeWay, Timber, TimberRules, TrackLine, overlaps,
 };
 pub use lan::read_strings;
-pub use map_blueprint::{Cargo, MapBlueprint, MapSize, MapSprite};
+pub use map_blueprint::{MapBlueprint, MapSize, MapSprite};
 pub use metadata::{GroupMetadata, read_group_metadata};
 pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
@@ -66,17 +70,19 @@ pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
     point_at, signed_curvature_at,
 };
+pub use projection::MapProjection;
 pub use route::{Layer, Route, RouteProperties};
 pub use scenario::{
-    Consist, Date, Driver, Follower, Instruction, InstructionKind, JunctionSave, ListedTrain,
-    NetworkChanges, SavedState, Scenario, ScenarioProperties, SpawnPoint, Target, Vehicle,
-    VehicleKind, read_consists, read_junction_saves, read_network_changes,
+    CareerRules, Consist, Date, Driver, Follower, Instruction, InstructionKind, JunctionSave,
+    ListedTrain, NetworkChanges, Place, RollingStart, SavedControl, SavedState, Scenario,
+    ScenarioProperties, Shot, SpawnPoint, Target, Vehicle, VehicleKind, read_consists,
+    read_junction_saves, read_network_changes,
 };
 pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
 pub use silver::{CloudLayer, CloudType, precipitation_target};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours};
 pub use tile::{GroundLayer, GroundMix, Terrain, read_ground_mix, read_scenery, read_terrain};
-pub use track_rules::TrackRules;
+pub use track_rules::{LineType, TrackRules};
 pub use types::{
     BlueprintId, BlueprintSet, Direction, Entity, Guid, LocalisedText, Placement, Position,
     SavedLight, TILE_SIZE,
@@ -85,9 +91,10 @@ pub use vehicle::{
     AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
     BrakeControlBlueprint, CabCamera, Compatibility, CouplingBlueprint, CouplingConnection,
     CouplingEnd, CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint,
-    HeadOutCamera, Joint, Traction, VehicleBlueprint, VehicleCard, Viewpoint, matching_connection,
-    read_curve, read_numbering_list,
+    FuelUse, HeadOutCamera, Joint, Traction, VehicleBlueprint, VehicleCard, Viewpoint,
+    matching_connection, read_curve, read_numbering_list,
 };
+pub use way::{Leg, LineUse, Router, Stop, Traffic, points_along};
 pub use weather::{
     CLEAR, EventChain, Fog, LoopMode, OVERCAST, PRECIPITATION_HAIL, PRECIPITATION_RAIN,
     PRECIPITATION_SLEET, PRECIPITATION_SNOW, RAIN, STORM, SilverLiningTransition, SilverLiningType,

@@ -22,6 +22,8 @@ Subsystem: (tbd)
 ## Behaviour
 Calls `SubComponentUpdate(value)` in the named sub-component's script, expecting no results.
 
+**It has no effect**: no code in the game makes sub-components, so no name is ever known.
+
 ## Timing
 Immediate.
 

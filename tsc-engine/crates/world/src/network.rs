@@ -23,6 +23,8 @@ pub struct Ribbon {
     /// Empty for track, whose curves are in [tiles of their own](read_curve_tile).
     pub curves: Vec<Curve>,
     pub superelevated: bool,
+    /// `ExplicitDirection`: trains are only routed towards its finish, or with `false` its start.
+    pub one_way: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,7 +110,8 @@ pub enum PropertyKind {
         entity: Entity,
         /// Which link of a signal this is. All links share one entity.
         link: Option<i32>,
-        /// The name a marker or transfer point is known by, such as `Stevenage Platform 2`.
+        /// The name a marker, stopping point or transfer point is known by, such as
+        /// `Stevenage Platform 2`.
         label: Option<String>,
         /// The name to show players, where it has one: of markers, portals and transfer points.
         title: Box<LocalisedText>,
@@ -219,6 +222,14 @@ fn read_ribbon(ribbon: View) -> Result<Ribbon, Error> {
             .collect::<Result<_, _>>()?,
         curves: ribbon.find("Curves").map_or(Ok(Vec::new()), read_curves)?,
         superelevated: ribbon.flag("Superelevated"),
+        one_way: match ribbon
+            .find("ExplicitDirection")
+            .and_then(|direction| direction.find_text("_dir"))
+        {
+            Some("forwards") => Some(true),
+            Some("backwards") => Some(false),
+            _ => None,
+        },
     })
 }
 
@@ -324,19 +335,23 @@ pub(crate) fn read_property(property: View) -> Result<Property, Error> {
                     .to_owned(),
                 entity: Entity::read(entity)?,
                 link: property.find_i32("Index"),
-                label: entity
-                    .objects("Component")
-                    .find(|component| {
-                        ["cTrackMarkerComponent", "cTransferPointComponent"]
-                            .iter()
-                            .any(|named| component.class().ends_with(named))
-                    })
-                    .and_then(|marker| marker.find_text("DisplayName"))
-                    .map(str::to_owned),
+                label: entity.objects("Component").find_map(|component| {
+                    let named = [
+                        ("cTrackMarkerComponent", "DisplayName"),
+                        ("cTransferPointComponent", "DisplayName"),
+                        ("cStoppingPointComponent", "UniqueName"),
+                    ];
+                    let class = component.class();
+                    let (_, field) = named.iter().find(|(name, _)| class.ends_with(name))?;
+                    component.find_text(field).map(str::to_owned)
+                }),
                 title: entity
                     .objects("Component")
-                    .find(|part| part.find("LocalisedDisplayName").is_some())
-                    .map(|part| Box::new(LocalisedText::read(part, "LocalisedDisplayName")))
+                    .find_map(|part| {
+                        let fields = ["LocalisedDisplayName", "LocalisedName"];
+                        let field = fields.iter().find(|&&field| part.find(field).is_some())?;
+                        Some(Box::new(LocalisedText::read(part, field)))
+                    })
                     .unwrap_or_default(),
                 distance: entity
                     .objects("Component")

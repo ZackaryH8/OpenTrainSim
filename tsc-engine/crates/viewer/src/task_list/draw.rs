@@ -206,6 +206,11 @@ impl TaskList {
             spans.push([top, top + tall]);
             top += tall;
         }
+        // The messages to play again come after the tasks.
+        for _ in &about.messages {
+            spans.push([top, top + ROW[1] * s]);
+            top += ROW[1] * s;
+        }
         scroll.fit(top, area[3]);
         if self.seek
             && let Some(&[from, to]) = self.selected.and_then(|row| spans.get(row))
@@ -247,6 +252,23 @@ impl TaskList {
                 let shown = [from.max(area[1]), to.min(area[1] + area[3])];
                 let visible = [place[0], shown[0], place[2], shown[1] - shown[0]];
                 parts.push((visible, Part::Row(index)));
+            }
+            let rows = self.rows.len();
+            for (index, message) in about.messages.iter().enumerate() {
+                let [from, to] = spans[rows + index].map(|at| area[1] + at - scroll.at);
+                if to <= area[1] || from >= area[1] + area[3] {
+                    continue;
+                }
+                let shown = [from.max(area[1]), to.min(area[1] + area[3])];
+                let visible = [area[0], shown[0], ROW[0] * s, shown[1] - shown[0]];
+                if self.part() == Some(Part::Message(index)) {
+                    pen.highlight(visible, self.glow());
+                }
+                let face = self.front.face(4, s);
+                let text = [area[0] + 40.0 * s, from, 200.0 * s, ROW[1] * s];
+                let message = pen.shortened(face, text[2], message);
+                pen.text(face, text, 0.0, PLACE, &message);
+                parts.push((visible, Part::Message(index)));
             }
         });
         if scroll.most > 0.0 {

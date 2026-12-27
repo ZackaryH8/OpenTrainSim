@@ -85,6 +85,15 @@ impl GearUnit {
 }
 
 impl Geared {
+    pub(super) fn keep(&mut self, archive: &mut Archive) {
+        archive.value("force", &mut self.force);
+        archive.each("unit", &mut self.units, |archive, unit| {
+            archive.value("rpm", &mut unit.rpm);
+            archive.value("gear", &mut unit.gear);
+            unit.gear = unit.gear.min(unit.gears.len());
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         max_force: f32,

@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+saves = { version = "0.1.0", path = "../saves" }
 animation = { version = "0.1.0", path = "../animation" }
 assets = { version = "0.1.0", path = "../assets" }
 controls = { version = "0.1.0", path = "../controls" }

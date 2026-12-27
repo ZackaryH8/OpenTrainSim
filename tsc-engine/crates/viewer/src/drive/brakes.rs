@@ -51,11 +51,18 @@ impl Drive {
     /// The AWS timer (`cEngine::UpdateAWSTimer`): the driver's `AWSReset` clears the warning,
     /// otherwise when `AWS_TIME` has run out the `EmergencyBrake` is held on until it does.
     pub(super) fn update_aws(&mut self, seconds: f64) {
+        // `CheckOverspeed` of an engine simulation's script brakes as the safety systems do.
+        if std::mem::take(&mut self.vehicle.borrow_mut().stopped_for_speed) {
+            self.conduct.cause = Cause::Safety;
+        }
         if self.aws == Aws::Idle {
             return;
         }
         let reset = self.controls().value("AWSReset").is_some_and(|v| v > 0.0);
         self.aws = self.aws.step(seconds as f32, reset);
+        if self.aws == Aws::Braking {
+            self.conduct.cause = Cause::Safety;
+        }
         let mut controls = self.controls_mut();
         match self.aws {
             Aws::Idle if reset => {

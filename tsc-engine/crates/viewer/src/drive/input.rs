@@ -51,6 +51,11 @@ impl Drive {
             .press(node, at, &mut self.vehicle.borrow_mut())
     }
 
+    /// The node of the cab model that works a control.
+    pub fn cab_node_of(&self, control: &str) -> Option<&str> {
+        self.cab_input.node_of(control)
+    }
+
     /// Whether `node` is one of the cab's inputs.
     pub fn cab_takes(&self, node: &str) -> bool {
         self.cab_input.takes(node)

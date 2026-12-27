@@ -15,20 +15,21 @@ Subsystem: (tbd)
 |---|---|---|
 | longitude | number | longitude |
 | latitude | number | latitude |
-| height | number | height above sea level |
+| height | number | metres above the ground there |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 | 1 | number | - | 1 if the camera could move (traced), otherwise 0 |
 
 ## Behaviour
-Free camera only.
+Moves the free camera there, if it is the one in use. The place is worked out with the route's map projection
+([xml files](../formats/xml-files.md), "Map projection").
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+Any other camera: nothing moves and it gives 0. `ActivateCamera("FreeCamera")` just before is enough.
 
 ## Evidence
 Confidence: doc
@@ -37,4 +38,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by CameraManager (S02 captures).
 
 ## Open questions
-- Only a few calls traced.
+- None.

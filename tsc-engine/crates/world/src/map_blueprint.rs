@@ -107,35 +107,6 @@ impl MapSprite {
     }
 }
 
-/// What is taken on or put off at a transfer point (`CargoType`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cargo {
-    Container,
-    Bulk,
-    Coal,
-    Diesel,
-    Water,
-}
-
-impl Cargo {
-    /// Reads it from the blueprint of a transfer point. `None` if it says nothing known.
-    pub fn read(bytes: &[u8]) -> Option<Self> {
-        let name = read(bytes, |root| {
-            let object = root.expect("cBlueprintLoader")?.object("Blueprint")?;
-            let component = object.object("TransferPointComponent")?;
-            Ok(component.text("CargoType")?.to_owned())
-        });
-        Some(match name.ok()?.as_str() {
-            "FreightContainer" => Self::Container,
-            "FreightBulk" => Self::Bulk,
-            "FreightFuelCoal" => Self::Coal,
-            "FreightFuelDiesel" => Self::Diesel,
-            "FreightFuelWater" => Self::Water,
-            _ => return None,
-        })
-    }
-}
-
 /// How the map draws everything on it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MapBlueprint {
@@ -243,23 +214,6 @@ mod tests {
         assert_eq!(map.junction_line, (1.0, [0.5, 0.0, 0.0]));
         // Not a map.
         assert!(MapBlueprint::read(b"<cBlueprintLoader/>").is_err());
-    }
-
-    #[test]
-    fn reads_what_a_transfer_point_is_for() {
-        let xml = |cargo: &str| {
-            format!(
-                r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
-                <cTransferPointBlueprint><TransferPointComponent>
-                <cTransferPointComponentBlueprint><CargoType d:type="cDeltaString">{cargo}</CargoType>
-                </cTransferPointComponentBlueprint></TransferPointComponent>
-                </cTransferPointBlueprint></Blueprint></cBlueprintLoader>"#
-            )
-        };
-        let read = |cargo| Cargo::read(xml(cargo).as_bytes());
-        assert_eq!(read("FreightFuelDiesel"), Some(Cargo::Diesel));
-        assert_eq!(read("Passengers"), None);
-        assert_eq!(Cargo::read(b""), None);
     }
 
     #[test]

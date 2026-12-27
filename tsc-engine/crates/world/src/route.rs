@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::MapProjection;
 use crate::types::BlueprintSet;
 use crate::view::{View, read};
 use crate::{
@@ -20,6 +21,8 @@ pub struct RouteProperties {
     pub map: Option<BlueprintId>,
     /// Latitude and longitude of the route's origin in degrees.
     pub origin: Option<[f32; 2]>,
+    /// Where longitudes and latitudes are on the route.
+    pub projection: Option<MapProjection>,
     /// The products whose files the route uses.
     pub products: Vec<BlueprintSet>,
 }
@@ -30,9 +33,10 @@ impl RouteProperties {
             let root = root.expect("cRouteProperties")?;
             let skies = root.find("Skies");
             let sky = |field| BlueprintId::find(skies?, field);
-            let origin = root
-                .find("MapProjection")
-                .and_then(|owner| owner.find("MapProjection")?.find("Origin"))
+            let projection = root.find("MapProjection");
+            let projection = projection.and_then(|owner| owner.find("MapProjection"));
+            let origin = projection
+                .and_then(|projection| projection.find("Origin"))
                 .and_then(|origin| Some([origin.find_f32("Lat")?, origin.find_f32("Long")?]));
             Ok(Self {
                 id: Guid::read(root, "ID")?,
@@ -48,6 +52,7 @@ impl RouteProperties {
                 terrain: BlueprintId::find(root, "TerrainBlueprint"),
                 map: BlueprintId::find(root, "MapBlueprint"),
                 origin,
+                projection: projection.and_then(|p| MapProjection::read(p).ok()),
                 products: read_products(root),
             })
         })
@@ -183,7 +188,16 @@ impl Route {
 impl Scenario {
     /// The extra objects this scenario places on a tile.
     pub fn scenery(&self, tile: [i32; 2]) -> Result<Vec<Entity>, Error> {
-        Ok(load(&self.folder.join("Scenery"), &tile_name(tile), read_scenery)?.unwrap_or_default())
+        Ok(self.load_scenery(tile, read_scenery)?.unwrap_or_default())
+    }
+
+    /// The same, read by `parse`. `None` if the scenario has nothing on the tile.
+    pub(crate) fn load_scenery<T>(
+        &self,
+        tile: [i32; 2],
+        parse: impl Fn(&[u8]) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        load(&self.folder.join("Scenery"), &tile_name(tile), parse)
     }
 
     pub fn scenery_tiles(&self) -> Result<Vec<[i32; 2]>, Error> {
@@ -278,7 +292,9 @@ mod tests {
             <WeatherBlueprint>{}</WeatherBlueprint>
             <MapProjection><o><MapProjection><u><Origin><g>
                 <Lat d:type="sFloat64">53.5</Lat><Long d:type="sFloat64">-2.25</Long>
-            </g></Origin></u></MapProjection></o></MapProjection>
+            </g></Origin><MapOffset><c><Easting d:type="sFloat64">195315.5</Easting>
+                <Northing d:type="sFloat64">5711210.25</Northing></c></MapOffset>
+            <ZoneNumber d:type="sInt32">30</ZoneNumber></u></MapProjection></o></MapProjection>
             <RBlueprintSetPreLoad><s><Provider>P</Provider><Product>Q</Product></s>
             </RBlueprintSetPreLoad></cRouteProperties>"#,
             blueprint("summer.xml"),
@@ -292,6 +308,9 @@ mod tests {
         assert_eq!(route.skies[0], None);
         assert_eq!(route.weather, None);
         assert_eq!(route.origin, Some([53.5, -2.25]));
+        let projection = route.projection.unwrap();
+        assert_eq!(projection.zone, 30);
+        assert_eq!(projection.offset, [195_315.5, 5_711_210.25]);
         assert_eq!(route.products[0].product, "Q");
         assert!(matches!(
             RouteProperties::read(b"<Other/>"),

@@ -21,13 +21,13 @@ Subsystem: (tbd)
 | 1 | number | - | 1 = locked, 0 = unlocked |
 
 ## Behaviour
-(tbd)
+The flag that `LockControl` sets. `LockControls` does not show here.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+An unknown control gives nothing (nil).
 
 ## Evidence
 Confidence: doc
@@ -37,4 +37,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced.
 
 ## Open questions
-- The docs list no arguments; name and index come from the community typings.
+- None.

@@ -152,7 +152,6 @@ pub fn read_setups(
                 stopping: blueprint.stopping,
                 junction_type: blueprint.junction_type,
                 control_mode: blueprint.control_mode,
-                current_control_mode: placed.data.control_mode,
                 aspect_limiting_speed: placed.data.aspect_limiting_speed,
                 client_data: placed.data.client_data,
                 script: blueprint.script.clone(),

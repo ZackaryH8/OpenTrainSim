@@ -31,6 +31,8 @@ pub struct VehicleBlueprint {
     pub mass: f32,
     pub drag: f32,
     pub rolling_friction: f32,
+    /// `MaxComfortableAcceleration`, m/s². 0 if the file does not say.
+    pub comfortable: f32,
     /// The model to draw, as named in blueprints (see `Library::find_model`). Empty if none.
     pub geometry: String,
     /// Metres from the origin to the front and back ends of the vehicle; the distance
@@ -233,6 +235,7 @@ impl VehicleBlueprint {
                 mass: body.f32("Mass")?,
                 drag: body.f32("DragCoefficient")?,
                 rolling_friction: body.f32("RollingFrictionCoefficient")?,
+                comfortable: body.find_f32("MaxComfortableAcceleration").unwrap_or(0.0),
                 geometry: vehicle
                     .find("RenderComponent")
                     .and_then(|render| render.find_text("GeometryID"))
@@ -351,6 +354,23 @@ pub fn read_numbering_list(bytes: &[u8]) -> Result<Vec<String>, Error> {
             })
             .collect())
     })
+}
+
+/// The diesel an engine burns.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FuelUse {
+    /// Kilograms an hour with its first power unit at `rpm[1]`, and at `rpm[0]`.
+    pub most: f32,
+    pub least: f32,
+    /// Idling and at full power.
+    pub rpm: [f32; 2],
+}
+
+impl FuelUse {
+    /// Kilograms an hour with the engine this far from idling to full power.
+    pub fn at(&self, share: f32) -> f32 {
+        self.least + (self.most - self.least) * share.max(0.0)
+    }
 }
 
 /// How an engine turns its controls into force.
@@ -510,6 +530,7 @@ pub struct EngineSimBlueprint {
     pub power_cut_pressure: f32,
     /// `AntiSlipBrakeCylinderPressure`.
     pub anti_slip_pressure: f32,
+    pub fuel: FuelUse,
     pub air_system: Option<AirSystemBlueprint>,
     /// The engine simulation's Lua script, same form as [`VehicleBlueprint::script`].
     pub script: Option<String>,

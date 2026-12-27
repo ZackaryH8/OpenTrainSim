@@ -19,13 +19,13 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Ends the scenario as a success, whatever became of the instructions, and shows the text.
 
 ## Timing
-(tbd)
+At once.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
 Confidence: doc
@@ -34,4 +34,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

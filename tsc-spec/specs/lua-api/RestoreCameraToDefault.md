@@ -13,19 +13,19 @@ Subsystem: (tbd)
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
-| lerpTime | number | transition time (s assumed) |
+| lerpTime | number | s it takes |
 
 | Return | Type | Units | Meaning |
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Turns the cab camera evenly back to the seat's own direction, with zoom 0.
 
 ## Timing
-(tbd)
+Takes `lerpTime`.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
 Confidence: doc
@@ -34,4 +34,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

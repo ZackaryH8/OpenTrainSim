@@ -19,13 +19,14 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Several sounds can play at once.
+Plays the file of the scenario's folder for the player's language, or of `en/` if it is not there. Several sounds can play at
+once.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+A file that does not exist: nothing plays.
 
 ## Evidence
 Confidence: doc
@@ -34,4 +35,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

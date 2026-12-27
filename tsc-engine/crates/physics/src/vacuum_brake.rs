@@ -4,6 +4,8 @@
 //! Pressures are psi of vacuum, so a high value is a released brake. The blueprint gives inches of
 //! mercury; the game converts the pressures but uses the chamber's rates as they are, as psi.
 
+use saves::Archive;
+
 /// What the vacuum brake takes from its blueprint (`cTrainVacuumBrakeDataBlueprint`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VacuumData {
@@ -35,6 +37,11 @@ impl VacuumBrake {
             chamber: data.max_cylinder_pressure,
             pipe: data.max_system_pressure,
         }
+    }
+
+    pub(crate) fn keep(&mut self, archive: &mut Archive) {
+        archive.value("chamber", &mut self.chamber);
+        archive.value("pipe", &mut self.pipe);
     }
 
     /// One step of `dt` seconds. A pipe above the chamber restores its vacuum, taking half as

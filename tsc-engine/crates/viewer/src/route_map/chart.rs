@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use assets::Library;
 use world::{
     BlueprintId, Cargo, Curve, End, Guid, HeightPoint, Network, Node, Property, PropertyKind,
-    SectionBlueprint,
+    SectionBlueprint, TransferPoint,
 };
 
 use crate::hud::MarkerKind;
@@ -248,7 +248,7 @@ impl Chart {
                     };
                     cargo = *cargoes
                         .entry(id.clone())
-                        .or_insert_with(|| Cargo::read(&read(library, id)?));
+                        .or_insert_with(|| Some(TransferPoint::read(&read(library, id)?)?.cargo));
                     match cargo {
                         Some(cargo) => (ItemKind::Transfer(cargo), title.to_owned()),
                         None => continue,

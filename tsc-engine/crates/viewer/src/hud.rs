@@ -70,6 +70,8 @@ pub struct Reading {
     pub brake: Option<Lever>,
     /// -1, 0 or 1.
     pub reverser: f32,
+    /// Whether a tutorial points out the power lever, the reverser and the brake lever.
+    pub pointed_out: [bool; 3],
     pub pipe_bar: f32,
     pub cylinder_bar: f32,
     pub rpm: Option<f32>,
@@ -232,6 +234,8 @@ const WIDTH: f32 = 1024.0;
 /// Where the station icon is in `trackprofile_icons.tga` (`cTrackProfile`).
 const STATION_ICON: [f32; 4] = [28.0, 13.0, 35.0, 20.0];
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+/// Behind a lever that a tutorial points out.
+const POINTED_OUT: [f32; 4] = [1.0, 0.7, 0.2, 1.0];
 const DIM: [f32; 4] = [0.7, 0.72, 0.76, 1.0];
 const DARK: [f32; 4] = [0.09, 0.11, 0.15, 1.0];
 const YELLOW: [f32; 4] = [0.95, 0.85, 0.15, 1.0];
@@ -477,7 +481,12 @@ impl Hud {
         let back = [2.0, 2.0, 84.0, 102.0];
         for index in 0..3 {
             let x = x + 85.0 * index as f32;
-            self.sprite_at(page, self.diesel, back, [x, 7.0]);
+            let tint = if reading.pointed_out[index] {
+                POINTED_OUT
+            } else {
+                WHITE
+            };
+            page.sprite(self.diesel, back, [x, 7.0, back[2], back[3]], tint);
             let middle = x + 42.0;
             let value = match index {
                 0 => reading.power.map(|lever| {

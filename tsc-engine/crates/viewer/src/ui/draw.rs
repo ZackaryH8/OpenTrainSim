@@ -42,6 +42,9 @@ pub enum Hit {
     Time(i32),
     Season(i32),
     Resume,
+    Save,
+    /// Goes on from the saved game of the scenario picked.
+    Saved,
     Setup,
     Settings,
     Controls,

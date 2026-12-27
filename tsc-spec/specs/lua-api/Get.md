@@ -32,6 +32,9 @@ Two versions, by the object called.
   - `EngineSim`: calls `Get<name>` in the engine simulation's own script, integer result.
   - any other: calls `Get<name>` in the sibling sub-component of that name, integer result.
 
+**Neither finds anything.** No code in the game ever fills the list of sub-components, so the first version always returns
+nothing and the second can never be called.
+
 ## Timing
 Immediate.
 

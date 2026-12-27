@@ -1,7 +1,7 @@
 # Camera & input
 
 Status: draft (every player camera read statically)
-Related Lua API: ActivateCamera, LookAt, JumpTo, RestoreCameraToDefault (specs/lua-api/, not covered here)
+Related Lua API: ActivateCamera, LookAt, JumpTo, LookAtControl, RestoreCameraToDefault ([scenarios.md](scenarios.md), "Named objects and placed cameras")
 Evidence: static analysis in IDA and the game's shipped blueprints / input mapper (2026-12-21). Nothing traced.
 
 ## Selecting a camera
@@ -58,7 +58,8 @@ The number keys select; keys that drive the train work in every camera.
 The manager's current type (`CycleCamera` 0x18091C150, `vf13` 0x1809171E0): 0 cab, 1 external, 2 head out, 5 passenger
 (carriage), 6 coupling, 13 free (others 4, 7, 8: trackside, yard and derailment in some order). `SetCabCamera`
 (`cCameraManager::vf34` 0x180918BD0) sets type 0 on selecting a cab camera. `OnCameraEnter`'s second argument is
-`type == 5` (`cControlContainer::vf3_o56` 0x180BAA680), so it is 1 exactly in the passenger view.
+`type == 5` (`cControlContainer::SetLocation` 0x180BAA680), so it is 1 exactly in the passenger view. Only the cab and the passenger
+view raise it: [OnCameraEnter](lua-api/OnCameraEnter.md).
 
 ## Cab (`cCabCameraUpdate`, camType 4) and passenger (camType 5)
 Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `CarriageInteriorInterface`
@@ -76,7 +77,8 @@ Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `Ca
 * Viewpoints are a ring: seat, window, then any extra viewpoints. Left arrow goes back one, Right goes on one. A new
   viewpoint starts looking along its own direction. The extra ones are the blueprint's `TimelineEntry` list of
   `cCabCameraPosition` (`CameraOffset`, `CameraDirection`, `Vertical/HorizontalDirectionalFreedom`, `MinFOV`, `MaxFOV`,
-  `TransitionIn`, `TransitionOut`), each with its own limits. The Class 317's cab has three and no window; its passenger
+  `TransitionIn`, `TransitionOut`), each with its own limits. An entry without `CameraDirection` looks straight ahead (the
+  Class 156's passenger camera calls it `windowCameraDirection` there, all zero). The Class 317's cab has three and no window; its passenger
   view has one. A vehicle with neither a window nor entries has nowhere to go.
 * The change is a glide of 0.6 s with share `0.5 − 0.5·cos(π·t/0.6)` for offset, yaw, pitch, FOV limits and lens (which
   ends all the way out). More arrow presses during it are ignored. Going Right it is a jump instead when neither the new

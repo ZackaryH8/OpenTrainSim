@@ -118,6 +118,8 @@ pub enum From {
     Spawn { spawn: SpawnPoint, train: PathBuf },
     /// The train the scenario has placed.
     Placed,
+    /// As the player saved it.
+    Saved,
 }
 
 /// Everything needed to start a drive.
@@ -405,6 +407,19 @@ impl Setup {
             from,
             time: self.time.map(|minutes| minutes * 60),
             season: self.season.map(|season| SEASONS[season].0),
+        })
+    }
+
+    /// The drive saved of the scenario picked, if there is one.
+    pub fn saved(&self, catalog: &Catalog) -> Option<Start> {
+        let (route, scenario, _) = self.picked_start(catalog)?;
+        let file = crate::saved::file(&route.folder, &scenario.folder)?;
+        file.is_file().then(|| Start {
+            route: route.folder.clone(),
+            scenario: scenario.folder.clone(),
+            from: From::Saved,
+            time: None,
+            season: None,
         })
     }
 

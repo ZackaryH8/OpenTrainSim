@@ -45,7 +45,13 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     run_for(args, &mut content, &mut rig);
     // A camera given on the command line stays exactly there.
     if args.camera.is_none() || args.view.is_some() {
-        camera = content.camera(&mut rig, args.time, Default::default());
+        // In a scenario the camera has kept up with its script already.
+        let since = if args.scenario.is_some() {
+            0.0
+        } else {
+            args.time
+        };
+        camera = content.camera(&mut rig, since, Default::default());
         // Arrows among the `--keys` go to the camera, each with time to finish what it starts.
         if !seated && let Some(moved) = press_arrows(args, &mut content, &mut rig) {
             camera = moved;
@@ -234,9 +240,11 @@ fn press_arrows(args: &Args, content: &mut Content, rig: &mut Rig) -> Option<Cam
     camera
 }
 
-/// Runs the train for `--time`, pressing the `--keys` and `--clicks` as it goes.
+/// Runs the train for `--time`, pressing the `--keys` and `--clicks` as it goes. Enter closes a
+/// scenario's message, F2 saves, Tab asks to pass the signal ahead at danger, Control+Tab the one
+/// behind, and G throws the points ahead.
 fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
-    if args.keys.is_empty() && args.clicks.is_empty() {
+    if args.keys.is_empty() && args.clicks.is_empty() && args.scenario.is_none() {
         content.advance(args.time);
         return;
     }
@@ -253,6 +261,29 @@ fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
         });
         if couples && let Some(said) = content.route_mut().and_then(|route| route.couple()) {
             println!("{said}");
+        }
+        let goes_down = |wanted| {
+            let mut pressed = args.keys.iter().zip(&down);
+            pressed.any(|(key, down)| *down == 0 && now >= key.start && key.key == wanted)
+        };
+        let (closes, saves) = (goes_down(KeyCode::Enter), goes_down(KeyCode::F2));
+        let (asks, throws) = (goes_down(KeyCode::Tab), goes_down(KeyCode::KeyG));
+        let asks_behind = args.keys.iter().zip(&down).any(|(key, down)| {
+            *down == 0 && now >= key.start && key.key == KeyCode::Tab && key.modifiers.control
+        });
+        if let Some(route) = content.route_mut() {
+            if throws && let Some(said) = route.throw_points(false) {
+                println!("{said}");
+            }
+            if asks {
+                route.request_pass(asks_behind);
+            }
+            if closes {
+                route.close_message();
+            }
+            if saves && let Err(error) = route.save(rig) {
+                println!("not saved: {error}");
+            }
         }
         if let Some(drive) = content.drive_mut() {
             for (key, down) in args.keys.iter().zip(&mut down) {
@@ -283,6 +314,14 @@ fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
             }
         }
         content.advance(STEP);
+        if args.scenario.is_some() {
+            // What the script asks of the camera is answered as it is moved, and the vehicles hear
+            // when it comes in or goes.
+            let camera = content.camera(rig, STEP, Default::default());
+            if let Some(drive) = content.drive_mut() {
+                drive.listen(&camera, rig.inside(drive.driver()));
+            }
+        }
         if step % 15 == 14
             && let Some(names) = std::env::var_os("WATCH")
             && let Some(drive) = content.drive_mut()

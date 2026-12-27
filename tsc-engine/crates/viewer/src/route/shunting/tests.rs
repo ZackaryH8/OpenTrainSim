@@ -15,6 +15,7 @@ fn ribbon(id: Guid) -> world::Ribbon {
         properties: vec![],
         curves: vec![],
         superelevated: false,
+        one_way: None,
     }
 }
 
@@ -64,6 +65,8 @@ fn car(length: f32) -> TrainCar {
 fn stock(front: f32, forward: bool, lengths: &[f32], rails: Rails) -> Stock {
     let follower = at(front, forward);
     let mut stock = Stock {
+        service: String::new(),
+        class: 0,
         number: 0,
         cars: lengths.iter().map(|&length| car(length)).collect(),
         follower,

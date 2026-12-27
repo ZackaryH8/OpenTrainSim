@@ -42,8 +42,9 @@ pub trait Object {
         Vec::new()
     }
 
-    /// The first reports after the scripts are loaded (one per control, spec: lifecycle).
-    fn initial_callbacks(&mut self) -> Vec<Callback> {
+    /// What each control of a saved game is, in order, and whether the scripts hear of it
+    /// (spec: `save-load.md`).
+    fn restored(&self) -> Vec<(Callback, bool)> {
         Vec::new()
     }
 

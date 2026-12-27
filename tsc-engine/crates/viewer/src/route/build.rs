@@ -61,7 +61,7 @@ impl Train {
     ) -> Result<Self> {
         let (model, _) = open_model(path, &args.hidden, renderer)?;
         let (graph, shapes, properties, rules, track_sounds, signals, chart) =
-            read_track(route, library, &[])?;
+            read_track(route, library, Default::default())?;
         let (ribbon, _) = start_ribbon(route)?;
         let drive = args
             .loco
@@ -85,6 +85,8 @@ impl Train {
             couplers: Couplers::default(),
             stock: Stock {
                 number: 0,
+                service: String::new(),
+                class: 0,
                 ends: [follower; 2],
                 awake: true,
                 trail: vec![ribbon],
@@ -124,6 +126,7 @@ impl Train {
             last_number: 0,
             shunting: Shunting::default(),
             driver: 0,
+            signs: signs_beside(&properties, &rules, &shapes, route_metric(route)),
             graph,
             shapes,
             properties,
@@ -145,6 +148,8 @@ impl Train {
             interiors: HashMap::new(),
             signals: None,
             chart,
+            whereabouts: Rc::default(),
+            guide: Default::default(),
         };
         train.place_cars();
         train.start_signals(signals, library);
@@ -160,11 +165,11 @@ impl Train {
         train: &fleet::Train,
         stand: Stand<'_>,
         others: &[(Consist, fleet::Train)],
-        saves: &[JunctionSave],
+        points: PointsSaved<'_>,
         throttle: f32,
     ) -> Result<Self> {
         let (graph, shapes, properties, rules, track_sounds, signals, chart) =
-            read_track(route, library, saves)?;
+            read_track(route, library, points)?;
         let mut builder = Builder {
             library,
             kit: lamps::Kit::new(library.clone(), renderer.uploader().clone()),
@@ -205,6 +210,11 @@ impl Train {
             couplers,
             stock: Stock {
                 number: 0,
+                service: String::new(),
+                class: match stand {
+                    Stand::Placed(consist) => class_of(consist),
+                    Stand::Spawn(_) => 0,
+                },
                 cars,
                 ends: [follower; 2],
                 follower,
@@ -215,6 +225,7 @@ impl Train {
             others,
             shunting: Shunting::default(),
             driver: train.driver,
+            signs: signs_beside(&properties, &rules, &shapes, route_metric(route)),
             graph,
             shapes,
             properties,
@@ -236,6 +247,8 @@ impl Train {
             interiors: HashMap::new(),
             signals: None,
             chart,
+            whereabouts: Rc::default(),
+            guide: Default::default(),
         };
         train.place_cars();
         for other in 0..train.others.len() {
@@ -378,6 +391,7 @@ fn driven_as(train: &fleet::Train) -> Vec<Vehicle> {
         blueprint: vehicle.blueprint.clone(),
         flipped: vehicle.flipped,
         number: vehicle.number.clone(),
+        cargo: vehicle.cargo.clone(),
     });
     vehicles.collect()
 }
@@ -516,7 +530,9 @@ impl Builder<'_> {
                 if place.is_none() {
                     eprintln!("a train is left out: it is not on the track");
                 }
-                Some((train, vehicles, place?))
+                let service = consist.driver.as_ref().map(|driver| driver.service.any());
+                let service = (service.unwrap_or_default(), class_of(consist));
+                Some((train, vehicles, (place?, service)))
             })
             .collect();
         let (vehicles, places): (Vec<_>, Vec<_>) = on_track
@@ -525,14 +541,24 @@ impl Builder<'_> {
             .unzip();
         let there = drive.add_trains(&vehicles);
         let opened = places.into_iter().zip(there).filter(|(_, there)| *there);
-        let stocks = opened.zip(1..).map(|(((train, place), _), number)| Stock {
-            number,
-            cars: self.cars(&train.vehicles),
-            ends: [place.0; 2],
-            follower: place.0,
-            trail: place.1,
-            awake: false,
-        });
+        let stocks = opened
+            .zip(1..)
+            .map(|(((train, (place, (service, class))), _), number)| Stock {
+                number,
+                service: service.to_owned(),
+                class,
+                cars: self.cars(&train.vehicles),
+                ends: [place.0; 2],
+                follower: place.0,
+                trail: place.1,
+                awake: false,
+            });
         stocks.collect()
     }
+}
+
+/// The `ServiceClass` of a train's driver, 0 if it has none.
+fn class_of(consist: &Consist) -> i32 {
+    let driver = consist.driver.as_ref();
+    driver.map_or(0, |driver| driver.service_class)
 }

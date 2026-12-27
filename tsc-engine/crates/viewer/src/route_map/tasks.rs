@@ -370,6 +370,8 @@ mod tests {
             name: entity.into(),
             entity: entity.into(),
             picking_up: true,
+            reversing: false,
+            keep_to_way: false,
             ..Target::default()
         }
     }
@@ -381,11 +383,15 @@ mod tests {
             text: LocalisedText::default(),
             success_text: LocalisedText::default(),
             failure_text: LocalisedText::default(),
+            kept: [false; 3],
             success_event: String::new(),
             failure_event: String::new(),
             delay_seconds: 0,
             in_order: true,
             active: true,
+            activation_level: 0,
+            condition: String::new(),
+            stops_train: false,
             arrive: 0,
             depart: 0,
         }

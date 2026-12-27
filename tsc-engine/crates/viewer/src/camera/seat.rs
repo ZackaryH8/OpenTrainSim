@@ -6,7 +6,7 @@ use glam::Vec3;
 use render::Camera;
 use world::{CabCamera, Viewpoint};
 
-use super::{BASE_FOV, Held, Lens, Scene, Vehicle, blueprint_angles, mounted};
+use super::{BASE_FOV, Held, Lens, Scene, Vehicle, angles, blueprint_angles, mounted};
 
 /// The most a seated head pitches, radians.
 const PITCH_MOST: f32 = 1.47;
@@ -24,12 +24,29 @@ struct Glide {
     lens: f32,
 }
 
+/// Turning where a scenario says.
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    /// A point of the vehicle, metres in its axes; `None` for straight ahead.
+    to: Option<Vec3>,
+    /// The lens at the end.
+    zoom: f32,
+    /// Seconds it takes, and has taken.
+    seconds: f32,
+    passed: f32,
+    /// Seconds it keeps looking there.
+    stay: f32,
+    /// The yaw, pitch and lens when it set off.
+    from: [f32; 3],
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Seat {
     pub vehicle: usize,
     /// The viewpoint, in the order of the camera's list.
     at: usize,
     glide: Option<Glide>,
+    turning: Option<Turn>,
     /// Radians from the viewpoint's direction, right and down.
     yaw: f32,
     pitch: f32,
@@ -50,8 +67,55 @@ impl Seat {
         };
     }
 
+    /// Turns to a point of the vehicle in `seconds`, and keeps looking there for `stay`.
+    pub fn look_at(&mut self, point: Vec3, seconds: f32, stay: f32, zoom: f32) {
+        self.turning = Some(Turn {
+            to: Some(point),
+            zoom: zoom.clamp(0.0, 1.0),
+            seconds,
+            passed: 0.0,
+            stay,
+            from: [self.yaw, self.pitch, self.lens.shown],
+        });
+    }
+
+    /// Turns back to the viewpoint's own direction in `seconds`.
+    pub fn look_ahead(&mut self, seconds: f32) {
+        self.turning = Some(Turn {
+            to: None,
+            zoom: 0.0,
+            seconds,
+            passed: 0.0,
+            stay: 0.0,
+            from: [self.yaw, self.pitch, self.lens.shown],
+        });
+    }
+
+    /// A tick of turning, at an even pace.
+    fn turn_head(&mut self, seconds: f32, viewpoint: &Viewpoint) {
+        let Some(turn) = &mut self.turning else {
+            return;
+        };
+        turn.passed += seconds;
+        let share = (turn.passed / turn.seconds.max(1e-3)).min(1.0);
+        let wanted = turn.to.map_or([0.0; 2], |point| {
+            let offset = Vec3::from(viewpoint.offset);
+            let (yaw, pitch) = angles(point - offset);
+            let own = blueprint_angles(Vec3::from(viewpoint.direction));
+            [yaw - own.0, own.1 - pitch]
+        });
+        let mix = |a: f32, b: f32| a + (b - a) * share;
+        self.yaw = mix(turn.from[0], wanted[0]);
+        self.pitch = mix(turn.from[1], wanted[1]);
+        let zoom = mix(turn.from[2], turn.zoom);
+        (self.lens.wanted, self.lens.shown) = (zoom, zoom);
+        if turn.passed >= turn.seconds + turn.stay {
+            self.turning = None;
+        }
+    }
+
     pub fn look(&mut self, x: f32, y: f32) {
-        if self.glide.is_some() {
+        if self.glide.is_some() || self.turning.is_some() {
             return;
         }
         let scale = self.lens.scale(self.fov);
@@ -144,6 +208,7 @@ impl Seat {
             return Some(self.on_the_way(vehicle, from, to, glide));
         }
         (self.turn, self.fov) = (from.turn, from.fov);
+        self.turn_head(seconds, from);
         self.lens.turn(Held::axis(held.up, held.down) * seconds);
         self.lens.advance(seconds, 1.0);
         Some(mounted(
@@ -284,6 +349,36 @@ mod tests {
             .update(0.0, Held::default(), &scene(&train), cab)
             .unwrap();
         assert!(camera.yaw.abs() < 1e-6 && camera.pitch.abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_scenario_turns_the_head_to_a_control_and_back() {
+        let train = train_with(vec![at(0.5, false)]);
+        let scene = scene(&train);
+        let mut seat = Seat::default();
+        let wait = |seat: &mut Seat, seconds| {
+            let camera = seat.update(seconds, Held::default(), &scene, cab).unwrap();
+            (camera.yaw, camera.fov / BASE_FOV)
+        };
+        wait(&mut seat, 0.0);
+        seat.look(0.2, 0.0);
+        let (ahead, wide) = wait(&mut seat, 0.0);
+        // The control is a metre ahead and a metre to the right of the eyes.
+        let eyes = Vec3::from(at(0.5, false).offset);
+        seat.look_at(eyes + Vec3::new(1.0, 0.0, 1.0), 2.0, 3.0, 1.0);
+        seat.look(1.0, 0.0);
+        let (half, _) = wait(&mut seat, 1.0);
+        assert!((half - (ahead + PI / 4.0) / 2.0).abs() < 1e-5, "{half}");
+        let (there, close) = wait(&mut seat, 1.0);
+        assert!((there - PI / 4.0).abs() < 1e-5 && close < wide);
+        // It stays for its time, then the player can turn again.
+        assert!((wait(&mut seat, 2.9).0 - PI / 4.0).abs() < 1e-5);
+        seat.look(-0.5, 0.0);
+        assert!((wait(&mut seat, 0.2).0 - PI / 4.0).abs() < 1e-5);
+        seat.look_ahead(1.0);
+        wait(&mut seat, 1.0);
+        let (yaw, fov) = wait(&mut seat, 0.1);
+        assert!(yaw.abs() < 1e-5 && (fov - wide).abs() < 1e-5);
     }
 
     #[test]

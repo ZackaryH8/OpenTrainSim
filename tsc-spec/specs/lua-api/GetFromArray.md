@@ -24,6 +24,8 @@ Subsystem: (tbd)
 ## Behaviour
 Looks up `x` in the named curve of the sub-component blueprint. With `table` = `xFromy` the curve is read backwards (x from y). The names are case-sensitive.
 
+**It can never be called**: no code in the game makes sub-components, so none of their scripts run.
+
 ## Timing
 Immediate.
 

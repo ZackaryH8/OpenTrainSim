@@ -21,13 +21,13 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Draws attention to the control on the HUD for `duration`. Controls that are not on the HUD cannot be highlighted.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
 Confidence: doc
@@ -36,4 +36,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by WindowsManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

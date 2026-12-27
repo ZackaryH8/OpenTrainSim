@@ -124,7 +124,11 @@ A camera the train has nothing for (no passenger view, say) does nothing. A mode
   button of F1, or click the coupling from an outside camera. To uncouple, click the joint between two vehicles, or press the
   Uncouple button and click between two vehicles on the HUD's train. "Couple by hand types on contact" and "Couple any types" are on the
   Settings page. Hitting a train at 15 mph or more is a derailment, and fails the scenario.
-- **Signals:** they run while a train is on the route; Tab asks to pass the next one at danger.
+- **Signals:** they run while a train is on the route; Tab asks to pass the next one at danger, Ctrl+Tab the one behind the train. You are told whether you may: not if
+  another train or points set against you are in the way. For two minutes, passing that signal then costs nothing and its TPWS does not brake.
+- **Your way:** in a scenario the points ahead are set for your stops, once a second; those worked by hand are left to you. If you leave the way
+  you have a minute to come back where the scenario asks for it. In free roam only points you come to from behind are set.
+- **Saving:** F2, or "Save" on the pause page, saves a scenario. "Resume saved" on the scenario's page or `--resume` goes on from there.
 - **Markers:** platform, destination and siding markers on the line ahead show by name on the strip above the bar, platforms with a station roof, as on the game's track profile.
 - **Doors:** T opens the doors on the side of the platform the train stands at, or shuts them if they are open. A vehicle's own door keys (the Class 365's U and O) only release or move the door leaves.
 - **Level crossings:** they close and open for the train. The half barriers ring their bell within 50 m, and the motor sounds the first time they lower; the gated crossing has no sound of its own.

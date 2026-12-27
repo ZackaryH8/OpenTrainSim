@@ -1,5 +1,7 @@
 //! All the controls of one vehicle, and how a lever moves towards where it is sent.
 
+use saves::Archive;
+
 use crate::{Difficulty, Setting};
 
 /// The longest time one frame moves levers for, seconds (spec: "A slow frame moves levers by
@@ -12,8 +14,32 @@ struct Control {
     value: f32,
     /// Where a moving lever is heading.
     target: Option<f32>,
-    /// Nothing has moved or set it yet: the first update sends it to its default (Q14).
-    new: bool,
+    /// Where the first update sends it, until that has run: its default, unless the drive has
+    /// put it somewhere else to start with.
+    start: Option<f32>,
+}
+
+impl Control {
+    /// The values a moving control goes through in `seconds`, one for each of its levers. The
+    /// movement is over once it gets there.
+    fn steps(&mut self, seconds: f64) -> Vec<f32> {
+        let seconds = seconds.clamp(0.0, MAX_STEP) as f32;
+        let mut value = self.value;
+        let mut steps = Vec::new();
+        for lever in &self.setting.levers {
+            let Some(target) = self.target else { break };
+            let goal = self.setting.limit(target);
+            let step = lever.speed * seconds;
+            value = if lever.speed <= 0.0 || (goal - value).abs() <= step {
+                self.target = None;
+                goal
+            } else {
+                value + step * (goal - value).signum()
+            };
+            steps.push(value);
+        }
+        steps
+    }
 }
 
 /// All the controls of one vehicle, by name.
@@ -32,17 +58,18 @@ pub struct ControlSet {
 
 impl ControlSet {
     /// Every control starts at 0 (within its range) with no target. The first
-    /// [`update`](Self::update) or [`propose`](Self::propose) sets its target to the default and
-    /// the normal movement runs, unless something has set or moved the control before then
-    /// (`cControlContainer::UpdateControls`; spec: controls.md).
+    /// [`update`](Self::update) or [`propose`](Self::propose) sends each one with a lever to its
+    /// default, or to where [`set_value`](Self::set_value) has put it before then, whatever the
+    /// scripts have done with it. A control without a lever stays at 0 until something sets it
+    /// (`cControlContainer::UpdateControls`; spec: controls.md, rule 3a).
     pub fn new(settings: Vec<Setting>) -> Self {
         let controls = settings
             .into_iter()
             .map(|setting| Control {
                 value: setting.limit(0.0),
+                start: Some(setting.limit(setting.default)),
                 setting,
                 target: None,
-                new: true,
             })
             .collect();
         Self {
@@ -136,13 +163,32 @@ impl ControlSet {
         self.find(name).map(|c| c.setting.maximum)
     }
 
-    /// `SetControlValue`: limited to the range, and ends any movement. Does nothing for an
-    /// unknown control.
+    /// Puts a control somewhere: limited to the range, and ends any movement. Does nothing for
+    /// an unknown control.
     pub fn set_value(&mut self, name: &str, value: f32) {
         if let Some(c) = self.find_mut(name) {
             c.value = c.setting.limit(value);
             c.target = None;
-            c.new = false;
+            c.start = c.start.and(Some(c.value));
+        }
+    }
+
+    /// Before the first update: the control starts at its default after all, not where
+    /// [`set_value`](Self::set_value) put it.
+    pub fn start_at_default(&mut self, name: &str) {
+        if let Some(c) = self.find_mut(name) {
+            c.value = c.setting.limit(0.0);
+            c.start = Some(c.setting.limit(c.setting.default));
+        }
+    }
+
+    /// Puts every control where one of the game's own saves has it, by their order: the value, and
+    /// where it is going if it is on its way.
+    pub fn take_over(&mut self, saved: impl IntoIterator<Item = (f32, Option<f32>)>) {
+        for (c, (value, target)) in self.controls.iter_mut().zip(saved) {
+            c.value = c.setting.limit(value);
+            c.target = target;
+            c.start = None;
         }
     }
 
@@ -151,7 +197,6 @@ impl ControlSet {
     pub fn set_target(&mut self, name: &str, target: f32) {
         if let Some(c) = self.find_mut(name) {
             c.target = Some(target);
-            c.new = false;
         }
     }
 
@@ -159,7 +204,6 @@ impl ControlSet {
     pub fn stop(&mut self, name: &str) {
         if let Some(c) = self.find_mut(name) {
             c.target = None;
-            c.new = false;
         }
     }
 
@@ -167,8 +211,8 @@ impl ControlSet {
     /// otherwise the minimum.
     pub fn toggle(&mut self, name: &str) {
         if let Some(c) = self.find_mut(name) {
-            c.new = false;
             let minimum = c.setting.minimum;
+            c.start = None;
             c.target = Some(if c.target.unwrap_or(c.value) == minimum {
                 c.setting.maximum
             } else {
@@ -187,7 +231,7 @@ impl ControlSet {
         if c.setting.lever_for(level).is_none() {
             return false;
         }
-        c.new = false;
+        c.start = None;
         c.target = Some(if towards > 0.0 {
             c.setting.maximum
         } else {
@@ -203,7 +247,6 @@ impl ControlSet {
         let Some(lever) = c.setting.lever_for(level) else {
             return;
         };
-        c.new = false;
         c.target = if lever.rest_in_notch
             && let Some(notch) = c.setting.nearest_notch(&lever.notches, c.value)
         {
@@ -215,14 +258,14 @@ impl ControlSet {
         };
     }
 
-    /// The first update: controls nobody has touched head for their default.
+    /// The first update: every control with a lever heads for where it starts, even if it is
+    /// there already, so that the scripts hear of it.
     fn start_new(&mut self) {
         for c in &mut self.controls {
-            if std::mem::take(&mut c.new) {
-                let default = c.setting.limit(c.setting.default);
-                if default != c.value && c.target.is_none() {
-                    c.target = Some(default);
-                }
+            if let Some(start) = c.start.take()
+                && !c.setting.levers.is_empty()
+            {
+                c.target = Some(start);
             }
         }
     }
@@ -230,20 +273,9 @@ impl ControlSet {
     /// Moves every moving lever for `seconds` (rule 4). The step is capped at [`MAX_STEP`].
     pub fn update(&mut self, seconds: f64) {
         self.start_new();
-        let seconds = seconds.clamp(0.0, MAX_STEP) as f32;
-        let level = self.level;
         for c in &mut self.controls {
-            let Some(target) = c.target else { continue };
-            let goal = c.setting.limit(target);
-            let speed = c.setting.lever_for(level).map_or(0.0, |l| l.speed);
-            let step = speed * seconds;
-            c.value = if speed <= 0.0 || (goal - c.value).abs() <= step {
-                goal
-            } else {
-                c.value + step * (goal - c.value).signum()
-            };
-            if c.value == goal {
-                c.target = None;
+            if let Some(&value) = c.steps(seconds).last() {
+                c.value = value;
             }
         }
     }
@@ -251,25 +283,17 @@ impl ControlSet {
     /// Like [`update`](Self::update), but nothing is applied: returns what each moving lever
     /// would become, so a script can see it in `OnControlValueChange` and apply it itself
     /// (spec rules 6 and 7). The movement ends when the value reaches its goal, whoever applies it.
+    /// Each lever a control has moves it on; one without never gets anywhere.
     pub fn propose(&mut self, seconds: f64) -> Vec<(String, f32)> {
         self.start_new();
-        let seconds = seconds.clamp(0.0, MAX_STEP) as f32;
-        let level = self.level;
         let mut out = Vec::new();
         for c in &mut self.controls {
-            let Some(target) = c.target else { continue };
-            let goal = c.setting.limit(target);
-            let speed = c.setting.lever_for(level).map_or(0.0, |l| l.speed);
-            let step = speed * seconds;
-            let next = if speed <= 0.0 || (goal - c.value).abs() <= step {
-                goal
-            } else {
-                c.value + step * (goal - c.value).signum()
-            };
-            if next == goal {
-                c.target = None;
-            }
-            out.push((c.setting.name.clone(), next));
+            let steps = c.steps(seconds);
+            out.extend(
+                steps
+                    .into_iter()
+                    .map(|value| (c.setting.name.clone(), value)),
+            );
         }
         out
     }
@@ -282,6 +306,55 @@ impl ControlSet {
         }
     }
 
+    /// The controls of a saved game in order: the name, the value, and whether the scripts hear
+    /// of it, which they do of those with a lever that is at rest (spec: `save-load.md`).
+    pub fn restored(&self) -> Vec<(String, f32, bool)> {
+        let mut out: Vec<(String, f32, bool)> = Vec::new();
+        for c in &self.controls {
+            // Of two with one name, only the first can be reached.
+            if out.iter().all(|(name, ..)| *name != c.setting.name) {
+                let told = c.target.is_none() && !c.setting.levers.is_empty();
+                out.push((c.setting.name.clone(), c.value, told));
+            }
+        }
+        out
+    }
+
+    /// Saves where every control is, or puts them back, by their names.
+    pub fn keep(&mut self, archive: &mut Archive) {
+        #[derive(Default)]
+        struct Kept {
+            name: String,
+            value: f32,
+            target: Option<f32>,
+            start: Option<f32>,
+        }
+        let kept = self.controls.iter().map(|control| Kept {
+            name: control.setting.name.clone(),
+            value: control.value,
+            target: control.target,
+            start: control.start,
+        });
+        let mut kept: Vec<_> = kept.collect();
+        archive.list("controls", &mut kept, Kept::default, |archive, kept| {
+            archive.value("name", &mut kept.name);
+            archive.value("value", &mut kept.value);
+            archive.value("target", &mut kept.target);
+            archive.value("start", &mut kept.start);
+        });
+        let mut left: Vec<_> = self.controls.iter_mut().collect();
+        for kept in kept {
+            let at = left.iter().position(|own| own.setting.name == kept.name);
+            // The vehicle may have changed since.
+            let Some(control) = at.map(|at| left.remove(at)) else {
+                continue;
+            };
+            control.value = control.setting.limit(kept.value);
+            control.target = kept.target;
+            control.start = kept.start;
+        }
+    }
+
     /// Whether a lever is on its way somewhere.
     pub fn moving(&self, name: &str) -> bool {
         self.find(name).is_some_and(|c| c.target.is_some())
@@ -289,231 +362,4 @@ impl ControlSet {
 }
 
 #[cfg(test)]
-mod tests {
-    fn named(name: &str, min: f32, max: f32, notches: &[(&str, f32)]) -> Setting {
-        let mut setting = Setting::new(name, min, max, min);
-        setting.identifiers = notches.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect();
-        setting
-    }
-
-    #[test]
-    fn a_new_control_runs_in_to_its_default() {
-        let mut slow = Setting::new("Lamp", 0.0, 1.0, 1.0);
-        slow.levers.clear();
-        let mut set = ControlSet::new(vec![slow, Setting::new("Other", 0.0, 1.0, 0.5)]);
-        // Starts at 0 and nothing moves until the first update.
-        assert_eq!(set.value("Lamp"), Some(0.0));
-        assert!(!set.moving("Lamp"));
-        let proposed = set.propose(0.01);
-        assert!(proposed.iter().any(|(name, _)| name == "Lamp"));
-        // A control set before the first update is left alone.
-        let mut set = ControlSet::new(vec![Setting::new("Other", 0.0, 1.0, 0.5)]);
-        set.set_value("Other", 0.0);
-        set.update(1.0);
-        assert_eq!(set.value("Other"), Some(0.0));
-    }
-
-    #[test]
-    fn apply_clamps_and_leaves_the_movement_alone() {
-        let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 1.0, 0.0)]);
-        set.set_target("A", 1.0);
-        set.apply("A", 7.0);
-        assert_eq!(set.value("A"), Some(1.0));
-        assert!(set.moving("A"));
-        set.apply("A", -0.5);
-        assert_eq!(set.value("A"), Some(0.0));
-        assert_eq!(set.target("A"), Some(1.0));
-    }
-
-    #[test]
-    fn regulator_is_value_over_maximum() {
-        let mut set = ControlSet::new(vec![Setting::new("Regulator", 0.0, 2.0, 0.0)]);
-        set.set_value("Regulator", 0.5);
-        assert_eq!(set.throttle_fraction(), 0.25);
-        let mut set = ControlSet::new(vec![Setting::new("Regulator", -1.0, 1.0, -1.0)]);
-        set.set_value("Regulator", -0.5);
-        assert_eq!(set.throttle_fraction(), 0.0);
-    }
-
-    #[test]
-    fn a_combined_lever_alone_gives_no_power() {
-        // Only a script turns `ThrottleAndBrake` into `Regulator`.
-        let mut set = ControlSet::new(vec![Setting::new("ThrottleAndBrake", 0.0, 1.0, 0.0)]);
-        set.set_value("ThrottleAndBrake", 1.0);
-        assert_eq!(set.throttle_fraction(), 0.0);
-    }
-
-    #[test]
-    fn combined_throttle_brake_reads_its_throttle_notch() {
-        let lever = named(
-            "CombinedThrottleBrake",
-            0.0,
-            1.0,
-            &[("Apply", 0.0), ("Release", 0.4), ("Throttle", 0.5)],
-        );
-        let mut set = ControlSet::new(vec![lever]);
-        // The last notch runs from 0.5 to the maximum 1: a quarter of the way through is 0.625.
-        set.set_value("CombinedThrottleBrake", 0.625);
-        assert_eq!(set.throttle_fraction(), 0.75);
-        set.set_value("CombinedThrottleBrake", 0.25);
-        assert_eq!(set.throttle_fraction(), 0.0);
-    }
-
-    #[test]
-    fn asking_for_power_sets_the_throttle_notch_target() {
-        let lever = named(
-            "CombinedThrottleBrake",
-            0.0,
-            1.0,
-            &[("Apply", 0.0), ("Throttle", 0.5)],
-        );
-        let mut set = ControlSet::new(vec![lever]);
-        assert!(set.set_combined_throttle(0.75));
-        // 1 - 0.75 = a quarter of the way through the notch: 0.5 + 0.25 * 0.5.
-        assert_eq!(set.target("CombinedThrottleBrake"), Some(0.625));
-        assert!(!ControlSet::new(Vec::new()).set_combined_throttle(1.0));
-    }
-
-    #[test]
-    fn a_value_below_the_first_notch_reads_as_the_last() {
-        let lever = named("C", 0.0, 1.0, &[("A", 0.2), ("B", 0.6)]);
-        assert_eq!(lever.current_notch(0.1).map(|(n, _)| n), Some("B"));
-        let (name, within) = lever.current_notch(0.4).unwrap();
-        assert_eq!(name, "A");
-        assert!((within - 0.5).abs() < 1e-5);
-    }
-
-    use super::*;
-    use crate::setting::tests::class_166;
-    use crate::{Lever, Notches};
-
-    fn lever(speed: f32, notches: Notches, rest: bool, auto: bool) -> Lever {
-        Lever {
-            difficulty: Difficulty::StopGo,
-            speed,
-            notches,
-            rest_in_notch: rest,
-            auto_release: auto,
-        }
-    }
-
-    fn run(set: &mut ControlSet, seconds: f64) {
-        for _ in 0..(seconds * 60.0).round() as usize {
-            set.update(1.0 / 60.0);
-        }
-    }
-
-    #[test]
-    fn reverser_takes_a_second() {
-        // Range -1 to 1, speed 1 (spec rule 5).
-        let mut set = ControlSet::new(vec![
-            Setting::new("Reverser", -1.0, 1.0, 0.0).with_lever(lever(
-                1.0,
-                Notches::None,
-                false,
-                false,
-            )),
-        ]);
-        assert!(set.hold("Reverser", 1.0));
-        run(&mut set, 0.5);
-        assert!((set.value("Reverser").unwrap() - 0.5).abs() < 1e-3);
-        run(&mut set, 0.6);
-        assert_eq!(set.value("Reverser"), Some(1.0));
-        assert!(!set.moving("Reverser"));
-    }
-
-    #[test]
-    fn a_lever_without_notches_stays_where_let_go() {
-        let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 1.0, 0.0).with_lever(lever(
-            1.0,
-            Notches::None,
-            false,
-            false,
-        ))]);
-        set.hold("A", 1.0);
-        run(&mut set, 0.3);
-        set.release("A");
-        run(&mut set, 1.0);
-        assert!((set.value("A").unwrap() - 0.3).abs() < 1e-3);
-    }
-
-    #[test]
-    fn a_notched_lever_settles_in_a_notch() {
-        let mut set = ControlSet::new(vec![class_166()]);
-        set.set_value("ThrottleAndBrake", 0.25);
-        set.hold("ThrottleAndBrake", 1.0);
-        run(&mut set, 0.5); // 0.25 + 0.5 = 0.75 on the way up
-        set.release("ThrottleAndBrake");
-        run(&mut set, 1.0);
-        assert_eq!(set.value("ThrottleAndBrake"), Some(0.75));
-    }
-
-    #[test]
-    fn a_spring_button_goes_back() {
-        let mut set = ControlSet::new(vec![Setting::new("Horn", 0.0, 1.0, 0.0).with_lever(lever(
-            4.0,
-            Notches::None,
-            false,
-            true,
-        ))]);
-        set.hold("Horn", 1.0);
-        run(&mut set, 1.0);
-        assert_eq!(set.value("Horn"), Some(1.0));
-        set.release("Horn");
-        run(&mut set, 1.0);
-        assert_eq!(set.value("Horn"), Some(0.0));
-    }
-
-    #[test]
-    fn speed_zero_jumps() {
-        let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 1.0, 0.0).with_lever(lever(
-            0.0,
-            Notches::None,
-            false,
-            false,
-        ))]);
-        set.hold("A", 1.0);
-        set.update(0.001);
-        assert_eq!(set.value("A"), Some(1.0));
-    }
-
-    #[test]
-    fn a_slow_frame_is_capped() {
-        let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 100.0, 0.0).with_lever(lever(
-            1.0,
-            Notches::None,
-            false,
-            false,
-        ))]);
-        set.hold("A", 1.0);
-        set.update(5.0);
-        assert!((set.value("A").unwrap() - 1.0 / 15.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn values_are_limited_and_unknown_names_are_quiet() {
-        let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 1.0, 5.0)]);
-        assert_eq!(set.value("A"), Some(0.0));
-        set.update(1.0);
-        assert_eq!(set.value("A"), Some(1.0));
-        set.set_value("A", -3.0);
-        assert_eq!(set.value("A"), Some(0.0));
-        set.set_value("Nope", 1.0);
-        assert_eq!(set.value("Nope"), None);
-        assert!(!set.hold("A", 1.0), "no lever, so the player cannot use it");
-    }
-
-    #[test]
-    fn a_target_beyond_the_range_ends_at_the_limit() {
-        let mut set = ControlSet::new(vec![Setting::new("A", 0.0, 1.0, 0.0).with_lever(lever(
-            1.0,
-            Notches::None,
-            false,
-            false,
-        ))]);
-        set.set_target("A", 3.0);
-        run(&mut set, 2.0);
-        assert_eq!(set.value("A"), Some(1.0));
-        assert!(!set.moving("A"));
-    }
-}
+mod tests;

@@ -96,6 +96,7 @@ fn main() {
                     length: LENGTH,
                     trail: &trail,
                     speed: SPEED,
+                    class: 0,
                 },
             );
             sim.frame(STEP);

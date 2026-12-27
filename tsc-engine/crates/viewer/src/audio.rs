@@ -20,12 +20,18 @@ use world::{BlueprintId, BogieBlueprint, Guid, ObjectBlueprint, SoundPlace, Vehi
 use crate::consist_sound::{Joints, TrackEnd, along, choose, ease_curvature};
 use crate::placed_sound::{Cycle, PlacedSounds};
 
-/// Reads samples from the game's `Assets`.
+mod dialogue;
+
+/// Reads samples from the game's `Assets`, or from any file by its whole path.
 struct Disk(Arc<Library>);
 
 impl SampleSource for Disk {
     fn load(&self, path: &str) -> Option<Arc<Sample>> {
-        let bytes = self.0.read(&path.replace('\\', "/"))?.ok()?;
+        let bytes = if Path::new(path).is_absolute() {
+            assets::read_file(Path::new(path)).ok()?
+        } else {
+            self.0.read(&path.replace('\\', "/"))?.ok()?
+        };
         sound::decode(&bytes).ok().map(Arc::new)
     }
 }
@@ -208,6 +214,8 @@ pub struct Audio {
     placed: PlacedSounds,
     /// Their sound control files read so far.
     placed_controls: BTreeMap<String, Option<Arc<ProxyControl>>>,
+    /// What the scenario's script plays.
+    dialogue: Vec<dialogue::Line>,
     bogie_places: Vec<f32>,
     joints: Joints,
     under: Under,
@@ -290,6 +298,7 @@ impl Audio {
             joint: None,
             placed: PlacedSounds::default(),
             placed_controls: BTreeMap::new(),
+            dialogue: Vec::new(),
             joints: Joints::default(),
             under: Under::default(),
             speed: 0.0,
@@ -452,7 +461,7 @@ impl Audio {
     }
 
     /// Brings the sound up to date with the train as it is heard from the camera, and sends it
-    /// out. `cab` is the vehicle whose cab the camera is in, and `vehicles` are front to back,
+    /// out. `cab` is the vehicle whose cab or carriage the camera is in, and `vehicles` are front to back,
     /// each with its right, up and forward in the world.
     pub fn listen(
         &mut self,

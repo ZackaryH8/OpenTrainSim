@@ -122,6 +122,7 @@ impl EngineSimBlueprint {
                 anti_slip_pressure: system
                     .find_f32("AntiSlipBrakeCylinderPressure")
                     .unwrap_or(0.0),
+                fuel: read_fuel_use(system),
                 air_system: system
                     .find("AirSystem")
                     .and_then(|air| {
@@ -132,5 +133,16 @@ impl EngineSimBlueprint {
                 script: read_script(simulation),
             })
         })
+    }
+}
+
+fn read_fuel_use(system: View) -> FuelUse {
+    let number = |field| system.find_f32(field).unwrap_or_default();
+    let unit = system.objects("PowerUnit").next();
+    let rpm = |field| unit.and_then(|unit| unit.find_f32(field));
+    FuelUse {
+        most: number("DieselUsedPerHourAtMaxPower"),
+        least: number("DieselUsedPerHourAtIdle"),
+        rpm: ["IdleRpm", "MaxRpm"].map(|field| rpm(field).unwrap_or_default()),
     }
 }

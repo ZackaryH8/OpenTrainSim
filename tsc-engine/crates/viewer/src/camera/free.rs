@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 use glam::{DVec3, Vec3};
 use render::Camera;
 
-use super::{BASE_FOV, Held, Lens, Scene, smooth};
+use super::{BASE_FOV, Held, Lens, Scene, angles, smooth};
 
 /// `MinSpeed` to `MaxSpeed` of `EditCamera001`, metres per second, as the height above the
 /// terrain goes from `MinSpeedAltitude` to `MaxSpeedAltitude`.
@@ -44,6 +44,19 @@ impl Free {
             shown_pitch: -camera.pitch,
             ..Self::default()
         };
+    }
+
+    /// Goes somewhere else, looking the way it did.
+    pub fn move_to(&mut self, position: DVec3) {
+        self.position = position;
+    }
+
+    /// Looks at a point at once, and stops.
+    pub fn turn_to(&mut self, point: DVec3) {
+        let (yaw, pitch) = angles((point - self.position).as_vec3());
+        (self.yaw, self.pitch) = (yaw, -pitch);
+        (self.shown_yaw, self.shown_pitch) = (yaw, -pitch);
+        self.velocity = [Vec3::ZERO; 2];
     }
 
     pub fn look(&mut self, x: f32, y: f32) {

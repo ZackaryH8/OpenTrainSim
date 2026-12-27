@@ -66,7 +66,9 @@ Settings of each control, from the vehicle blueprint:
 Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlStop`, vtable +216 / +232, call `cEngineSimCabControls::StopControl`; the three controllers `cEngineSimController_StopGo` / `_Intermediate` / `_Expert` share one `cEngineSimController::StopControl`): on a stop action the notch chooser `cEngineSimCabControls::GetCurrentNotch` answers "no notch rule" (the lever stops where it is, rule 10), "no notch found" (a spring-back element then sends the target to the minimum, rule 11, else the lever stops), or a notch value, which becomes the target (rules 9, 4). Evenly spaced notches use `k = floor(p·(N-1) + 0.5)`. The listed-notch scan walks the list in order and keeps the earlier notch on a tie.
 
 11a. `ToggleControl` (vtable +240, `cControlContainer::ToggleControl`): the target becomes the maximum if the stored target equals the minimum, otherwise the minimum. A control that is idle has its value as target (rule 3a), so on a switch at 0 of 0..1 it goes to 1, and a 3-position switch standing at 1 of 0..2 goes to 0.
-3a. (Related to rule 3.) The container's update (0x180ba9f70) sets every control's target to its default once, with the movement flag raised, so a new control moves to its default. After that, each update copies the value into the target of every idle control (one with no movement and no active link) before stepping it. `SetControlValue` leaves the target alone until that update.
+3a. (Related to rule 3.) The container's first update (0x180ba9f70) sets every control's target to its default, with the movement flag raised, whatever scripts did before, so a new control moves to its default.
+   **Only controls with a cab element of a lever kind ever move** (levers, notched levers, push buttons, two- and three-way switches, multi-reference levers, geometry inputs): the
+   step runs once for each such element, so a control without one keeps its value and its raised flag, and its script is never told. After that, each update copies the value into the target of every idle control (one with no movement and no active link) before stepping it. `SetControlValue` leaves the target alone until that update.
 
 ### Linked levers
 12. A lever can drive other controls. Each link has a source range and an output range. Inside the
@@ -90,7 +92,8 @@ Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlSto
     `GetControlMaximum` return nothing (nil in Lua), and the functions that set something do nothing.
     None raises an error (*static*).
 17. `SetControlTargetValue` starts a movement as in rule 4, so `OnControlValueChange` is called on the way.
-    The target itself is not limited (*static*).
+    The target itself is not limited (*static*): the value stops at the end of its range, and as it never gets to the target the
+    script is told in every frame.
 
 ## Timing
 - Lever movement happens once per frame, after the scripts' `Update`.
@@ -98,7 +101,7 @@ Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlSto
 - In a new scenario each control that has a lever, button or gauge in the cab starts at 0 and moves to its
   default as in rule 4 (Class 166: `ThrottleAndBrake` to 0.25, `SimpleChangeDirection` to 1, both as in
   its data). A control with `s = 1` and default 1 takes 1 s.
-- After a resumed save, each of those controls is reported once with its saved value, with no movement.
+- After a resumed save, each of those controls is reported once with its saved value, with no movement; one that was moving goes on. The order: [save-load.md](save-load.md), rule 4.
 
 ## Edge cases
 - A slow frame moves levers by at most `s/15`.
@@ -123,7 +126,7 @@ Checks for an implementation (Class 166, `s = 1`, notches 0, 0.08, 0.18, 0.25, 0
 | `cControlContainer::DecreaseControlStart` / `DecreaseControlStop` | 0x180bac710 / 0x180bac7f0 | vtable +224 / +232; the same with the minimum |
 | `cControlContainer::ToggleControl` | 0x180bac8c0 | vtable +240, rule 11a |
 | `cControlContainer::cChildControl::SetTarget` | 0x180bb2510 | target = value, flag raised |
-| `cControlContainer::cChildControl::Advance` | 0x180bb2720 | value steps towards the target by `s·dt` (rule 4) |
+| `cControlContainer::cChildControl::Advance`, `StepLever` | 0x180bb2720, 0x180bb30a0 | value steps towards the target by `s·dt` (rule 4), once per element that has the lever interface (0x18171C770) |
 | container update | 0x180ba9f70 | rule 3a |
 | `cEngineSimCabControls::StopControl` / `GetCurrentNotch` | 0x180c41c20 / 0x180c41c50 | stop actions, notch chooser (rules 9-11) |
 | `cEngineSimController::StopControl` | 0x180c40da0 | shared by the StopGo, Intermediate and Expert controllers |

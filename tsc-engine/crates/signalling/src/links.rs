@@ -209,6 +209,7 @@ mod tests {
             properties: Vec::new(),
             curves: Vec::new(),
             superelevated: false,
+            one_way: None,
         }
     }
 

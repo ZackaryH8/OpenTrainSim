@@ -706,6 +706,11 @@ impl GpuModel {
         }
     }
 
+    /// The first node with this name.
+    pub fn find_node(&self, name: &str) -> Option<usize> {
+        self.matching(name).next().map(|(index, _)| index)
+    }
+
     /// Whether the model has a node with this name.
     pub fn has_node(&self, name: &str) -> bool {
         self.matching(name).next().is_some()

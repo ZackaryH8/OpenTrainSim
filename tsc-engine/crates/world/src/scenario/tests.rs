@@ -281,3 +281,51 @@ fn spawn_offsets() {
     assert_eq!(point("eSpawnPointOffsetBack").front_ahead(84.0), 84.0);
     assert_eq!(point("").front_ahead(84.0), 0.0);
 }
+
+#[test]
+fn a_rolling_start() {
+    let engine = |flipped: u8, speed: f32| {
+        entity(&format!(
+            r#"<cEngine><UniqueNumber>1</UniqueNumber><Flipped d:type="bool">{flipped}</Flipped>
+            <TotalMass d:type="sFloat32">40</TotalMass><Speed d:type="sFloat32">{speed}</Speed>
+            </cEngine>"#
+        ))
+    };
+    let control = |value: f32, target: f32, moving: u8| {
+        format!(
+            r#"<cControlContainer-cChildControl>
+            <CurrentValue d:type="sFloat32">{value}</CurrentValue>
+            <Target d:type="sFloat32">{target}</Target>
+            <Animating d:type="bool">{moving}</Animating></cControlContainer-cChildControl>"#
+        )
+    };
+    let file = |controls: &str| {
+        let ns = "http://www.kuju.com/TnT/2003/Delta";
+        format!(
+            r#"<Scenario_1-2 xmlns:d="{ns}"><cConsist><RailVehicles>{}{}</RailVehicles>
+            <CurrentDirection><Network-cDirection><_dir>forwards</_dir></Network-cDirection>
+            </CurrentDirection><DriverEngineIndex d:type="sInt32">1</DriverEngineIndex></cConsist>
+            {controls}<cControlContainer/><cCargoComponent-cCargoComponentSave><Cargo>
+            <cCargo-cCargoSave><Level d:type="sFloat32">1029.5</Level></cCargo-cCargoSave></Cargo>
+            </cCargoComponent-cCargoComponentSave><cCameraManager/></Scenario_1-2>"#,
+            engine(0, -18.5),
+            engine(1, 18.5),
+        )
+    };
+    let controls = format!(
+        "<cControlContainer/>{}{}",
+        control(0.5, 0.25, 0),
+        control(0.5, 1.0, 1)
+    );
+    let start = RollingStart::read(file(&controls).as_bytes()).unwrap();
+    // The second vehicle leads, with the driver in it.
+    assert_eq!(start.consist.driven_vehicle(), Some(1));
+    assert_eq!(start.speeds().collect::<Vec<_>>(), [-18.5, -18.5]);
+    let saved = |value, target| SavedControl { value, target };
+    let first = vec![saved(0.5, None), saved(0.5, Some(1.0))];
+    assert_eq!(start.controls, [first, vec![]]);
+    assert_eq!(start.cargo, [[1029.5]]);
+    // Neither a control of no vehicle nor an empty file is a rolling start.
+    assert!(RollingStart::read(file(&control(0.0, 0.0, 0)).as_bytes()).is_err());
+    assert!(RollingStart::read(b"").is_err());
+}

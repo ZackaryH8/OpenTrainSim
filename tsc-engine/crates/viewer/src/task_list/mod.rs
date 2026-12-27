@@ -26,12 +26,14 @@ const LOOK: f64 = 0.25;
 const BRIEFING_STEP: f32 = 34.0;
 
 /// What the scenario says of itself.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct About<'a> {
     pub name: &'a str,
     pub briefing: &'a [String],
     /// Seconds since midnight.
     pub start: f64,
+    /// The messages that can be played again, oldest first.
+    pub messages: Vec<String>,
 }
 
 /// What a button does.
@@ -85,6 +87,8 @@ pub enum Reply {
     /// Show this target as the next stop: its instruction, and which of its targets.
     Pick((usize, usize)),
     Do(Action),
+    /// Play one of the kept messages again.
+    Play(usize),
 }
 
 /// What the pointer can be on.
@@ -96,6 +100,7 @@ enum Part {
     Briefing,
     List,
     Row(usize),
+    Message(usize),
     Up,
     Down,
     /// The bar the list is scrolled by.
@@ -295,6 +300,7 @@ impl TaskList {
                 self.wait = 0.0;
                 return Some(Reply::Do(offer.action));
             }
+            Part::Message(at) => return Some(Reply::Play(at)),
             Part::Up => self.step(-1),
             Part::Down => self.step(1),
             Part::Bar => {
@@ -314,7 +320,9 @@ impl TaskList {
     pub fn wheel(&mut self, notches: f32) {
         match self.part() {
             Some(Part::Briefing) => self.briefing.by(-notches * BRIEFING_STEP * self.scale),
-            Some(Part::List | Part::Row(_) | Part::Up | Part::Down | Part::Bar) => {
+            Some(
+                Part::List | Part::Row(_) | Part::Message(_) | Part::Up | Part::Down | Part::Bar,
+            ) => {
                 self.step(if notches > 0.0 { -1 } else { 1 });
             }
             _ => {}

@@ -20,13 +20,17 @@ Subsystem: (tbd)
 | 1 | number | - | 1 if found, otherwise 0 (0 traced) |
 
 ## Behaviour
-For a named object, only the free camera looks at it.
+Looks for a named object of the scenario first, then for a rail vehicle with that number.
+
+- Free camera: turns to it at once, and stops moving. It does not follow it.
+- External camera: takes it as its target.
+- Any other camera: nothing happens.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+The result only says whether it was found, not whether the camera turned.
 
 ## Evidence
 Confidence: doc
@@ -35,4 +39,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by CameraManager (S02 captures).
 
 ## Open questions
-- Only a few calls traced.
+- None.

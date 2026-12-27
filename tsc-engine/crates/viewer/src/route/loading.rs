@@ -36,7 +36,11 @@ pub(super) fn read_views(library: &Library, path: &Path) -> Views {
         // Without the inside of the vehicle there is nothing to sit in.
         passenger: file(&blueprint.passenger_camera)
             .filter(|_| interior.is_some())
-            .and_then(|bytes| CabCamera::read(&bytes).ok())
+            .and_then(|bytes| {
+                CabCamera::read(&bytes)
+                    .inspect_err(|error| eprintln!("the passenger camera: {error}"))
+                    .ok()
+            })
             .map(|camera| camera.shifted(blueprint.collision_centre_x)),
         interior,
         head_out: file(&blueprint.head_out_camera)
@@ -67,11 +71,14 @@ pub(super) fn read_rules(properties: &Properties, library: &Library) -> Rules {
     rules
 }
 
+/// How a scenario sets the points, and the state of each in a saved game.
+pub(super) type PointsSaved<'a> = (&'a [JunctionSave], &'a [u8]);
+
 /// The track as the train needs it.
 pub(super) fn read_track(
     route: &Route,
     library: &Arc<Library>,
-    saves: &[JunctionSave],
+    (saves, states): PointsSaved<'_>,
 ) -> Result<(
     TrackGraph,
     Shapes,
@@ -89,11 +96,14 @@ pub(super) fn read_track(
         curves.extend(route.track_curves(tile)?);
     }
     graph.apply_saves(&network, &curves, saves);
+    for (junction, &state) in states.iter().enumerate() {
+        graph.set_state(junction, state);
+    }
     let mut signals = signalling::read_setups(&network, library, |_, _| None);
     let motors = network
         .junctions
         .iter()
-        .map(|j| j.transition_time)
+        .map(|j| (j.manual, j.transition_time))
         .collect();
     let shapes: Shapes = network
         .ribbons

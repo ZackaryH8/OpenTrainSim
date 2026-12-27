@@ -242,7 +242,11 @@ impl CabCamera {
                 let glides = |field| position.find_text(field) == Some("eTrue");
                 viewpoints.push(Viewpoint {
                     offset: vector(position, "CameraOffset")?,
-                    direction: looking(position, "CameraDirection")?,
+                    // The Class 156's passenger camera names this field wrongly.
+                    direction: match position.find("CameraDirection") {
+                        Some(_) => looking(position, "CameraDirection")?,
+                        None => [0.0, 0.0, 1.0],
+                    },
                     turn: [
                         number("HorizontalDirectionalFreedom", 0.0),
                         number("VerticalDirectionalFreedom", 0.0),

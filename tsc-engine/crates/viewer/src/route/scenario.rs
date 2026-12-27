@@ -1,7 +1,11 @@
-//! Running a scenario on the route: its tasks, messages and doors.
+//! Starting a scenario on the route, and what it shows over the drive.
 
+use world::TransferPoint;
+
+use super::running::{Loader, Spot, touches};
 use super::*;
-use crate::marshalling;
+use crate::career::Career;
+use crate::timetable::{Marker, Setting};
 
 impl RouteView {
     /// Takes the time of day, season, weather and points of the scenario in `folder`.
@@ -12,7 +16,14 @@ impl RouteView {
         weather: Option<&str>,
     ) -> Result<()> {
         let scenario = world::Scenario::open(folder)?;
-        let player = scenario.player().cloned();
+        for tile in self.source.add_scenery(&scenario) {
+            // Read again with what the scenario has there.
+            self.scenery_tiles.remove(&tile);
+            self.chosen_at = None;
+        }
+        let rolling = scenario.rolling.as_ref();
+        let rolling = rolling.map(|rolling| &rolling.consist);
+        let player = rolling.or(scenario.player()).cloned();
         let is_player = |consist: &Consist| {
             let own = scenario.player();
             own.is_some_and(|own| std::ptr::eq(own, consist))
@@ -25,6 +36,10 @@ impl RouteView {
             .filter(|consist| consist.front.is_some() && !consist.vehicles.is_empty())
             .cloned()
             .collect();
+        let places = scenario.places().unwrap_or_else(|error| {
+            eprintln!("the scenario's named objects: {error}");
+            HashMap::new()
+        });
         let mut properties = scenario.properties;
         if let Some(season) = season {
             season.clone_into(&mut properties.season);
@@ -39,19 +54,24 @@ impl RouteView {
         }
         self.midnight_offset = f64::from(properties.start_time) - self.clock;
         self.surroundings.start_scenario(&self.library, &properties);
-        let words = Words::open(self.source.route.folder(), folder);
+        let words = Words::open(self.game_folder(), self.source.route.folder(), folder);
+        let is_career = properties.class == "eCareerScenarioClass";
         self.scenario = Some(Started {
             name: properties.name.any().to_owned(),
             briefing: words.paragraphs(properties.briefing.any()),
             start: f64::from(properties.start_time),
-            career: properties.class == "eCareerScenarioClass",
+            career: is_career.then(|| properties.career_rules.unwrap_or_default()),
             free_roam: properties.class == "eFreeRoamScenarioClass",
             folder: folder.to_owned(),
             junctions: scenario.junctions,
+            states: Vec::new(),
             player,
+            rolling: scenario.rolling,
             others,
             added: scenario.network.added,
-            words,
+            words: Rc::new(words),
+            places,
+            began: self.clock,
         });
         Ok(())
     }
@@ -70,156 +90,93 @@ impl RouteView {
         trains.collect()
     }
 
-    /// The timetable of the driver of `consist` and where its places are.
-    pub(super) fn task_of(&self, consist: &Consist) -> Option<Task> {
-        let driver = consist.driver.as_ref()?;
-        let train = self.train.as_ref()?;
-        let added = self.scenario.iter().flat_map(|scenario| &scenario.added);
-        let properties = train
-            .properties
-            .iter()
-            .flat_map(|(ribbon, list)| list.iter().map(move |property| (ribbon, property)))
-            .chain(added.map(|(ribbon, property)| (ribbon, property)));
-        let mut markers = Markers::new();
-        let mut waits = HashMap::new();
-        let mut platforms = Vec::new();
-        for (ribbon, property) in properties {
-            if let PropertyKind::Item {
-                label: Some(label),
-                entity,
-                wait_time,
-                ..
-            } = &property.kind
-            {
-                let (from, to) = (property.from, property.to);
-                markers.entry(label.clone()).or_default().push((
-                    *ribbon,
-                    from.min(to),
-                    from.max(to),
-                ));
-                if *wait_time > 0 {
-                    waits.insert(label.clone(), *wait_time);
-                }
-                let is_platform = entity.blueprint.as_ref().is_some_and(|id| {
-                    id.path
-                        .to_ascii_lowercase()
-                        .ends_with("platform marker.xml")
-                });
-                if let (true, Some(placement)) = (is_platform, entity.placement) {
-                    platforms.push(Platform {
-                        ribbon: *ribbon,
-                        from: from.min(to),
-                        to: from.max(to),
-                        at: placement.position.metres(),
-                    });
-                }
-            }
-        }
-        let mut instructions = driver.instructions.clone();
-        for instruction in &mut instructions {
-            instruction.targets.retain(|target| {
-                let known = markers.contains_key(&target.entity);
-                if !known {
-                    eprintln!("the route has no marker {:?}; left out", target.entity);
-                }
-                known
-            });
-        }
-        Some(Task {
-            timetable: Timetable::new(&instructions, waits),
-            markers,
-            platforms,
-            picked: None,
-        })
-    }
-
-    /// Moves the timetable on and takes the messages of the scripts.
-    pub(super) fn run_scenario(&mut self, seconds: f64) {
-        let Some(scenario) = &self.scenario else {
+    /// Gives the driver of `consist` what they have to do, tells the scenario's script what it can
+    /// ask about and starts it.
+    pub(super) fn begin(&mut self, consist: Option<&Consist>) {
+        self.task = consist.and_then(|consist| self.task_of(consist));
+        let (Some(scenario), Some(train)) = (&mut self.scenario, &mut self.train) else {
             return;
         };
-        let Some(train) = &mut self.train else {
-            return;
-        };
-        let outcomes = match &mut self.task {
-            Some(task) => {
-                let spans = train.stock.spans(train.rails());
-                let stopped = train.signed_speed().abs() < 0.1;
-                let markers = &task.markers;
-                let on = |name: &str| {
-                    markers.get(name).is_some_and(|marker| {
-                        marker.iter().any(|&(ribbon, from, to)| {
-                            spans
-                                .iter()
-                                .any(|&(r, a, b)| r == ribbon && a <= to && b >= from)
-                        })
-                    })
-                };
-                let doors_open = train.drive.as_ref().and_then(Drive::doors_open);
-                let shunts = task.timetable.is_shunting();
-                let rakes = if shunts { train.rakes() } else { Vec::new() };
-                let coupled = |target: &world::Target, done: &[&world::Target]| {
-                    marshalling::progress(target, done, &rakes, |rake| {
-                        let marker = markers.get(&target.entity);
-                        marker.map_or(0, |marker| train.vehicles_on(rake, marker))
-                    })
-                };
-                task.timetable.update(
-                    seconds,
-                    &Observation {
-                        stopped,
-                        on: &on,
-                        doors_open,
-                        coupled: &coupled,
-                    },
-                )
-            }
-            None => Vec::new(),
-        };
+        scenario.began = self.clock;
+        if let Some(driver) = consist.and_then(|consist| consist.driver.as_ref()) {
+            driver.service.any().clone_into(&mut train.stock.service);
+        }
         let Some(drive) = &mut train.drive else {
             return;
         };
-        for outcome in outcomes {
-            match outcome {
-                Outcome::Event(name) => drive.raise_event(&name),
-                Outcome::Message(text) => {
-                    let mut popup = scenario.words.popup("", text.any());
-                    popup.left = Some(8.0);
-                    self.popups.push(popup);
-                }
-            }
+        let state = drive.scenario();
+        let mut state = state.borrow_mut();
+        state.places = scenario.places.keys().cloned().collect();
+        let words = scenario.words.clone();
+        state.localise = Some(Box::new(move |key| words.look_up(key)));
+        if let Some(task) = &self.task {
+            let markers = task.markers.clone();
+            let trains = train.whereabouts.clone();
+            state.is_there = Some(Box::new(move |service, place| {
+                let trains = trains.borrow();
+                let mut trains = trains.iter().filter(|(name, _)| name == service);
+                let marker = markers.get(place);
+                marker.is_some_and(|marker| trains.any(|(_, spans)| touches(spans, marker)))
+            }));
         }
-        for message in drive.take_messages() {
-            let mut popup = scenario.words.popup(&message.title, &message.text);
-            popup.left = (message.seconds > 0.0).then(|| f64::from(message.seconds));
-            popup.pause = message.pause;
-            popup.alert = message.kind == MessageKind::Alert;
-            popup.event = message.event;
-            self.popups.push(popup);
-        }
+        drop(state);
+        drive.load_scenario_script(&scenario.folder);
     }
 
-    /// The game's door key: opens the doors on the side of the platform the train is at, or shuts
-    /// any that are open.
-    pub fn toggle_doors(&mut self) {
-        let Some(train) = &mut self.train else {
-            return;
-        };
-        let spans = train.stock.spans(train.rails());
-        let platforms: Vec<[f64; 2]> = self
-            .task
-            .iter()
-            .flat_map(|task| &task.platforms)
-            .filter(|platform| {
-                spans.iter().any(|&(r, a, b)| {
-                    r == platform.ribbon && a <= platform.to && b >= platform.from
-                })
-            })
-            .map(|platform| platform.at)
-            .collect();
-        if let Some(drive) = &mut train.drive {
-            drive.toggle_doors(&platforms);
+    /// The timetable of the driver of `consist` and where its places are.
+    fn task_of(&self, consist: &Consist) -> Option<Task> {
+        let driver = consist.driver.as_ref()?;
+        let train = self.train.as_ref()?;
+        let scenario = self.scenario.as_ref()?;
+        let properties = train.properties.iter();
+        let properties = properties
+            .flat_map(|(ribbon, list)| list.iter().map(move |property| (ribbon, property)))
+            .chain(
+                scenario
+                    .added
+                    .iter()
+                    .map(|(ribbon, property)| (ribbon, property)),
+            );
+        let mut places = Trackway::default();
+        for (ribbon, property) in properties {
+            places.add(*ribbon, property, &self.library);
         }
+        let mut instructions = driver.instructions.clone();
+        let mut order = Vec::new();
+        let mut count = 0;
+        for instruction in &mut instructions {
+            let active = instruction.active;
+            instruction.targets.retain(|target| {
+                let known = places.markers.contains_key(&target.entity);
+                if !known {
+                    eprintln!("the route has no marker {:?}; left out", target.entity);
+                }
+                order.push((known && active).then_some(count));
+                count += usize::from(known && active);
+                known
+            });
+        }
+        let setting = Setting {
+            career: scenario.career.is_some(),
+            destination: driver.destination.clone(),
+            markers: places.waits,
+        };
+        Some(Task {
+            timetable: Timetable::new(&instructions, setting),
+            order,
+            markers: Rc::new(places.markers),
+            stopping: places.stopping,
+            boards: places.boards,
+            loaders: places.loaders,
+            career: scenario.career.map(Career::new),
+            vehicles: driver
+                .destination
+                .as_ref()
+                .map_or_else(Vec::new, |target| target.vehicles.clone()),
+            moved_off: false,
+            platforms: places.platforms,
+            picked: None,
+        })
     }
 
     /// The key that closes the message shown. False if there was none.
@@ -256,7 +213,8 @@ impl RouteView {
             && let Some(train) = &self.train
         {
             let doors = train.drive.as_ref().and_then(Drive::door_key);
-            let start = self.scenario.as_ref().map_or(0.0, |of| of.start);
+            let scenario = self.scenario.as_ref();
+            let (start, began) = scenario.map_or((0.0, 0.0), |of| (of.start, of.began));
             let picked = task.picked.filter(|&at| task.timetable.is_pending(at));
             let objective = picked.map_or_else(
                 || task.timetable.objective(doors),
@@ -279,6 +237,10 @@ impl RouteView {
                     scale,
                     beside,
                     &Next {
+                        score: task
+                            .career
+                            .as_ref()
+                            .map(|career| career.report(self.clock - began)),
                         action: objective.action,
                         place: objective.place,
                         doing: objective.doing,
@@ -291,5 +253,79 @@ impl RouteView {
             }
         }
         self.popups.draw(overlay, renderer, size, scale);
+    }
+}
+
+/// What a scenario's tasks need to know of what stands along the track.
+#[derive(Default)]
+struct Trackway {
+    markers: Markers,
+    waits: HashMap<String, Marker>,
+    platforms: Vec<Platform>,
+    stopping: HashMap<String, Vec<Spot>>,
+    boards: Vec<Spot>,
+    loaders: Vec<Loader>,
+    /// What each kind of transfer point does.
+    kinds: HashMap<BlueprintId, Option<TransferPoint>>,
+}
+
+impl Trackway {
+    fn add(&mut self, ribbon: Guid, property: &Property, library: &Library) {
+        let PropertyKind::Item {
+            class,
+            label,
+            entity,
+            wait_time,
+            forward,
+            ..
+        } = &property.kind
+        else {
+            return;
+        };
+        let (from, to) = (
+            property.from.min(property.to),
+            property.from.max(property.to),
+        );
+        let spot = Spot {
+            ribbon,
+            at: property.from,
+            forward: *forward,
+        };
+        match class.as_str() {
+            "WhistleSign" => self.boards.push(spot),
+            "TransferPoint" => {
+                if let Some(id) = &entity.blueprint {
+                    let read = || {
+                        let bytes = library.read_blueprint(&id.provider, &id.product, &id.path)?;
+                        TransferPoint::read(&bytes.ok()?)
+                    };
+                    let kind = self.kinds.entry(id.clone()).or_insert_with(read);
+                    self.loaders
+                        .extend(kind.map(|point| Loader { spot, point }));
+                }
+            }
+            _ => {}
+        }
+        let Some(label) = label else { return };
+        let stretches = self.markers.entry(label.clone()).or_default();
+        stretches.push((ribbon, from, to));
+        if class == "StoppingPoint" {
+            self.stopping.entry(label.clone()).or_default().push(spot);
+        }
+        let kind = marker_kind(entity);
+        // Between several stretches of one marker, the longest wait counts.
+        let marker = self.waits.entry(label.clone()).or_default();
+        marker.wait = marker.wait.max(*wait_time);
+        if class == "TrackMarker" && kind.is_none() {
+            marker.plain_length = Some(to - from);
+        }
+        if let (Some(hud::MarkerKind::Platform), Some(placement)) = (kind, entity.placement) {
+            self.platforms.push(Platform {
+                ribbon,
+                from,
+                to,
+                at: placement.position.metres(),
+            });
+        }
     }
 }

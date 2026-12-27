@@ -6,6 +6,7 @@
 //! the cab, `stock` is what one train is on the track, `shunting` what comes of trains meeting, and
 //! `scenario` runs a scenario's tasks.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -29,6 +30,7 @@ use crate::animate;
 use crate::args::Args;
 use crate::audio::Under;
 use crate::camera::{self, Rig};
+use crate::career::Career;
 use crate::coupler::{self, Couplers};
 use crate::dash;
 use crate::drive::{Drive, Places, Vehicle};
@@ -43,9 +45,9 @@ use crate::route_map::Chart;
 use crate::scenery::{Crowd, Loader, Object, SceneSound, without_copies};
 use crate::signals::{self, Signals};
 use crate::surroundings::Surroundings;
-use crate::timetable::{Observation, Outcome, Timetable};
+use crate::timetable::Timetable;
 use crate::track::{self, Junctions, Piece};
-use crate::track_ahead::Line;
+use crate::track_ahead::{Line, Signs};
 use crate::track_sound::TrackSounds;
 use crate::ui::Ui;
 use crate::work::Workers;
@@ -56,9 +58,14 @@ mod ahead;
 mod build;
 mod cab;
 mod cars;
+mod guide;
 mod loading;
 mod map;
 mod motion;
+mod permission;
+mod requests;
+mod running;
+mod saving;
 mod scenario;
 mod shunting;
 mod signs;
@@ -92,19 +99,27 @@ enum Done {
 struct Started {
     /// For its script.
     folder: std::path::PathBuf,
-    /// A career scenario, in which a signal passed at danger ends it.
-    career: bool,
+    /// How it is scored, if it is a career scenario. A signal passed at danger ends one.
+    career: Option<world::CareerRules>,
     /// A free roam scenario, in which the route map switches all points.
     free_roam: bool,
     /// How it sets the points.
     junctions: Vec<JunctionSave>,
+    /// The state of all of them, in a saved game that goes on.
+    states: Vec<u8>,
     /// The train it has placed for the player.
     player: Option<Consist>,
+    /// What else there is to that train if it starts on the move.
+    rolling: Option<world::RollingStart>,
     /// The other trains it starts with on the track.
     others: Vec<Consist>,
     /// What it adds to the track.
     added: Vec<(Guid, Property)>,
-    words: Words,
+    words: Rc<Words>,
+    /// What its script can name for the camera.
+    places: HashMap<String, world::Place>,
+    /// `RouteView::clock` when it started.
+    began: f64,
     /// Its name, its briefing by paragraphs, and when it starts, seconds since midnight.
     name: String,
     briefing: Vec<String>,
@@ -135,7 +150,20 @@ struct Platform {
 /// What the player is doing in the scenario's own train.
 struct Task {
     timetable: Timetable,
-    markers: Markers,
+    /// For each target of the scenario's file, its place in the timetable.
+    order: Vec<Option<usize>>,
+    markers: Rc<Markers>,
+    /// The points where a train is to stop exactly, by name.
+    stopping: HashMap<String, Vec<running::Spot>>,
+    /// The boards at which the horn has to sound.
+    boards: Vec<running::Spot>,
+    loaders: Vec<running::Loader>,
+    /// The score, in a career scenario.
+    career: Option<Career>,
+    /// The numbers of the vehicles the train has to end with. Empty if that does not matter.
+    vehicles: Vec<String>,
+    /// The train moved while passengers were getting on.
+    moved_off: bool,
     /// Every platform marker of the route.
     platforms: Vec<Platform>,
     /// The target picked in the task list: its instruction, and which of its targets.
@@ -185,6 +213,8 @@ pub struct RouteView {
     /// Of everything and of ambient sounds, 0 to 1.
     volumes: [f32; 2],
     task: Option<Task>,
+    /// Where the player looked from in the saved game that goes on, for the camera to go there.
+    saved_camera: Option<saves::Archive>,
     popups: Popups,
     /// The route shows kilometres.
     metric: bool,
@@ -349,6 +379,7 @@ struct Train {
     speed: f64,
     /// The speed limits where the track has none laid on it.
     rules: Rules,
+    signs: Signs,
     /// The route shows kilometres.
     metric: bool,
     /// The driver's `ServiceClass` is freight (4 to 7): the secondary speed limits apply.
@@ -371,9 +402,14 @@ struct Train {
     signals: Option<Signals>,
     /// What the route map shows of the route.
     chart: Chart,
+    whereabouts: Rc<RefCell<Whereabouts>>,
+    /// The way to where the scenario sends it.
+    guide: guide::Guide,
 }
 
 type Properties = HashMap<Guid, Vec<Property>>;
+/// The stretches of ribbon each train stands on, with its service.
+type Whereabouts = Vec<(String, Vec<(Guid, f32, f32)>)>;
 type Rules = HashMap<BlueprintId, TrackRules>;
 /// Of a junction: whether it is worked by hand, and its own time to move over.
 type Motor = (bool, f32);
@@ -381,8 +417,8 @@ type Motor = (bool, f32);
 /// Metres the train moves before the line is read again for its scripts.
 const LINE_STALE: f32 = 10.0;
 
-/// The signals as the track network has them, and each junction's own time to move.
-type SignalSetups = (signalling::Setups, Vec<f32>);
+/// The signals as the track network has them, and how each junction is worked.
+type SignalSetups = (signalling::Setups, Vec<Motor>);
 
 /// What lies ahead of the train for the HUD.
 struct Ahead {
@@ -482,6 +518,8 @@ struct Source {
     junctions: OnceLock<Junctions>,
     terrain: Cache<Terrain>,
     mixes: Cache<GroundMix>,
+    /// What the scenario has placed besides the route's own scenery.
+    added: Mutex<HashMap<Tile, Vec<Entity>>>,
 }
 
 /// What stands beside the track, by tile, and what each speed sign among it shows.
@@ -525,6 +563,7 @@ impl RouteView {
             junctions: OnceLock::new(),
             terrain: Mutex::default(),
             mixes: Mutex::default(),
+            added: Mutex::default(),
         });
         let workers = {
             let source = source.clone();
@@ -559,6 +598,7 @@ impl RouteView {
             uncoupling: false,
             volumes: [1.0, 0.5],
             task: None,
+            saved_camera: None,
             popups: Popups::default(),
             metric,
             surroundings,
@@ -683,7 +723,9 @@ impl RouteView {
         spawn: &SpawnPoint,
         throttle: f32,
     ) -> Result<()> {
-        self.put(renderer, train, Stand::Spawn(spawn), throttle)
+        self.put(renderer, train, Stand::Spawn(spawn), throttle)?;
+        self.begin(None);
+        Ok(())
     }
 
     /// Drives the train the scenario started has placed for the player.
@@ -695,12 +737,15 @@ impl RouteView {
             .ok_or("the scenario has no train for the player")?;
         let train = fleet::placed(&self.library, &consist)?;
         self.put(renderer, &train, Stand::Placed(&consist), throttle)?;
-        // ASSUMPTION(Q79): in neutral, so that the vehicle's script sees the driver choose a
-        // direction; some give no power for a reverser that was never moved.
+        // The driver finds the levers where the blueprint has them, not ready to go.
         if let Some(drive) = self.drive_mut() {
-            drive.set_control("Reverser", 0.0);
+            drive.leave_reverser();
         }
-        self.task = self.task_of(&consist);
+        self.begin(Some(&consist));
+        let rolling = self.scenario.as_mut().and_then(|own| own.rolling.take());
+        if let (Some(rolling), Some(drive)) = (rolling, self.drive_mut()) {
+            drive.start_rolling(&rolling);
+        }
         Ok(())
     }
 
@@ -716,10 +761,8 @@ impl RouteView {
         self.popups.clear();
         // The scenery is gathered again, so that the new signals can dress theirs.
         self.chosen_at = None;
-        let saves = self
-            .scenario
-            .as_ref()
-            .map_or(&[][..], |scenario| &scenario.junctions);
+        let points = self.scenario.as_ref();
+        let points = points.map(|scenario| (&scenario.junctions[..], &scenario.states[..]));
         let others = self.other_trains();
         self.train = Some(Train::standing(
             &self.source.route,
@@ -728,7 +771,7 @@ impl RouteView {
             train,
             stand,
             &others,
-            saves,
+            points.unwrap_or_default(),
             throttle,
         )?);
         // The route map shows what the scenario puts beside the track too.
@@ -760,8 +803,7 @@ impl RouteView {
         if let Some(scenario) = &self.scenario
             && let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut())
         {
-            drive.career = scenario.career;
-            drive.load_scenario_script(&scenario.folder);
+            drive.career = scenario.career.is_some();
         }
         Ok(())
     }
@@ -782,11 +824,6 @@ impl RouteView {
         self.train.as_mut()?.throw_points(behind)
     }
 
-    /// Asks to pass the next signal ahead or behind at danger. Returns what to tell the player.
-    pub fn request_pass(&mut self, behind: bool) -> Option<String> {
-        self.train.as_mut()?.request_pass(behind)
-    }
-
     /// The height of the ground.
     pub fn height(&self, position: DVec3) -> Option<f64> {
         self.source.height(position)
@@ -804,6 +841,7 @@ impl RouteView {
         self.tell_train(seconds);
         self.crowd.advance(seconds as f32);
         self.crowd.set_time(time, &self.source.loader);
+        self.watch_permission();
         if let Some(train) = &mut self.train {
             train.advance(seconds);
             if let Some(signals) = &mut train.signals {
@@ -814,6 +852,7 @@ impl RouteView {
             }
         }
         self.run_scenario(seconds);
+        self.guide(seconds);
     }
 
     /// The driver's controls and instruments, if the train is driven.
@@ -833,6 +872,7 @@ impl RouteView {
     /// Where the camera in use is after `seconds`. The vehicle it is inside, if any, is drawn
     /// from there.
     pub fn camera(&mut self, rig: &mut Rig, seconds: f32, held: camera::Held) -> Camera {
+        self.answer(rig);
         let speed = self.train.as_mut().map_or(0.0, Train::signed_speed);
         let source = &self.source;
         let ground = |at| source.height(at);

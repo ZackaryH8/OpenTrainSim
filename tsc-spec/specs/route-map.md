@@ -13,7 +13,7 @@ the list of tasks. It can be moved, zoomed, and used to switch points. The drive
 |---|---|---|---|
 | Look of everything | px, 1:x | | `c2DMapBluePrint` the route names, else `Kuju/RailSimulatorCore/System/Map/map.xml` |
 | Signal states | enum | −1 at first | the signal's script |
-| Control modes | enum | 0, 1, 2 | signal blueprint `ControlMode`, signal `CurrentControlMode` |
+| Control modes | enum | 0, 1, 2 | signal blueprint `ControlMode`, signal `CurrentControlMode` (always 0 in play: [signalling.md](signalling.md), "Control mode") |
 
 ## Behaviour
 

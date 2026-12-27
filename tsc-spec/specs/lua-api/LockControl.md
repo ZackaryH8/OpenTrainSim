@@ -21,13 +21,13 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-A locked control can no longer be moved by the user.
+A locked control can no longer be moved by the player. Scripts can still set it. Each control has its own flag, apart from the one of `LockControls`.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+An unknown control: nothing happens. A saved game keeps the flag.
 
 ## Evidence
 Confidence: doc
@@ -36,4 +36,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

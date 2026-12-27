@@ -1,15 +1,15 @@
 # CheckOverspeed
 
 Status: draft
-Script types: engine sim (inferred, unconfirmed)
+Script types: engine sim
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: [scenarios](../scenarios.md), "Operational errors"
 
 ## Registered by
 - Engine simulation (`cEngineSimComponent`; access: `Call("CheckOverspeed")`; IDB `cEngineSimComponent::Lua_CheckOverspeed`)
 
 ## Signature
-`CheckOverspeed(...) -> nothing`
+`CheckOverspeed() -> nothing`
 
 | Arg | Type | Meaning, units, allowed values |
 |---|---|---|
@@ -18,7 +18,14 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Calls one method (virtual +104) on the owning rail vehicle and discards its result. It reads no arguments and returns nothing.
+Puts the emergency brake on if the engine is too fast: sets `EmergencyBrake` to 1 if it is under 0.1, counted against the
+safety systems and not the driver. Too fast is
+
+- faster than the track's limit where the engine is, or than 100 m/s where there is none; the speed is signed, so only going
+  forwards counts; or
+- faster than the blueprint's `MaxPermissibleSpeed`, if the player has "exceed permissible speed" braking on (option 14).
+
+TPWS does not use this: its grids check the speed in their own script ([signalling](../signalling.md), message 12).
 
 ## Timing
 Immediate.
@@ -27,12 +34,12 @@ Immediate.
 None found.
 
 ## Evidence
-Confidence: static analysis (2026-12-21)
+Confidence: static analysis (2026-12-27)
 
-Name: registered in GameManagerVC64.dll. No trace yet.
+Name: registered in GameManagerVC64.dll. No trace yet. The only installed script that mentions it is the Black 5's `M6StopGoComponent.lua`.
 
 ## IDA references
-- `cEngineSimComponent::Lua_CheckOverspeed` 0x180bd21c0
+- `cEngineSimComponent::Lua_CheckOverspeed` 0x180bd21c0, `cEngine::CheckOverspeed` 0x180bc9960, `cEngine::GetMaxSpeed` 0x180bc8680
 
 ## Open questions
-- What the vehicle method does; no visible effect on scripts.
+- None.

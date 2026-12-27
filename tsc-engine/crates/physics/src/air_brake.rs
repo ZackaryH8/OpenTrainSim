@@ -7,6 +7,8 @@
 //! The pipe pressure is the vehicle's own copy (`TrainAirPipePressure`): the caller sets `pipe`
 //! and `main_pipe` from the vehicle ahead.
 
+use saves::Archive;
+
 /// `AuxiliaryBraking`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Auxiliary {
@@ -78,6 +80,22 @@ pub struct AirBrake {
 }
 
 impl AirBrake {
+    pub(crate) fn keep(&mut self, archive: &mut Archive) {
+        archive.value("cylinder", &mut self.cylinder);
+        archive.value("force", &mut self.force);
+        archive.value("target-cylinder", &mut self.target_cylinder);
+        archive.value("emergency-reservoir", &mut self.emergency_reservoir);
+        archive.value("pipe", &mut self.pipe);
+        archive.value("pipe-trend", &mut self.pipe_trend);
+        archive.value("main-pipe", &mut self.main_pipe);
+        archive.value("max-usable", &mut self.max_usable);
+        archive.value("retainer", &mut self.retainer_state);
+        archive.value("aux-reservoir", &mut self.aux_reservoir);
+        archive.value("max-aux-reservoir", &mut self.max_aux_reservoir);
+        archive.value("emergency-charge-rate", &mut self.emergency_charge_rate);
+        archive.value("aux-charge-rate", &mut self.aux_charge_rate);
+    }
+
     /// A brake charged to the system pressure with an empty cylinder (0x180bf7270).
     pub fn new(data: &AirBrakeData) -> Self {
         let system = data.max_system_pressure;

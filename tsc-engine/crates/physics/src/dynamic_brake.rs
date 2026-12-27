@@ -2,6 +2,8 @@
 //!
 //! Spec: `tsc-spec/specs/brakes.md`, "Dynamic brake" (`cEngineSimDynamicBrake`, IDA 0x180bfaf30).
 
+use saves::Archive;
+
 use crate::Curve;
 
 /// mph per m/s, the factor the game uses here.
@@ -28,6 +30,10 @@ impl DynamicBrake {
             effort_by_speed,
             held: 0.0,
         }
+    }
+
+    pub(crate) fn keep(&mut self, archive: &mut Archive) {
+        archive.value("held", &mut self.held);
     }
 
     /// The braking force after `dt` seconds at `speed` m/s with the `DynamicBrake` control at

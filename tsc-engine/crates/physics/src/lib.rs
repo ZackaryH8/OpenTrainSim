@@ -6,6 +6,7 @@
 
 mod air_brake;
 mod brake_gear;
+mod comfort;
 mod consist;
 mod curve;
 mod dynamic_brake;
@@ -17,6 +18,7 @@ pub use brake_gear::{
     AirSystem, AirUnit, BAR_PER_PSI, BrakeGear, KILONEWTONS_PER_POUND_FORCE, PSI_PER_INCH, Pipes,
     VacuumUnit, Valve,
 };
+pub use comfort::Passenger;
 pub use consist::{
     Car, Consist, Contact, Controls, Coupler, DEFAULT_BRAKE, Diesel, Electric, EmergencyEvent,
     Engine, Gear, GearUnit, Geared, Meeting, Resistance,

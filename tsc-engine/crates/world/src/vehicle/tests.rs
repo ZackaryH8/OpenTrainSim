@@ -228,6 +228,14 @@ fn reads_a_cab_camera() {
     assert_eq!(right.offset, [0.75, 2.5, 10.0]);
     assert_eq!((right.turn, right.fov), ([4.0, 0.0], [0.6, 1.0]));
     assert_eq!((right.glides, left.glides), ([true; 2], [true, false]));
+    assert_eq!(right.direction, [0.75, 2.5, 9.0]);
+
+    // The Class 156's passenger camera has another name for the direction: straight ahead then.
+    let misnamed = more.replace("CameraDirection>", "windowCameraDirection>");
+    let camera = CabCamera::read(misnamed.as_bytes());
+    let viewpoints = camera.map(|camera| camera.viewpoints).unwrap_or_default();
+    assert_eq!(viewpoints.len(), 3);
+    assert_eq!(viewpoints[1].direction, [0.0, 0.0, 1.0]);
 }
 
 #[test]

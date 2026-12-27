@@ -42,12 +42,6 @@ impl Train {
     pub fn remove(&mut self, lua: &Rc<RefCell<Lua>>) {
         self.receivers.retain(|r| !Rc::ptr_eq(&r.lua, lua));
     }
-
-    /// Forgets the scripts; the vehicles stay.
-    pub fn clear_scripts(&mut self) {
-        self.receivers.clear();
-        self.late.clear();
-    }
 }
 
 /// Sends from `from` to the vehicle in front (`direction` 0) or behind, as the sender faces.

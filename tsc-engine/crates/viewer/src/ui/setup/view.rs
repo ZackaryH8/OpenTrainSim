@@ -476,8 +476,20 @@ impl Setup {
             canvas.bold(at, button[1] + canvas.s(14.0), 17.0, DIM, "Drive");
         }
 
+        let mut left = button[0];
+        if self.saved(catalog).is_some() {
+            let saved = canvas.s(150.0);
+            left -= canvas.s(10.0) + saved;
+            canvas.button(
+                [left, button[1], saved, button[3]],
+                "Resume saved",
+                Hit::Saved,
+                false,
+            );
+        }
+
         let wide = canvas.s(170.0);
-        let season_at = button[0] - canvas.s(24.0) - wide;
+        let season_at = left - canvas.s(24.0) - wide;
         let time_at = season_at - canvas.s(12.0) - wide;
         let own = self.picked_start(catalog).map(|(_, scenario, _)| scenario);
         // The label says when the value is the scenario's own and not the player's.
@@ -543,7 +555,7 @@ impl Setup {
                     .map_or_else(String::new, |choice| choice.name.clone());
                 (name, format!("{}  ·  {route}", spawn.name))
             }
-            From::Placed => {
+            From::Placed | From::Saved => {
                 let engine = own_train(own);
                 let engine = engine.strip_prefix("Scenario's train: ").unwrap_or(&engine);
                 (own.name.clone(), format!("{engine}  ·  {route}"))

@@ -105,15 +105,12 @@ signal model, set by the script through `SetSignalState`, not interpreted by the
 
 ## Control mode
 
-- `GetControlMode()` = the blueprint's initial mode. `GetCurrentControlMode()` = the component's live value (`+156`).
-  They differ once the mode has changed at run time.
-- On a change, `NotifyControlModeChange(mode)` clears the cached state (`+156 = 0` after calling a virtual that updates the
-  link state) and calls the script's `OnControlModeChange(mode)` (once, if the script has that function).
-- `SetInitialControlMode(mode)` does the same at load: it only acts when the blueprint has a control mode; it clears
-  `+156`, calls `OnControlModeChange(mode)`, then (when a scheduler value reads 128) tells a database service about the
-  signal (editor/telemetry side; not understood and not needed).
-- Saving stores the current mode and strings in `cSignalSave`; loading with `a3 == 0` ("resume") calls `SetInitialControlMode`
-  with the saved mode, so the script sees `OnControlModeChange(saved mode)` right after resume.
+- `GetControlMode()` = the blueprint's mode. `GetCurrentControlMode()` = the component's present one (`+156`), which is
+  **always 0 in play**: only loading data and loading a save write it, and both put it back to 0. Nothing in play changes it.
+- On such a change `NotifyControlModeChange(mode)` resets the signal, sets the present mode to 0 and calls the script's
+  `OnControlModeChange(mode)` once, if there is one.
+- Saving a game stores the present mode of the signals whose blueprint mode is not 0. Loading it calls
+  `SetInitialControlMode` for those, so their scripts see `OnControlModeChange(0)` ([save-load.md](save-load.md), rule 5).
 
 ## Seen in the capture
 
@@ -207,12 +204,12 @@ factor for link 0.
 |---|---|
 | `GetLinkCount` | blueprint link count `N`; no result when there is no blueprint data |
 | `GetControlMode` | blueprint initial control mode |
-| `GetCurrentControlMode` | live control mode |
+| `GetCurrentControlMode` | 0 (see "Control mode") |
 | `GetJunctionType` | blueprint junction type |
 | `GetAspectLimitingSpeed` | component `+152` (unit presumably m/s; who writes it and its initial value are not read) |
 | `GetClientData` | component string at `+128` (also saved) |
 | `GetConsistSpeed` | speed of the consist the signal is currently handling, from the consist manager's current consist |
-| `GetConsistType` | type code of that consist: the consist manager's current consist, its definition object (`cConsist` +160, set by `cConsist::vf12`) and a virtual at `+184` on it. The values are the `ConsistType` enum `kConsist::eConsistType` (table 0x181620A60): PassengerRegional 0, PassengerFast 1, PassengerIntercity 2, PassengerInternational 3, PassengerCommuter 4, PassengerScrap 5, FreightCoal 6, FreightGravel 7, FreightOil 8, FreightWood 9, FreightPaper 10, FreightLivestock 11, FreightNuclearFlask 12, FreightContainer 13, FreightScrap 14, Preserved 15, Custom1..8 16..23, DoNotSpawn -1. This is not the SDK's 0..10 list (special, light engine, ...); the definition object's own getter was not traced, so a consist that has no `ConsistType` gives 0 |
+| `GetConsistType` | the `ServiceClass` of that train's driver, 0 to 10 as the SDK lists them; 0 without a driver or when no train is being handled ([GetConsistType](lua-api/GetConsistType.md)). Not the `ConsistType` of a consist blueprint |
 | `GetId` | `Area` (`+136`) followed by `Number` (`+144`) with nothing between (`Lua_GetId` 0x180AE8A00); not the GUID. Empty when both are empty, as on every signal of the Great Western route |
 | `SendConsistMessage(message, argument)` | asks the consist manager's current consist (the one the signal is handling) to deliver the message; an engine script receives `OnCustomSignalMessage(text)` (`cEngine::vf15`). Returns nothing. The route from the manager's virtual at `+624` to `cEngine::vf15` is not traced. |
 
@@ -277,9 +274,9 @@ time has passed. Stock scripts act only on `"0"`.
 
 | Message | What happens |
 |---|---|
-| 11 | built-in AWS: `cEngine::vf10` (0x180BC9590) with whether the argument is `"clear"`; in cabs with no AWS of their own it sets the controls `AWS` and `AWSReset` to 0, then for "clear" adds 1 to `AWSClearCount`; otherwise sets `AWSWarnCount` to 1 and starts a **3.7 s** timer (the float argument if positive; the caller passes none) and clears the "brake applied" flag. Nothing happens without an `AWSReset` control or when the global mode (`*(0x1823C2710 + 24)`, read by `cEngineSimCabControls::GetControlType` 0x180C41C00) is not 2. That global is the control type set by `cEngineSimCabControls::selectController` (0x180C42810): 0 StopGo, 1 Intermediate, 2 Expert. So AWS and TPWS act only at Expert. **The timer is real**: the per-frame engine update (`sub_180BC9130` calls 0x180BCAC20, run while the timer is above 0 or the flag is set) takes the driver's `AWSReset` control: if above 0 it sets `AWS`, `AWSReset` and `AWSWarnCount` to 0 and clears the timer and flag; otherwise it subtracts the frame time and at 0 sets `EmergencyBrake` to 1 every frame (and a status value 2 on a singleton the first time) until the driver presses reset. A consist that is not the player's gets `AWSReset` set to 1 at expiry instead, i.e. it acknowledges itself. |
-| 12 | TPWS: `cEngine::vf11` (0x180BC9800), argument `"blocked"` or `"overspeed2"` brakes in emergency, depending on options |
-| 14 | signal passed at danger (`cEngine::vf14` 0x180BC9D60): when the player option `GameplayExitOnSPAD` is on (option 15 of `iOptions`), or a career scenario (kind 3, `eCareerScenarioClass`) is loaded (`cScenarioManager::vf12`), the scenario ends as failed with reason 10 `GameOverSPAD` (`cErrorMonitor::GameOver` 0x180C853E0); otherwise `cErrorMonitor::RecordOperationalError` (0x180C856F0) adds an operational error of type 2 to the score. The option is a boolean of the player profile (`cPlayerProfile` +312, `vf68`; its default is off: the reset `cPlayerProfile::vf50` sets it to 0). The engine fails the drive for either reason (setting `exit_on_spad`, off by default, in Settings) and keeps the score as a per-type sum of operational errors (`RecordOperationalError(2, 1.0)`: the amount is the constant 1.0 at 0x18120D858; the error monitor adds it to the per-type total and counts the type the first time), which nothing shows yet. |
+| 11 | built-in AWS: `cEngine::vf10` (0x180BC9590) with whether the argument is `"clear"`; in cabs with no AWS of their own it sets the controls `AWS` and `AWSReset` to 0, then for "clear" adds 1 to `AWSClearCount`; otherwise sets `AWSWarnCount` to 1 and starts a **3.7 s** timer (the float argument if positive; the caller passes none) and clears the "brake applied" flag. Nothing happens without an `AWSReset` control or when the global mode (`*(0x1823C2710 + 24)`, read by `cEngineSimCabControls::GetControlType` 0x180C41C00) is not 2. That global is the control type set by `cEngineSimCabControls::selectController` (0x180C42810): 0 StopGo, 1 Intermediate, 2 Expert. So AWS acts only at Expert. **The timer is real**: the per-frame engine update (`sub_180BC9130` calls 0x180BCAC20, run while the timer is above 0 or the flag is set) takes the driver's `AWSReset` control: if above 0 it sets `AWS`, `AWSReset` and `AWSWarnCount` to 0 and clears the timer and flag; otherwise it subtracts the frame time and at 0 sets `EmergencyBrake` to 1 every frame (and a status value 2 on a singleton the first time) until the driver presses reset. A consist that is not the player's gets `AWSReset` set to 1 at expiry instead, i.e. it acknowledges itself. |
+| 12 | TPWS: `cEngine::vf11` (0x180BC9800): the argument `"blocked"` or `"overspeed2"` sets `EmergencyBrake` to 1, counted against the safety systems. The grid's own script checks the speed. Stock Kuju grids send `"overspeed"`, which does nothing; the "UK TPWS OSS" grids send `"overspeed2"`. Not at the simplest driving level (option 0, `GameplayControlMethod`, has to be above 0), and not if the driver has permission to pass the next signal after the grid (below) |
+| 14 | signal passed at danger (`cEngine::vf14` 0x180BC9D60), unless the driver has permission to pass this signal (below); passing any signal at danger uses the permission up. When the player option `GameplayExitOnSPAD` is on (option 15 of `iOptions`), or a career scenario (kind 3, `eCareerScenarioClass`) is loaded (`cScenarioManager::vf12`), the scenario ends as failed with reason 10 `GameOverSPAD` (`cErrorMonitor::GameOver` 0x180C853E0); otherwise `cErrorMonitor::RecordOperationalError` (0x180C856F0) adds an operational error of type 2 to the score. The option is a boolean of the player profile (`cPlayerProfile` +312, `vf68`; its default is off: the reset `cPlayerProfile::vf50` sets it to 0). The engine fails the drive for either reason (setting `exit_on_spad`, off by default, in Settings) and keeps the score as a per-type sum of operational errors (`RecordOperationalError(2, 1.0)`; [scenarios.md](scenarios.md), "Operational errors"). |
 | 15 | `cEngine::vf15`: the engine script's `OnCustomSignalMessage(argument)` |
 | others | nothing |
 
@@ -287,11 +284,21 @@ Trains other than the player's only log it.
 
 ## Request to pass at danger (`cConsist::vf130`)
 
-Walks the signal links ahead of the train that face it, to the first whose script has a state; if that is stop (2) and a
-further check holds, sends it `OnSignalMessage(4, "", 1, linkIndex)` and shows "approved", else shows
-"denied". The approval holds for 120 s. The further check is a virtual at `+584` (a yes/no) on the consist's definition object
-(`cConsist` +160, the same object that holds `ConsistType`), handed the signal's component; its meaning was not traced
-(likely whether this kind of train may pass), so the engine's rule "whenever the signal is at stop" stays an assumption.
+Inputs `PassAtDangerAhead` (Tab) and `PassAtDangerBehind` (Ctrl+Tab), from the drive mode's input map.
+
+1. A new request ends any earlier permission. The signal asked about is the first one on from the end of the train
+   (ahead or behind, as asked) that faces it and whose script has a state (link 0). Nothing happens unless that state is 2.
+2. The driver object decides, going from that signal along the track as the points lead, stretch by stretch, to the next
+   `Stopping` signal's link 0 that faces the same way, or to the end of the track:
+   - a train other than the player's stands on the stretch, and the current instruction is a coupling job about one of
+     its vehicles: **approved** at once;
+   - any other train stands there: **denied**, except in free roam;
+   - points ahead are set against the way: **denied**;
+   - nothing of that: **approved**.
+3. Approved: the signal gets `OnSignalMessage(4, "", 1, linkIndex)`, and the permission holds for 120 s of driving. The player is
+   told either way. If it runs out while that signal is still the next one and at 2, the player is told that too.
+4. While it holds, passing that signal at danger counts for nothing (message 14), and TPWS grids whose next signal is that one
+   do not brake (message 12). Passing any signal at danger ends it.
 
 ## Next restrictive signal (`cConsist::FindNextRestrictiveSignal`)
 
@@ -384,6 +391,7 @@ IDB names are used where they exist; the `sub_` ones listed here were renamed in
 | Events | `Network::cPropertyContainerComponent::vf12` | 0x180AD1400 | codes 1..8 |
 | Junction message | `Network::cTrackNode::vf7_o56` | 0x180B31E10 | message 2 |
 | Consist messages | `cConsist::vf89`, `vf90`, `vf111`, `vf130` | 0x180C22300, 0x180C23420, 0x180C35070, 0x180C21AE0 | messages 10, 11, 1 and 3, 4 |
+| Permission to pass | `cDriver::RequestPassSignalAtDanger`, `cConsist::FindNextSignalHead`; frame update `cConsist::vf72` | 0x1808B25F0, 0x180C2A950; 0x180C1DE30 | rules 1-4 of "Request to pass at danger" |
 | Consist script message | `cConsist::vf78`, `cEngine::vf10`, `vf11`, `vf14`, `vf15` | 0x180C1F720, 0x180BC9590, 0x180BC9800, -, 0x180BC9DF0 | routing by message number, above |
 | Pass triggers | `cConsist::vf74`, `cConsist::SlingshotConsistFollower`, `cNetworkFollower::CheckForTriggers`, `cSignalProperty::vf15_o8`, `Network::DispatchPropertyTrigger` | -, 0x180C326A0, 0x180B29920, 0x180AEC330, 0x180B47820 | `OnConsistPass` chain; R set in `cConsist::cConsist` 0x180C174D0 |
 | Reset caller | `Network::cManager::vf18` | 0x180AFECB0 | calls `SendResetToAllSignals` |
@@ -405,8 +413,5 @@ IDB names are used where they exist; the `sub_` ones listed here were renamed in
 ## Open questions
 
 - A capture with coupling or AI trains, to see 10 and 11 at run time.
-- The further check before a pass at danger is approved, and the other conditions of message 4.
-- What the `+584` check of a request to pass is; the exact value `GetConsistType` returns for a train built from a
-  vehicle list (taken as 0); (global mode 2 is Expert, settled).
 - Some signals got message 0 more than once at load in the capture, a few with link indices above 0; not explained.
 - Dispatcher copies of the walkers (`cSignalFinder`) belong to G08.

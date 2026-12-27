@@ -16,6 +16,18 @@ pub struct TrackProfile {
     /// Where the track stops ahead, and behind (a negative distance), if within reach.
     pub end_ahead: Option<f32>,
     pub end_behind: Option<f32>,
+    /// The speed signs beside the line, in any order.
+    pub signs: Vec<SpeedSign>,
+}
+
+/// A sign beside the line and the limit of the track where it stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeedSign {
+    pub at: f32,
+    /// It is for trains going forwards, not back, along the profile.
+    pub forwards: bool,
+    /// Metres per second.
+    pub limit: f32,
 }
 
 /// A signal showing warning or stop, for `GetNextRestrictiveSignal`.
@@ -34,6 +46,10 @@ pub struct RestrictiveSignal {
 pub struct SignalsNear {
     pub forwards: Vec<RestrictiveSignal>,
     pub backwards: Vec<RestrictiveSignal>,
+    /// The speeds of the routes the signals are set for, each way: where each starts to hold,
+    /// and metres per second. It is `f32::MAX` at the far end of such a route.
+    pub speeds_forwards: Vec<(f32, f32)>,
+    pub speeds_backwards: Vec<(f32, f32)>,
 }
 
 impl SignalsNear {
@@ -56,6 +72,20 @@ impl SignalsNear {
             .filter(|&(_, distance)| distance > min + SKIP && distance <= max)
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
+
+    /// The nearest speed of a route a signal is set for, searched as [`next`](Self::next) does:
+    /// the speed and how far it is.
+    fn next_speed(&self, from: f32, way: f32, min: f32, max: f32) -> Option<(f32, f32)> {
+        let list = if way > 0.0 {
+            &self.speeds_forwards
+        } else {
+            &self.speeds_backwards
+        };
+        list.iter()
+            .map(|&(at, limit)| (limit, (at - from) * way))
+            .filter(|&(_, distance)| distance > min + SKIP && distance < max)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
 }
 
 /// What `GetNextSpeedLimit` found.
@@ -63,6 +93,16 @@ impl SignalsNear {
 pub enum NextLimit {
     /// A different limit on the track, this far off.
     Change {
+        limit: f32,
+        distance: f32,
+    },
+    /// A speed sign.
+    Sign {
+        limit: f32,
+        distance: f32,
+    },
+    /// The speed of the route a signal is set for.
+    Signal {
         limit: f32,
         distance: f32,
     },
@@ -89,9 +129,45 @@ impl TrackProfile {
             .map_or(0.0, |&(_, bend)| bend)
     }
 
-    /// The first change of limit between `min` and `max` metres from `from`, going `way`
-    /// (1 forwards, -1 backwards), against the limit at `min`; or the end of the track.
-    pub fn next_limit(&self, from: f32, way: f32, min: f32, max: f32) -> NextLimit {
+    /// The nearest between `min` and `max` metres from `from`, going `way` (1 forwards, -1
+    /// backwards), of a change of limit against the one at `min`, a speed sign and a signal's
+    /// speed of route; or else the end of the track. A sign or signal where the limit changes
+    /// goes before the change.
+    pub fn next_limit(
+        &self,
+        signals: &SignalsNear,
+        from: f32,
+        way: f32,
+        min: f32,
+        max: f32,
+    ) -> NextLimit {
+        let line = self.next_change(from, way, min, max);
+        let sign = self
+            .signs
+            .iter()
+            .filter(|sign| sign.forwards == (way > 0.0))
+            .map(|sign| (sign.limit, (sign.at - from) * way))
+            .filter(|&(_, distance)| distance > min + SKIP && distance < max)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let signal = signals.next_speed(from, way, min, max);
+        let sign = sign.map(|(limit, distance)| (NextLimit::Sign { limit, distance }, distance));
+        let signal =
+            signal.map(|(limit, distance)| (NextLimit::Signal { limit, distance }, distance));
+        let posted = sign.into_iter().chain(signal);
+        match (posted.min_by(|a, b| a.1.total_cmp(&b.1)), line) {
+            (
+                Some((_, distance)),
+                NextLimit::Change {
+                    distance: change, ..
+                },
+            ) if change < distance => line,
+            (Some((posted, _)), _) => posted,
+            (None, line) => line,
+        }
+    }
+
+    /// The first change of limit laid on the track, or its end.
+    fn next_change(&self, from: f32, way: f32, min: f32, max: f32) -> NextLimit {
         let here = self.limit_at(from + way * min);
         let within = |distance: f32| distance > min + SKIP && distance <= max;
         // Going forwards, a segment's limit starts where it does. Going back, the limit beyond
@@ -148,6 +224,7 @@ mod tests {
             curvatures: vec![(0.0, 0.0), (10.0, 0.002)],
             end_ahead: Some(900.0),
             end_behind: Some(-500.0),
+            signs: Vec::new(),
         }
     }
 
@@ -155,17 +232,29 @@ mod tests {
     fn finds_the_next_change_either_way() {
         let p = profile();
         let change = |limit, distance| NextLimit::Change { limit, distance };
-        assert_eq!(p.next_limit(0.0, 1.0, 0.0, 1000.0), change(30.0, 100.0));
-        // From the first change on: its distance is skipped.
-        assert_eq!(p.next_limit(0.0, 1.0, 100.0, 1000.0), change(10.0, 400.0));
         assert_eq!(
-            p.next_limit(0.0, 1.0, 400.0, 1000.0),
+            p.next_limit(&SignalsNear::default(), 0.0, 1.0, 0.0, 1000.0),
+            change(30.0, 100.0)
+        );
+        // From the first change on: its distance is skipped.
+        assert_eq!(
+            p.next_limit(&SignalsNear::default(), 0.0, 1.0, 100.0, 1000.0),
+            change(10.0, 400.0)
+        );
+        assert_eq!(
+            p.next_limit(&SignalsNear::default(), 0.0, 1.0, 400.0, 1000.0),
             NextLimit::End { distance: 900.0 }
         );
-        assert_eq!(p.next_limit(0.0, 1.0, 0.0, 50.0), NextLimit::Nothing);
-        assert_eq!(p.next_limit(450.0, -1.0, 0.0, 1000.0), change(30.0, 50.0));
         assert_eq!(
-            p.next_limit(0.0, -1.0, 0.0, 1000.0),
+            p.next_limit(&SignalsNear::default(), 0.0, 1.0, 0.0, 50.0),
+            NextLimit::Nothing
+        );
+        assert_eq!(
+            p.next_limit(&SignalsNear::default(), 450.0, -1.0, 0.0, 1000.0),
+            change(30.0, 50.0)
+        );
+        assert_eq!(
+            p.next_limit(&SignalsNear::default(), 0.0, -1.0, 0.0, 1000.0),
             NextLimit::End { distance: 500.0 }
         );
     }
@@ -176,5 +265,56 @@ mod tests {
         assert_eq!(p.curvature_at(4.0), 0.0);
         assert_eq!(p.curvature_at(6.0), 0.002);
         assert_eq!(p.curvature_at(500.0), 0.002);
+    }
+
+    #[test]
+    fn signs_and_signals_go_before_a_change_no_nearer() {
+        let mut line = profile();
+        let sign = |at, forwards, limit| SpeedSign {
+            at,
+            forwards,
+            limit,
+        };
+        line.signs = vec![sign(100.0, true, 31.0), sign(50.0, false, 5.0)];
+        let mut signals = SignalsNear::default();
+        // The sign for trains going back is not one for those going forwards.
+        assert_eq!(
+            line.next_limit(&signals, 0.0, 1.0, 0.0, 10_000.0),
+            NextLimit::Sign {
+                limit: 31.0,
+                distance: 100.0
+            }
+        );
+        assert_eq!(
+            line.next_limit(&signals, 90.0, -1.0, 0.0, 10_000.0),
+            NextLimit::Sign {
+                limit: 5.0,
+                distance: 40.0
+            }
+        );
+        // The change at 400 m is nearer than this sign.
+        line.signs = vec![sign(500.0, true, 11.0)];
+        assert_eq!(
+            line.next_limit(&signals, 0.0, 1.0, 100.0, 10_000.0),
+            NextLimit::Change {
+                limit: 10.0,
+                distance: 400.0
+            }
+        );
+        signals.speeds_forwards = vec![(60.0, 8.0), (260.0, f32::MAX)];
+        assert_eq!(
+            line.next_limit(&signals, 0.0, 1.0, 0.0, 10_000.0),
+            NextLimit::Signal {
+                limit: 8.0,
+                distance: 60.0
+            }
+        );
+        assert_eq!(
+            line.next_limit(&signals, 0.0, 1.0, 110.0, 10_000.0),
+            NextLimit::Signal {
+                limit: f32::MAX,
+                distance: 260.0
+            }
+        );
     }
 }

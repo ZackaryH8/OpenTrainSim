@@ -8,4 +8,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+saves = { version = "0.1.0", path = "../saves" }
 world = { version = "0.1.0", path = "../world" }

@@ -18,5 +18,6 @@ pub use proxy::{
     PlayState, ProxyControl, ProxyError, Revision, Sound, SoundKind, Trigger,
 };
 pub use runtime::{
-    Config, Listener, ProxyId, SampleSource, SoundSystem, SourceState, Stats, component_due,
+    Config, InstanceId, Listener, ProxyId, SampleSource, SoundSystem, SourceState, Stats,
+    component_due,
 };

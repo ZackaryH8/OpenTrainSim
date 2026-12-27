@@ -136,3 +136,27 @@ fn a_dual_brake_uses_the_hand_brake_of_the_working_half() {
     gear.use_air = false;
     assert!((gear.force(40.0) - 44.482).abs() < 0.01);
 }
+
+#[test]
+fn a_saved_train_goes_on_as_the_one_it_was_saved_from() {
+    let slack = Coupler::new(0.0, 0.03, 0.015, 850.0, 800.0);
+    let train = |speed: f64| {
+        let mut train = air_braked(4);
+        train.set_couplers(vec![slack; 3]);
+        train.start_moving([speed; 4]);
+        train
+    };
+    let mut first = train(20.0);
+    first.cars[2].cargo = 12.5;
+    first.advance(3.3, direct(0.5), 0.0);
+    // The same vehicles, standing as they are when a game is loaded.
+    let mut second = train(0.0);
+    second.cars[2].cargo = 12.5;
+    assert_ne!(first, second);
+    let (before, after) = saves::transfer(&mut first, &mut second, Consist::keep);
+    assert_eq!(before, after);
+    for train in [&mut first, &mut second] {
+        train.advance(2.0, direct(0.2), 0.001);
+    }
+    assert_eq!(first, second);
+}

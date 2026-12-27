@@ -15,6 +15,30 @@ pub struct TrackRules {
     /// Seconds for points to move over, by hand and by motor; 0 where not said.
     pub manual_seconds: f32,
     pub automatic_seconds: f32,
+    /// `DefaultLineType`, such as `Yard`.
+    pub line: LineType,
+    /// `DefaultElectrification` is some kind of wire or rail.
+    pub electrified: bool,
+}
+
+/// Which trains a line is meant for (`eLineType`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LineType {
+    /// Any: a main line or a yard.
+    #[default]
+    Any,
+    Passenger,
+    Freight,
+}
+
+impl LineType {
+    pub fn named(name: &str) -> Self {
+        match name {
+            "Passenger" => Self::Passenger,
+            "Freight" => Self::Freight,
+            _ => Self::Any,
+        }
+    }
 }
 
 impl TrackRules {
@@ -32,7 +56,14 @@ impl TrackRules {
                 .find_map(|entity| entity.find_f32("TransitionTime"))
                 .unwrap_or(0.0)
         };
+        let word = |container, field| {
+            let value: Option<View> = blueprint.find(container);
+            value.and_then(|value| value.find_text(field))
+        };
         Ok(Self {
+            line: LineType::named(word("DefaultLineType", "LineType").unwrap_or_default()),
+            electrified: word("DefaultElectrification", "Electrification")
+                .is_some_and(|kind| kind != "None"),
             manual_seconds: seconds("ManualJunctionEntity"),
             automatic_seconds: seconds("AutomaticJunctionEntity"),
             primary: limit.i32("Primary")?,
@@ -54,6 +85,12 @@ mod tests {
             <DefaultSpeedLimit><Network-iTrackNetworkSpeedLimit-cPropertyValue>
                 <Primary d:type="sInt32">15</Primary><Secondary d:type="sInt32">10</Secondary>
             </Network-iTrackNetworkSpeedLimit-cPropertyValue></DefaultSpeedLimit>
+            <DefaultLineType><Network-iTrackNetworkLineType-cPropertyValue>
+                <LineType d:type="cDeltaString">Freight</LineType>
+            </Network-iTrackNetworkLineType-cPropertyValue></DefaultLineType>
+            <DefaultElectrification><Network-iTrackNetworkElectrification-cPropertyValue>
+                <Electrification d:type="cDeltaString">ThirdRail</Electrification>
+            </Network-iTrackNetworkElectrification-cPropertyValue></DefaultElectrification>
             <SpeedUnitValue d:type="cDeltaString">MPH</SpeedUnitValue>
             <ManualJunctionEntity><iTrackRulesBlueprint-sPatternEntityDesc>
                 <TransitionTime d:type="sFloat32">2</TransitionTime>
@@ -73,6 +110,8 @@ mod tests {
                 metric: false,
                 manual_seconds: 2.0,
                 automatic_seconds: 0.0,
+                line: LineType::Freight,
+                electrified: true,
             }
         );
     }

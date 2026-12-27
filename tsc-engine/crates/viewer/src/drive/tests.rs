@@ -147,6 +147,7 @@ fn the_156_sounds_follow_the_camera() {
             blueprint: vehicle.blueprint.clone(),
             flipped: vehicle.flipped,
             number: None,
+            cargo: None,
         })
         .collect();
     let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 1.0).unwrap();
@@ -172,7 +173,7 @@ fn the_156_sounds_follow_the_camera() {
         // As if it ran at 10 m/s: 200 m in all.
         drive.audio.as_mut().unwrap().feed(0.0, 10.0, &[10.0]);
         let in_cab = frame >= 600;
-        drive.listen(&camera, in_cab);
+        drive.listen(&camera, in_cab.then_some((drive.driver(), true)));
         // Forwards and full power, as the driver would: moving the levers, so that the
         // script hears of it.
         let mut levers = drive.controls_mut();
@@ -239,16 +240,17 @@ fn the_156_knows_when_the_camera_is_in_its_cab() {
             blueprint: vehicle.blueprint.clone(),
             flipped: vehicle.flipped,
             number: None,
+            cargo: None,
         })
         .collect();
     let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap();
     let in_cab = |drive: &Drive| drive.controls().value("InCab");
     drive.advance(0.1, 0.0);
     assert_eq!(in_cab(&drive), Some(0.0));
-    drive.tell_camera(true);
+    drive.tell_camera(Some((drive.driver(), true)));
     drive.advance(0.1, 0.0);
     assert_eq!(in_cab(&drive), Some(1.0));
-    drive.tell_camera(false);
+    drive.tell_camera(None);
     drive.advance(0.1, 0.0);
     assert_eq!(in_cab(&drive), Some(0.0));
 }
@@ -379,6 +381,7 @@ fn scripts_drive_the_train() {
                 blueprint: vehicle.blueprint.clone(),
                 flipped: vehicle.flipped,
                 number: None,
+                cargo: None,
             })
             .collect();
         Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap()
@@ -589,6 +592,7 @@ fn hauled_trains_run_smoothly_on_their_couplers() {
                 blueprint: vehicle.blueprint.clone(),
                 flipped: vehicle.flipped,
                 number: None,
+                cargo: None,
             })
             .collect();
         let mut consist = Drive::open_consist(&library, &vehicles, train.driver, 0.0)

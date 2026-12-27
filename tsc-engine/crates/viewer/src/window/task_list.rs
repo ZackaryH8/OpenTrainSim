@@ -96,6 +96,7 @@ impl View {
         match (reply, self.content.route_mut()) {
             (Some(Reply::Close), _) => tasks.toggle(),
             (Some(Reply::Pick(target)), Some(route)) => route.pick_task(target),
+            (Some(Reply::Play(message)), Some(route)) => route.play_again(message),
             (Some(Reply::Do(action)), Some(route)) => {
                 if let Some(said) = route.act(action) {
                     println!("{said}");

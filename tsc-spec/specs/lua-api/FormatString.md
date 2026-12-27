@@ -27,7 +27,7 @@ Subsystem: (tbd)
 Immediate.
 
 ## Edge cases
-A placeholder with no matching argument produces nothing.
+A placeholder with no matching argument produces nothing. One that does not start with a number counts as `{0}`. A single `}` stays; after a `{` that is never closed the rest is dropped.
 
 ## Evidence
 Confidence: static analysis (2026-12-21)

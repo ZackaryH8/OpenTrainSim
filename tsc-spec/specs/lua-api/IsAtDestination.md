@@ -21,7 +21,7 @@ Subsystem: (tbd)
 | 1 | number | - | 1 if the service is at the destination, else 0 |
 
 ## Behaviour
-Finds the consist running `service` and asks its driver whether it is at `destination`.
+Finds the train whose driver has the service name `service`, and says whether a marker called `destination` lies under any part of it.
 
 ## Timing
 Immediate.
@@ -38,4 +38,4 @@ Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 
 - `cScenarioManager::Lua_IsAtDestination` 0x180ca3f70
 
 ## Open questions
-- How close counts as being at the destination.
+- None.

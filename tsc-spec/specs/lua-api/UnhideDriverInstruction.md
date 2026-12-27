@@ -19,13 +19,14 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Shows a target of the player's instructions that was `Hidden`. `index` counts all targets of all instructions, in their order,
+from 0.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+An index past the end does nothing.
 
 ## Evidence
 Confidence: doc
@@ -34,4 +35,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Index base.
+- None.

@@ -38,6 +38,7 @@ usage: viewer [options]                    choose a route and train in the windo
   --scenario NAME            on a route, the scenario, by the start of its folder name (the
                              first that fits). Without --consist, drive the train it has placed
                              for the player
+  --resume                   with --scenario: go on from where it was saved (F2)
   --spawn N                  with --consist: which spawn point of the scenario, from 0 (0)
   --clock HH:MM              with --consist or --scenario: the time of day to start at, not the scenario's
   --season NAME              with --scenario: spring, summer, autumn or winter, not the scenario's
@@ -49,7 +50,9 @@ usage: viewer [options]                    choose a route and train in the windo
                              in and hold them HOLD seconds (0.2); --time is how long it runs
   --clicks X,Y@START+HOLD;... with --screenshot: hold the mouse on these points of the cab in the picture
                              (pixels from the top left), as --keys does keys. Arrows among the --keys
-                             are pressed first, to change seat
+                             are pressed first, to change seat. Enter closes a scenario's message,
+                             F2 saves the scenario, Tab asks to pass a signal at danger, G switches
+                             the points ahead
   --throttle 0..1            the throttle to start with when driving (0)
   --time SECONDS             start animated textures this far in
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
@@ -67,9 +70,9 @@ look forwards / back; passenger: as the cab, Control with Left / Right walks; co
 Right / Up pick the side, Down zooms away, Control steps along the train; overhead: height; free:
 fly, with Control Up / Down rise and sink.
 G switches the next points ahead of the train, Shift+G the next behind it. Tab asks to pass the
-signal ahead at danger. 9 opens and closes the route map: drag to move it, the wheel zooms, a
-click on points switches them, a right click closes it. F1 opens and closes the list of stops
-and other tasks, with the briefing and buttons for what can be done.
+signal ahead at danger, Control+Tab the one behind. 9 opens and closes the route map: drag to
+move it, the wheel zooms, a click on points switches them, a right click closes it. F1 opens and
+closes the list of stops and other tasks, with the briefing and buttons for what can be done.
 Driving: the keys of the train's own input mapper, such as A / D for the throttle and brake and
 W / S for the reverser. In the cab, point at a lever or switch to see its name, click a button or
 switch, and drag a lever with the left button.
@@ -108,6 +111,8 @@ pub struct Args {
     pub consist: Option<PathBuf>,
     /// The start of a scenario folder's name.
     pub scenario: Option<String>,
+    /// Go on from the saved game of the scenario.
+    pub resume: bool,
     /// The running number of the vehicle driven in `consist`.
     pub number: Option<String>,
     /// Which spawn point of the scenario.
@@ -195,6 +200,7 @@ fn parse_key(text: &str) -> Result<ScriptedKey, String> {
         "Down" => KeyCode::ArrowDown,
         "Enter" => KeyCode::Enter,
         "Tab" => KeyCode::Tab,
+        "F2" => KeyCode::F2,
         "Period" => KeyCode::Period,
         "Comma" => KeyCode::Comma,
         "Slash" => KeyCode::Slash,
@@ -235,6 +241,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     let (mut time, mut distance) = (0.0, 4000.0);
     let (mut train, mut speed, mut loco, mut throttle) = (None, 20.0, None, 0.0);
     let (mut consist, mut scenario, mut spawn) = (None, None, 0);
+    let mut resume = false;
     let (mut clock, mut ui) = (None, None);
     let mut season = None;
     let mut weather = None;
@@ -312,6 +319,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             "--consist" => consist = Some(value()?.into()),
             "--number" => number = Some(value()?),
             "--scenario" => scenario = Some(value()?),
+            "--resume" => resume = true,
             "--spawn" => spawn = parse_number("--spawn", &value()?)?.max(0.0) as usize,
             "--panel" => {
                 let text = value()?;
@@ -381,6 +389,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         throttle,
         consist,
         scenario,
+        resume,
         spawn,
         clock,
         season,

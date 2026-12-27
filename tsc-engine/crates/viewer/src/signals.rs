@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use assets::Library;
 use script::{ScenarioRef, ScenarioState};
-use signalling::{Output, Setups, Signalling, Train};
+use signalling::{Beyond, Output, Permission, Setups, Signalling, Train};
 use world::{Guid, TrackFollower, TrackGraph};
 
 use crate::drive::{Drive, in_assets};
@@ -29,7 +29,6 @@ pub struct OnMap {
     pub pro_state: i32,
     /// 0 automatic, 1 controlled, 2 controlled with call on.
     pub mode: i32,
-    pub current_mode: i32,
 }
 
 pub struct Signals {
@@ -39,10 +38,16 @@ pub struct Signals {
     /// Per junction, the seconds its points take.
     motors: Vec<f32>,
     logged: usize,
+    /// The route's speeds are in km/h, not mph.
+    metric: bool,
     /// Signals whose lamps or arms changed and have not been drawn.
     changed: Vec<usize>,
     /// The level crossings, by number and object.
     crossings: Vec<(usize, Guid)>,
+    /// Permission to pass a signal at danger was asked for going on from the rear.
+    asked_rear: bool,
+    /// It has run out, and the player is yet to be told.
+    expired: bool,
 }
 
 impl Signals {
@@ -54,6 +59,7 @@ impl Signals {
         library: &Arc<Library>,
         scenario: Option<ScenarioRef>,
         trains: &[Train],
+        metric: bool,
     ) -> Self {
         let reader = library.clone();
         let scenario: ScenarioRef =
@@ -79,10 +85,19 @@ impl Signals {
             numbers,
             motors,
             logged: 0,
+            metric,
             changed: Vec::new(),
+            asked_rear: false,
+            expired: false,
         };
         signals.collect();
         signals
+    }
+
+    /// A saved game goes on: the controlled signals are told their mode.
+    pub fn resume(&mut self) {
+        self.sim.resume();
+        self.collect();
     }
 
     /// Points have been thrown.
@@ -92,9 +107,16 @@ impl Signals {
         self.sim.set_points(junction, state, seconds);
     }
 
-    /// The driver asks to pass the signal ahead of `front` at danger.
-    pub fn request_pass(&mut self, front: TrackFollower) -> Option<bool> {
-        let answer = self.sim.request_pass(front, REACH);
+    /// The driver asks to pass the signal ahead of `end` at danger, which is the `rear` or the
+    /// front of the train. `may` answers for the trains beyond it.
+    pub fn request_pass(
+        &mut self,
+        (end, rear): (TrackFollower, bool),
+        may: impl FnOnce(&Beyond) -> bool,
+    ) -> Option<Permission> {
+        self.asked_rear = rear;
+        self.expired = false;
+        let answer = self.sim.request_pass(end, REACH, may);
         self.collect();
         answer
     }
@@ -109,14 +131,19 @@ impl Signals {
         self.sim.pass_train(number, train);
     }
 
+    /// Whether a permission to pass a signal at danger has run out unused since the last call.
+    pub fn take_expired(&mut self) -> bool {
+        std::mem::take(&mut self.expired)
+    }
+
     /// Trains are about to couple or part: this one leaves the signals it stands at.
     pub fn vacate(&mut self, number: usize, train: &Train) {
         self.sim.vacate(number, train);
     }
 
     /// This train has come of it.
-    pub fn occupy(&mut self, train: &Train) {
-        self.sim.occupy(train);
+    pub fn occupy(&mut self, number: usize, train: &Train) {
+        self.sim.occupy(number, train);
     }
 
     /// A frame with the driven train here. `places` are what [`Drive::set_line`] was given for the
@@ -135,17 +162,30 @@ impl Signals {
                 drive.signal_message(message, &argument);
             }
         }
+        let mut rear = train.front;
+        rear.advance_preferring(&self.sim.graph(), -train.length, |id| {
+            train.trail.contains(&id)
+        });
+        rear.turn_round();
+        let end = if self.asked_rear { rear } else { train.front };
+        self.expired |= self.sim.permission_expired(end, REACH);
         if let Some((drive, stretch)) = drive.zip(stretch) {
             let ahead = self.sim.restrictive_ahead(train.front, REACH);
-            let mut rear = train.front;
-            rear.advance_preferring(&self.sim.graph(), -train.length, |id| {
-                train.trail.contains(&id)
-            });
-            rear.turn_round();
             let behind = self.sim.restrictive_ahead(rear, REACH);
-            drive.set_signals(&ahead, &behind, stretch);
+            let speeds = [train.front, rear].map(|end| self.route_speeds(end));
+            drive.set_signals(&ahead, &behind, speeds, stretch);
         }
         self.collect();
+    }
+
+    /// The speeds of the routes set ahead of `from`: the distance to where each starts to hold,
+    /// and metres per second, `f32::MAX` where one ends.
+    fn route_speeds(&self, from: TrackFollower) -> Vec<(f32, f32)> {
+        let unit = if self.metric { 1.0 / 3.6 } else { 0.447_04 };
+        let speeds = self.sim.route_speeds(from, REACH).into_iter();
+        speeds
+            .map(|(distance, speed)| (distance, speed.map_or(f32::MAX, |v| v as f32 * unit)))
+            .collect()
     }
 
     /// Whether this object is a level crossing that is run.
@@ -176,16 +216,14 @@ impl Signals {
     }
 
     /// What the signal that is this object last gave the route map (basic and pro state), and
-    /// its control modes: its blueprint's and its own.
+    /// its control mode.
     pub fn on_map(&self, object: Guid) -> Option<OnMap> {
         let number = *self.numbers.get(&object)?;
         let (state, pro_state, _) = self.sim.map_states(number)?;
-        let (mode, current_mode) = self.sim.control_modes(number)?;
         Some(OnMap {
             state,
             pro_state,
-            mode,
-            current_mode,
+            mode: self.sim.control_mode(number)?,
         })
     }
 
@@ -231,11 +269,18 @@ impl Signals {
 }
 
 /// The front of a train as the signals are told of it.
-pub fn train_at<'a>(front: TrackFollower, length: f32, trail: &'a [Guid], speed: f32) -> Train<'a> {
+pub fn train_at<'a>(
+    front: TrackFollower,
+    length: f32,
+    trail: &'a [Guid],
+    speed: f32,
+    class: i32,
+) -> Train<'a> {
     Train {
         front,
         length,
         trail,
         speed,
+        class,
     }
 }

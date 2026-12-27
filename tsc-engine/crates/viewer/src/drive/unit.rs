@@ -14,6 +14,8 @@ pub struct Unit {
     pub(super) axes: Mat3,
     pub(super) path: PathBuf,
     pub(super) opened: Rc<Opened>,
+    /// What is in its holds and tanks.
+    pub(super) loads: Vec<Load>,
 }
 
 /// What a vehicle's blueprint file gives every vehicle of its kind.
@@ -21,6 +23,7 @@ pub(super) struct Opened {
     pub car: Car,
     pub blueprint: VehicleBlueprint,
     pub sim_script: Option<String>,
+    pub stores: Stores,
     names: Option<HashSet<String>>,
     wheels: Vec<(String, f32)>,
     /// At its own front and back.
@@ -53,7 +56,7 @@ impl Opener {
             return Ok(opened.clone());
         }
         let library = &self.library;
-        let (car, blueprint, sim_script) = open_car(library, path)?;
+        let (car, blueprint, sim_script, stores) = open_car(library, path)?;
         let opened = Rc::new(Opened {
             names: child_names(library, path),
             wheels: wheels_of(library, &blueprint),
@@ -64,6 +67,7 @@ impl Opener {
             car,
             blueprint,
             sim_script,
+            stores,
         });
         self.opened.insert(path.to_owned(), opened.clone());
         Ok(opened)
@@ -132,6 +136,7 @@ impl Opener {
             animator,
             axes: Mat3::IDENTITY,
             path: vehicle.blueprint.clone(),
+            loads: loads(&opened.stores.holds, vehicle.cargo.as_ref()),
             opened,
         })
     }

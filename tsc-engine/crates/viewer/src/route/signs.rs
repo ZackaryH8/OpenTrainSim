@@ -1,6 +1,7 @@
 //! What speed signs show: the limits of the track where they stand (signalling.md "Plate text").
 
 use super::*;
+use crate::track_ahead::SignBeside;
 
 /// Metres either side of a place that still count as at it.
 const NEAR: f32 = 1e-4;
@@ -49,6 +50,48 @@ pub(super) fn sign_texts(
     texts
 }
 
+/// How far a sign may stand from its place on the track, metres, squared.
+const FARTHEST: f64 = 100_000.0;
+
+/// The speed signs as trains meet them. A sign is for trains going the way its own Z points.
+pub(super) fn signs_beside(
+    properties: &Properties,
+    rules: &Rules,
+    shapes: &Shapes,
+    metric: bool,
+) -> Signs {
+    let unit = if metric { 1.0 / 3.6 } else { 0.447_04 };
+    let beside = |ribbon: &Guid, list: &[Property]| {
+        let (curves, heights) = shapes.get(ribbon)?;
+        let signs = list.iter().filter_map(|property| {
+            let PropertyKind::Item { class, entity, .. } = &property.kind else {
+                return None;
+            };
+            let stands = entity.placement.as_ref()?;
+            if class != "SpeedLimitSign" {
+                return None;
+            }
+            let track = world::point_at(curves, heights, property.from)?;
+            let [x, z] = stands.position.metres();
+            let off = DVec3::new(x, stands.height.into(), z) - DVec3::from(track.position);
+            let [_, _, ahead] = stands.axes;
+            let along = ahead[0] * track.direction[0] + ahead[2] * track.direction[1];
+            let (primary, secondary) = sign_limits(list, rules, property.from);
+            (off.length_squared() < FARTHEST && along != 0.0).then_some(SignBeside {
+                at: property.from,
+                towards_finish: along > 0.0,
+                limits: [primary, secondary].map(|limit| limit as f32 * unit),
+            })
+        });
+        let signs: Vec<_> = signs.collect();
+        (!signs.is_empty()).then_some((*ribbon, signs))
+    };
+    properties
+        .iter()
+        .filter_map(|(ribbon, list)| beside(ribbon, list))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use world::{BlueprintId, TrackRules};
@@ -70,6 +113,7 @@ mod tests {
             metric: false,
             manual_seconds: 0.0,
             automatic_seconds: 0.0,
+            ..TrackRules::default()
         };
         HashMap::from([(rule(), defaults)])
     }

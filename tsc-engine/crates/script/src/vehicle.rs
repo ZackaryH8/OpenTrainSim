@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use controls::ControlSet;
 use lua::{LResult, Value};
+use saves::Archive;
 
 use crate::args::{b, flag, int, n, num, s, text};
 use crate::object::{Callback, Event, Object};
@@ -41,6 +42,7 @@ pub struct VehicleState {
     pub track_speed_limit: Option<f32>,
     pub signal_speed_limit: Option<f32>,
     pub fuel_level: f32,
+    pub fuel_capacity: f32,
     pub tender_water_capacity: f32,
     pub tender_water: f32,
     pub firebox_mass: f32,
@@ -82,6 +84,9 @@ impl VehicleState {
         from + self.facing() * ahead
     }
 }
+
+/// What `CheckOverspeed` takes for the limit where the track has none, m/s.
+const NO_LIMIT: f32 = 100.0;
 
 /// The optional arguments of the `GetNext...` searches: direction (0 forwards), nearest and
 /// furthest distance.
@@ -142,7 +147,6 @@ pub struct VehicleObject {
     pub state: VehicleState,
     /// Controls the player may not touch (`LockControl`); scripts still can.
     locked: HashSet<String>,
-    all_locked: bool,
     /// Node visibility set by `ActivateNode` (absent = never set).
     pub nodes: HashMap<String, bool>,
     /// `SetText` per child model and texture set (0 = primary, 1 = secondary).
@@ -171,6 +175,8 @@ pub struct VehicleObject {
     pub driven_by_script: HashSet<String>,
     /// Parameters set on sound components (`SetParameter`), by child and name.
     pub sound_parameters: HashMap<(String, String), f32>,
+    /// `CheckOverspeed` has put the emergency brake on. Whoever scores the drive takes it back.
+    pub stopped_for_speed: bool,
     events: Vec<Event>,
 }
 
@@ -180,7 +186,6 @@ impl VehicleObject {
             controls,
             state: VehicleState::default(),
             locked: HashSet::new(),
-            all_locked: false,
             nodes: HashMap::new(),
             texts: HashMap::new(),
             clips: animation::Clips::default(),
@@ -196,6 +201,7 @@ impl VehicleObject {
             position: [0.0; 3],
             driven_by_script: HashSet::new(),
             sound_parameters: HashMap::new(),
+            stopped_for_speed: false,
             events: Vec::new(),
         }
     }
@@ -204,14 +210,30 @@ impl VehicleObject {
         Rc::new(RefCell::new(self))
     }
 
-    /// Whether the player may move this control right now.
-    pub fn player_may_use(&self, name: &str) -> bool {
-        !self.all_locked && !self.locked.contains(name)
+    /// Saves the vehicle's controls and what scripts have done to them, or puts them back. What
+    /// scripts show on the vehicle they show again as they start.
+    pub fn keep(&mut self, archive: &mut Archive) {
+        self.controls.keep(archive);
+        let mut locked: Vec<_> = self.locked.drain().collect();
+        locked.sort();
+        archive.values("locked", &mut locked);
+        self.locked.extend(locked);
+        let mut wipers: Vec<_> = self.wipers.drain().collect();
+        wipers.sort_by_key(|(which, _)| *which);
+        archive.list("wipers", &mut wipers, Default::default, |archive, wiper| {
+            let ((pair, blade), value) = wiper;
+            archive.value("pair", pair);
+            archive.value("blade", blade);
+            archive.value("value", value);
+        });
+        self.wipers.extend(wipers);
+        archive.table("failures", &mut self.failures);
+        archive.table("power-proportion", &mut self.power_proportion);
     }
 
-    /// Lock or unlock the player's input on every control (`ScenarioManager:LockControls`).
-    pub fn set_all_locked(&mut self, locked: bool) {
-        self.all_locked = locked;
+    /// Whether the player may move this control right now.
+    pub fn player_may_use(&self, name: &str) -> bool {
+        !self.locked.contains(name)
     }
 
     fn children<'a, T>(map: &'a mut HashMap<String, T>, child: &str) -> Vec<&'a mut T>
@@ -283,17 +305,10 @@ impl VehicleObject {
                 }
                 vec![]
             }
-            "IsControlLocked" => vec![b(
-                text(a, 0).is_some_and(|c| self.locked.contains(&c)) || self.all_locked
-            )],
-            "LockControls" => {
-                self.all_locked = true;
-                vec![]
-            }
-            "UnlockControls" => {
-                self.all_locked = false;
-                vec![]
-            }
+            "IsControlLocked" => self
+                .control(a)
+                .map(|c| vec![b(self.locked.contains(&c))])
+                .unwrap_or_default(),
             "GetWiperPairCount" => vec![n(self.wiper_pairs as f32)],
             "GetWiperValue" => vec![n(*self
                 .wipers
@@ -329,7 +344,7 @@ impl VehicleObject {
             "GetIsEngineWithKey" => vec![b(st.has_key)],
             "GetIsInTunnel" => vec![b(st.in_tunnel)],
             "GetIsNearCamera" => vec![b(st.near_camera)],
-            "GetFuelLevel" => vec![n(st.fuel_level)],
+            "GetFuelLevel" => vec![n(st.fuel_level), n(st.fuel_capacity)],
             "GetTenderWaterCapacity" => vec![n(st.tender_water_capacity)],
             "GetTenderWaterCurrent" => vec![n(st.tender_water)],
             "GetFireboxMass" => vec![n(st.firebox_mass)],
@@ -363,11 +378,13 @@ impl VehicleObject {
                 let (way, min, max) = search_range(a);
                 let (from, way) = st.end_of_vehicle(way);
                 let found = st.track.as_ref().map_or(NextLimit::Nothing, |track| {
-                    track.next_limit(from, way, min, max)
+                    track.next_limit(&st.signals, from, way, min, max)
                 });
-                // Type, limit, distance. Signs and signals are not searched for yet.
+                // Type, limit, distance.
                 let (kind, limit, distance) = match found {
                     NextLimit::Change { limit, distance } => (1.0, limit, distance),
+                    NextLimit::Sign { limit, distance } => (2.0, limit, distance),
+                    NextLimit::Signal { limit, distance } => (3.0, limit, distance),
                     NextLimit::End { distance } => (0.0, 0.0, distance),
                     NextLimit::Nothing => (-1.0, 0.0, max),
                 };
@@ -404,6 +421,16 @@ impl VehicleObject {
             ],
             "setNearPosition" => {
                 self.position = [num(a, 0)?, num(a, 1)?, num(a, 2)?];
+                vec![]
+            }
+            // For engine simulations. Going backwards never counts (`cEngine::CheckOverspeed`).
+            "CheckOverspeed" => {
+                let limit = st.track_speed_limit.unwrap_or(NO_LIMIT);
+                let button = self.controls.value("EmergencyBrake");
+                if st.speed > limit && button.is_some_and(|button| button < 0.1) {
+                    self.controls.set_value("EmergencyBrake", 1.0);
+                    self.stopped_for_speed = true;
+                }
                 vec![]
             }
             _ => return None,
@@ -587,6 +614,11 @@ impl VehicleObject {
     }
 }
 
+/// `OnControlValueChange` for a control.
+fn changed(name: &str, value: f32) -> Callback {
+    Callback::new("OnControlValueChange", vec![s(name), n(0.0), n(value)])
+}
+
 impl Object for VehicleObject {
     fn call(&mut self, child: &str, func: &str, args: &[Value]) -> Option<LResult<Vec<Value>>> {
         let r = if child.is_empty() {
@@ -612,22 +644,20 @@ impl Object for VehicleObject {
         self.controls
             .propose(dt)
             .into_iter()
-            .map(|(name, v)| Callback::new("OnControlValueChange", vec![s(&name), n(0.0), n(v)]))
+            .map(|(name, value)| changed(&name, value))
             .collect()
     }
 
-    fn initial_callbacks(&mut self) -> Vec<Callback> {
-        let names: Vec<String> = self.controls.names().map(str::to_string).collect();
-        names
-            .into_iter()
-            .filter_map(|name| {
-                let v = self.controls.value(&name)?;
-                Some(Callback::new(
-                    "OnControlValueChange",
-                    vec![s(&name), n(0.0), n(v)],
-                ))
-            })
-            .collect()
+    fn restored(&self) -> Vec<(Callback, bool)> {
+        let mut restored = Vec::new();
+        for (name, value, told) in self.controls.restored() {
+            restored.push((changed(&name, value), told));
+            // A horn that was sounding is quiet again, without a word.
+            if name == "Horn" {
+                restored.push((changed(&name, 0.0), false));
+            }
+        }
+        restored
     }
 
     fn unhandled(&mut self, cb: &Callback) {

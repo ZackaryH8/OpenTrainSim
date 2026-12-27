@@ -61,6 +61,8 @@ pub struct Placed {
     pub origin: f32,
     /// The running number a scenario gave it.
     pub number: Option<String>,
+    /// What a scenario has in it: whether its freight is loaded, and the level of each hold.
+    pub cargo: Option<(bool, Vec<f32>)>,
 }
 
 /// An expanded train, front to back.
@@ -239,6 +241,7 @@ pub fn placed(library: &Library, consist: &world::Consist) -> Result<Train> {
         expand(library, id, vehicle.flipped, &mut vehicles, 0)?;
         if let Some(placed) = vehicles.last_mut() {
             placed.number = Some(vehicle.number.trim_end().to_owned());
+            placed.cargo = Some((vehicle.loaded, vehicle.cargo.clone()));
         }
     }
     if vehicles.is_empty() {
@@ -308,6 +311,7 @@ fn expand(
                 length: (vehicle.front_pivot - vehicle.back_pivot).abs().max(1.0),
                 origin: vehicle.origin_behind_middle(),
                 number: None,
+                cargo: None,
             });
             Ok(())
         }

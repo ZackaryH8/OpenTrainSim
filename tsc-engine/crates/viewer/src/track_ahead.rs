@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use script::TrackProfile;
+use script::{SpeedSign, TrackProfile};
 use world::{BlueprintId, Guid, Property, PropertyKind, TrackFollower, TrackGraph, TrackRules};
 
 /// Metres of line looked at beyond each end of the train for limits.
@@ -14,8 +14,30 @@ const BEND_STEP: f32 = 5.0;
 /// Past the end of a ribbon, to be on the next one.
 const STEP_OVER: f32 = 0.01;
 
-/// Stretches of even limit as (from, to, limit), and the distance to the end of the track.
-type Walked = (Vec<(f32, f32, Option<f32>)>, Option<f32>);
+/// What was met on the way along the line, in metres from its start.
+#[derive(Default)]
+struct Walked {
+    /// Stretches of even limit as (from, to, limit).
+    stretches: Vec<(f32, f32, Option<f32>)>,
+    /// Speed signs; `forwards` are those for trains going the way of the walk.
+    signs: Vec<SpeedSign>,
+    /// Where the track ends.
+    end: Option<f32>,
+}
+
+/// A speed sign beside a ribbon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SignBeside {
+    /// Metres along the ribbon.
+    pub at: f32,
+    /// It is for trains going towards the ribbon's finish.
+    pub towards_finish: bool,
+    /// The primary and secondary limit, m/s.
+    pub limits: [f32; 2],
+}
+
+/// The speed signs beside each ribbon.
+pub type Signs = HashMap<Guid, Vec<SignBeside>>;
 
 /// What the profile is read from.
 pub struct Line<'a> {
@@ -26,6 +48,7 @@ pub struct Line<'a> {
     pub metric: bool,
     /// The driver is on freight (`ServiceClass` 4 to 7): the secondary limits apply.
     pub secondary: bool,
+    pub signs: &'a Signs,
 }
 
 impl Line<'_> {
@@ -68,10 +91,9 @@ impl Line<'_> {
             .flat_map(|p| [p.from, p.to])
     }
 
-    /// Goes `reach` metres from `start`, the way it faces, and gives the stretches of even limit
-    /// as (from, to, limit), in metres from `start`. Also the distance to the end of the track.
+    /// Goes `reach` metres from `start`, the way it faces.
     fn walk(&self, mut start: TrackFollower, reach: f32, preferred: &[Guid]) -> Walked {
-        let mut stretches = Vec::new();
+        let mut walked = Walked::default();
         let mut travelled = 0.0;
         // A guard against rings of tiny ribbons.
         for _ in 0..10_000 {
@@ -84,9 +106,19 @@ impl Line<'_> {
             } else {
                 start.at
             };
+            let way = if start.forward { 1.0 } else { -1.0 };
+            let beside = self.signs.get(&start.ribbon).into_iter().flatten();
+            walked.signs.extend(beside.filter_map(|sign| {
+                let distance = (sign.at - start.at) * way;
+                (0.0..=left).contains(&distance).then(|| SpeedSign {
+                    at: travelled + distance,
+                    forwards: sign.towards_finish == start.forward,
+                    limit: sign.limits[usize::from(self.secondary)],
+                })
+            }));
             let mut cuts: Vec<f32> = self
                 .boundaries(start.ribbon)
-                .map(|at| (at - start.at) * if start.forward { 1.0 } else { -1.0 })
+                .map(|at| (at - start.at) * way)
                 .filter(|&d| d > 0.0 && d < left)
                 .collect();
             cuts.push(left);
@@ -95,8 +127,11 @@ impl Line<'_> {
             for to in cuts {
                 if to > from {
                     let mut middle = start;
-                    middle.at += (from + to) / 2.0 * if start.forward { 1.0 } else { -1.0 };
-                    stretches.push((travelled + from, travelled + to, self.limit_at(&middle)));
+                    middle.at += (from + to) / 2.0 * way;
+                    let limit = self.limit_at(&middle);
+                    walked
+                        .stretches
+                        .push((travelled + from, travelled + to, limit));
                     from = to;
                 }
             }
@@ -104,11 +139,12 @@ impl Line<'_> {
             if start.advance_preferring(self.graph, left + STEP_OVER, |id| preferred.contains(&id))
                 > 0.0
             {
-                return (stretches, Some(travelled));
+                walked.end = Some(travelled);
+                return walked;
             }
             travelled += STEP_OVER;
         }
-        (stretches, None)
+        walked
     }
 
     /// The line around a train `length` metres long whose front is at `front`. `preferred` are
@@ -122,14 +158,20 @@ impl Line<'_> {
     ) -> TrackProfile {
         let mut back = front;
         back.turn_round();
-        let (ahead, end_ahead) = self.walk(front, LIMITS, preferred);
-        let (behind, end_behind) = self.walk(back, length + LIMITS, preferred);
+        let ahead = self.walk(front, LIMITS, preferred);
+        let behind = self.walk(back, length + LIMITS, preferred);
 
         let mut limits: Vec<(f32, Option<f32>)> = behind
+            .stretches
             .iter()
             .rev()
             .map(|&(_, to, limit)| (-to, limit))
-            .chain(ahead.iter().map(|&(from, _, limit)| (from, limit)))
+            .chain(
+                ahead
+                    .stretches
+                    .iter()
+                    .map(|&(from, _, limit)| (from, limit)),
+            )
             .collect();
         limits.dedup_by(|next, kept| next.1 == kept.1);
 
@@ -150,11 +192,83 @@ impl Line<'_> {
         }
         curvatures.sort_by(|a, b| a.0.total_cmp(&b.0));
 
+        let mut signs = ahead.signs;
+        signs.extend(behind.signs.into_iter().map(|sign| SpeedSign {
+            at: -sign.at,
+            forwards: !sign.forwards,
+            ..sign
+        }));
+
         TrackProfile {
             limits,
             curvatures,
-            end_ahead,
-            end_behind: end_behind.map(|end| -end),
+            end_ahead: ahead.end,
+            end_behind: behind.end.map(|end| -end),
+            signs,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use world::{Network, Ribbon};
+
+    use super::*;
+
+    #[test]
+    fn signs_are_met_both_ways_along_the_line() {
+        let id = Guid([1, 0]);
+        let graph = TrackGraph::new(&Network {
+            ribbons: vec![Ribbon {
+                id,
+                length: 1000.0,
+                heights: vec![],
+                properties: vec![],
+                curves: vec![],
+                superelevated: false,
+                one_way: None,
+            }],
+            ..Default::default()
+        });
+        let sign = |at, towards_finish| SignBeside {
+            at,
+            towards_finish,
+            limits: [20.0, 10.0],
+        };
+        let signs = HashMap::from([(id, vec![sign(700.0, true), sign(300.0, false)])]);
+        let line = |secondary| {
+            Line {
+                graph: &graph,
+                properties: &HashMap::new(),
+                rules: &HashMap::new(),
+                metric: false,
+                secondary,
+                signs: &signs,
+            }
+            .profile(
+                TrackFollower {
+                    ribbon: id,
+                    at: 600.0,
+                    forward: false,
+                },
+                100.0,
+                &[],
+                |_, _| 0.0,
+            )
+            .signs
+        };
+        let mut met = line(false);
+        met.sort_by(|a, b| a.at.total_cmp(&b.at));
+        let expect = |at, forwards, limit| SpeedSign {
+            at,
+            forwards,
+            limit,
+        };
+        // The train runs against the ribbon: the sign at 300 is ahead of it and faces it.
+        assert_eq!(
+            met,
+            [expect(-100.0, false, 20.0), expect(300.0, true, 20.0)]
+        );
+        assert!(line(true).iter().all(|sign| sign.limit == 10.0));
     }
 }

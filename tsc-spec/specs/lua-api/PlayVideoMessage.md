@@ -23,13 +23,14 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-The file is looked up under a language folder (e.g. en/).
+The file is looked up as for `PlayDialogueSound`. `style` may be a text with `border_colour`. With `paused` the game waits
+until the video is closed.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
-(tbd)
+A file that does not exist: nothing is shown.
 
 ## Evidence
 Confidence: doc
@@ -39,4 +40,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

@@ -4,6 +4,7 @@ use assets::Library;
 use environment::{Conditions, Levels, WeatherController, is_night, light, sky_fog};
 use glam::Vec3;
 use render::{Environment, Light};
+use saves::Archive;
 use world::{
     BlueprintId, RouteProperties, ScenarioProperties, SkyBlueprint, WeatherBlueprint,
     WeatherExtension,
@@ -125,6 +126,12 @@ impl Surroundings {
             .update(self.time, sky_fog(&self.sky, self.time));
     }
 
+    /// Saves how far the weather has got, or puts it back.
+    pub fn keep(&mut self, archive: &mut Archive) {
+        archive.section("weather", |archive| self.weather.keep(archive));
+        self.update(self.time);
+    }
+
     /// `SetCurrentWeatherEventChain`.
     pub fn set_chain(&mut self, name: &str) {
         self.weather.set_chain(name, self.time);
@@ -146,6 +153,13 @@ impl Surroundings {
     /// 1 at night and 0 by day: whether lamps that follow the day are on.
     pub fn darkness(&self) -> f32 {
         f32::from(u8::from(is_night(&self.sky, self.time)))
+    }
+
+    /// Whether the sun is down.
+    pub fn is_dark(&self) -> bool {
+        let since = |from: f32, to: f32| (to - from).rem_euclid(86_400.0);
+        let sun = &self.sky.sun;
+        since(sun.set, sun.rise) > since(sun.set, self.time)
     }
 
     /// What the renderer needs.

@@ -3,7 +3,7 @@
 use glam::{DVec3, Vec3};
 use render::Camera;
 
-use super::{BASE_FOV, Held, Lens, PITCH_LIMIT, Scene, Vehicle, smooth};
+use super::{BASE_FOV, Held, Lens, PITCH_LIMIT, Scene, Subject, Vehicle, smooth};
 
 /// `MinTargetDistance` and `MaxTargetDistance` of `ExternalCamera001`, metres.
 const MIN_DISTANCE: f32 = 3.0;
@@ -42,6 +42,8 @@ pub struct External {
     kept: [Option<(f32, f32)>; 2],
     /// The vehicle looked at; `None` until the camera has been aimed.
     target: Option<usize>,
+    /// A place looked at instead, for a scenario.
+    place: Option<DVec3>,
     /// Where it looked last.
     last: Option<(DVec3, Vec3)>,
     switch: Option<Switch>,
@@ -60,6 +62,7 @@ impl Default for External {
             end: End::Front,
             kept: [None; 2],
             target: None,
+            place: None,
             last: None,
             switch: None,
         }
@@ -107,11 +110,28 @@ impl External {
         );
     }
 
+    /// Goes round something a scenario points out.
+    pub fn follow(&mut self, subject: Subject) {
+        match subject {
+            Subject::Vehicle(index) => self.retarget(index),
+            Subject::Point(point) => {
+                self.place = Some(point);
+                self.blend();
+            }
+        }
+    }
+
     fn retarget(&mut self, next: usize) {
-        if self.target == Some(next) {
+        if self.target == Some(next) && self.place.is_none() {
             return;
         }
         self.target = Some(next);
+        self.place = None;
+        self.blend();
+    }
+
+    /// Goes smoothly from what it looks at now to what it is to look at.
+    fn blend(&mut self) {
         self.switch = self.last.map(|(look_at, heading)| Switch {
             look_at,
             heading,
@@ -133,6 +153,9 @@ impl External {
         let mut look_at = vehicle.place.position + DVec3::Y * f64::from(vehicle.centre);
         let forward = vehicle.place.axes.z_axis;
         let mut heading = Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z);
+        if let Some(place) = self.place {
+            look_at = place;
+        }
         if let Some(switch) = &mut self.switch {
             switch.seconds += seconds;
             let done = (switch.seconds / SWITCH).min(1.0);

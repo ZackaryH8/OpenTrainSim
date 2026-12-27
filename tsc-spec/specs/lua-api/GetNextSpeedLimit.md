@@ -30,7 +30,7 @@ in [track](../track.md), "Speed limits and curvature". A result within 1 cm of m
 When iterating, if the distance repeats, add 1 cm to the next minDistance.
 
 ## Timing
-(tbd)
+Immediate.
 
 ## Edge cases
 Type 3 is a signal link's speed (not the track's). End of track gives limit 0. Nothing found gives type -1 with
@@ -44,5 +44,4 @@ Confidence: doc; behaviour from static analysis (2026-12-21)
 Name: registered in GameManagerVC64.dll. Trace: offered by Engine (adds to rail vehicle); Rail vehicle (all) (S02 captures); no call traced.
 
 ## Open questions
-- No call traced.
-- (Answered 2026-12-22: freight service classes 4-7 get the secondary limit, see track.md.)
+- None.

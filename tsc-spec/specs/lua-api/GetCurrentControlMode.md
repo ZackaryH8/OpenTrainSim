@@ -19,7 +19,7 @@ Subsystem: (tbd)
 | 1 | number | - | mode in force now, 0 at start |
 
 ## Behaviour
-The signal's current control mode (+156). It is reset to 0 whenever the game changes the mode and calls `OnControlModeChange`.
+The signal's present control mode, which is always 0 in play: it is only written by loading data and set back to 0 at once. Use `GetControlMode` for the blueprint's.
 
 ## Timing
 Immediate.
@@ -36,4 +36,4 @@ Name: registered in GameManagerVC64.dll. Trace: offered by Signal (S02 captures)
 - `Network::cSignalComponent::Lua_GetCurrentControlMode` 0x180ae8770
 
 ## Open questions
-- Which code sets a non-zero value.
+- None.

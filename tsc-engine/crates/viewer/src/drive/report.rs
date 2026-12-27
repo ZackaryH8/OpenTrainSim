@@ -62,12 +62,18 @@ impl Drive {
                 max: controls.maximum(name)?,
             })
         };
+        let scenario = self.scenario.borrow();
+        let pointed_out = |name: Option<&str>| {
+            let mut names = scenario.highlighted.keys();
+            name.is_some_and(|name| names.any(|own| own.eq_ignore_ascii_case(name)))
+        };
         Reading {
             speed: self.consist.speed(),
             acceleration: self.consist.acceleration(),
             power: lever(self.power),
             brake: lever(self.brake),
             reverser: levers.reverser,
+            pointed_out: [self.power, Some("Reverser"), self.brake].map(pointed_out),
             pipe_bar: self.consist.pipe_bar(self.driver),
             cylinder_bar: self.consist.cylinder_bar(self.driver),
             rpm: controls.value("RPM"),

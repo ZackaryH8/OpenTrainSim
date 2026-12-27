@@ -14,6 +14,11 @@ pub(super) struct Rails<'a> {
 pub(super) struct Stock {
     /// What the signals know it by. The driven train is 0.
     pub number: usize,
+    /// The name of its service, or empty.
+    pub service: String,
+    /// The `ServiceClass` of its driver: 0 special, 1 light engine, 2 express passenger, 3 stopping
+    /// passenger, 4 to 8 freight, 9 empty stock, 10 international. 0 if it has none.
+    pub class: i32,
     pub cars: Vec<TrainCar>,
     /// The front of the train.
     pub follower: TrackFollower,
@@ -202,6 +207,8 @@ impl Stock {
         let follower = self.back(rails, first.behind - first.length / 2.0);
         let mut rear = Stock {
             number,
+            service: String::new(),
+            class: 0,
             cars: self.cars.split_off(at),
             follower,
             trail: self.trail.clone(),

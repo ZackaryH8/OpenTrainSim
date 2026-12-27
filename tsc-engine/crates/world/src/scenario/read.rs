@@ -39,6 +39,15 @@ impl ScenarioProperties {
                     })
                     .collect(),
                 products: read_products(root),
+                named: root
+                    .objects("NamedEntity")
+                    .filter_map(|of| {
+                        let name = of.find_text("Name")?.to_owned();
+                        Some((name, Guid::find(of, "Guid")?))
+                    })
+                    .collect(),
+                rolling_start: root.flag("HasRollingStart"),
+                career_rules: root.find("CareerRules").map(CareerRules::read),
             })
         })
     }
@@ -46,26 +55,27 @@ impl ScenarioProperties {
 
 /// Reads `Scenario.bin`.
 pub fn read_consists(bytes: &[u8]) -> Result<Vec<Consist>, Error> {
-    read_records(bytes, |consist| {
-        let consist = consist.expect("cConsist")?;
-        Ok(Consist {
-            vehicles: consist
-                .objects("RailVehicles")
-                .map(read_vehicle)
-                .collect::<Result<_, _>>()?,
-            front: read_follower_field(consist, "FrontFollower")?,
-            rear: read_follower_field(consist, "RearFollower")?,
-            driver: consist.find("Driver").map(read_driver).transpose()?,
-            direction: Direction::read(consist, "CurrentDirection")?,
-            // -1 when there is no driver.
-            driver_engine: consist
-                .find_i32("DriverEngineIndex")
-                .and_then(|index| index.try_into().ok()),
-            portal: consist
-                .find_text("InPortalName")
-                .unwrap_or_default()
-                .to_owned(),
-        })
+    read_records(bytes, |consist| read_consist(consist.expect("cConsist")?))
+}
+
+pub(super) fn read_consist(consist: View) -> Result<Consist, Error> {
+    Ok(Consist {
+        vehicles: consist
+            .objects("RailVehicles")
+            .map(read_vehicle)
+            .collect::<Result<_, _>>()?,
+        front: read_follower_field(consist, "FrontFollower")?,
+        rear: read_follower_field(consist, "RearFollower")?,
+        driver: consist.find("Driver").map(read_driver).transpose()?,
+        direction: Direction::read(consist, "CurrentDirection")?,
+        // -1 when there is no driver.
+        driver_engine: consist
+            .find_i32("DriverEngineIndex")
+            .and_then(|index| index.try_into().ok()),
+        portal: consist
+            .find_text("InPortalName")
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
@@ -163,11 +173,16 @@ pub(super) fn read_instruction(instruction: View) -> Result<Instruction, Error> 
         text: text("DisplayText"),
         success_text: text("TriggeredText"),
         failure_text: text("UntriggeredText"),
+        kept: ["DisplayText", "SuccessText", "FailureText"]
+            .map(|name| instruction.flag(&format!("{name}ToBeSavedMessage"))),
         success_event: word("SuccessEvent"),
         failure_event: word("FailureEvent"),
         delay_seconds: instruction.find_i32("SecondsDelay").unwrap_or_default(),
         in_order: instruction.flag("OperationOrder"),
         active: instruction.flag("Active"),
+        activation_level: instruction.find_i32("ActivationLevel").unwrap_or_default(),
+        condition: word("Condition"),
+        stops_train: instruction.flag("TriggerTrainStop"),
         arrive: read_time(instruction, "ArriveTime")?,
         depart: read_time(instruction, "DepartTime")?,
     })
@@ -193,6 +208,7 @@ pub(super) fn read_target(target: View) -> Result<Target, Error> {
         performance: target.i32("Performance")?,
         min_speed: target.find_i32("MinSpeed").unwrap_or_default(),
         duration: target.find_i32("Duration").unwrap_or_default(),
+        duration_set: target.flag("DurationSet"),
         due: target.find_f32("DueTime").unwrap_or_default(),
         operation: target.text("Operation")?.to_owned(),
         vehicles: target.text_list("RailVehicleNumber"),
@@ -200,6 +216,8 @@ pub(super) fn read_target(target: View) -> Result<Target, Error> {
         group_numbers: target.flag("ShowRVNumbersWithGroup"),
         hidden: target.flag("Hidden"),
         picking_up: target.flag("PickingUp"),
+        reversing: target.flag("ReversingAllowed"),
+        keep_to_way: target.flag("HandleOffPath"),
         train_order: target.flag("TrainOrder"),
     })
 }

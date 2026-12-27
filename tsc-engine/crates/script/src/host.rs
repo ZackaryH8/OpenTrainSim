@@ -72,7 +72,6 @@ pub struct ScriptHost {
     reader: Reader,
     finder: Option<Finder>,
     events: Vec<(ScriptId, Event)>,
-    reported: Vec<*const u8>,
     next_address: usize,
     train: Rc<RefCell<Train>>,
 }
@@ -96,7 +95,6 @@ impl ScriptHost {
             reader: Rc::new(reader),
             finder: None,
             events: Vec::new(),
-            reported: Vec::new(),
             next_address: 0x1000,
             train: Rc::default(),
         }
@@ -132,6 +130,13 @@ impl ScriptHost {
             let owner = script.ctx.owner.as_ref();
             script.kind == kind && owner.is_some_and(|owner| owner_key(owner) == key)
         })
+    }
+
+    /// Whether an object has a script of any kind, so that [`frame`](Self::frame) moves its levers.
+    pub fn is_scripted(&self, object: &ObjectRef) -> bool {
+        let key = owner_key(object);
+        let mut owners = self.scripts.iter().filter_map(|s| s.ctx.owner.as_ref());
+        owners.any(|owner| owner_key(owner) == key)
     }
 
     // ----- loading --------------------------------------------------------------------
@@ -398,28 +403,11 @@ impl ScriptHost {
             }
         }
 
-        // owners, each once, in the order their first script loaded
-        let mut owners: Vec<ObjectRef> = Vec::new();
-        for s in &self.scripts {
-            if let Some(o) = &s.ctx.owner
-                && !owners.iter().any(|x| owner_key(x) == owner_key(o))
-            {
-                owners.push(o.clone());
-            }
-        }
-        for o in owners {
-            let key = owner_key(&o);
-            let first = !self.reported.contains(&key);
-            let mut cbs = o.borrow_mut().frame(dt);
-            if first {
-                self.reported.push(key);
-                let mut init = o.borrow_mut().initial_callbacks();
-                init.append(&mut cbs);
-                cbs = init;
-            }
-            for cb in cbs {
-                if !self.deliver(&o, &cb) {
-                    o.borrow_mut().unhandled(&cb);
+        for owner in self.owners() {
+            let moved = owner.borrow_mut().frame(dt);
+            for callback in moved {
+                if !self.deliver(&owner, &callback) {
+                    owner.borrow_mut().unhandled(&callback);
                 }
             }
         }
@@ -437,24 +425,90 @@ impl ScriptHost {
                 self.invoke(ScriptId(i), "OnEvent", vec![Value::str(ev)]);
             }
             for c in &conds {
-                let (h, r) = self.invoke_with(ScriptId(i), "TestCondition", vec![Value::str(c)]);
-                if h == Handled::Ok
-                    && let Some(v) = r.first().and_then(Value::to_num)
-                {
-                    self.scenario.borrow_mut().condition_result(c, v as i32);
+                self.ask_condition(ScriptId(i), c);
+            }
+        }
+        // Last, so that what the events and conditions asked for runs in the same frame.
+        let calls = self.scenario.borrow_mut().take_calls();
+        for i in 0..self.scripts.len() {
+            if self.scripts[i].kind == ScriptKind::Scenario {
+                for name in &calls {
+                    self.invoke(ScriptId(i), name, vec![]);
                 }
             }
         }
     }
 
-    /// The saved game is loaded: scripts start again from nothing (spec: rule 15).
-    /// The caller loads the scripts again; this forgets the old ones.
-    pub fn clear(&mut self) {
-        self.scripts.clear();
-        self.train.borrow_mut().clear_scripts();
-        self.list.clear();
-        self.reported.clear();
-        self.events.clear();
+    /// Calls a script's `TestCondition` and keeps what it says.
+    fn ask_condition(&mut self, id: ScriptId, name: &str) {
+        let (handled, results) = self.invoke_with(id, "TestCondition", vec![Value::str(name)]);
+        if handled == Handled::Ok
+            && let Some(v) = results.first().and_then(Value::to_num)
+        {
+            self.scenario.borrow_mut().condition_result(name, v as i32);
+        }
+    }
+
+    /// What the scenario's script says of a condition: 0 not yet, 1 met, 2 failed. Once it is not
+    /// 0 it stays and the script is not asked again.
+    pub fn test_condition(&mut self, name: &str) -> i32 {
+        for i in 0..self.scripts.len() {
+            if self.scenario.borrow().condition_status(name) != 0 {
+                break;
+            }
+            if self.scripts[i].kind == ScriptKind::Scenario {
+                self.ask_condition(ScriptId(i), name);
+            }
+        }
+        self.scenario.borrow().condition_status(name)
+    }
+
+    /// The game is about to be saved: `OnSave` in the script of every vehicle
+    /// (spec: `save-load.md`).
+    pub fn save(&mut self) {
+        for owner in self.owners() {
+            self.deliver(&owner, &Callback::new("OnSave", vec![]));
+        }
+    }
+
+    /// A saved game goes on with these vehicles, their scripts loaded again and their controls as
+    /// they were: the scripts hear of each control as it is put back, and then `OnResume` runs.
+    pub fn resume_vehicles(&mut self, vehicles: &[ObjectRef]) {
+        for vehicle in vehicles {
+            let restored = vehicle.borrow().restored();
+            for (callback, told) in restored {
+                // Undoes what a script did to it when it heard of an earlier one.
+                vehicle.borrow_mut().unhandled(&callback);
+                if told {
+                    self.deliver(vehicle, &callback);
+                }
+            }
+        }
+        for vehicle in vehicles {
+            self.deliver(vehicle, &Callback::new("OnResume", vec![]));
+        }
+    }
+
+    /// The same for the scenario's script, which comes last.
+    pub fn resume_scenario(&mut self) {
+        for i in 0..self.scripts.len() {
+            if self.scripts[i].kind == ScriptKind::Scenario {
+                self.invoke(ScriptId(i), "OnResume", vec![]);
+            }
+        }
+    }
+
+    /// What scripts are on, each once, in the order their first script loaded.
+    fn owners(&self) -> Vec<ObjectRef> {
+        let mut owners: Vec<ObjectRef> = Vec::new();
+        for script in &self.scripts {
+            if let Some(owner) = &script.ctx.owner
+                && !owners.iter().any(|own| owner_key(own) == owner_key(owner))
+            {
+                owners.push(owner.clone());
+            }
+        }
+        owners
     }
 }
 

@@ -136,6 +136,9 @@ impl Drive {
         for unit in &train.fleet {
             unit.load_script(&mut self.host, ScriptKind::Engine);
         }
+        if self.resumed {
+            self.host.resume_vehicles(&objects(&train.fleet));
+        }
         self.show_log();
     }
 

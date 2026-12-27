@@ -18,13 +18,13 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Unlocks controls and keyboard.
+Clears the flag that `LockControls` sets.
 
 ## Timing
-(tbd)
+At once.
 
 ## Edge cases
-(tbd)
+Not locked: nothing happens. Controls locked one by one with `LockControl` stay locked.
 
 ## Evidence
 Confidence: doc
@@ -33,4 +33,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

@@ -22,6 +22,8 @@ Subsystem: (tbd)
 ## Behaviour
 Reads a named initial value from the sub-component's blueprint. Same list as `Get("InitValue", name)`.
 
+**It can never be called**: no code in the game makes sub-components, so none of their scripts run.
+
 ## Timing
 Immediate.
 

@@ -4,6 +4,7 @@
 //! Pressures are in psi, rates in psi per second, on a vacuum brake too.
 
 use controls::BrakeLever;
+use saves::Archive;
 
 /// What the valve takes from the vehicle's brake blueprint.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +46,15 @@ pub struct HandleValve {
 }
 
 impl HandleValve {
+    pub(crate) fn keep(&mut self, archive: &mut Archive) {
+        archive.value("pressure", &mut self.pressure);
+        archive.value("lapped", &mut self.lapped);
+        archive.value("lapped-limited", &mut self.lapped_limited);
+        archive.value("max-usable", &mut self.max_usable);
+        archive.value("last", &mut self.last);
+        archive.value("max-drop", &mut self.control.max_drop_normal);
+    }
+
     /// A valve charged to `max_usable`.
     pub fn new(max_usable: f32, control: ControlData) -> Self {
         Self {

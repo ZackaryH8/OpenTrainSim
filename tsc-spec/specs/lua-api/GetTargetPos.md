@@ -21,7 +21,9 @@ Subsystem: (tbd)
 | 3 | number | m | target position Z |
 
 ## Behaviour
-Position of the entity the camera is looking at.
+Position of the entity the camera is looking at, in the same frame as [getNearPosition](getNearPosition.md).
+
+No script can reach it: it is only registered for the script of a camera blueprint, and none of them has one.
 
 ## Timing
 Immediate.
@@ -38,4 +40,4 @@ Name: registered in GameManagerVC64.dll. No trace yet.
 - `cCameraUpdate::Lua_GetTargetPos` 0x1809e6990
 
 ## Open questions
-- Which coordinate frame (tile-local or world) the position is in.
+- None.

@@ -104,6 +104,15 @@ impl<'a> View<'a> {
         self.find_f32(field).ok_or_else(|| self.missing(field))
     }
 
+    pub fn f64(self, field: &'static str) -> Result<f64, Error> {
+        let value = lookup::value(self.element, field);
+        let value = value.and_then(|value| match *value {
+            serz::Value::F64(value) => Some(value),
+            ref other => lookup::float(other).map(f64::from),
+        });
+        value.ok_or_else(|| self.missing(field))
+    }
+
     pub fn find_i32(self, field: &str) -> Option<i32> {
         lookup::value(self.element, field)
             .and_then(lookup::integer)

@@ -5,6 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use render::{Overlay, Renderer};
+use saves::Archive;
 
 use crate::ui::{Pictures, clock};
 
@@ -38,13 +39,13 @@ pub struct Popup {
 #[derive(Debug, Default)]
 pub struct Words {
     folder: PathBuf,
-    /// The scenario's table, then the route's.
+    /// The scenario's table, then the route's and the game's.
     tables: Vec<HashMap<String, String>>,
 }
 
 impl Words {
-    pub fn open(route: &Path, scenario: &Path) -> Self {
-        let tables = [scenario, route]
+    pub fn open(game: &Path, route: &Path, scenario: &Path) -> Self {
+        let tables = [scenario, route, &game.join("Languages")]
             .into_iter()
             .filter_map(|folder| {
                 let file = assets::find_file(folder, "en.lan")?;
@@ -97,8 +98,8 @@ impl Words {
     }
 
     /// A UUID is a key into the tables; anything else stands for itself. Empty for a key
-    /// that is in neither.
-    fn look_up(&self, text: &str) -> String {
+    /// that is in none of them.
+    pub fn look_up(&self, text: &str) -> String {
         let is_key = text.len() == 36
             && text.bytes().enumerate().all(|(at, byte)| {
                 if [8, 13, 18, 23].contains(&at) {
@@ -186,6 +187,8 @@ pub struct Next {
     pub distance: Option<String>,
     /// Seconds since midnight, if it is timed.
     pub due: Option<u32>,
+    /// The score of a career, and what changed it last.
+    pub score: Option<String>,
 }
 
 /// The messages waiting to be read.
@@ -198,6 +201,25 @@ pub struct Popups {
 }
 
 impl Popups {
+    /// Saves the messages not yet read, or puts them back. The game itself forgets them, and a
+    /// scenario that waits for one to be closed then never goes on.
+    pub fn keep(&mut self, archive: &mut Archive) {
+        let mut queue: Vec<_> = self.queue.drain(..).collect();
+        archive.list("messages", &mut queue, Popup::default, |archive, popup| {
+            archive.value("title", &mut popup.title);
+            archive.values("paragraphs", &mut popup.paragraphs);
+            let picture = popup.picture.as_ref();
+            let mut picture = picture.map(|path| path.to_string_lossy().into_owned());
+            archive.value("picture", &mut picture);
+            popup.picture = picture.map(PathBuf::from);
+            archive.value("left", &mut popup.left);
+            archive.value("pause", &mut popup.pause);
+            archive.value("alert", &mut popup.alert);
+            archive.value("event", &mut popup.event);
+        });
+        self.queue = queue.into();
+    }
+
     pub fn push(&mut self, popup: Popup) {
         if popup.title.is_empty() && popup.paragraphs.is_empty() && popup.picture.is_none() {
             return;
@@ -271,8 +293,10 @@ impl Popups {
             .bold_width(19.0 * s, &next.place)
             .max(overlay.text_width(13.0 * s, &detail))
             .max(overlay.text_width(13.0 * s, next.doing.as_deref().unwrap_or_default()));
+        let score = next.score.as_deref();
+        let widest = widest.max(overlay.text_width(13.0 * s, score.unwrap_or_default()));
         let wide = (widest + 34.0 * s).max(220.0 * s);
-        let rows = [!detail.is_empty(), next.doing.is_some()]
+        let rows = [!detail.is_empty(), next.doing.is_some(), score.is_some()]
             .into_iter()
             .filter(|&row| row)
             .count();
@@ -296,6 +320,10 @@ impl Popups {
         }
         if let Some(doing) = &next.doing {
             overlay.text(left, line, 13.0 * s, TEXT, doing);
+            line += 19.0 * s;
+        }
+        if let Some(score) = score {
+            overlay.text(left, line, 13.0 * s, DIM, score);
         }
     }
 
@@ -427,70 +455,4 @@ pub fn wrap(text: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> Vec<St
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_words_of_a_message_file() {
-        let html = "<HTML><BODY><TABLE><TR><TD><img src=\"../a.png\" alt=\"\" /></TD><TD>\r\n\
-                    <P>This is the <b>REVERSER </b>.</P>\r\n\t<P>Fish &amp; chips</P></TD></TR>";
-        assert_eq!(paragraphs(html), ["This is the REVERSER.", "Fish & chips"]);
-        assert_eq!(picture_source(html), Some("../a.png"));
-        assert_eq!(paragraphs("one\ntwo"), ["one", "two"]);
-    }
-
-    #[test]
-    fn finds_the_files_of_a_message() {
-        let folder = std::env::temp_dir().join(format!("popup-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("En")).unwrap();
-        std::fs::write(folder.join("Reverser.PNG"), "").unwrap();
-        std::fs::write(
-            folder.join("En/Intro.html"),
-            "<P><img src=\"../reverser.png\"></P><P>Hello</P>",
-        )
-        .unwrap();
-        let words = Words {
-            folder: folder.clone(),
-            tables: vec![HashMap::from([(
-                "0cd9c548-6ab5-428a-935f-3bb3fad9a5b7".into(),
-                "Title".into(),
-            )])],
-        };
-        let popup = words.popup("0CD9C548-6AB5-428A-935F-3BB3FAD9A5B7", "intro.html");
-        let plain = words.popup("Plain", "Some words");
-        std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(popup.title, "Title");
-        assert_eq!(popup.paragraphs, ["Hello"]);
-        assert_eq!(popup.picture, Some(folder.join("Reverser.PNG")));
-        assert_eq!(plain.title, "Plain");
-        assert_eq!(plain.paragraphs, ["Some words"]);
-    }
-
-    #[test]
-    fn wraps_at_words() {
-        let width = |line: &str| line.len() as f32;
-        assert_eq!(wrap("aa bb cc", 5.0, width), ["aa bb", "cc"]);
-        assert_eq!(wrap("abcdefg h", 3.0, width), ["abcdefg", "h"]);
-    }
-
-    #[test]
-    fn only_one_waits_of_those_that_do_not_stop_the_game() {
-        let popup = |text: &str, pause| Popup {
-            paragraphs: vec![text.to_owned()],
-            left: Some(10.0),
-            pause,
-            ..Popup::default()
-        };
-        let mut popups = Popups::default();
-        popups.push(popup("intro", true));
-        popups.push(popup("slow", false));
-        popups.push(popup("slow down", false));
-        assert!(popups.pausing());
-        popups.advance(60.0);
-        assert!(popups.pausing(), "a message that stops the game stays");
-        assert_eq!(popups.close(), Some(None));
-        assert_eq!(popups.queue.len(), 1);
-        popups.advance(11.0);
-        assert!(popups.queue.is_empty());
-    }
-}
+mod tests;

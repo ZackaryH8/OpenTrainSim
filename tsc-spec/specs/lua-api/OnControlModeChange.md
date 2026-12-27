@@ -22,7 +22,8 @@ Subsystem: (tbd)
 Before the call the signal is reset and its current control mode is set to 0.
 
 ## Timing
-When the game changes the mode; also after loading a save, with the saved mode, for signals whose blueprint control mode is not 0.
+Only when a saved game is loaded, for signals whose blueprint control mode is not 0. The saved mode is always 0, because
+the present mode is 0 at the start and nothing in play changes it.
 
 ## Edge cases
 None found.
@@ -37,4 +38,4 @@ Name: string looked up by GameManagerVC64.dll. No trace yet.
 - `Network::cSignalComponent::SetInitialControlMode` 0x180ae5c00
 
 ## Open questions
-- The meaning of each value.
+- None. The modes: 0 automatic, 1 controlled, 2 controlled with call on ([signalling](../signalling.md), "Control mode").

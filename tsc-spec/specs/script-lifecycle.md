@@ -59,6 +59,7 @@ what arguments.
     loaded). Lua variables are lost unless the script saves them by some other means.
 16. After a resume, the saved control values are reported through `OnControlValueChange`
     *before* the first `Update` (C: 0.8 s before). In a fresh start the first reports come after it.
+    Then `OnResume` runs in the vehicles' scripts and last in the scenario's: [save-load.md](save-load.md).
 
 17. **Errors** (IDA, Q20; messages go to the game's trace log only, never on screen):
     - Top level of the file: `cScriptState::LoadScript` (0x180d0c530) runs the chunk with `lua_pcall`. On an error it keeps the message and returns false; `cScriptInstance::Create` returns false and `cScriptManager::CreateScriptInstance` (0x180d02f50) destroys the instance, so **no script exists**: no `Initialise`, no `Update`. `cScriptComponent::preSetup` (0x180d08aa0) traces "Error creating instance of script <name>".
@@ -92,29 +93,27 @@ what arguments.
 ## Scenario scripts
 From `luaapi-scenario-20261219` (one tutorial):
 - The scenario script was loaded twice: the first state was closed about 0.2 s after loading, and a second one ran
-  until the drive ended. Code at the top level of the script therefore ran twice.
+  until the drive ended. Code at the top level of the script therefore ran twice. Why: see
+  [scenarios.md](scenarios.md), "Script".
 - The game looked up `Initialise` at loading (this script has none, which did no harm), `OnEvent` at the first event, and
   `TestCondition` only when a condition check began.
 - `TestCondition` runs once per tick until it returns a value other than 0.
 
-**SysCall targets** (IDA, Q73): the scenario script is an ordinary script component made by `cScriptComponent::preSetup`. `cScenarioProperties::ResolveSysCallTarget` (0x180cf1930) resolves a target name in this order: (1) the scenario's registry of named objects (a name-keyed map in `cScenarioProperties` at +864, filled by `cScenarioProperties::vf87`, 0x180cf13e0; the object is looked up through the scenery manager); (2) the literal `PlayerEngine`, the vehicle the player's consist is driving; (3) a vehicle by running number through the consist manager. So other objects of the scenario that carry a registered name are known to `SysCall`. Why the trace shows two loads is not found: nothing in the scenario script path loads twice (the single loader is `preSetup`), so the first state is probably a different pass (a preview or editor load) and the engine may load it once.
+**SysCall targets** (IDA, Q73): the scenario script is an ordinary script component made by `cScriptComponent::preSetup`. `cScenarioProperties::ResolveSysCallTarget` (0x180cf1930) resolves a target name in this order: (1) the scenario's registry of named objects (a name-keyed map in `cScenarioProperties` at +864, filled by `cScenarioProperties::vf87`, 0x180cf13e0; the object is looked up through the scenery manager); (2) the literal `PlayerEngine`, the vehicle the player's consist is driving; (3) a vehicle by running number through the consist manager. So other objects of the scenario that carry a registered name are known to `SysCall`. The two loads are the loading screen passing twice through the same step (`cScreenLoad::update` calls `cScenarioProperties::LoadScript` each time); a saved game loads it once.
 
 **What raises `OnEvent`** (static): the player's instructions in `Scenario.bin` name a `SuccessEvent`. A
 `cTriggerInstruction` notes the time on its first update (`StartTime`, 0 meaning not yet) and completes once the
 time exceeds that by `SecondsDelay` (`cTriggerInstruction::vf32`, 0x1808cd800). Tutorials start with a run of
-these. Not checked: that only the current instruction of the list is updated (their delays read that way).
+these. Which instruction is looked at: [scenarios.md](scenarios.md), "Instructions".
 
-**Stops**: a `cStopAtDestinations` target with `MinSpeed` above 0 is passed, not stopped at (tutorial "look out"
-points have 1, career speed checks 20 to 80); `Waypoint` targets are passed too. From the data only.
+**Stops** and the other instructions: [scenarios.md](scenarios.md).
 
 **The player's train** is the consist whose driver has `PlayerDriver`. Its `DriverEngineIndex` counts the
 consist's engines, not its vehicles (agrees with the front-end driver list's `LocoBP` in all 25 installed
 scripted scenarios with a placed train). Its `FrontFollower` is at the front of `RailVehicles[0]`.
 
 ## Open questions
-- Restarting a scenario: the same as resuming? C contains only one reload, a resume.
+- Restarting a scenario from the pause menu: not captured.
 - What makes the game move a script to the end of the update list?
 - Does `dt` follow the simulation speed-up setting?
 - Is index ever anything but 0 in `OnControlValueChange`?
-- Camera callbacks: selecting camera 2 called nothing, but this train's scripts may not
-  have any.

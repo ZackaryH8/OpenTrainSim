@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use lua::{LResult, Lua, Throw, Value};
 
-use crate::{LinkId, Shared, run};
+use crate::{CURRENT_MODE, LinkId, Shared, pass, run};
 
 /// Runs `OnSignalMessage` of the signal that has link `to`, before returning.
 pub(crate) fn deliver(
@@ -117,7 +117,11 @@ fn call(lua: &mut Lua, shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
         "GetNextDistantState" => {
             vec![number(next_state(lua, shared, me, args, "GetDistantState"))]
         }
-        "GetConnectedLink" => vec![number(connected_link(shared, me, int(args, 2)))],
+        "GetConnectedLink" => {
+            let from = usize::try_from(int(args, 2)).ok();
+            let link = from.and_then(|from| connected_link(shared, me, from));
+            vec![number(link.map_or(-1.0, |link| link as f32))]
+        }
         "GetSimulationTime" | "IsExpertMode" => {
             let Ok(mut scenario) = shared.scenario.try_borrow_mut() else {
                 return Ok(vec![]);
@@ -125,13 +129,14 @@ fn call(lua: &mut Lua, shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
             return scenario.syscall("", function, &[]).unwrap_or(Ok(vec![]));
         }
         "SendConsistMessage" => {
-            let mut data = shared.data.borrow_mut();
+            let (message, argument) = (int(args, 0), text(args, 1));
             // Only while the signal is handling a train is there one to send to.
-            if data.handled.is_some() {
-                data.outputs.push(crate::Output::Consist {
-                    message: int(args, 0),
-                    argument: text(args, 1),
-                });
+            let handled = shared.data.borrow().handled;
+            if handled.is_some_and(|train| train.player)
+                && !pass::is_excused(lua, shared, me, message)
+            {
+                let output = crate::Output::Consist { message, argument };
+                shared.data.borrow_mut().outputs.push(output);
             }
             Vec::new()
         }
@@ -209,73 +214,73 @@ fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> Vec<Value>
     vec![flag(found.is_some()), flag(ran_out)]
 }
 
-/// `GetNextSignalState(argument, direction, link, index)`: asks the heads (link 0) of the
-/// signals on from one of this signal's links until one has an answer; 0 if none has.
-///
-/// As in the game, each step walks on from the link found last: `direction` and `link` (the
-/// same facing when not 0) are taken relative to that link, and its own signal's links are
-/// passed over. Coming back to a link already met ends it.
+/// `GetNextSignalState(argument, direction, link, index)`: what the next signal with an answer
+/// says; 0 if none has.
 fn next_state(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value], function: &str) -> f32 {
     let (direction, link, index) = (int(args, 1), int(args, 2), int(args, 3));
-    let ahead = direction > 0;
     let Ok(index) = usize::try_from(index) else {
         return 0.0;
     };
-    let mut from = LinkId {
+    let from = LinkId {
         signal: me,
         link: index,
     };
+    let next = next_with_answer(lua, shared, from, (direction > 0, link != 0), function);
+    next.map_or(0.0, |(_, state)| state as f32)
+}
+
+/// Asks the heads (link 0) of the signals on from a link until one has an answer: which, and
+/// what it is.
+///
+/// As in the game, each step walks on from the link found last: `ahead` and `same_way` are taken
+/// relative to that link, and its own signal's links are passed over. Coming back to a link
+/// already met ends it.
+pub(crate) fn next_with_answer(
+    lua: &mut Lua,
+    shared: &Shared,
+    mut from: LinkId,
+    (ahead, same_way): (bool, bool),
+    function: &str,
+) -> Option<(usize, i32)> {
     let mut met = vec![from];
     loop {
         let found = {
             let data = shared.data.borrow();
-            let Some(place) = data.signals[from.signal]
-                .setup
+            let links = &data.signals[from.signal].setup.links;
+            let mut walk = data
                 .links
-                .get(from.link)
-                .and_then(|link| link.place)
-            else {
-                return 0.0;
-            };
-            let Some(mut walk) = data.links.walk_from(from, place, ahead) else {
-                return 0.0;
-            };
+                .walk_from(from, links.get(from.link)?.place?, ahead)?;
             std::iter::from_fn(|| walk.next(&data.links, &data.graph)).find(|found| {
-                (found.same_way == ahead) == (link != 0) && found.id.signal != from.signal
-            })
-        };
-        let Some(found) = found else {
-            return 0.0;
+                (found.same_way == ahead) == same_way && found.id.signal != from.signal
+            })?
         };
         if met.contains(&found.id) {
-            return 0.0;
+            return None;
         }
         met.push(found.id);
         // Only a signal's head has a say; other links are stepped over.
         if found.id.link == 0
             && let Some(state) = answer(lua, shared, found.id.signal, function)
         {
-            return state as f32;
+            return Some((found.id.signal, state));
         }
         from = found.id;
     }
 }
 
 /// `GetConnectedLink(argument, direction, index)`: the link of this signal that the track
-/// leads to from link `index` as the points are set, or -1.
-fn connected_link(shared: &Shared, me: usize, index: i32) -> f32 {
+/// leads to from link `index` as the points are set.
+pub(crate) fn connected_link(shared: &Shared, me: usize, index: usize) -> Option<usize> {
     let data = shared.data.borrow();
-    let found = usize::try_from(index).ok().and_then(|index| {
-        let place = data.signals[me].setup.links.get(index)?.place?;
-        let id = LinkId {
-            signal: me,
-            link: index,
-        };
-        let mut walk = data.links.walk_from(id, place, true)?;
-        std::iter::from_fn(|| walk.next(&data.links, &data.graph))
-            .find(|found| found.same_way && found.id.signal == me)
-    });
-    found.map_or(-1.0, |found| found.id.link as f32)
+    let place = data.signals[me].setup.links.get(index)?.place?;
+    let id = LinkId {
+        signal: me,
+        link: index,
+    };
+    let mut walk = data.links.walk_from(id, place, true)?;
+    std::iter::from_fn(|| walk.next(&data.links, &data.graph))
+        .find(|found| found.same_way && found.id.signal == me)
+        .map(|found| found.id.link)
 }
 
 /// The calls that only concern the signal itself.
@@ -305,7 +310,7 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
         "GetClientData" => return vec![Value::str(&setup.client_data)],
         "GetLinkCount" => return vec![number(setup.links.len() as f32)],
         "GetControlMode" => return vec![number(setup.control_mode as f32)],
-        "GetCurrentControlMode" => return vec![number(signal.control_mode as f32)],
+        "GetCurrentControlMode" => return vec![number(CURRENT_MODE)],
         "GetJunctionType" => return vec![number(setup.junction_type as f32)],
         "GetAspectLimitingSpeed" => return vec![number(setup.aspect_limiting_speed)],
         "GetTrackSpeedLimit" => return vec![number(track_speed())],
@@ -318,7 +323,6 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
                     .and_then(|link| link.track_raw)
                     .map_or(-1.0, |raw| raw as f32)
             } else {
-                // ASSUMPTION(Q84): the record's number is passed on as it is.
                 record
                     .filter(|record| record.speed_limit != 0)
                     .map_or(-1.0, |record| record.speed_limit as f32)
@@ -338,9 +342,8 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
             let limited = record.is_some_and(|record| record.limit_to_yellow);
             return vec![number(if limited { 1.0 } else { 0.0 })];
         }
-        "GetConsistSpeed" => return vec![number(handled.map_or(0.0, f32::abs))],
-        // ASSUMPTION(Q85): the codes for kinds of train are not decoded.
-        "GetConsistType" => return vec![number(0.0)],
+        "GetConsistSpeed" => return vec![number(handled.map_or(0.0, |train| train.speed.abs()))],
+        "GetConsistType" => return vec![number(handled.map_or(0.0, |train| train.class as f32))],
         "SetSignalState" => signal.state = int(args, 0),
         "Set2DMapSignalState" => signal.map_state = int(args, 0),
         "Set2DMapProSignalState" => signal.map_pro_state = int(args, 0),

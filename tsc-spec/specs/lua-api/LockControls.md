@@ -18,13 +18,14 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Locks out controls and keyboard.
+Sets one flag. While it is set the game ignores the keys that drive the train and the mouse on the controls. Scripts can
+still move controls. `UnlockControls` clears it; calls do not add up.
 
 ## Timing
-(tbd)
+At once, until `UnlockControls`.
 
 ## Edge cases
-(tbd)
+None found.
 
 ## Evidence
 Confidence: doc
@@ -33,4 +34,4 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- None.

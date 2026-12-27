@@ -67,7 +67,9 @@ impl Source {
         let mut objects = Vec::new();
         let mut sounds = Vec::new();
         let mut lights = Vec::new();
-        for entity in placed.iter().chain(trackside) {
+        let added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
+        let added = added.get(&tile).cloned().unwrap_or_default();
+        for entity in placed.iter().chain(&added).chain(trackside) {
             let object = self.loader.object(entity);
             objects.extend(match (object, texts.get(&entity.id)) {
                 (Some(object), Some((primary, secondary))) => {
@@ -81,6 +83,21 @@ impl Source {
         let (track, blades) = self.track(tile);
         objects.extend(track);
         (objects, blades, sounds, lights)
+    }
+
+    /// Has the scenery of a scenario stand on the route, in place of the last one's. Returns the
+    /// tiles that are different now.
+    pub(super) fn add_scenery(&self, scenario: &world::Scenario) -> Vec<Tile> {
+        let tiles = scenario.scenery_tiles().unwrap_or_default();
+        let read = |tile: Tile| {
+            let entities = scenario.scenery(tile);
+            let entities = entities.inspect_err(|error| eprintln!("{error}")).ok()?;
+            (!entities.is_empty()).then_some((tile, entities))
+        };
+        let new: HashMap<_, _> = tiles.into_iter().filter_map(read).collect();
+        let mut added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = std::mem::replace(&mut *added, new);
+        old.into_keys().chain(added.keys().copied()).collect()
     }
 
     /// The track, roads and lofts whose curves are in the tile.

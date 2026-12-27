@@ -2,6 +2,7 @@
 
 use super::shunting::tell_places;
 use super::*;
+use signalling::{Beyond, Permission};
 
 impl Train {
     pub(super) fn start_signals(&mut self, (setups, motors): SignalSetups, library: &Arc<Library>) {
@@ -9,8 +10,11 @@ impl Train {
             let sounds = setups.sounds.iter().map(|sound| (sound, None));
             drive.place_sounds(library, None, sounds);
         }
+        self.guide.by_hand = motors.iter().map(|&(by_hand, _)| by_hand).collect();
+        let motors = motors.into_iter().map(|(_, seconds)| seconds).collect();
         let (length, speed) = self.size_and_speed();
-        let own = signals::train_at(self.stock.follower, length, &self.stock.trail, speed);
+        let stock = &self.stock;
+        let own = signals::train_at(stock.follower, length, &stock.trail, speed, stock.class);
         let others = self.others.iter().map(|other| other.signalled(0.0));
         let trains: Vec<_> = std::iter::once(own).chain(others).collect();
         self.signals = Some(Signals::start(
@@ -20,6 +24,7 @@ impl Train {
             library,
             self.drive.as_ref().map(|drive| drive.scenario() as _),
             &trains,
+            self.metric,
         ));
     }
 
@@ -30,7 +35,8 @@ impl Train {
             .as_ref()
             .map(|&(_, since)| (since - length, since));
         if let Some(signals) = &mut self.signals {
-            let train = signals::train_at(self.stock.follower, length, &self.stock.trail, speed);
+            let stock = &self.stock;
+            let train = signals::train_at(stock.follower, length, &stock.trail, speed, stock.class);
             signals.frame(seconds, &train, self.drive.as_mut(), stretch);
             if let Some(drive) = &mut self.drive {
                 signals.sound_parameters(|object, child, name, value| {
@@ -42,7 +48,7 @@ impl Train {
 
     /// The end of the train on the driver's `behind` or other side, going outwards, and whether it
     /// is the front.
-    fn end(&self, behind: bool) -> (TrackFollower, bool) {
+    pub(super) fn end(&self, behind: bool) -> (TrackFollower, bool) {
         let turned = self.drive.as_ref().is_some_and(Drive::driver_turned);
         let front = behind == turned;
         let mut place = self.stock.follower;
@@ -54,14 +60,31 @@ impl Train {
         (place, front)
     }
 
-    /// Asks to pass the signal ahead or behind at danger. Returns what to tell the player.
-    pub(super) fn request_pass(&mut self, behind: bool) -> Option<String> {
-        let (lead, _) = self.end(behind);
-        let which = if behind { "behind" } else { "ahead" };
-        Some(match self.signals.as_mut()?.request_pass(lead)? {
-            true => format!("permission to pass the signal {which} at danger asked for"),
-            false => format!("the signal {which} is not at danger"),
-        })
+    /// Asks to pass the signal ahead or behind at danger. `wanted` are the vehicles of the coupling
+    /// job under way; `any` allows it with other trains in the way too. `None` if there is no
+    /// signal.
+    pub(super) fn request_pass(
+        &mut self,
+        behind: bool,
+        wanted: &[&str],
+        any: bool,
+    ) -> Option<Permission> {
+        let (lead, front) = self.end(behind);
+        let numbers = |other| {
+            let drive = self.drive.as_ref();
+            drive.map_or_else(Vec::new, |drive| drive.numbers(Some(other)))
+        };
+        let others: Vec<_> = self.others.iter().enumerate().collect();
+        let others: Vec<_> = others
+            .into_iter()
+            .map(|(at, stock)| {
+                let mut numbers = numbers(at).into_iter();
+                let is_wanted = numbers.any(|number| wanted.contains(&number.as_str()));
+                (stock.spans(self.rails()), is_wanted)
+            })
+            .collect();
+        let may = |beyond: &Beyond| may_pass(beyond, &others, any);
+        self.signals.as_mut()?.request_pass((lead, !front), may)
     }
 
     /// Whether the next signal on that side is at danger within `reach` metres.
@@ -193,6 +216,7 @@ impl Train {
                 rules: &self.rules,
                 metric: self.metric,
                 secondary: self.secondary,
+                signs: &self.signs,
             };
             let shapes = &self.shapes;
             let profile = line.profile(
@@ -396,5 +420,59 @@ impl Train {
 
     pub(super) fn limit_at(&self, place: &TrackFollower) -> Option<i32> {
         limit_at(&self.properties, &self.rules, place, self.secondary)
+    }
+}
+
+/// Stretches of ribbon: from and to, the lower first.
+type Spans = Vec<(Guid, f32, f32)>;
+
+/// Whether a signal may be passed at danger, with these `others` on the route: where each stands,
+/// and whether the coupling job under way is about its vehicles. Those are what the driver has to
+/// get to, so with them there it always may; any other train in the way forbids it, unless `any`.
+fn may_pass(beyond: &Beyond, others: &[(Spans, bool)], any: bool) -> bool {
+    let mut clear = !beyond.points_against;
+    for &(ribbon, from, to) in &beyond.spans {
+        let here = |spans: &[(Guid, f32, f32)]| {
+            let mut spans = spans.iter();
+            spans.any(|&(id, start, end)| id == ribbon && start <= to && end >= from)
+        };
+        let mut there = others.iter().filter(|(spans, _)| here(spans)).peekable();
+        clear &= any || there.peek().is_none();
+        if there.any(|&(_, is_wanted)| is_wanted) {
+            return true;
+        }
+    }
+    clear
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_red_signal_may_be_passed_if_the_track_is_clear_or_holds_what_to_couple_to() {
+        let ribbon = |id| Guid([id, 0]);
+        let beyond = Beyond {
+            spans: vec![(ribbon(1), 100.0, 200.0), (ribbon(2), 0.0, 50.0)],
+            points_against: false,
+        };
+        let train = |id, from, to, is_wanted| (vec![(ribbon(id), from, to)], is_wanted);
+        assert!(may_pass(&beyond, &[], false));
+        // Before the signal and past the next one.
+        let elsewhere = [train(1, 0.0, 90.0, false), train(2, 60.0, 90.0, false)];
+        assert!(may_pass(&beyond, &elsewhere, false));
+        let other = train(1, 190.0, 210.0, false);
+        assert!(!may_pass(&beyond, std::slice::from_ref(&other), false));
+        assert!(may_pass(&beyond, std::slice::from_ref(&other), true));
+        // The vehicles to couple to count wherever they are among the others.
+        let wanted = train(2, 40.0, 60.0, true);
+        assert!(may_pass(&beyond, &[other, wanted.clone()], false));
+
+        let against = Beyond {
+            points_against: true,
+            ..beyond
+        };
+        assert!(!may_pass(&against, &[], true));
+        assert!(may_pass(&against, &[wanted], false));
     }
 }

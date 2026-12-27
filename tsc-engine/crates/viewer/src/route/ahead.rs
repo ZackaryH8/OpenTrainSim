@@ -278,6 +278,7 @@ mod tests {
                 properties: vec![],
                 curves: vec![],
                 superelevated: false,
+                one_way: None,
             }],
             ..Default::default()
         });

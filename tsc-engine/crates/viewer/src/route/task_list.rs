@@ -1,5 +1,6 @@
 //! What the task list is given of the drive, and what its buttons do.
 
+use script::Recorded;
 use world::{Cargo, InstructionKind};
 
 use super::*;
@@ -17,7 +18,35 @@ impl RouteView {
             name: &scenario.name,
             briefing: &scenario.briefing,
             start: scenario.start,
+            messages: self.kept_messages(),
         })
+    }
+
+    /// What the messages that can be played again are called, oldest first.
+    fn kept_messages(&self) -> Vec<String> {
+        let drive = self.train.as_ref().and_then(|train| train.drive.as_ref());
+        let (Some(scenario), Some(drive)) = (&self.scenario, drive) else {
+            return Vec::new();
+        };
+        let state = drive.scenario();
+        let state = state.borrow();
+        let kept = state.recorded.iter().map(|(at, message)| {
+            let minute = (scenario.start + at).rem_euclid(86_400.0) as u32 / 60;
+            let time = format!("{:02}:{:02}", minute / 60, minute % 60);
+            let words = match message {
+                Recorded::Text(_, text) => scenario.words.look_up(text),
+                Recorded::Script { .. } => "Message".to_owned(),
+            };
+            format!("{time}  {words}")
+        });
+        kept.collect()
+    }
+
+    /// Plays a kept message again.
+    pub fn play_again(&mut self, message: usize) {
+        if let Some(drive) = self.drive_mut() {
+            drive.scenario().borrow_mut().play_recorded(message);
+        }
     }
 
     /// The buttons beside the task list, from the top.
@@ -53,7 +82,6 @@ impl RouteView {
         if stage == Stage::Approaching && !shunting {
             return None;
         }
-        // Freight is loaded by standing there, so that button only says what is to be done.
         let action = match instruction.kind {
             InstructionKind::PickUpPassengers => Action::LoadPassengers,
             InstructionKind::PickUpFuelOrFreight if !target.picking_up => Action::Unload,
@@ -76,6 +104,9 @@ impl RouteView {
             action,
             enabled: match action {
                 Action::LoadPassengers => stage == Stage::Stopped,
+                Action::LoadFreight | Action::Refuel | Action::Unload => {
+                    stage == Stage::Stopped && self.can_transfer()
+                }
                 Action::Couple => self.can_couple(),
                 Action::Uncouple => target.operation != "Marshall" || stage == Stage::Stopped,
                 _ => false,
@@ -86,11 +117,14 @@ impl RouteView {
     /// Does what a button of the task list says. Returns what to tell the player.
     pub fn act(&mut self, action: Action) -> Option<String> {
         match action {
-            Action::LoadPassengers => {
+            Action::LoadPassengers | Action::LoadFreight | Action::Refuel | Action::Unload => {
                 self.toggle_doors();
                 None
             }
-            Action::Pass { behind } => self.request_pass(behind),
+            Action::Pass { behind } => {
+                self.request_pass(behind);
+                None
+            }
             Action::Points { behind } => self.throw_points(behind),
             Action::Couple => self.couple(),
             Action::Uncouple => {
@@ -99,6 +133,14 @@ impl RouteView {
             }
             _ => None,
         }
+    }
+
+    /// Whether a vehicle stands at something that loads or unloads.
+    fn can_transfer(&self) -> bool {
+        let (Some(train), Some(task)) = (&self.train, &self.task) else {
+            return false;
+        };
+        !train.loaders_over(&task.loaders).is_empty()
     }
 
     fn can_couple(&self) -> bool {

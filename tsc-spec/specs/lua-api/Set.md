@@ -23,6 +23,8 @@ Subsystem: (tbd)
 ## Behaviour
 Does nothing. It reads the three arguments and, unless `component` is `EngineIO`, builds the string `Set<name>`, then discards it without calling anything.
 
+**It can never be called**: no code in the game makes sub-components, so none of their scripts run.
+
 ## Timing
 Immediate.
 

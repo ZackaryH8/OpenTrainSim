@@ -329,6 +329,12 @@ impl Train {
     /// How many vehicles of a train, by its place in [`rakes`](Self::rakes), have every bogie on
     /// these stretches of track (`cConsist::vf107`).
     pub(super) fn vehicles_on(&self, rake: usize, marker: &[(Guid, f32, f32)]) -> usize {
+        let on = self.which_are_on(rake, marker);
+        on.into_iter().filter(|&on| on).count()
+    }
+
+    /// Of each vehicle, whether every bogie of it is on these stretches of track.
+    pub(super) fn which_are_on(&self, rake: usize, marker: &[(Guid, f32, f32)]) -> Vec<bool> {
         let stock = self.stock_of(rake.checked_sub(1));
         let on = |behind: f32| {
             let place = stock.back(self.rails(), behind);
@@ -337,7 +343,7 @@ impl Train {
                 ribbon == place.ribbon && from <= place.at && place.at <= to
             })
         };
-        let cars = stock.cars.iter().filter(|car| {
+        let cars = stock.cars.iter().map(|car| {
             let ahead = if car.flipped { -1.0 } else { 1.0 };
             let mut bogies = car.gear.bogies.iter();
             if car.gear.bogies.is_empty() {
@@ -346,7 +352,7 @@ impl Train {
                 bogies.all(|bogie| on(car.origin - ahead * bogie.pivot))
             }
         });
-        cars.count()
+        cars.collect()
     }
 
     fn leave_signals(&mut self, train: Option<usize>) {
@@ -361,7 +367,7 @@ impl Train {
         let speed = self.drive.as_ref().map_or(0.0, |d| d.speed_of(train));
         let stock = train.map_or(&self.stock, |other| &self.others[other]);
         if let Some(signals) = &mut self.signals {
-            signals.occupy(&stock.signalled(speed as f32));
+            signals.occupy(stock.number, &stock.signalled(speed as f32));
         }
     }
 
@@ -427,7 +433,7 @@ impl TrainCar {
 impl Stock {
     /// As the signals are told of it.
     pub(super) fn signalled(&self, speed: f32) -> signalling::Train<'_> {
-        signals::train_at(self.follower, self.length(), &self.trail, speed)
+        signals::train_at(self.follower, self.length(), &self.trail, speed, self.class)
     }
 }
 
@@ -439,6 +445,7 @@ pub(super) fn tell_places(drive: &mut Drive, train: Option<usize>, stock: &Stock
         };
         drive.set_place(train, index, position.as_vec3().into(), axes);
     }
+    drive.set_class(train, stock.class);
 }
 
 /// The first of the ends `others` met going out from `end` of a train, and the gap to it. Each of

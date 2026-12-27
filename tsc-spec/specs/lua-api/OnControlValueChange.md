@@ -24,7 +24,7 @@ Subsystem: [controls](../controls.md)
 Called when the player, a target or a spring moves a control. `value` is the *proposed* value: the control keeps its old value unless the script calls `SetControlValue`. If the script has no such function, the game sets the value itself. Not called for values set with `SetControlValue`.
 
 ## Timing
-Once per frame while the control moves, after `Update`. Also once for each cab control at the start.
+Once per frame while the control moves, after `Update`. Also once for each cab control at the start, and once for each when a saved game is loaded. Only controls with a cab element of a lever kind are ever reported ([controls](../controls.md), rule 3a).
 
 ## Edge cases
 If the function raises an error, the game sets the value itself (static analysis).

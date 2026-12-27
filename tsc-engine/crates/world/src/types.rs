@@ -132,15 +132,21 @@ pub struct Placement {
 
 impl Placement {
     fn from_component(component: View) -> Result<Self, Error> {
-        let matrix = component.object("RFarMatrix")?;
+        let scale = component.find_floats::<4>("Scale");
+        Ok(Self {
+            scale: scale.map_or([1.0; 3], |[x, y, z, _]| [x, y, z]),
+            ..Self::from_matrix(component.object("RFarMatrix")?)?
+        })
+    }
+
+    /// From a `cFarMatrix`.
+    pub(crate) fn from_matrix(matrix: View) -> Result<Self, Error> {
         let axis = |name| matrix.floats::<4>(name).map(|[x, y, z, _]| [x, y, z]);
         Ok(Self {
             position: Position::read(matrix, "RFarPosition")?,
             height: matrix.f32("Height")?,
             axes: [axis("RXAxis")?, axis("RYAxis")?, axis("RZAxis")?],
-            scale: component
-                .find_floats::<4>("Scale")
-                .map_or([1.0; 3], |[x, y, z, _]| [x, y, z]),
+            scale: [1.0; 3],
         })
     }
 }
