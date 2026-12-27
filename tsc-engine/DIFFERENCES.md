@@ -138,3 +138,12 @@ Agreed: 2026-12-24, for speed. The picture is meant to stay the same; only the w
   train still has to come the other way over the track it would stand on.
 - **A train held up** stops 10 m short of the signal.
 - **Steam engines** pull at 0.25 m/s² up to 27 m/s, as long as their simulation is not read.
+
+## D04 Each end keeps its own outside view
+
+Agreed: 2026-12-27. Status: implemented in `camera::external`.
+
+- **Original:** with end vehicles facing opposite ways, key 2 or 3 bringing back an end's remembered angles still adds
+  the half turn, so that end is then seen from the other side and 2 and 3 seem to be swapped. See rule 7 of "External"
+  in `../tsc-spec/specs/camera-input.md`.
+- **Engine:** remembered angles are used as they are; only angles carried over from the other vehicle take the half turn.

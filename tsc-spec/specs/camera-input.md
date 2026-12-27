@@ -107,8 +107,10 @@ Start and reset: `D = 15 m`, `θ = 0.5 rad`, `φ = 0.3 rad`, zoom speed `v = 7 m
    also across the box and 0 to 6 m above the origin, the camera rises to origin + 6 m. Otherwise it stays at least 1 m
    above the terrain (and above scenery, query not read). After a lift, `D = min(max(|C − T|, D), D_max)`, `φ` becomes
    `atan2(C_y − T_y, D)` when that differs by more than 0.001, and the camera is placed again.
-7. Target: key 2 takes the front vehicle, key 3 the rear one. A switch blends `T` and heading over 0.5 s; if the new
-   vehicle faces the other way, `θ` gains π at the end of the blend. A separate `θ`, `φ` is remembered for each end.
+7. Target: key 2 takes the front vehicle, key 3 the rear one. A switch blends `T` and heading over 0.5 s, both taken
+   from the two vehicles where they are now; if the new view would face away from the old one (the new vehicle faces the
+   other way), `θ` gains π at the end of the blend. A separate `θ`, `φ` is remembered for each end: leaving the front or
+   rear vehicle saves them, and coming to one sets them at once, before the blend, which still adds π to them.
 
 ## Head out (`cHeadOutCameraUpdate`)
 Vehicle blueprint `HeadOutCameraBlueprint` → `cHeadOutCameraBlueprint`: `PrimarySide` (`Left` / `Right`),

@@ -19,11 +19,24 @@ pub enum End {
     Rear = 1,
 }
 
+/// How the heading being left is blended from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// Not looked at yet.
+    Undecided,
+    /// The angles were remembered for the new vehicle, so already go by its heading.
+    Remembered,
+    Same,
+    /// The new vehicle faces the other way, and the yaw has taken up the half turn.
+    Turned,
+}
+
+/// A blend away from a vehicle, or a place looked at beside it.
 #[derive(Debug, Clone, Copy)]
 struct Switch {
-    /// The look-at point and heading being left.
-    look_at: DVec3,
-    heading: Vec3,
+    from: usize,
+    place: Option<DVec3>,
+    turn: Turn,
     seconds: f32,
 }
 
@@ -44,8 +57,6 @@ pub struct External {
     target: Option<usize>,
     /// A place looked at instead, for a scenario.
     place: Option<DVec3>,
-    /// Where it looked last.
-    last: Option<(DVec3, Vec3)>,
     switch: Option<Switch>,
 }
 
@@ -63,7 +74,6 @@ impl Default for External {
             kept: [None; 2],
             target: None,
             place: None,
-            last: None,
             switch: None,
         }
     }
@@ -86,11 +96,13 @@ impl External {
 
     /// Looks at the vehicle at one end of a train of this many.
     pub fn aim(&mut self, end: End, vehicles: usize) {
+        let mut remembered = false;
         if end != self.end {
             self.kept[self.end as usize] = Some((self.yaw, self.pitch));
             if let Some((yaw, pitch)) = self.kept[end as usize] {
                 (self.yaw, self.pitch) = (yaw, pitch);
                 (self.shown_yaw, self.shown_pitch) = (yaw, pitch);
+                remembered = true;
             }
             self.end = end;
         }
@@ -98,6 +110,9 @@ impl External {
             End::Front => 0,
             End::Rear => vehicles.saturating_sub(1),
         });
+        if remembered && let Some(switch) = &mut self.switch {
+            switch.turn = Turn::Remembered;
+        }
     }
 
     /// Looks at the next vehicle towards the front (-1) or the rear (1).
@@ -115,8 +130,8 @@ impl External {
         match subject {
             Subject::Vehicle(index) => self.retarget(index),
             Subject::Point(point) => {
-                self.place = Some(point);
                 self.blend();
+                self.place = Some(point);
             }
         }
     }
@@ -125,57 +140,64 @@ impl External {
         if self.target == Some(next) && self.place.is_none() {
             return;
         }
+        self.blend();
         self.target = Some(next);
         self.place = None;
-        self.blend();
     }
 
-    /// Goes smoothly from what it looks at now to what it is to look at.
+    /// Goes smoothly from what it looks at now to what it is about to be given.
     fn blend(&mut self) {
-        self.switch = self.last.map(|(look_at, heading)| Switch {
-            look_at,
-            heading,
+        self.switch = self.target.map(|from| Switch {
+            from,
+            place: self.place,
+            turn: Turn::Undecided,
             seconds: 0.0,
         });
     }
 
     pub fn update(&mut self, seconds: f32, held: Held, scene: &Scene) -> Option<Camera> {
         let target = *self.target.get_or_insert(scene.driver);
-        let vehicle = scene
-            .vehicles
-            .get(target)
-            .or_else(|| scene.vehicles.last())?;
+        let at = |index: usize| {
+            let vehicle = scene.vehicles.get(index);
+            vehicle.or_else(|| scene.vehicles.last()).map(sight)
+        };
+        let (mut look_at, mut heading) = at(target)?;
         self.lens.advance(seconds, 0.5);
         self.apply(seconds, held);
         self.shown_yaw = smooth(self.shown_yaw, self.yaw, seconds, 0.05);
         self.shown_pitch = smooth(self.shown_pitch, self.pitch, seconds, 0.05);
 
-        let mut look_at = vehicle.place.position + DVec3::Y * f64::from(vehicle.centre);
-        let forward = vehicle.place.axes.z_axis;
-        let mut heading = Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z);
         if let Some(place) = self.place {
             look_at = place;
         }
-        if let Some(switch) = &mut self.switch {
-            switch.seconds += seconds;
-            let done = (switch.seconds / SWITCH).min(1.0);
-            // A vehicle facing the other way is blended to as if it did not, and the yaw
-            // takes up the half turn at the end, so the view does not swing round.
-            let opposed = heading.dot(switch.heading) < 0.0;
-            let towards = if opposed { -heading } else { heading };
-            look_at = switch.look_at.lerp(look_at, f64::from(done));
-            let blended = switch.heading.lerp(towards, done).normalize_or(towards);
-            if done < 1.0 {
-                heading = blended;
-            } else {
-                if opposed {
+        if let Some(mut switch) = self.switch {
+            // Both ends of the blend move with their vehicles.
+            let (left, mut facing) = at(switch.from)?;
+            // A vehicle facing the other way is blended to as if it did not, the yaw taking up
+            // the half turn, so the view does not swing round. Remembered angles stand
+            // (DIFFERENCES D04).
+            if switch.turn == Turn::Undecided {
+                switch.turn = if heading.dot(facing) < 0.0 {
                     self.yaw += std::f32::consts::PI;
                     self.shown_yaw += std::f32::consts::PI;
-                }
-                self.switch = None;
+                    Turn::Turned
+                } else {
+                    Turn::Same
+                };
             }
+            match switch.turn {
+                Turn::Remembered => facing = heading,
+                Turn::Turned => facing = -facing,
+                Turn::Same | Turn::Undecided => {}
+            }
+            switch.seconds += seconds;
+            let done = (switch.seconds / SWITCH).min(1.0);
+            look_at = switch.place.unwrap_or(left).lerp(look_at, f64::from(done));
+            if done < 1.0 {
+                heading = facing.lerp(heading, done).normalize_or(heading);
+            }
+            self.switch = (done < 1.0).then_some(switch);
         }
-        self.last = Some((look_at, heading));
 
         let mut camera = self.orbit(look_at, heading);
         if let Some(height) = lifted(camera.position, scene) {
@@ -226,6 +248,15 @@ impl External {
             self.zoom_speed += 7.5 * seconds;
         }
     }
+}
+
+/// The point of a vehicle looked at, and the way the vehicle faces, flattened.
+fn sight(vehicle: &Vehicle) -> (DVec3, Vec3) {
+    let forward = vehicle.place.axes.z_axis;
+    (
+        vehicle.place.position + DVec3::Y * f64::from(vehicle.centre),
+        Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z),
+    )
 }
 
 /// The height the camera has to rise to, to be clear of the train or else of the ground.
@@ -323,6 +354,39 @@ mod tests {
         assert_eq!((camera.target, camera.yaw), (Some(0), 1.5));
         camera.aim(End::Rear, 3);
         assert_eq!(camera.yaw, 2.5);
+    }
+
+    #[test]
+    fn going_between_turned_ends_keeps_each_view() {
+        let turned = Mat3::from_rotation_y(std::f32::consts::PI);
+        let train = [vehicle(0.0, Mat3::IDENTITY), vehicle(-21.0, turned)];
+        let mut camera = External::default();
+        let mut views = Vec::new();
+        for end in [End::Front, End::Rear].repeat(3) {
+            camera.aim(end, 2);
+            run(&mut camera, 0.0, Held::default(), &train);
+            views.push(run(&mut camera, 1.0, Held::default(), &train));
+        }
+        for later in &views[1..] {
+            assert!(views[0].forward().dot(later.forward()) > 0.999);
+        }
+    }
+
+    #[test]
+    fn a_switch_goes_with_a_moving_train() {
+        let at = |z| {
+            [
+                vehicle(z, Mat3::IDENTITY),
+                vehicle(z - 21.0, Mat3::IDENTITY),
+            ]
+        };
+        let mut camera = External::default();
+        camera.aim(End::Front, 2);
+        let before = run(&mut camera, 0.0, Held::default(), &at(0.0));
+        camera.aim(End::Rear, 2);
+        // Halfway through, with the train 100 m further on.
+        let halfway = run(&mut camera, 0.25, Held::default(), &at(100.0));
+        assert!((halfway.position.z - before.position.z - 89.5).abs() < 0.01);
     }
 
     #[test]

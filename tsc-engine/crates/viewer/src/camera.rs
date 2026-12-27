@@ -648,6 +648,28 @@ pub(crate) mod test {
     }
 
     #[test]
+    fn an_outside_camera_taken_up_again_is_at_the_train() {
+        let mut rig = start();
+        rig.select(View::Front);
+        rig.update(
+            0.0,
+            Held::default(),
+            Some(&scene(&[vehicle(0.0, Mat3::IDENTITY)])),
+        );
+        rig.select(View::Free);
+        rig.update(0.0, Held::default(), None);
+        // The train has gone on 5 km in the meantime.
+        let train = [vehicle(5000.0, Mat3::IDENTITY)];
+        rig.select(View::Rear);
+        let camera = rig.update(0.0, Held::default(), Some(&scene(&train)));
+        assert!(
+            (camera.position.z - 5000.0).abs() < 20.0,
+            "{}",
+            camera.position
+        );
+    }
+
+    #[test]
     fn a_saved_view_is_gone_back_to() {
         let train = [vehicle(0.0, Mat3::IDENTITY)];
         let mut first = start();
