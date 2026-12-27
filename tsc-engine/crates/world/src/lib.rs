@@ -22,6 +22,7 @@ mod map_blueprint;
 mod metadata;
 mod network;
 mod path;
+mod platform;
 mod projection;
 mod route;
 mod scenario;
@@ -70,6 +71,7 @@ pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
     point_at, signed_curvature_at,
 };
+pub use platform::{PLATFORM_REACH, crossings, platform_beside};
 pub use projection::MapProjection;
 pub use route::{Layer, Route, RouteProperties};
 pub use scenario::{

@@ -52,7 +52,7 @@ usage: viewer [options]                    choose a route and train in the windo
                              (pixels from the top left), as --keys does keys. Arrows among the --keys
                              are pressed first, to change seat. Enter closes a scenario's message,
                              F2 saves the scenario, Tab asks to pass a signal at danger, G switches
-                             the points ahead
+                             the points ahead, T works the doors
   --throttle 0..1            the throttle to start with when driving (0)
   --time SECONDS             start animated textures this far in
   --panel PORT               serve the browser control panel on this port (8787), 0 for none

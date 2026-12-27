@@ -2,15 +2,11 @@
 
 use super::*;
 
-/// Whether the nearest of `platforms` (X and Z) is on the right of something at `at` whose
-/// right hand points along `hand`; `None` with no platform.
-pub(super) fn platform_side(at: [f64; 2], hand: Vec3, platforms: &[[f64; 2]]) -> Option<bool> {
-    let away = |p: &[f64; 2]| (p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2);
-    let [px, pz] = platforms
-        .iter()
-        .copied()
-        .min_by(|a, b| away(a).total_cmp(&away(b)))?;
-    Some(f64::from(hand.x) * (px - at[0]) + f64::from(hand.z) * (pz - at[1]) >= 0.0)
+/// Whether a platform at `platform` (X and Z) is on the right of something at `at` whose right
+/// hand points along `hand`.
+pub(super) fn on_right(at: [f64; 2], hand: Vec3, platform: [f64; 2]) -> bool {
+    let [x, z] = [platform[0] - at[0], platform[1] - at[1]];
+    f64::from(hand.x) * x + f64::from(hand.z) * z >= 0.0
 }
 
 impl Drive {
@@ -28,19 +24,23 @@ impl Drive {
     /// opens the doors on the platform's side, found from which way the vehicle's right hand
     /// points; if its doors are open, or there is no platform, whatever is open shuts. The
     /// vehicle's script and mapper keys (the 365's release keys, say) are separate and only move
-    /// the door leaves. `platforms` has X and Z of the platform markers each vehicle stands at
+    /// the door leaves. `platforms` has X and Z of a point on the platform each vehicle stands at
     /// (IDA: `cRailVehicle::OpenCloseDoors` 0x180C08790).
-    pub fn toggle_doors(&mut self, platforms: &[Vec<[f64; 2]>]) {
+    pub fn toggle_doors(&mut self, platforms: &[Option<[f64; 2]>]) {
         let standing = self.gauges().speed.abs() < 0.1;
         for (index, unit) in self.fleet.iter().enumerate() {
-            let platforms = platforms.get(index).map_or(&[][..], Vec::as_slice);
+            let platform = platforms.get(index).copied().flatten();
             let mut object = unit.object.borrow_mut();
             let [x, _, z] = object.position;
             let (right, left) = (DOORS[0], DOORS[1]);
             let hand = unit.axes.x_axis;
-            let side = platform_side([x, z].map(f64::from), hand, platforms)
-                .filter(|_| standing)
-                .map(|on_right| if on_right { right } else { left });
+            let side = platform.filter(|_| standing).map(|platform| {
+                if on_right([x, z].map(f64::from), hand, platform) {
+                    right
+                } else {
+                    left
+                }
+            });
             let controls = &mut object.controls;
             let toggled = |controls: &ControlSet, name: &str| {
                 controls

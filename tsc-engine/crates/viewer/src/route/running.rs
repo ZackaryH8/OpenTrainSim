@@ -153,7 +153,7 @@ impl RouteView {
             return;
         };
         let platforms = self.task.as_ref().map_or(&[][..], |task| &task.platforms);
-        let beside = train.platforms_beside(platforms);
+        let beside = train.platforms_beside(platforms, &self.source, &self.library);
         let wanted = self.task.as_ref().and_then(|task| {
             let (instruction, target, _) = task.timetable.current()?;
             let freight = instruction.kind == InstructionKind::PickUpFuelOrFreight;
@@ -330,20 +330,9 @@ impl Train {
     }
 
     /// The track under the middle of each vehicle, front to back.
-    fn middles(&self) -> impl Iterator<Item = TrackFollower> {
+    pub(super) fn middles(&self) -> impl Iterator<Item = TrackFollower> {
         let cars = self.stock.cars.iter();
         cars.map(|car| self.stock.back(self.rails(), car.behind))
-    }
-
-    /// Where the platforms beside each vehicle stand, X and Z.
-    fn platforms_beside(&self, platforms: &[Platform]) -> Vec<Vec<[f64; 2]>> {
-        let beside = |place: TrackFollower| {
-            let here = platforms.iter().filter(move |platform| {
-                platform.ribbon == place.ribbon && (platform.from..=platform.to).contains(&place.at)
-            });
-            here.map(|platform| platform.at).collect()
-        };
-        self.middles().map(beside).collect()
     }
 
     /// The vehicles that stand at something that loads or unloads, with that.

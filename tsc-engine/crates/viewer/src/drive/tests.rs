@@ -4,20 +4,13 @@ use world::VehicleBlueprint;
 
 #[test]
 fn the_doors_open_on_the_platform_side() {
+    use super::doors::on_right;
     // Facing +Z the right hand is +X.
     let right = glam::Vec3::X;
-    let side = |platforms: &[[f64; 2]]| super::doors::platform_side([0.0, 0.0], right, platforms);
-    assert_eq!(side(&[]), None);
-    assert_eq!(side(&[[3.0, 20.0]]), Some(true));
-    assert_eq!(side(&[[-3.0, 20.0]]), Some(false));
-    // The nearest wins.
-    assert_eq!(side(&[[-30.0, 0.0], [4.0, 1.0]]), Some(true));
+    assert!(on_right([0.0, 0.0], right, [3.0, 20.0]));
+    assert!(!on_right([0.0, 0.0], right, [-3.0, 20.0]));
     // Turned round, the same platform is on the left.
-    let back = glam::Vec3::NEG_X;
-    assert_eq!(
-        super::doors::platform_side([0.0, 0.0], back, &[[3.0, 0.0]]),
-        Some(false)
-    );
+    assert!(!on_right([0.0, 0.0], glam::Vec3::NEG_X, [3.0, 0.0]));
 }
 
 #[test]

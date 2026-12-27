@@ -98,10 +98,16 @@ Evidence: static analysis in IDA (2026-12-22). Field offsets are those of the cl
   then the stop succeeds once every door is shut. If the target is no longer reached (the train has left the marker) in
   states 2, 3 or 4, the instruction fails ("Driving away"). The loading time `vf35` above is the transfer's length. A late
   arrival fails outside a career: [scenarios.md](../scenarios.md), "Passengers".
-* **The door key (T).** `cRailVehicle::OpenCloseDoors` 0x180C08790, per vehicle: standing (< 0.1 m/s) with a platform marker
+* **The door key (T).** `cRailVehicle::OpenCloseDoors` 0x180C08790, per vehicle: standing (< 0.1 m/s) at a platform marker
   found by the nested `cPlatformListener` (0x180C143D0; marker component interface `qword_1823B78F8` whose type, `+72` slot 3,
-  is 1 = `eTrackMarkerBlueprintType_Platform`), it toggles `DoorsOpenCloseRight` if the marker lies on the positive side of the
-  vehicle's own right axis, else `DoorsOpenCloseLeft`. Otherwise it toggles (shuts) whichever of the two is above 0.
+  is 1 = `eTrackMarkerBlueprintType_Platform`) with a platform beside it, it toggles `DoorsOpenCloseRight` if the platform lies
+  on the positive side of the vehicle's own right axis, else `DoorsOpenCloseLeft`. Otherwise it toggles (shuts) whichever of
+  the two is above 0. The marker's own position does not count: it is on the track's centre line.
+* **The platform beside a marker** (0x180AACFF0, `cTrackMarkerComponent.cpp`; read from the disassembly). A line square across
+  the track at the vehicle, 20 m to each side (0x18121E4C8), is tested against the networks. On the right of the ribbon's direction the
+  platform loft nearest the track counts, if no other track lies between; failing that, the same on the left. With none the
+  listener finds nothing and no door opens. That the loft's section must be a `cPlatformSectionBlueprint` is inferred (interface
+  `qword_18171C7D0`), and fits the routes. Some stations have no such loft, only models (Hertford loop on route `00000029…`).
   Vehicle scripts (Class 365: `DoorReleaseLeft/Right` on U/O, `DoorModeSw`) animate the leaves and read these controls; they never
   set them. `cPickUpPassengers::vf35` uses the marker's `WaitTime` (interface `qword_18171D3E0` slot 7) as the platform's own time.
 * **Markers on the HUD's track profile** (`kWin::cTrackProfile`, `cTrackProfile.cpp`; list built in `AddTrackMarker` 0x180F0B840, drawn by 0x180F07F70).

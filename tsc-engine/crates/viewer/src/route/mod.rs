@@ -63,6 +63,7 @@ mod loading;
 mod map;
 mod motion;
 mod permission;
+mod platforms;
 mod requests;
 mod running;
 mod saving;
@@ -138,13 +139,11 @@ pub struct CouplingOptions {
 /// The stretches of each named marker: ribbon, from and to.
 type Markers = HashMap<String, Vec<(Guid, f32, f32)>>;
 
-/// A platform marker: where it stands on the ribbon and in the world.
+/// A platform marker's stretch of a ribbon.
 struct Platform {
     ribbon: Guid,
     from: f32,
     to: f32,
-    /// X and Z, metres.
-    at: [f64; 2],
 }
 
 /// What the player is doing in the scenario's own train.

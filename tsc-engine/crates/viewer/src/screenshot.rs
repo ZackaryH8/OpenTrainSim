@@ -242,7 +242,8 @@ fn press_arrows(args: &Args, content: &mut Content, rig: &mut Rig) -> Option<Cam
 
 /// Runs the train for `--time`, pressing the `--keys` and `--clicks` as it goes. Enter closes a
 /// scenario's message, F2 saves, Tab asks to pass the signal ahead at danger, Control+Tab the one
-/// behind, and G throws the points ahead.
+/// behind, G throws the points ahead and T
+/// works the doors.
 fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
     if args.keys.is_empty() && args.clicks.is_empty() && args.scenario.is_none() {
         content.advance(args.time);
@@ -271,7 +272,14 @@ fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
         let asks_behind = args.keys.iter().zip(&down).any(|(key, down)| {
             *down == 0 && now >= key.start && key.key == KeyCode::Tab && key.modifiers.control
         });
+        let doors = args.keys.iter().zip(&down).any(|(key, down)| {
+            let held = key.modifiers.control || key.modifiers.shift;
+            *down == 0 && now >= key.start && !held && key.key == KeyCode::KeyT
+        });
         if let Some(route) = content.route_mut() {
+            if doors {
+                route.toggle_doors();
+            }
             if throws && let Some(said) = route.throw_points(false) {
                 println!("{said}");
             }

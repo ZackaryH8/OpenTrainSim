@@ -319,13 +319,8 @@ impl Trackway {
         if class == "TrackMarker" && kind.is_none() {
             marker.plain_length = Some(to - from);
         }
-        if let (Some(hud::MarkerKind::Platform), Some(placement)) = (kind, entity.placement) {
-            self.platforms.push(Platform {
-                ribbon,
-                from,
-                to,
-                at: placement.position.metres(),
-            });
+        if kind == Some(hud::MarkerKind::Platform) {
+            self.platforms.push(Platform { ribbon, from, to });
         }
     }
 }

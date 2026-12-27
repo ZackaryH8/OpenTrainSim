@@ -276,6 +276,8 @@ pub struct SectionBlueprint {
     pub junction: Option<JunctionProperties>,
     /// Which wire a loft of catenary curves is (`SpecialCurve`).
     pub wire: WireKind,
+    /// A platform (`cPlatformSectionBlueprint`): the doors open towards it.
+    pub platform: bool,
 }
 
 /// How a track section's junctions are built.
@@ -328,14 +330,17 @@ impl SectionBlueprint {
         read(bytes, |root| {
             let object = root.expect("cBlueprintLoader")?.object("Blueprint")?;
             let default_rumble = BlueprintId::find(object, "DefaultBedRumbleSound");
+            let platform = object.class() == "cPlatformSectionBlueprint";
             let Some(render) = object.find("Render") else {
                 return Ok(Self {
+                    platform,
                     default_rumble,
                     tunnel: object.flag("isTunnel"),
                     ..Self::default()
                 });
             };
             Ok(Self {
+                platform,
                 cross_section: render
                     .find_text("CrossSectionID")
                     .filter(|name| !name.is_empty())
