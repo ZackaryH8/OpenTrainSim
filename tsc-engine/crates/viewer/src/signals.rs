@@ -1,12 +1,13 @@
 //! The route's signals and level crossings for the train on it: running them, keeping them told about the train
 //! and the points, and passing what they say on.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use assets::Library;
 use script::{ScenarioRef, ScenarioState};
-use signalling::{Beyond, Output, Permission, Setups, Signalling, Train};
+use signalling::{Beyond, Look, Output, Permission, Setups, Signalling, Train};
 use world::{Guid, TrackFollower, TrackGraph};
 
 use crate::drive::{Drive, in_assets};
@@ -244,7 +245,7 @@ impl Signals {
         for object in here {
             if let Some(&number) = self.numbers.get(&object) {
                 self.sim.look(number, |look| {
-                    crowd.dress(object, &look.nodes, &look.moved, &look.texts, loader)
+                    crowd.dress(object, &shown(look), &look.moved, &look.texts, loader)
                 });
             }
         }
@@ -262,10 +263,29 @@ impl Signals {
                 continue;
             };
             self.sim.look(number, |look| {
-                crowd.dress(object, &look.nodes, &look.moved, &look.texts, loader)
+                crowd.dress(object, &shown(look), &look.moved, &look.texts, loader)
             });
         }
     }
+}
+
+/// Which nodes of a signal show: as its script set them, less what `ActivateEntity` switched off.
+fn shown(look: &Look) -> Cow<'_, BTreeMap<(String, String), bool>> {
+    if look.inactive.is_empty() {
+        return Cow::Borrowed(&look.nodes);
+    }
+    // "" switches off the signal, so every child of it.
+    let off: Vec<&str> = if look.inactive.contains("") {
+        vec!["*"]
+    } else {
+        look.inactive.iter().map(String::as_str).collect()
+    };
+    let mut nodes = look.nodes.clone();
+    nodes.retain(|(of, _), _| !off.iter().any(|&child| child == "*" || child == of));
+    for child in off {
+        nodes.insert((child.to_owned(), "all".to_owned()), false);
+    }
+    Cow::Owned(nodes)
 }
 
 /// The front of a train as the signals are told of it.

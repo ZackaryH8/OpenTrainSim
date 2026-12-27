@@ -159,7 +159,8 @@ fn arity(function: &str) -> Option<usize> {
         | "SetSignalState"
         | "Set2DMapSignalState"
         | "Set2DMapProSignalState"
-        | "SetCrossingState" => 1,
+        | "SetCrossingState"
+        | "ActivateEntity" => 1,
         _ => return None,
     })
 }
@@ -356,6 +357,17 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
                 nodes.retain(|(of, _), _| *of != child);
             }
             if nodes.insert((child, node), shown) != Some(shown) {
+                data.changed.insert(me);
+            }
+        }
+        "ActivateEntity" => {
+            let inactive = &mut signal.look.inactive;
+            let changed = if num(args, 0) == Some(1.0) {
+                inactive.remove(&child)
+            } else {
+                inactive.insert(child)
+            };
+            if changed {
                 data.changed.insert(me);
             }
         }

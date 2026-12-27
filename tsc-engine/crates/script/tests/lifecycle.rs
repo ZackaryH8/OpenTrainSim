@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use controls::{ControlSet, Difficulty, Lever, Notches, Setting};
 use script::{
-    ObjectRef, ScenarioState, ScriptHost, ScriptKind, TrackProfile, Value, VehicleObject,
+    Object, ObjectRef, ScenarioState, ScriptHost, ScriptKind, TrackProfile, Value, VehicleObject,
 };
 
 fn lever(speed: f32) -> Lever {
@@ -859,4 +859,25 @@ end
     assert_eq!(r.host.global(id, "a").to_num(), Some(10.0));
     assert_eq!(r.host.global(id, "b").to_num(), Some(20.0));
     assert_eq!(r.host.global(id, "c").to_num(), Some(10.0));
+}
+
+#[test]
+fn a_script_of_a_deactivated_entity_is_not_updated() {
+    let mut r = rig(&[]);
+    let v = vehicle();
+    let src = "n = 0 function Initialise() Call('BeginUpdate') end function Update() n = n + 1 end";
+    let id = r
+        .host
+        .load("e.lua", src.as_bytes(), ScriptKind::Engine, Some(obj(&v)))
+        .unwrap();
+    let activate = |v: &Rc<RefCell<VehicleObject>>, to: f32| {
+        v.borrow_mut()
+            .call("", "ActivateEntity", &[lua::Value::Num(to)]);
+    };
+    activate(&v, 0.0);
+    r.host.frame(0.02);
+    assert_eq!(r.host.global(id, "n").to_num(), Some(0.0));
+    activate(&v, 1.0);
+    r.host.frame(0.02);
+    assert_eq!(r.host.global(id, "n").to_num(), Some(1.0));
 }

@@ -414,6 +414,14 @@ pub struct NodePose {
     visible: Vec<bool>,
     /// From the node to the model.
     to_model: Vec<Mat4>,
+    /// Nothing of this copy is drawn; what its nodes show is kept for when it is again.
+    off: bool,
+}
+
+impl NodePose {
+    pub fn set_off(&mut self, off: bool) {
+        self.off = off;
+    }
 }
 
 impl GpuModel {
@@ -621,6 +629,7 @@ impl GpuModel {
             local: self.nodes.iter().map(|n| n.rest).collect(),
             visible: self.nodes.iter().map(|n| n.visible).collect(),
             to_model: self.nodes.iter().map(|n| n.to_model).collect(),
+            off: false,
         }
     }
 
@@ -735,7 +744,7 @@ impl GpuModel {
 
     fn is_visible(&self, node: Option<usize>, pose: Option<&NodePose>, night: bool) -> bool {
         node.is_none_or(|index| {
-            pose.map_or(self.nodes[index].visible, |pose| pose.visible[index])
+            pose.map_or(self.nodes[index].visible, |pose| !pose.off && pose.visible[index])
                 && self.nodes[index]
                     .only_at_night
                     .is_none_or(|only| only == night)

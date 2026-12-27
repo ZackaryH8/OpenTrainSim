@@ -385,7 +385,7 @@ impl ScriptHost {
         let mut i = 0;
         while i < self.list.len() {
             let idx = self.list[i];
-            if self.scripts[idx].ctx.wants_update.get() {
+            if self.scripts[idx].ctx.wants_update.get() && !self.switched_off(idx) {
                 self.invoke(ScriptId(idx), "Update", vec![Value::Num(dt as f32)]);
             }
             i += 1;
@@ -398,7 +398,7 @@ impl ScriptHost {
         });
 
         for idx in 0..self.scripts.len() {
-            if self.scripts[idx].kind == ScriptKind::EngineSim {
+            if self.scripts[idx].kind == ScriptKind::EngineSim && !self.switched_off(idx) {
                 self.invoke(ScriptId(idx), "Update", vec![Value::Num(dt as f32)]);
             }
         }
@@ -411,6 +411,12 @@ impl ScriptHost {
                 }
             }
         }
+    }
+
+    /// Whether `ActivateEntity` has switched off what the script belongs to.
+    fn switched_off(&self, script: usize) -> bool {
+        let owner = self.scripts[script].ctx.owner.as_ref();
+        owner.is_some_and(|owner| !owner.borrow().is_active())
     }
 
     /// Deferred events come due (`OnEvent`) and running condition tests get a turn (`TestCondition`).

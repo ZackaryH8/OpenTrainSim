@@ -15,7 +15,7 @@ mod pass;
 mod tests;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -110,6 +110,8 @@ pub struct Train<'a> {
 pub struct Look {
     /// `ActivateNode`: by (child, node), both lower case. Node "all" comes first.
     pub nodes: BTreeMap<(String, String), bool>,
+    /// The children switched off with `ActivateEntity`, lower case; "" is the whole signal.
+    pub inactive: BTreeSet<String>,
     /// `SetText`: by (child, text set).
     pub texts: BTreeMap<(String, i32), String>,
     /// Nodes its animations have moved, by (child, node).
@@ -587,7 +589,11 @@ impl Signalling {
         }
         let dt = seconds.clamp(0.0, MAX_DT) as f32;
         for index in 0..self.len() {
-            if self.shared.data.borrow().signals[index].wants_update {
+            let updates = {
+                let signal = &self.shared.data.borrow().signals[index];
+                signal.wants_update && !signal.look.inactive.contains("")
+            };
+            if updates {
                 run(
                     &mut self.lua,
                     &self.shared,

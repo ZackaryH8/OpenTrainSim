@@ -37,6 +37,11 @@ pub trait Object {
     /// name). `None` when nothing here implements it (the script then gets no result).
     fn call(&mut self, child: &str, func: &str, args: &[Value]) -> Option<LResult<Vec<Value>>>;
 
+    /// Whether `ActivateEntity` has left it on. Its scripts are not updated while it is off.
+    fn is_active(&self) -> bool {
+        true
+    }
+
     /// Moves what moves by itself (levers) for one frame and says what the scripts should hear.
     fn frame(&mut self, _dt: f64) -> Vec<Callback> {
         Vec::new()

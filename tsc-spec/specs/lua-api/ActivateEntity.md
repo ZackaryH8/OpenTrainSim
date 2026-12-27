@@ -1,9 +1,9 @@
 # ActivateEntity
 
 Status: draft
-Script types: ? (inferred, unconfirmed)
+Script types: any script attached to an object
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: script-lifecycle
 
 ## Registered by
 - Any entity (`cEntity`; access: `Call("ActivateEntity")`; IDB `cEntity::Lua_ActivateEntity`)
@@ -19,7 +19,24 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-Sets the object's active flag. Deactivating clears the flag, except for one kind of entity that first has to release what it loaded. Nothing happens while the entity's owner is locked. Activating an object of that kind loads it.
+Switches the object the call reaches (the script's own, or a named child) on or off. Each of an object's
+components (model, lights, sounds, particle emitter, script, collision and so on) is told:
+
+| Component | Off | On |
+|---|---|---|
+| Model | taken out of the scene, with its marker | put back |
+| Point light | turned off and unregistered | registered; lit unless it is a night light and it is day |
+| Sound | stopped | started, if it starts by itself |
+| Particle emitter | removed from the particle manager | added again |
+| Script | taken off the script manager's lists, so no more `Update` | put back; the script keeps its variables |
+
+1. Nothing at all happens to an object whose blueprint is missing.
+2. Activating sets the object's active flag, then switches its components on if they are off and the
+   object is free to run (no hold on it, and the same of every owner above it). Otherwise only the
+   flag changes.
+3. Deactivating first switches the components off. If any component refuses, nothing else changes.
+   The flag is cleared only if the object is **not** free to run; for an ordinary object it stays set.
+4. Repeating the present state does nothing.
 
 ## Timing
 Immediate.
@@ -28,13 +45,20 @@ Immediate.
 None found.
 
 ## Evidence
-Confidence: static analysis (2026-12-21)
-
-Name: registered in GameManagerVC64.dll. Trace: offered by Any entity (S02 captures); no call traced.
+Confidence: static analysis (2026-12-27). Not traced, and no loose script in the install calls it (compiled
+scripts were not searched).
 
 ## IDA references
 - `cEntity::Lua_ActivateEntity` 0x1806fb620
-- `cEntity::vf21 (the work)` 0x1806f9bc0
+- `cEntity::SetActive` 0x1806f9bc0 (active flag at +0xA8)
+- `cEntity::SetComponentsActive` 0x1806fa600 (flag 4 of +0x50; asks each component's `Activate` first)
+- `cEntity::IsActive` 0x1806f8360, `cEntity::AreComponentsActive` 0x1806f8350, `cEntity::GetOwner` 0x1806f9c80
+- `cEntity::vf11` 0x1806f8460: the "free to run" test (hold count +0x54, then the owner)
+- `cEntityBlueprint::IsMissing` 0x1806bbf70, `cMissingEntityBlueprint::IsMissing` 0x1806fe530
+- `cSceneryRender::Activate` 0x1808e5c60, `cPointLightComponent::Activate` 0x1809bc5c0,
+  `cSoundComponent::Activate` 0x180d1ca70, `cEmitterComponent::Activate` 0x180b50270,
+  `cScriptComponent::Activate` 0x180d09830 (`cScriptManager::AddScript` / `RemoveScript`)
 
 ## Open questions
-- What the loading entity kind and the owner lock are.
+- What raises the hold count at +0x54.
+- That a reactivated script's `Update` resumes without a new `BeginUpdate` is inferred, not traced.

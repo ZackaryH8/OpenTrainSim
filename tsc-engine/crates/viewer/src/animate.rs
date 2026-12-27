@@ -1,7 +1,7 @@
 //! What moves on a vehicle's model: its animations, and the nodes controls show and hide
 //! (spec: `animation.md`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use animation::{Exterior, NodePose};
@@ -29,11 +29,14 @@ pub struct Update {
     pub parts: Vec<PartUpdate>,
     /// Wheel nodes and how far each has turned about its X axis, radians.
     pub spins: Vec<(String, f32)>,
+    /// Set when `ActivateEntity` has switched the vehicle off (true) or on again.
+    pub off: Option<bool>,
 }
 
 impl Update {
     pub fn is_empty(&self) -> bool {
-        self.poses.is_empty()
+        self.off.is_none()
+            && self.poses.is_empty()
             && self.cab_poses.is_empty()
             && self.shown.is_empty()
             && self.cab_shown.is_empty()
@@ -49,6 +52,8 @@ pub struct PartUpdate {
     pub name: String,
     pub poses: Vec<NodePose>,
     pub shown: Vec<(String, bool)>,
+    /// As [`Update::off`], for this child.
+    pub off: Option<bool>,
 }
 
 struct Exteriors {
@@ -79,6 +84,9 @@ pub struct Animator {
     nodes: HashMap<String, bool>,
     /// As `nodes`, for each child with its own model, by (child, node).
     part_nodes: HashMap<(String, String), bool>,
+    /// Whether the vehicle is drawn as switched off, and which children are.
+    off: bool,
+    parts_off: HashSet<String>,
     /// Wheel nodes with their radius in metres.
     wheels: Vec<(String, f32)>,
     references: Vec<world::ControlReference>,
@@ -151,6 +159,8 @@ impl Animator {
                 .collect(),
             nodes: HashMap::new(),
             part_nodes: HashMap::new(),
+            off: false,
+            parts_off: HashSet::new(),
             wheels,
             references: list.references.clone(),
             run: 0.0,
@@ -248,6 +258,11 @@ impl Animator {
                 update.shown.push((node.clone(), *shown));
             }
         }
+        let turned = self.off != object.inactive;
+        if turned {
+            self.off = object.inactive;
+            update.off = Some(self.off);
+        }
         for (name, part) in &mut object.parts {
             let mut changed = PartUpdate {
                 name: name.clone(),
@@ -260,9 +275,19 @@ impl Animator {
                     changed.shown.push((node.clone(), *shown));
                 }
             }
+            let off = object.inactive || part.inactive;
+            let was_off = self.parts_off.contains(name);
+            if off != was_off || turned {
+                changed.off = Some(off);
+                if off {
+                    self.parts_off.insert(name.clone());
+                } else {
+                    self.parts_off.remove(name);
+                }
+            }
             part.clips.advance(seconds);
             changed.poses.extend(part.clips.apply());
-            if !changed.poses.is_empty() || !changed.shown.is_empty() {
+            if !changed.poses.is_empty() || !changed.shown.is_empty() || changed.off.is_some() {
                 update.parts.push(changed);
             }
         }
@@ -303,6 +328,7 @@ pub fn apply(model: &GpuModel, pose: &mut render::NodePose, update: &Update) {
         model.spin_node(pose, node, *angle);
     }
     show(model, pose, &update.shown);
+    switch(pose, update.off);
     model.solve(pose);
 }
 
@@ -311,6 +337,7 @@ pub fn apply_cab(model: &GpuModel, pose: &mut render::NodePose, update: &Update)
     move_to(model, pose, &update.cab_poses);
     show(model, pose, &update.cab_shown);
     show(model, pose, &update.shown);
+    switch(pose, update.off);
     model.solve(pose);
 }
 
@@ -323,6 +350,7 @@ pub fn apply_part(model: &GpuModel, pose: &mut render::NodePose, name: &str, upd
 
 /// As [`apply`], for a child of a vehicle that is seen from outside (the AP Class 365's `lights`).
 pub fn apply_child(model: &GpuModel, pose: &mut render::NodePose, name: &str, update: &Update) {
+    switch(pose, update.off);
     for part in update
         .parts
         .iter()
@@ -330,8 +358,15 @@ pub fn apply_child(model: &GpuModel, pose: &mut render::NodePose, name: &str, up
     {
         move_to(model, pose, &part.poses);
         show(model, pose, &part.shown);
+        switch(pose, part.off);
     }
     model.solve(pose);
+}
+
+fn switch(pose: &mut render::NodePose, off: Option<bool>) {
+    if let Some(off) = off {
+        pose.set_off(off);
+    }
 }
 
 fn move_to(model: &GpuModel, pose: &mut render::NodePose, changes: &[NodePose]) {

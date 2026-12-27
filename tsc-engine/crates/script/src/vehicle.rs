@@ -140,6 +140,8 @@ pub struct ModelPart {
     pub nodes: HashMap<String, bool>,
     /// Its blueprint's animations.
     pub clips: animation::Clips,
+    /// Switched off with `ActivateEntity`.
+    pub inactive: bool,
 }
 
 pub struct VehicleObject {
@@ -175,6 +177,8 @@ pub struct VehicleObject {
     pub driven_by_script: HashSet<String>,
     /// Parameters set on sound components (`SetParameter`), by child and name.
     pub sound_parameters: HashMap<(String, String), f32>,
+    /// Switched off with `ActivateEntity`: not drawn, and its scripts are not updated.
+    pub inactive: bool,
     /// `CheckOverspeed` has put the emergency brake on. Whoever scores the drive takes it back.
     pub stopped_for_speed: bool,
     events: Vec<Event>,
@@ -201,6 +205,7 @@ impl VehicleObject {
             position: [0.0; 3],
             driven_by_script: HashSet::new(),
             sound_parameters: HashMap::new(),
+            inactive: false,
             stopped_for_speed: false,
             events: Vec::new(),
         }
@@ -437,6 +442,20 @@ impl VehicleObject {
         })
     }
 
+    /// `ActivateEntity` on the vehicle (""), a child by name, or all of them ("*").
+    fn activate(&mut self, child: &str, active: bool) {
+        if child.is_empty() || child == "*" {
+            self.inactive = !active;
+        }
+        if child == "*" {
+            self.parts
+                .values_mut()
+                .for_each(|part| part.inactive = !active);
+        } else if let Some(part) = self.parts.get_mut(&child.to_ascii_lowercase()) {
+            part.inactive = !active;
+        }
+    }
+
     fn call_model(&mut self, child: &str, func: &str, a: &[Value]) -> Option<Vec<Value>> {
         let (nodes, clips) = match self.parts.get_mut(&child.to_ascii_lowercase()) {
             Some(part) => (&mut part.nodes, &mut part.clips),
@@ -620,7 +639,15 @@ fn changed(name: &str, value: f32) -> Callback {
 }
 
 impl Object for VehicleObject {
+    fn is_active(&self) -> bool {
+        !self.inactive
+    }
+
     fn call(&mut self, child: &str, func: &str, args: &[Value]) -> Option<LResult<Vec<Value>>> {
+        if func == "ActivateEntity" {
+            self.activate(child, num(args, 0) == Some(1.0));
+            return Some(Ok(vec![]));
+        }
         let r = if child.is_empty() {
             self.call_control(func, args)
                 .or_else(|| self.call_vehicle(func, args))

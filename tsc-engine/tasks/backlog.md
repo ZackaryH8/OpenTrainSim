@@ -48,3 +48,4 @@
   unblended materials take the first pass's `AlphaOp`
 - Game menus: what is left is in `tasks/E43.md`. Viewer setup screen: Q112 (which blueprint a consist's
   metadata is looked up by)
+- `ActivateEntity`: hides models and stops `Update`, but leaves the entity's lights, sounds and emitters as they were.
