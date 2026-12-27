@@ -174,7 +174,9 @@ pub fn read_animation(bytes: &[u8]) -> Result<Animation, Error> {
         let (moves, turns) = block.split_at(translation_keys * 4);
 
         let translations = moves
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|key| {
                 let raw = u32::from_le_bytes([key[0], key[1], key[2], key[3]]);
                 // X is the top 11 bits, Y the middle 11 and Z the bottom 10.
@@ -183,7 +185,9 @@ pub fn read_animation(bytes: &[u8]) -> Result<Animation, Error> {
             })
             .collect();
         let rotations = turns
-            .chunks_exact(6)
+            .as_chunks::<6>()
+            .0
+            .iter()
             .map(|key| {
                 let word = |i: usize| u16::from_le_bytes([key[2 * i], key[2 * i + 1]]);
                 rotation(word(0), word(1), word(2))

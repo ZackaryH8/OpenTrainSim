@@ -31,8 +31,13 @@ impl Queue {
 
     /// Adds interleaved stereo samples.
     pub(crate) fn push(&mut self, samples: &[f32]) {
-        self.frames
-            .extend(samples.chunks_exact(2).map(|frame| [frame[0], frame[1]]));
+        self.frames.extend(
+            samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|frame| [frame[0], frame[1]]),
+        );
     }
 
     /// Plays out what is left, however little it is.

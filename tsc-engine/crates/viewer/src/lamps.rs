@@ -254,7 +254,9 @@ fn anim_colours(texture: &assets::Texture) -> Option<Vec<[f32; 3]>> {
     Some(
         image
             .data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[2], p[1], p[0]].map(|byte| f32::from(byte) / 255.0))
             .collect(),
     )

@@ -37,7 +37,7 @@ fn coherent(model: &assets::Model) -> bool {
                 .map(|v| v.position)
         };
         let range = draw.first_index as usize..(draw.first_index + draw.index_count) as usize;
-        for t in model.indices[range].chunks_exact(3) {
+        for t in model.indices[range].as_chunks::<3>().0 {
             let (Some(a), Some(b), Some(c)) = (at(t[0]), at(t[1]), at(t[2])) else {
                 return false;
             };

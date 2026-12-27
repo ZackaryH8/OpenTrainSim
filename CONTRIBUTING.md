@@ -42,8 +42,8 @@ fix each.
 
 ## How to lay out code
 
-- One system per file. A file past about 500 lines should be a folder: `mod.rs` for the types and
-  main flow, one child file per part, as in `crates/viewer/src/route/`.
+- One system per file. A file past about 500 lines should be split: `foo.rs` for the types and main
+  flow, and one child file per part in `foo/` beside it. Don't create `mod.rs` files.
 - Start every file with a `//!` line saying what it is for, and give public items a `///` line that
   says what they do or why, not what their name already says.
 - Comment where the original game's behaviour is not obvious, with the spec or capture it comes from.

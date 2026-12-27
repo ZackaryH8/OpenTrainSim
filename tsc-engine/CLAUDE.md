@@ -29,7 +29,13 @@ the original. There is no clean-room split (dropped 2026-12-19). This repo is pu
   `// ASSUMPTION(Qnn): ...` matching an entry in QUESTIONS.md, and carry on.
 - Carry on into the next TODO item while it makes sense.
 - One crate per subsystem under `crates/`. Add crates when there is code for them.
-- Keep files under about 500 lines: past that, make a folder with `mod.rs` and one child per part.
+- Keep files under about 500 lines: past that, split the parts into child files. `foo.rs` holds the
+  types and main flow, `foo/` beside it holds the parts. Never create a `mod.rs`.
+- Follow current Rust: the latest stable release and edition, and the Rust Style Guide and API
+  Guidelines. Don't use an older form where the language now has a newer one.
+  Exception: `menu-ui` stays on the toolchain in its `rust-toolchain.toml`, because Ruffle doesn't
+  build on anything newer. The crates it uses (`assets`, `world`, `serz` and what they depend on)
+  must still build with that version.
   Start each file with a `//!` line, and give public items a `///` line.
 - Parsers return errors on bad input; they never panic.
 - Test against the values and edge cases in the spec, using hand-made data.

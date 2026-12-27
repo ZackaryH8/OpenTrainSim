@@ -17,7 +17,9 @@ pub fn read_strings(bytes: &[u8]) -> HashMap<String, String> {
             let key = key.split(|&byte| byte == 0).next()?;
             let value: Vec<u16> = bytes
                 .get(word(20 + index * 8)?..)?
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                 .take_while(|&unit| unit != 0)
                 .collect();

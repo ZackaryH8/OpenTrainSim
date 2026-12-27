@@ -297,7 +297,7 @@ impl<'a> Corners<'a> {
     /// The triangles that hang together, by number.
     fn parts(&self) -> Vec<Vec<usize>> {
         let mut groups = Groups((0..self.places.len()).collect());
-        for triangle in self.places.chunks_exact(3) {
+        for triangle in self.places.as_chunks::<3>().0 {
             groups.join(triangle[0], triangle[1]);
             groups.join(triangle[0], triangle[2]);
         }

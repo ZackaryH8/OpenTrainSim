@@ -481,9 +481,8 @@ impl Track<'_> {
             NEAR_TOLERANCE
         };
         let hangs = |curve: &Curve| matches!(curve.shape, CurveShape::Catenary { .. });
-        let wires = Some(outline)
-            .filter(|_| piece.curves.iter().all(hangs))
-            .and_then(wires::wires);
+        let all_hang = piece.curves.iter().all(hangs);
+        let wires = all_hang.then_some(outline).and_then(wires::wires);
         let outline = &match wires {
             Some(_) => wires::as_wire(outline),
             None => outline.clone(),
@@ -767,7 +766,7 @@ mod tests {
         let part = mesh.part(&outline, "", outline.visible, Vec3::ZERO);
         extrude(part, &outline, &points, DVec3::ZERO, |_, x| x, 0.0);
         assert!(!part.material.two_sided);
-        for corners in part.indices.chunks_exact(3) {
+        for corners in part.indices.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|i| part.vertices[corners[i] as usize]);
             let [p, q, r] = [a, b, c].map(|v| Vec3::from(v.position));
             // Anticlockwise from the front, in a left-handed space.

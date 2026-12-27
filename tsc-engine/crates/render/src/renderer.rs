@@ -244,7 +244,7 @@ impl Renderer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("model"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("../frame.wgsl"), include_str!("../model.wgsl")).into(),
+                concat!(include_str!("frame.wgsl"), include_str!("model.wgsl")).into(),
             ),
         });
         let uniform = wgpu::BindingType::Buffer {

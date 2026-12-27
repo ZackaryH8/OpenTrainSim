@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Pinned: new Rust versions bring new lints, which would fail unrelated pull requests.
-      - run: rustup toolchain install 1.95.0 --profile minimal -c clippy -c rustfmt && rustup default 1.95.0
+      - run: rustup toolchain install 1.101.0 --profile minimal -c clippy -c rustfmt && rustup default 1.101.0
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

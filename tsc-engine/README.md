@@ -34,7 +34,7 @@ A Windows build can be made on Linux with `cargo xwin build --release -p viewer
 ## How the code is laid out
 
 - A file starts with a `//!` line saying what it is for. Read that, then the item names.
-- A module that grew past a few hundred lines is a folder: `mod.rs` holds the types and the main
-  flow, and each child file holds one part (`route/ahead.rs`, `drive/brakes.rs`, ...), with its own
-  `//!` line. Tests live in `tests.rs` beside the module.
+- A module that grew past a few hundred lines is split: `foo.rs` holds the types and the main
+  flow, and each child file in `foo/` holds one part (`route/ahead.rs`, `drive/brakes.rs`, ...),
+  with its own `//!` line. Tests live in `foo/tests.rs`.
 - Specs say what the original does; the code says how this engine does it. Neither copies the other.

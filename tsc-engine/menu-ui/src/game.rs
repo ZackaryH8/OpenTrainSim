@@ -28,7 +28,7 @@ use data::RouteEntry;
 use quick::Selection;
 use values::object;
 
-#[path = "../../../crates/viewer/src/fleet.rs"]
+#[path = "../../crates/viewer/src/fleet.rs"]
 #[allow(dead_code)]
 mod fleet;
 

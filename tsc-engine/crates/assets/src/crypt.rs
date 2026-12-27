@@ -119,7 +119,7 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
     }
     padded.extend(((data.len() as u64).wrapping_mul(8)).to_le_bytes());
 
-    for block in padded.chunks_exact(64) {
+    for block in padded.as_chunks::<64>().0 {
         let words: [u32; 16] = std::array::from_fn(|i| {
             u32::from_le_bytes([
                 block[4 * i],
@@ -152,7 +152,7 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
         ];
     }
     let mut out = [0; 16];
-    for (chunk, word) in out.chunks_exact_mut(4).zip(state) {
+    for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         chunk.copy_from_slice(&word.to_le_bytes());
     }
     out

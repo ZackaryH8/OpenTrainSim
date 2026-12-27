@@ -11,6 +11,9 @@ license-file = "../LICENSE.md"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[workspace.lints.clippy]
+mod_module_files = "warn"
+
 # Keeps `target` small: file and line numbers in panics and backtraces, but nothing for a debugger.
 # For one build with everything: `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
 [profile.dev]

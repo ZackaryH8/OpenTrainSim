@@ -881,11 +881,8 @@ mod tests {
         // out from the middle to its second.
         let half = lines[0].half;
         let reach = half / (angle / 2.0).sin();
-        for side in 0..2 {
-            let cut = found[0].cuts[side]
-                .iter()
-                .map(|c| c[1] - c[0])
-                .fold(0.0, f32::max);
+        for (side, cuts) in found[0].cuts.iter().enumerate() {
+            let cut = cuts.iter().map(|c| c[1] - c[0]).fold(0.0, f32::max);
             assert!(cut > 0.0 && cut < reach + 1.0, "{side} {cut}");
         }
         // Wing and check rails stand on every arm.

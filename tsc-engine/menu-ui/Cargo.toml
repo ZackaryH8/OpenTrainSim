@@ -24,3 +24,6 @@ winit = "0.30"
 [profile.release]
 overflow-checks = false
 
+
+[lints.clippy]
+mod_module_files = "warn"

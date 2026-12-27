@@ -148,11 +148,15 @@ fn parse(b: &[u8]) -> Result<Sample, SampleError> {
     let samples: Vec<i16> = match bits {
         8 => data.iter().map(|&v| (i16::from(v) - 128) << 8).collect(),
         16 => data
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect(),
         24 => data
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[1], c[2]]))
             .collect(),
         _ => return Err(SampleError::Unsupported("bit depth")),
