@@ -6,6 +6,7 @@
 //! World axes: X east, Y up, Z north, in metres.
 
 mod animations;
+mod banking;
 mod cargo;
 mod install;
 pub use install::{detect_install_dir, find_game_in, install_dir, is_game_dir, set_install_dir};
@@ -44,6 +45,7 @@ pub use animations::{
     AnimStyle, CabAnimation, ControlReference, ExteriorAnimation, NamedAnimation,
     VehicleAnimations, VisibilityObject,
 };
+pub use banking::Cant;
 pub use blueprint::{
     Child, Clock, FlareSpec, JunctionProperties, LensGhost, LightShape, LightSpec, ObjectBlueprint,
     SectionBlueprint, SoundBlueprint, SoundPlace, TrackSoundBlueprint, read_sound_blueprint,

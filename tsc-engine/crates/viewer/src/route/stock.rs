@@ -246,11 +246,11 @@ impl Stock {
                 let frame = place::bogie(bogie, previous, |offset| {
                     let behind = car.origin - ahead * (bogie.pivot + offset);
                     let (position, tangent) = self.on_track(rails, behind, car.flipped)?;
-                    // The route's cant is not read yet.
+                    let under = self.back(rails, behind);
                     Some(place::Axle {
                         position,
                         tangent,
-                        cant: 0.0,
+                        cant: lean(rails, &under, car.flipped),
                     })
                 })?;
                 Some((bogie, frame))
@@ -271,7 +271,9 @@ impl Stock {
             });
         }
         let (position, forward) = self.on_track(rails, car.origin, car.flipped)?;
-        let axes = Mat3::from_cols(Vec3::new(forward.z, 0.0, -forward.x), Vec3::Y, forward);
+        let level = Mat3::from_cols(Vec3::new(forward.z, 0.0, -forward.x), Vec3::Y, forward);
+        let under = self.back(rails, car.origin);
+        let axes = Mat3::from_axis_angle(forward, lean(rails, &under, car.flipped)) * level;
         Some(Stood {
             place: Placement { position, axes },
             yaws: Vec::new(),
@@ -425,6 +427,21 @@ impl Stock {
     }
 }
 
+/// The roll the banking of the track at `under` gives a car there, about the way it faces:
+/// positive leans left.
+fn lean(rails: Rails, under: &TrackFollower, flipped: bool) -> f32 {
+    let Some((curves, _)) = rails.shapes.get(&under.ribbon) else {
+        return 0.0;
+    };
+    let cant = rails.graph.cant(under.ribbon).at(curves, under.at);
+    // The cant is right side low going up the ribbon; the car may face the other way.
+    if under.forward != flipped {
+        -cant
+    } else {
+        cant
+    }
+}
+
 /// The rise per metre between a bogie's first two axles, in the direction the train runs:
 /// 0 for a bogie with fewer than two (spec: Gradient). The pose already runs along them.
 fn bogie_slope(car: &TrainCar, bogie: &place::Bogie, frame: &place::Frame) -> f32 {
@@ -434,3 +451,6 @@ fn bogie_slope(car: &TrainCar, bogie: &place::Bogie, frame: &place::Frame) -> f3
     let rise = frame.axes.z_axis.y;
     if car.flipped { -rise } else { rise }
 }
+
+#[cfg(test)]
+mod tests;

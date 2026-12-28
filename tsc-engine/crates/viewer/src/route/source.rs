@@ -107,7 +107,8 @@ impl Source {
             let network = network
                 .inspect_err(|error| eprintln!("{error}"))
                 .unwrap_or_default();
-            let graph = TrackGraph::new(&network);
+            let mut graph = TrackGraph::new(&network);
+            loading::bank(&mut graph, &network, self.loader.library());
             let motors = network
                 .junctions
                 .iter()
@@ -127,6 +128,7 @@ impl Source {
         let lofts = self.route.lofts(tile).unwrap_or_default();
         let track = curves.iter().filter_map(|(id, curves)| {
             let mut piece = Piece::new(ribbons.get(id)?, curves);
+            piece.cant = graph.cant(*id);
             piece.overlap = junctions.overlaps.get(id);
             Some(piece)
         });

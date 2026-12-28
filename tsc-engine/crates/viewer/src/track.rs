@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 use assets::{AlphaBlend, LodRange, Material, Model, Outline};
 use glam::{DVec3, Vec3};
 use world::{
-    Curve, CurveShape, End, Guid, HeightPoint, Overlap, PathPoint, Property, PropertyKind, Ribbon,
-    TILE_SIZE, TrackGraph, WireKind, height_at, path_points, path_points_of, point_at,
+    Cant, Curve, CurveShape, End, Guid, HeightPoint, Overlap, PathPoint, Property, PropertyKind,
+    Ribbon, TILE_SIZE, TrackGraph, WireKind, height_at, path_points, path_points_of, point_at,
 };
 
 use crate::points::{Blade, Closes, Points};
@@ -62,6 +62,8 @@ pub struct Piece<'a> {
     pub properties: &'a [Property],
     /// Where it runs into other track.
     pub overlap: Option<&'a Overlap>,
+    /// How its curves are banked.
+    pub cant: Cant,
 }
 
 impl<'a> Piece<'a> {
@@ -71,6 +73,7 @@ impl<'a> Piece<'a> {
             heights: &ribbon.heights,
             properties: &ribbon.properties,
             overlap: None,
+            cant: Cant::default(),
         }
     }
 }
@@ -94,6 +97,7 @@ pub fn tile_objects<'a>(
         junctions,
         blades: Vec::new(),
         wire: WireKind::Hanging,
+        cant: Cant::default(),
     };
     for piece in pieces {
         for property in piece.properties {
@@ -108,7 +112,11 @@ pub fn tile_objects<'a>(
             };
             if let Some(section) = blueprint.as_ref().and_then(|id| loader.section(id)) {
                 track.wire = section.wire;
+                // The running rails and what lies under them are banked; wires, third rails
+                // and junction pieces stay upright, as in the original.
+                track.cant = piece.cant;
                 track.primary(&section, &piece, [property.from, property.to]);
+                track.cant = Cant::default();
                 if section.wire == WireKind::Contact {
                     // The hanging wire and its droppers belong to the contact wire's section.
                     track.wire = WireKind::OverContact;
@@ -119,9 +127,10 @@ pub fn tile_objects<'a>(
                     }
                 }
             }
-            for id in [secondary, electrification].into_iter().flatten() {
-                if let Some(section) = loader.section(id) {
+            for (id, cant) in [(secondary, piece.cant), (electrification, Cant::default())] {
+                if let Some(section) = id.as_ref().and_then(|id| loader.section(id)) {
                     track.wire = section.wire;
+                    track.cant = cant;
                     for outline in &section.outlines {
                         let span = [property.from, property.to];
                         track.sweep(outline, &section.folder, &piece, span, Shift::NONE);
@@ -180,6 +189,8 @@ struct Track<'a> {
     cells: BTreeMap<[i32; 2], Mesh>,
     /// What the wires of the section being built are.
     wire: WireKind,
+    /// How what is being swept is banked.
+    cant: Cant,
 }
 
 impl Track<'_> {
@@ -205,6 +216,7 @@ impl Track<'_> {
             }
         }
         if let Some((kit, overlap)) = overlap {
+            self.cant = Cant::default();
             self.junction(kit, overlap, piece, [from, to]);
         }
     }
@@ -331,7 +343,7 @@ impl Track<'_> {
             let part = mesh.part(outline, &kit.folder, visible, Vec3::ZERO);
             part.point = Vec3::ZERO;
             // A shade low, so that the stock rail shows where the two lie together.
-            extrude(part, outline, &points_along, hinge, across, -0.001);
+            extrude(part, outline, &points_along, hinge, across, -0.001, |_| 0.0);
         }
         self.blades.push(Loose {
             mesh,
@@ -510,7 +522,10 @@ impl Track<'_> {
                         wires::string(&mut part.vertices, &mut part.indices, wire, &points);
                     }
                 }
-                None => extrude(part, outline, run, origin, &across, up),
+                None => {
+                    let cant = |at| self.cant.at(piece.curves, at);
+                    extrude(part, outline, run, origin, &across, up, cant);
+                }
             }
             start = end;
         }
@@ -552,6 +567,7 @@ fn extrude(
     origin: DVec3,
     across: impl Fn(f32, f32) -> f32,
     up: f32,
+    cant: impl Fn(f32) -> f32,
 ) {
     for segment in &outline.segments {
         let first = part.vertices.len() as u32;
@@ -559,8 +575,12 @@ fn extrude(
             let [x, y, z] = point.position;
             let [dx, dz] = point.direction;
             // The right of the direction of travel, seen from above.
-            let side = Vec3::new(dz, 0.0, -dx);
+            let level = Vec3::new(dz, 0.0, -dx);
             let ahead = Vec3::new(dx, 0.0, dz);
+            // Banked about the line: a positive angle lowers the right side.
+            let (sin, cos) = cant(point.at).sin_cos();
+            let side = level * cos - Vec3::Y * sin;
+            let above = Vec3::Y * cos + level * sin;
             let centre = (DVec3::new(x, y, z) - origin).as_vec3() + Vec3::Y * up;
             let v = if outline.stride > 0.0 {
                 point.at / outline.stride
@@ -570,8 +590,8 @@ fn extrude(
             for end in 0..2 {
                 let [x, height] = segment.points[end];
                 let [normal_across, normal_up] = segment.normals[end];
-                let position = centre + side * across(point.at, x) + Vec3::Y * height;
-                let normal = side * normal_across + Vec3::Y * normal_up;
+                let position = centre + side * across(point.at, x) + above * height;
+                let normal = side * normal_across + above * normal_up;
                 let uv = [segment.u[end], v];
                 part.vertices.push(vertex(position, normal, uv, ahead));
             }
@@ -738,48 +758,4 @@ fn material(outline: &Outline) -> Material {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn swept_strips_are_wound_towards_their_normal() {
-        let fence = assets::Segment {
-            points: [[0.0, 0.0], [0.0, 2.0]],
-            normals: [[1.0, 0.0]; 2],
-            u: [0.0, 1.0],
-        };
-        let points = [0.0, 10.0].map(|at| PathPoint {
-            at,
-            position: [0.0, 0.0, f64::from(at)],
-            direction: [0.0, 1.0],
-        });
-        let outline = Outline {
-            name: String::new(),
-            shader: "LoftTexDiffTrans.fx".to_owned(),
-            textures: Vec::new(),
-            stride: 1.0,
-            visible: [0.0, 100.0],
-            two_sided: false,
-            segments: vec![fence],
-        };
-        let mut mesh = Mesh::default();
-        let part = mesh.part(&outline, "", outline.visible, Vec3::ZERO);
-        extrude(part, &outline, &points, DVec3::ZERO, |_, x| x, 0.0);
-        assert!(!part.material.two_sided);
-        for corners in part.indices.as_chunks::<3>().0 {
-            let [a, b, c] = [0, 1, 2].map(|i| part.vertices[corners[i] as usize]);
-            let [p, q, r] = [a, b, c].map(|v| Vec3::from(v.position));
-            // Anticlockwise from the front, in a left-handed space.
-            assert!((r - p).cross(q - p).dot(Vec3::from(a.normal)) > 0.0);
-        }
-    }
-
-    #[test]
-    fn holes_are_left_out() {
-        let holes = [[2.0, 3.0], [5.0, 9.0]];
-        assert_eq!(without([0.0, 7.0], &holes), [[0.0, 2.0], [3.0, 5.0]]);
-        assert_eq!(without([2.5, 4.0], &holes), [[3.0, 4.0]]);
-        assert_eq!(without([6.0, 8.0], &holes), Vec::<[f32; 2]>::new());
-        assert_eq!(without([0.0, 1.0], &holes), [[0.0, 1.0]]);
-    }
-}
+mod tests;

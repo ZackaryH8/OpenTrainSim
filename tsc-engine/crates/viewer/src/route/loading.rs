@@ -71,6 +71,17 @@ pub(super) fn read_rules(properties: &Properties, library: &Library) -> Rules {
     rules
 }
 
+/// Banks the curves as the track rules the ribbons name say.
+pub(super) fn bank(graph: &mut TrackGraph, network: &world::Network, library: &Library) {
+    let mut read = HashMap::new();
+    graph.bank(network, |id| {
+        *read.entry(id.clone()).or_insert_with(|| {
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path)?;
+            Some(TrackRules::read(&bytes.ok()?).ok()?.cant)
+        })
+    });
+}
+
 /// How a scenario sets the points, and the state of each in a saved game.
 pub(super) type PointsSaved<'a> = (&'a [JunctionSave], &'a [u8]);
 
@@ -90,6 +101,7 @@ pub(super) fn read_track(
 )> {
     let network = route.track()?;
     let mut graph = TrackGraph::new(&network);
+    bank(&mut graph, &network, library);
     let sounds = TrackSounds::new(library, &network);
     let mut curves = HashMap::new();
     for tile in route.tiles(Layer::Track)? {

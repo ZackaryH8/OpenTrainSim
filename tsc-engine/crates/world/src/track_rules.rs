@@ -1,5 +1,6 @@
 //! Track rules blueprints: what the track does where nothing else says (spec: `track.md`).
 
+use crate::Cant;
 use crate::Error;
 use crate::view::{View, read};
 
@@ -19,6 +20,8 @@ pub struct TrackRules {
     pub line: LineType,
     /// `DefaultElectrification` is some kind of wire or rail.
     pub electrified: bool,
+    /// `DefaultSuperelevation`; none where not said.
+    pub cant: Cant,
 }
 
 /// Which trains a line is meant for (`eLineType`).
@@ -60,7 +63,17 @@ impl TrackRules {
             let value: Option<View> = blueprint.find(container);
             value.and_then(|value| value.find_text(field))
         };
+        let superelevation: Option<View> = blueprint.find("DefaultSuperelevation");
+        let number = |field| {
+            superelevation
+                .and_then(|value| value.find_f32(field))
+                .unwrap_or(0.0)
+        };
         Ok(Self {
+            cant: Cant {
+                max: number("MaxCantAngleDegrees").to_radians(),
+                per_curvature: number("CurveToAnglePercent"),
+            },
             line: LineType::named(word("DefaultLineType", "LineType").unwrap_or_default()),
             electrified: word("DefaultElectrification", "Electrification")
                 .is_some_and(|kind| kind != "None"),
@@ -91,6 +104,10 @@ mod tests {
             <DefaultElectrification><Network-iTrackNetworkElectrification-cPropertyValue>
                 <Electrification d:type="cDeltaString">ThirdRail</Electrification>
             </Network-iTrackNetworkElectrification-cPropertyValue></DefaultElectrification>
+            <DefaultSuperelevation><Network-iTrackNetworkSuperelevation-cPropertyValue>
+                <MaxCantAngleDegrees d:type="sFloat32">6</MaxCantAngleDegrees>
+                <CurveToAnglePercent d:type="sFloat32">50</CurveToAnglePercent>
+            </Network-iTrackNetworkSuperelevation-cPropertyValue></DefaultSuperelevation>
             <SpeedUnitValue d:type="cDeltaString">MPH</SpeedUnitValue>
             <ManualJunctionEntity><iTrackRulesBlueprint-sPatternEntityDesc>
                 <TransitionTime d:type="sFloat32">2</TransitionTime>
@@ -105,6 +122,10 @@ mod tests {
         assert_eq!(
             rules,
             TrackRules {
+                cant: Cant {
+                    max: 6.0_f32.to_radians(),
+                    per_curvature: 50.0,
+                },
                 primary: 15,
                 secondary: 10,
                 metric: false,

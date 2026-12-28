@@ -288,6 +288,20 @@ height at that distance, which is where the hanging (messenger) wire is held up.
   There is no separate eWire ribbon over it. Built at 0x1809D6750.
 - eCompoundCatenary: 0x1809D7190, not read yet.
 
+## Banking
+
+*Static (IDA, 2026-12-28).*
+
+* Only a ribbon with `Superelevated` set is banked. The numbers are `DefaultSuperelevation`
+  (`MaxCantAngleDegrees`, `CurveToAnglePercent`) of the track rules at the ribbon's start; none without them.
+* At a point: `cant = clamp(CurveToAnglePercent · κ, −max, +max)`, `κ` the signed curvature (positive to the right),
+  `max` in radians, `CurveToAnglePercent` used as it stands (50 on a 500 m curve: 0.1 rad). Positive cant lowers
+  the right rail going up the ribbon, so the track leans into the bend.
+* Drawn track: `cNetworkRibbon_ApplyCant` turns each sampled point's right vector about the line, so the whole
+  cross-section turns. Only the primary and secondary sections ask for it. Electrification sections, wires,
+  droppers and everything the junction builders draw (`a7 = 0` to `cNetworkRibbon::vf24`/`vf25`) stay upright.
+* Vehicles: see [consist.md](consist.md) rules 8 and 9.
+
 ## IDA references
 | Rule | Function | Address | What is there |
 |---|---|---|---|
@@ -311,6 +325,9 @@ height at that distance, which is where the hanging (messenger) wire is held up.
 | limits | `cRailVehicle::CloneFollower` | 0x180c0d7f0 | copy of a vehicle's follower for a search |
 | curve | `cRailVehicle::Lua_GetCurvature` | 0x180c11830 | curvature and its sign |
 | curve | `cRailVehicle::Lua_GetCurvatureAhead` | 0x180c11a50 | front or rear follower, moved |
+| banking | `Network::cTrackRibbon::vf76`, `vf77`, `vf78`, `vf79` | 0x180A94740, 0x180AFCF70, 0x180AFD000, 0x180AFD040 | superelevated; cant at a distance; max; curve-to-angle |
+| banking | `cNetworkRibbon_ApplyCant`, `cNetworkRibbon_SamplePoints` | 0x180B1B210, 0x180B1AD40 | drawn points |
+| banking | `cNetworkBuilder::LoftRibbonSection` | 0x1809D5B90 | which sections ask for cant |
 
 ## Engine notes
 - Rules 1-5 are in `tsc-engine` (`script/src/track.rs`, `viewer/src/route/ahead.rs`), reading the line every 10 m the train moves.

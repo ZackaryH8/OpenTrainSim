@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Curve, End, Guid, JunctionSave, Network, SavedState, point_at};
+use crate::{Cant, Curve, End, Guid, JunctionSave, Network, SavedState, point_at};
 
 /// Which ribbon comes next at each end of each ribbon.
 #[derive(Debug, Clone, Default)]
@@ -19,6 +19,8 @@ pub struct TrackGraph {
     branches: Vec<Vec<Guid>>,
     /// The ribbons trains are only routed one way over: whether that is towards the finish.
     one_way: HashMap<Guid, bool>,
+    /// The banked ribbons.
+    pub(crate) cants: HashMap<Guid, Cant>,
 }
 
 /// What lies beyond one end of a ribbon.
@@ -160,6 +162,7 @@ impl TrackGraph {
             states,
             state_counts,
             branches,
+            cants: HashMap::new(),
         }
     }
 

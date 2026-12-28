@@ -8,7 +8,6 @@
   viewer: not found yet (rail material is plain `LoftTexDiff`, no reflection).
 - Track drawing: third rail runs through junctions unchanged; not yet
   compared with the running game; no point levers or motors beside the track
-- Bogies: route cant (roll is 0)
 - Cameras (camera-input.md): joystick cycle, cinematic / derailment / untethered, extra cab viewpoints, head sway, scenery lift of the outside camera, `SwitchToNextFrontCab`, script `ActivateCamera`; passenger view sound
 - Animation: coupling animations, flipped-car wheel direction, look at animated scenery and cab clips
 - Trains: `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
