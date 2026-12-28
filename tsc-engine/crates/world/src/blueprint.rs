@@ -248,6 +248,7 @@ impl ObjectBlueprint {
             "cAssetBlockBlueprint"
                 | "cCollisionVolumeBlueprint"
                 | "cEmitterBlueprint"
+                | "cHeadLightBlueprint"
                 | "cOcclusionVolumeBlueprint"
                 | "cPlatformGateBlueprint"
                 | "cPointLightBlueprint"
@@ -515,10 +516,10 @@ mod tests {
                     </cHeadLightFlareComponentBlueprint-sLensFlare></LensFlare>
                 </cHeadLightFlareComponentBlueprint></HeadLightFlareComponent>
             </cHeadLightBlueprint></Blueprint></cBlueprintLoader>"#;
-        let light = ObjectBlueprint::read(xml.as_bytes())
-            .unwrap()
-            .light
-            .unwrap();
+        let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        // Its model is a marker, but its light shines.
+        assert!(blueprint.is_editor_only());
+        let light = blueprint.light.unwrap();
         assert_eq!(
             light.shape,
             LightShape::Spot {
