@@ -18,7 +18,9 @@ impl Holds {
     /// What a train standing on these stretches holds.
     pub fn under(graph: &TrackGraph, stretches: &[Stretch]) -> Self {
         let ends = [End::Start, End::Finish];
-        let meetings = stretches.windows(2).filter_map(|pair| {
+        // Pieces of one ribbon cross nothing: its ends may be far off.
+        let pairs = stretches.windows(2).filter(|pair| pair[0].0 != pair[1].0);
+        let meetings = pairs.filter_map(|pair| {
             let places = ends.map(|end| graph.meeting_at(pair[0].0, end));
             let next = ends.map(|end| graph.meeting_at(pair[1].0, end));
             places
@@ -139,6 +141,9 @@ pub(crate) mod tests {
         let (graph, _) = loop_line();
         let main = Holds::under(&graph, &[(id(1), 950.0, 1000.0), (id(2), 0.0, 50.0)]);
         assert_eq!(main.meetings.len(), 1);
+        // In two pieces of one ribbon, well short of the points at its end.
+        let pieces = [(id(1), 100.0, 110.0), (id(1), 110.0, 120.0)];
+        assert!(Holds::under(&graph, &pieces).meetings.is_empty());
         let near = Holds::under(&graph, &[(id(1), 800.0, 940.0)]);
         assert!(!main.clashes(&near));
         assert!(main.clashes(&Holds::under(&graph, &[(id(1), 800.0, 960.0)])));
