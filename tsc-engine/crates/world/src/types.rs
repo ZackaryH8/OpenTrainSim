@@ -6,6 +6,31 @@ use crate::view::View;
 /// The side of a tile in metres.
 pub const TILE_SIZE: f32 = 1024.0;
 
+/// The tile that positions given to scripts are measured from: the camera's, or one it has just
+/// left (spec: `lua-api/getNearPosition.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NearOrigin([i32; 2]);
+
+impl NearOrigin {
+    /// The camera is at this X and Z, metres. The corner measured from is kept until the camera
+    /// is nearer to the one of the tile it is in (IDA `cGraphicsEngine::sub_18090A690`).
+    pub fn follow(&mut self, camera: [f64; 2]) {
+        let here = Self(camera.map(|metres| (metres / f64::from(TILE_SIZE)).floor() as i32));
+        let from = |corner: Self| {
+            let [x, z] = corner.metres();
+            (camera[0] - x).powi(2) + (camera[1] - z).powi(2)
+        };
+        if from(*self) > from(here) {
+            *self = here;
+        }
+    }
+
+    /// X and Z, metres from the route's origin.
+    pub fn metres(self) -> [f64; 2] {
+        self.0.map(|tile| f64::from(tile) * f64::from(TILE_SIZE))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Guid(pub [u64; 2]);
 

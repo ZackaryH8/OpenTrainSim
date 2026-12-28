@@ -86,8 +86,8 @@ pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours, SkySprite};
 pub use tile::{GroundLayer, GroundMix, Terrain, read_ground_mix, read_scenery, read_terrain};
 pub use track_rules::{LineType, TrackRules};
 pub use types::{
-    BlueprintId, BlueprintSet, Direction, Entity, Guid, LocalisedText, Placement, Position,
-    SavedLight, TILE_SIZE,
+    BlueprintId, BlueprintSet, Direction, Entity, Guid, LocalisedText, NearOrigin, Placement,
+    Position, SavedLight, TILE_SIZE,
 };
 pub use vehicle::{
     AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
