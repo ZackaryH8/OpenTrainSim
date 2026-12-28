@@ -37,3 +37,9 @@ Name: registered in GameManagerVC64.dll. Trace: offered by ScenarioManager (S02 
 
 ## Open questions
 - Arguments and returns are not traced, only that the name is offered.
+
+## Time on screen (static)
+`ShowMessage` gives no time, so the box keeps the 20 s it is made with (`cMessage::ctor`), plus 0.75 s coming and
+going (see `ShowAlertMessageExt.md`); this holds for alerts too. An info message pauses the game instead if the
+player has turned on the Gameplay "Pause Messages" option (`GameplayPauseMessages`, off by default).
+`cScenarioManager::Lua_ShowMessage` 0x180ca11c0, `cMessageManager::vf8` 0x180f27b20.

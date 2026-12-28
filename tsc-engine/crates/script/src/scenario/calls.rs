@@ -37,8 +37,9 @@ impl ScenarioState {
                     },
                     title: text(a, 0).unwrap_or_default(),
                     text: text(a, 1).unwrap_or_default(),
+                    // `ShowMessage` takes no time: the original's box then keeps its own.
                     seconds: if func == "ShowMessage" {
-                        0.0
+                        20.0
                     } else {
                         num(a, 2).unwrap_or(0.0)
                     },

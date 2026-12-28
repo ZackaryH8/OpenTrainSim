@@ -4,21 +4,23 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-use render::{Overlay, Renderer};
 use saves::Archive;
 
-use crate::ui::{Pictures, clock};
+use crate::ui::Pictures;
 
-type Colour = [f32; 4];
-
-const PANEL: Colour = [0.055, 0.063, 0.072, 0.94];
-const TEXT: Colour = [0.93, 0.94, 0.95, 1.0];
-const DIM: Colour = [0.57, 0.60, 0.64, 1.0];
-const ACCENT: Colour = [0.961, 0.675, 0.118, 1.0];
-const BAD: Colour = [0.937, 0.325, 0.314, 1.0];
+mod draw;
 
 /// Messages waiting at once; the oldest that does not stop the game goes first.
-const MOST: usize = 4;
+const MOST: usize = 8;
+/// Seconds a script's timed message stays beyond the time it asks for: the original takes 0.75 s
+/// to bring a box in and as long to take it away, and notices each step a frame late.
+const COMING_AND_GOING: f64 = 1.6;
+
+/// How long a message a script shows for `seconds` stays; `None`, for no time, is until closed
+/// (spec: `lua-api/ShowAlertMessageExt.md`).
+pub fn stays(seconds: f32) -> Option<f64> {
+    (seconds > 0.0).then(|| f64::from(seconds) + COMING_AND_GOING)
+}
 
 /// One message as read.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -191,12 +193,13 @@ pub struct Next {
     pub score: Option<String>,
 }
 
-/// The messages waiting to be read.
+/// The messages waiting to be read: alerts, which are all shown at once, and the others, of which
+/// the first is shown.
 #[derive(Default)]
 pub struct Popups {
     queue: VecDeque<Popup>,
-    /// Where the close button was last drawn.
-    close: Option<[f32; 4]>,
+    /// Where the close buttons were last drawn, and the place in the queue of each.
+    buttons: Vec<([f32; 4], usize)>,
     pictures: Pictures,
 }
 
@@ -233,205 +236,75 @@ impl Popups {
             same.left = popup.left;
             return;
         }
-        // A newer message that does not stop the game takes the place of an older one.
-        if !popup.pause {
-            self.queue
-                .retain(|waiting| waiting.pause || waiting.alert != popup.alert);
+        // Alerts stack. Of the others, a newer one that does not stop the game takes the place
+        // of an older one.
+        if !popup.pause && !popup.alert {
+            self.queue.retain(|waiting| waiting.pause || waiting.alert);
         }
-        if self.queue.len() >= MOST {
-            self.queue.pop_front();
+        if self.queue.len() >= MOST
+            && let Some(oldest) = self.queue.iter().position(|waiting| !waiting.pause)
+        {
+            self.queue.remove(oldest);
         }
         self.queue.push_back(popup);
     }
 
     pub fn clear(&mut self) {
         self.queue.clear();
-        self.close = None;
+        self.buttons.clear();
+    }
+
+    /// The place in the queue of the message shown that is not an alert.
+    fn message(&self) -> Option<usize> {
+        self.queue.iter().position(|popup| !popup.alert)
     }
 
     /// Whether the game is to wait.
     pub fn pausing(&self) -> bool {
-        self.queue.front().is_some_and(|popup| popup.pause)
+        self.message().is_some_and(|at| self.queue[at].pause)
     }
 
+    /// Counts down the messages shown; none does while the game waits.
     pub fn advance(&mut self, seconds: f64) {
-        if let Some(popup) = self.queue.front_mut()
-            && !popup.pause
-            && let Some(left) = &mut popup.left
-        {
-            *left -= seconds;
-            if *left <= 0.0 {
-                self.queue.pop_front();
-            }
-        }
-    }
-
-    /// Closes the message shown. `None` if there is none, else its event.
-    pub fn close(&mut self) -> Option<Option<String>> {
-        self.close = None;
-        self.queue.pop_front().map(|popup| popup.event)
-    }
-
-    /// Whether `at`, pixels from the top left, is on the close button.
-    pub fn on_close(&self, [x, y]: [f32; 2]) -> bool {
-        self.close
-            .is_some_and(|[left, top, w, h]| x >= left && x < left + w && y >= top && y < top + h)
-    }
-
-    /// The card in the top left corner, `beside` pixels from the edge.
-    pub fn draw_next(overlay: &mut Overlay, scale: f32, beside: f32, next: &Next) {
-        let s = scale;
-        let detail = [
-            next.distance.clone(),
-            next.due.map(|due| format!("due {}", clock(due))),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("  ·  ");
-        let widest = overlay
-            .bold_width(19.0 * s, &next.place)
-            .max(overlay.text_width(13.0 * s, &detail))
-            .max(overlay.text_width(13.0 * s, next.doing.as_deref().unwrap_or_default()));
-        let score = next.score.as_deref();
-        let widest = widest.max(overlay.text_width(13.0 * s, score.unwrap_or_default()));
-        let wide = (widest + 34.0 * s).max(220.0 * s);
-        let rows = [!detail.is_empty(), next.doing.is_some(), score.is_some()]
-            .into_iter()
-            .filter(|&row| row)
-            .count();
-        let tall = (58.0 + 19.0 * rows as f32) * s;
-        let [x, y] = [beside + 12.0 * s, 12.0 * s];
-        overlay.round_rect(x, y, wide, tall, 4.0 * s, PANEL);
-        overlay.rect(x, y + 4.0 * s, 3.0 * s, tall - 8.0 * s, ACCENT);
-        let left = x + 17.0 * s;
-        overlay.bold(
-            left,
-            y + 10.0 * s,
-            12.0 * s,
-            ACCENT,
-            &next.action.to_uppercase(),
-        );
-        overlay.bold(left, y + 27.0 * s, 19.0 * s, TEXT, &next.place);
-        let mut line = y + 53.0 * s;
-        if !detail.is_empty() {
-            overlay.text(left, line, 13.0 * s, DIM, &detail);
-            line += 19.0 * s;
-        }
-        if let Some(doing) = &next.doing {
-            overlay.text(left, line, 13.0 * s, TEXT, doing);
-            line += 19.0 * s;
-        }
-        if let Some(score) = score {
-            overlay.text(left, line, 13.0 * s, DIM, score);
-        }
-    }
-
-    /// The message shown: alerts in the top right corner, the others in the middle.
-    pub fn draw(
-        &mut self,
-        overlay: &mut Overlay,
-        renderer: &Renderer,
-        size: (u32, u32),
-        scale: f32,
-    ) {
-        self.close = None;
-        let Some(popup) = self.queue.front() else {
+        if self.pausing() {
             return;
-        };
-        let (width, height) = (size.0 as f32, size.1 as f32);
-        let s = scale;
-        let picture = popup
-            .picture
-            .as_deref()
-            .and_then(|path| self.pictures.get(path, overlay, renderer));
-        let pad = 20.0 * s;
-        let wide = if popup.alert { 340.0 } else { 540.0 } * s;
-        let wide = wide.min(width - 24.0 * s);
-        let beside = picture.map_or(0.0, |_| 128.0 * s + pad);
-        let room = wide - 2.0 * pad - beside;
-        let text_size = 15.0 * s;
-        let mut lines = Vec::new();
-        for paragraph in &popup.paragraphs {
-            lines.extend(wrap(paragraph, room, |line| {
-                overlay.text_width(text_size, line)
-            }));
-            lines.push(String::new());
         }
-        lines.pop();
-        let line_tall = 21.0 * s;
-        let body: f32 = lines
-            .iter()
-            .map(|line| if line.is_empty() { 0.5 } else { 1.0 } * line_tall)
-            .sum();
-        let body = body.max(picture.map_or(0.0, |_| 128.0 * s));
-        let head = if popup.title.is_empty() {
-            0.0
-        } else {
-            34.0 * s
-        };
-        let tall = pad + head + body + 50.0 * s + pad * 0.5;
-        let (x, y) = if popup.alert {
-            (width - wide - 12.0 * s, 44.0 * s)
-        } else {
-            (
-                ((width - wide) / 2.0).floor(),
-                ((height - tall) * 0.3).max(8.0).floor(),
-            )
-        };
-        overlay.round_rect(x, y, wide, tall, 6.0 * s, PANEL);
-        let edge = if popup.alert { BAD } else { ACCENT };
-        overlay.rect(x + 6.0 * s, y, wide - 12.0 * s, 3.0 * s, edge);
-        let mut top = y + pad;
-        if !popup.title.is_empty() {
-            overlay.bold(x + pad, top, 20.0 * s, TEXT, &popup.title);
-            top += head;
-        }
-        if let Some((image, [w, h])) = picture {
-            let fit = (128.0 * s / w as f32).min(128.0 * s / h as f32);
-            overlay.sprite(
-                image,
-                [0.0, 0.0, w as f32, h as f32],
-                [x + pad, top, w as f32 * fit, h as f32 * fit],
-                [1.0; 4],
-            );
-        }
-        let mut line_top = top;
-        for line in &lines {
-            if line.is_empty() {
-                line_top += line_tall * 0.5;
-                continue;
+        let message = self.message();
+        for (at, popup) in self.queue.iter_mut().enumerate() {
+            if (popup.alert || Some(at) == message)
+                && let Some(left) = &mut popup.left
+            {
+                *left -= seconds;
             }
-            overlay.text(x + pad + beside, line_top, text_size, TEXT, line);
-            line_top += line_tall;
         }
+        self.queue
+            .retain(|popup| popup.left.is_none_or(|left| left > 0.0));
+    }
 
-        let label = "Continue  (Enter)";
-        let button_wide = overlay.bold_width(14.0 * s, label) + 28.0 * s;
-        let button = [
-            x + wide - pad - button_wide,
-            y + tall - pad * 0.5 - 34.0 * s,
-            button_wide,
-            32.0 * s,
-        ];
-        let [left, button_top, w, h] = button;
-        overlay.round_rect(left, button_top, w, h, 4.0 * s, ACCENT);
-        overlay.bold(
-            left + 14.0 * s,
-            button_top + 8.0 * s,
-            14.0 * s,
-            PANEL,
-            label,
-        );
-        self.close = Some(button);
-        let note = if popup.pause {
-            "Paused".to_owned()
-        } else {
-            popup.left.map_or_else(String::new, |left| {
-                format!("Closes in {:.0} s", left.ceil())
-            })
-        };
-        overlay.text(x + pad, button_top + 9.0 * s, 13.0 * s, DIM, &note);
+    /// The place in the queue of the message the key closes: the one that is not an alert, or
+    /// else the oldest alert.
+    fn keyed(&self) -> usize {
+        self.message().unwrap_or(0)
+    }
+
+    fn close_at(&mut self, at: usize) -> Option<Option<String>> {
+        self.buttons.clear();
+        self.queue.remove(at).map(|popup| popup.event)
+    }
+
+    /// Closes the message the key is for. `None` if there is none, else its event.
+    pub fn close(&mut self) -> Option<Option<String>> {
+        self.close_at(self.keyed())
+    }
+
+    /// Closes the message whose button `at`, pixels from the top left, is on. `None` if it is on
+    /// none, else its event.
+    pub fn click(&mut self, [x, y]: [f32; 2]) -> Option<Option<String>> {
+        let hit = self
+            .buttons
+            .iter()
+            .find(|([left, top, w, h], _)| x >= *left && x < left + w && y >= *top && y < top + h);
+        self.close_at(hit?.1)
     }
 }
 

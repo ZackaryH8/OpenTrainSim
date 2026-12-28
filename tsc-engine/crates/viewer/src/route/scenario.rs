@@ -190,9 +190,21 @@ impl RouteView {
         })
     }
 
-    /// The key that closes the message shown. False if there was none.
+    /// The key that closes a message. False if there was none.
     pub fn close_message(&mut self) -> bool {
-        let Some(event) = self.popups.close() else {
+        let closed = self.popups.close();
+        self.closed(closed)
+    }
+
+    /// Closes the message whose button `at`, pixels from the top left, is on.
+    pub fn click_message(&mut self, at: [f32; 2]) -> bool {
+        let closed = self.popups.click(at);
+        self.closed(closed)
+    }
+
+    /// Tells the script of the message closed, if one was.
+    fn closed(&mut self, event: Option<Option<String>>) -> bool {
+        let Some(event) = event else {
             return false;
         };
         if let Some(event) = event
@@ -201,11 +213,6 @@ impl RouteView {
             drive.raise_event(&event);
         }
         true
-    }
-
-    /// Closes the message if `at`, pixels from the top left, is on its button.
-    pub fn click_message(&mut self, at: [f32; 2]) -> bool {
-        self.popups.on_close(at) && self.close_message()
     }
 
     /// The next stop, or the one picked in the task list, and the message shown. The stop is

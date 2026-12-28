@@ -4,6 +4,7 @@
 use super::*;
 use crate::drive::Around;
 use crate::marshalling;
+use crate::popup::stays;
 use crate::timetable::{Observation, Outcome, Stage};
 use script::Recorded;
 use world::{InstructionKind, TransferPoint};
@@ -44,7 +45,7 @@ impl RouteView {
         };
         for message in drive.take_messages() {
             let mut popup = scenario.words.popup(&message.title, &message.text);
-            popup.left = (message.seconds > 0.0).then(|| f64::from(message.seconds));
+            popup.left = stays(message.seconds);
             popup.pause = message.pause;
             popup.alert = message.kind == MessageKind::Alert;
             popup.event = message.event;

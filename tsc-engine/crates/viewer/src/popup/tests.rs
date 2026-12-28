@@ -89,3 +89,44 @@ fn unread_messages_are_shown_again_in_a_saved_game() {
     assert_eq!(loaded.queue[0].event.as_deref(), Some("Closed"));
     assert_eq!(loaded.queue[1].left, Some(4.5));
 }
+
+#[test]
+fn a_short_alert_stays_until_its_repeat() {
+    let warning = Popup {
+        title: "Visual Alarms".into(),
+        left: stays(0.5),
+        alert: true,
+        ..Popup::default()
+    };
+    let mut popups = Popups::default();
+    popups.push(warning.clone());
+    popups.advance(2.05);
+    assert_eq!(popups.queue.len(), 1);
+    popups.push(warning);
+    popups.advance(2.2);
+    assert!(popups.queue.is_empty());
+    assert_eq!(stays(0.0), None);
+}
+
+#[test]
+fn alerts_stack_but_not_the_same_one() {
+    let popup = |text: &str, alert| Popup {
+        paragraphs: vec![text.to_owned()],
+        left: Some(5.0),
+        alert,
+        ..Popup::default()
+    };
+    let mut popups = Popups::default();
+    popups.push(popup("door mode", true));
+    popups.push(popup("thrash mode", true));
+    popups.push(popup("intro", false));
+    popups.push(popup("door mode", true));
+    assert_eq!(popups.queue.len(), 3);
+    // The key takes the message before the alerts, then the oldest alert.
+    popups.close();
+    popups.close();
+    assert_eq!(popups.queue.len(), 1);
+    assert_eq!(popups.queue[0].paragraphs, ["thrash mode"]);
+    popups.advance(6.0);
+    assert!(popups.queue.is_empty());
+}
