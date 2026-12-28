@@ -3,11 +3,11 @@ use world::{InstructionKind, Scenario};
 
 fn main() {
     for route in std::env::args().skip(1) {
-        let Ok(folders) = std::fs::read_dir(format!("{route}/Scenarios")) else {
+        let Ok(route) = world::Route::open(&route) else {
             continue;
         };
-        for folder in folders.flatten() {
-            let Ok(scenario) = Scenario::open(folder.path()) else {
+        for folder in route.scenarios().unwrap_or_default() {
+            let Ok(scenario) = Scenario::open(&folder) else {
                 continue;
             };
             let on_track = |c: &&world::Consist| {
@@ -15,7 +15,7 @@ fn main() {
             };
             println!(
                 "{} {:?}: {} consists, {} on the track, {} in portals",
-                folder.path().display(),
+                folder.display(),
                 scenario.properties.name.any(),
                 scenario.consists.len(),
                 scenario.consists.iter().filter(on_track).count(),
