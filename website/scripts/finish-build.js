@@ -1,4 +1,4 @@
-// Cloudflare Pages answers unknown addresses with a top-level 404.html.
+// Cloudflare answers unknown addresses with a top-level 404.html.
 import { renameSync, rmSync } from "node:fs";
 
 const out = new URL("../build/client/", import.meta.url);

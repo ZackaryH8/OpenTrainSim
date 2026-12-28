@@ -23,16 +23,18 @@ npm run preview     # shows what was built
   the date there when you check them.
 - The keys in `app/routes/getting-started.tsx` follow the program's Controls page and `VIEWING.md`.
 
-## Cloudflare Pages
+## Cloudflare
 
-Connect the repository and set:
+Hosted as a Worker that only serves files, set up in `wrangler.jsonc`. Connect the repository and set:
 
 | Setting | Value |
 |---|---|
+| Project name | `opentrainsim` |
 | Root directory | `website` |
 | Build command | `npm run build` |
-| Build output directory | `build/client` |
+| Deploy command | `npx wrangler deploy` |
+| Preview (non-production branch) deploy command | `npx wrangler versions upload` |
 | Build watch paths | `website/*` |
 
-Then add `opentrainsim.co.uk` under Custom domains. Link previews and canonical addresses use the domain in
+Then add `opentrainsim.co.uk` under Domains. Link previews and canonical addresses use the domain in
 `app/project.ts`.

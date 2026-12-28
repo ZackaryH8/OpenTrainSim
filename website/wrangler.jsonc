@@ -1,0 +1,9 @@
+{
+  // The site is only files: there is no Worker script. "name" has to match the project's name in Cloudflare.
+  "name": "opentrainsim",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./build/client",
+    "not_found_handling": "404-page"
+  }
+}
