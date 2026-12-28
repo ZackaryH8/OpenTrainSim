@@ -29,9 +29,9 @@ jobs:
           - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
           # The oldest Ubuntu runner, so the program starts on older systems too.
           - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          # Cross-compiled on Intel: releases were lost waiting for an Apple Silicon runner.
-          - { name: macos-arm64, os: macos-15-intel, target: aarch64-apple-darwin }
-          - { name: macos-x64, os: macos-15-intel, target: x86_64-apple-darwin }
+          # Cross-compiled on Linux: releases were lost waiting for GitHub's Mac runners.
+          - { name: macos-arm64, os: ubuntu-latest, target: aarch64-apple-darwin, min-macos: "11.0" }
+          - { name: macos-x64, os: ubuntu-latest, target: x86_64-apple-darwin, min-macos: "10.12" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -41,12 +41,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.101.0 --profile minimal --target ${{ matrix.target }} && rustup default 1.101.0
+      # Zig links the Mac programs, against Apple's SDK as packaged by joseluisq/macosx-sdks.
+      - name: Set up the Mac cross-compiler
+        if: contains(matrix.target, 'apple')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install ziglang==0.17.1 cargo-zigbuild==0.25.1
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sdk.tar.xz" https://github.com/joseluisq/macosx-sdks/releases/download/26.1/MacOSX26.1.sdk.tar.xz
+          echo "beee7212d265a6d2867d0236cc069314b38d5fb3486a6515734e76fa210c784c  $RUNNER_TEMP/sdk.tar.xz" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/sdk.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          echo "SDKROOT=$RUNNER_TEMP/MacOSX26.1.sdk" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.min-macos }}" >> "$GITHUB_ENV"
       # Linked statically on Windows, so no Visual C++ runtime has to be installed.
       - name: Build
         working-directory: tsc-engine
         run: |
           if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS="-C target-feature=+crt-static"; fi
-          cargo build --release --locked -p viewer --target ${{ matrix.target }}
+          build=build
+          case "${{ matrix.target }}" in *apple*) build=zigbuild ;; esac
+          cargo $build --release --locked -p viewer --target ${{ matrix.target }}
       - name: Package
         run: |
           exe=""
@@ -58,9 +72,9 @@ jobs:
           cp "$built" OpenTrainSim/OpenTrainSim$exe
           cp LICENSE.md README.md OpenTrainSim/
           cp tsc-engine/crates/render/fonts/LICENSE OpenTrainSim/FONT-LICENSE.txt
-          case "$RUNNER_OS" in
-            Windows) 7z a out/OpenTrainSim-${{ matrix.name }}.zip OpenTrainSim ;;
-            macOS) zip -r out/OpenTrainSim-${{ matrix.name }}.zip OpenTrainSim ;;
+          case "${{ matrix.name }}" in
+            windows-*) 7z a out/OpenTrainSim-${{ matrix.name }}.zip OpenTrainSim ;;
+            macos-*) zip -r out/OpenTrainSim-${{ matrix.name }}.zip OpenTrainSim ;;
             *) tar -czf out/OpenTrainSim-${{ matrix.name }}.tar.gz OpenTrainSim ;;
           esac
       - uses: actions/upload-artifact@v4
