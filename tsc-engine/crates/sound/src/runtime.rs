@@ -43,7 +43,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             sample_rate: 48_000,
-            max_voices: 64,
+            max_voices: 256,
             seed: 0,
         }
     }
