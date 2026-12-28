@@ -403,5 +403,6 @@ fn see(graph: &TrackGraph, one: &One, number: usize) -> Seen {
         ends: ends(graph, one),
         length: one.length,
         under,
+        vehicles: Vec::new(),
     }
 }

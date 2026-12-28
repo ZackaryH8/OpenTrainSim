@@ -7,6 +7,8 @@ use world::Compatibility;
 
 use super::*;
 
+mod coupling_jobs;
+
 /// A train the player does not drive.
 pub(super) struct Other {
     pub consist: Consist,
@@ -265,6 +267,17 @@ impl Drive {
     pub fn performance_of(&mut self, vehicles: &[Vehicle]) -> Result<(Performance, bool)> {
         let train = self.open_other(vehicles)?;
         Ok((train.able, needs_wires(&train.consist)))
+    }
+
+    /// As [`Self::abilities`], of the player's train.
+    pub fn own_abilities(&self) -> (Performance, bool) {
+        (able(&self.consist, &self.fleet), needs_wires(&self.consist))
+    }
+
+    /// Moves the player's train as the computer drives it.
+    pub fn carry_driven(&mut self, speed: f32) {
+        let speed = f64::from(speed);
+        self.consist.start_moving(self.fleet.iter().map(|_| speed));
     }
 
     /// What a train without the player can do, and whether it needs electricity.

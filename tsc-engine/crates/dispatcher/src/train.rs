@@ -5,7 +5,7 @@ use world::{Leg, TrackFollower};
 use crate::course::{Course, Section};
 use crate::holds::Holds;
 use crate::profile::braking_from;
-use crate::{Call, Service};
+use crate::{Call, Job, Performance, Service};
 
 /// How near its stopping place a train has got there, metres. Less than this is lost in rounding
 /// on a long way.
@@ -62,6 +62,8 @@ pub(crate) struct Train {
     pub holds: Holds,
     /// m/s, the way it goes.
     pub speed: f32,
+    /// The job of the call it has come to, until it is taken to be done.
+    pub job: Option<Job>,
 }
 
 impl Train {
@@ -79,6 +81,23 @@ impl Train {
             claimed: 0.0,
             holds: Holds::default(),
             speed: 0.0,
+            job: None,
+        }
+    }
+
+    /// A driver with no instructions.
+    pub fn idle() -> Self {
+        let service = Service {
+            calls: Vec::new(),
+            start: 0.0,
+            start_speed: 0.0,
+            class: 0,
+            electric: false,
+            performance: Performance::of(&[], 0.0),
+        };
+        Self {
+            state: State::Finished,
+            ..Self::new(service)
         }
     }
 
@@ -249,6 +268,7 @@ impl Train {
         });
         match self.service.calls.get(self.call).filter(|_| here) {
             Some(call) => {
+                self.job.clone_from(&call.job);
                 let until = (now + call.stay).max(call.earliest);
                 self.state = State::Standing { until };
             }

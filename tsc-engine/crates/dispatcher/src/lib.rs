@@ -13,7 +13,7 @@ mod portal;
 mod profile;
 mod train;
 
-pub use calls::{Call, Place, Service, calls, loading_time, standing_time, starts_in};
+pub use calls::{Call, Job, Place, Service, calls, loading_time, standing_time, starts_in};
 pub use course::{LinkSpeed, SignalSpeed};
 pub use dispatcher::{Dispatcher, Player, Progress, Seen, Track};
 pub use portal::{out_after, way_out};

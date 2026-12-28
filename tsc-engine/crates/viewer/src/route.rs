@@ -372,6 +372,8 @@ struct Train {
     others: Vec<Stock>,
     /// The highest `Stock::number` given.
     last_number: usize,
+    /// An AI train's coupling job has taken the player's train: the computer drives it.
+    taken: bool,
     shunting: Shunting,
     /// The player's car.
     driver: usize,

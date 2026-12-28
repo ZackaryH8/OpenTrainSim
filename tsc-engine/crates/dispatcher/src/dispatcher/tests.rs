@@ -1,6 +1,6 @@
 use super::*;
 use crate::holds::tests::{call, line, loop_line};
-use crate::{Call, Performance};
+use crate::{Call, Job, Performance};
 use world::Guid;
 
 const LENGTH: f32 = 100.0;
@@ -27,6 +27,8 @@ struct World {
     /// Their fronts.
     trains: Vec<TrackFollower>,
     now: f64,
+    /// One of them is to run into another, to couple.
+    coupling: bool,
 }
 
 impl World {
@@ -36,6 +38,7 @@ impl World {
             dispatcher: Dispatcher::new(track),
             trains: Vec::new(),
             now: 0.0,
+            coupling: false,
         }
     }
 
@@ -46,6 +49,15 @@ impl World {
             forward,
         });
         self.dispatcher.add(self.trains.len(), service);
+    }
+
+    /// Vehicles nobody drives.
+    fn stand(&mut self, ribbon: u64, at: f32) {
+        self.trains.push(TrackFollower {
+            ribbon: Guid([ribbon, 0]),
+            at,
+            forward: true,
+        });
     }
 
     fn seen(&self) -> Vec<Seen> {
@@ -69,6 +81,7 @@ impl World {
                 ends: [front, back],
                 length: LENGTH,
                 under,
+                vehicles: vec![format!("car {number}")],
             }
         });
         seen.collect()
@@ -82,7 +95,8 @@ impl World {
                 let own = Holds::under(&self.graph, &one.under);
                 for other in &seen[index + 1..] {
                     let theirs = Holds::under(&self.graph, &other.under);
-                    assert!(!own.clashes(&theirs), "{one:?} {other:?} at {}", self.now);
+                    let apart = self.coupling || !own.clashes(&theirs);
+                    assert!(apart, "{one:?} {other:?} at {}", self.now);
                 }
             }
             let points = self.dispatcher.plan(self.now, &self.graph, &seen, player);
@@ -193,4 +207,79 @@ fn a_train_goes_into_its_portal_at_speed() {
     }
     assert_eq!(world.dispatcher.state(1), Some(State::Gone));
     assert!(fastest > 15.0);
+}
+
+#[test]
+fn a_train_goes_up_to_what_it_is_to_pick_up() {
+    for job in [false, true] {
+        let mut world = World::new(line());
+        let mut stop = call(3, 0.0, 500.0);
+        stop.job = job.then(|| Job {
+            drop: false,
+            vehicles: vec!["car 2".into()],
+        });
+        world.add(1, 200.0, true, service(vec![stop], 3));
+        world.stand(3, 550.0);
+        world.coupling = true;
+        world.run(400, &Player::default());
+        if job {
+            assert_eq!(world.front(0), (3, 500));
+            assert!(world.dispatcher.take_job(1).is_some_and(|job| !job.drop));
+            assert_eq!(world.dispatcher.take_job(1), None);
+        } else {
+            assert_eq!(world.front(0), (2, 890));
+        }
+    }
+}
+
+#[test]
+fn a_train_goes_up_to_pick_up_the_players() {
+    for job in [false, true] {
+        let mut world = World::new(line());
+        let mut stop = call(3, 0.0, 500.0);
+        stop.job = job.then(|| Job {
+            drop: false,
+            vehicles: vec!["car 2".into()],
+        });
+        world.add(1, 200.0, true, service(vec![stop], 3));
+        let player = Player {
+            under: vec![(Guid([3, 0]), 450.0, 550.0)],
+            vehicles: vec!["car 2".into()],
+            ..Player::default()
+        };
+        world.run(400, &player);
+        let front = if job { (3, 500) } else { (2, 890) };
+        assert_eq!(world.front(0), front);
+    }
+}
+
+#[test]
+fn a_train_made_up_anew_finds_its_way_again() {
+    let mut world = World::new(line());
+    let mut drop = call(2, 0.0, 500.0);
+    drop.job = Some(Job {
+        drop: true,
+        vehicles: vec!["a".into()],
+    });
+    world.add(1, 200.0, true, service(vec![drop, call(4, 0.0, 700.0)], 3));
+    world.run(250, &Player::default());
+    assert!(world.dispatcher.take_job(1).is_some());
+    let performance = service(Vec::new(), 3).performance;
+    world.dispatcher.remade(1, performance, false);
+    world.run(400, &Player::default());
+    assert_eq!(world.front(0), (4, 700));
+}
+
+#[test]
+fn a_driver_with_nothing_to_do_stays_put_and_is_kept_in_a_saved_game() {
+    let mut world = World::new(line());
+    world.stand(1, 500.0);
+    world.dispatcher.man(1);
+    world.run(60, &Player::default());
+    assert_eq!(world.front(0), (1, 500));
+    assert_eq!(world.dispatcher.state(1), Some(State::Finished));
+    let progress = world.dispatcher.progress(1).unwrap();
+    let mut loaded = World::new(line());
+    loaded.dispatcher.restore(1, progress);
+    assert_eq!(loaded.dispatcher.state(1), Some(State::Finished));
 }

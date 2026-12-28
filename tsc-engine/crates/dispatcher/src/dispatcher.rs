@@ -12,7 +12,7 @@ use world::{Leg, Router, Stop, TrackFollower, TrackGraph, Traffic, points_along}
 use crate::course::Course;
 use crate::holds::Holds;
 use crate::train::{Motion, State, Train};
-use crate::{Service, Stretch};
+use crate::{Job, Performance, Service, Stretch};
 
 pub use crate::course::Track;
 
@@ -32,6 +32,8 @@ pub struct Seen {
     pub length: f32,
     /// The track under it, from its front.
     pub under: Vec<Stretch>,
+    /// The running numbers of its vehicles.
+    pub vehicles: Vec<String>,
 }
 
 /// The train the player drives.
@@ -42,6 +44,8 @@ pub struct Player {
     pub ahead: Vec<Stretch>,
     /// All of the way it still has to go, as far as that is known.
     pub way: Vec<Leg>,
+    /// The running numbers of its vehicles.
+    pub vehicles: Vec<String>,
 }
 
 /// How far a train has got with what it has to do.
@@ -78,6 +82,19 @@ impl Dispatcher {
         self.trains.insert(number, Train::new(service));
     }
 
+    /// Gives a train a driver with nothing to do, if it has none.
+    pub fn man(&mut self, number: usize) {
+        self.trains.entry(number).or_insert_with(Train::idle);
+    }
+
+    /// A train is known by another number now, as when another takes it in.
+    pub fn renumber(&mut self, from: usize, to: usize) {
+        if let Some(train) = self.trains.remove(&from) {
+            self.trains.insert(to, train);
+            self.list_users();
+        }
+    }
+
     /// Whether any of the trains holds some of this track.
     pub(crate) fn holds_any(&self, wanted: &Holds) -> bool {
         self.trains
@@ -88,6 +105,23 @@ impl Dispatcher {
     /// Gives up driving a train.
     pub fn remove(&mut self, number: usize) {
         if self.trains.remove(&number).is_some() {
+            self.list_users();
+        }
+    }
+
+    /// The job a train has come to do, once.
+    pub fn take_job(&mut self, number: usize) -> Option<Job> {
+        self.trains.get_mut(&number)?.job.take()
+    }
+
+    /// A train is made up of other vehicles now: it can do something else, and looks for a way
+    /// for its new length when it leaves.
+    pub fn remade(&mut self, number: usize, performance: Performance, electric: bool) {
+        if let Some(train) = self.trains.get_mut(&number) {
+            train.service.performance = performance;
+            train.service.electric = electric;
+            train.course = None;
+            train.holds = Holds::default();
             self.list_users();
         }
     }
@@ -119,6 +153,8 @@ impl Dispatcher {
 
     /// Puts back how far a train had got. It looks for its way again from where it is.
     pub fn restore(&mut self, number: usize, progress: Progress) {
+        // One that was cut off an earlier train has a driver the scenario knows nothing of.
+        self.man(number);
         if let Some(train) = self.trains.get_mut(&number) {
             train.call = progress.call;
             train.front_leads = progress.front_leads;
@@ -165,12 +201,12 @@ impl Dispatcher {
         player: &Player,
     ) -> Vec<(usize, Vec<u8>)> {
         self.find_ways(now, graph, seen);
-        let mut standing = vec![Holds::under(graph, &player.under)];
-        standing.push(Holds::under(graph, &player.ahead));
+        let mut standing = vec![(None, Holds::under(graph, &player.under))];
+        standing.push((None, Holds::under(graph, &player.ahead)));
         for place in seen {
             let under = Holds::under(graph, &place.under);
             let Some(train) = self.trains.get_mut(&place.number) else {
-                standing.push(under);
+                standing.push((Some(place.number), under));
                 continue;
             };
             train.holds = under;
@@ -191,7 +227,8 @@ impl Dispatcher {
             .collect();
         asking.sort_by_key(|(priority, place)| (*priority, place.number));
         for (_, place) in asking {
-            if let Some(end) = self.offer(place, &standing, player)
+            let joining = self.joining(place.number, seen, player);
+            if let Some(end) = self.offer(place, &joining, &standing, player)
                 && let Some(train) = self.trains.get_mut(&place.number)
             {
                 train.hold(train.claimed, end);
@@ -259,8 +296,34 @@ impl Dispatcher {
         }
     }
 
+    /// The trains holding vehicles the next call of a train picks up: their numbers, `None` for
+    /// the player's. Their track is no bar to it.
+    fn joining(&self, number: usize, seen: &[Seen], player: &Player) -> Vec<Option<usize>> {
+        let train = self.trains.get(&number);
+        let call = train.and_then(|train| train.calls_left().first());
+        let job = call.and_then(|call| call.job.as_ref());
+        let Some(job) = job.filter(|job| !job.drop) else {
+            return Vec::new();
+        };
+        let holds = |vehicles: &[String]| job.vehicles.iter().any(|one| vehicles.contains(one));
+        let others = seen.iter().filter(|other| other.number != number);
+        let theirs = others.filter(|other| holds(&other.vehicles));
+        let mut found: Vec<_> = theirs.map(|other| Some(other.number)).collect();
+        if holds(&player.vehicles) {
+            found.push(None);
+        }
+        found
+    }
+
     /// How far a train may go on, if it can have the track to the next place to wait at.
-    fn offer(&self, place: &Seen, standing: &[Holds], player: &Player) -> Option<f32> {
+    /// The track of the trains it is `joining` is no bar to it.
+    fn offer(
+        &self,
+        place: &Seen,
+        joining: &[Option<usize>],
+        standing: &[(Option<usize>, Holds)],
+        player: &Player,
+    ) -> Option<f32> {
         let train = self.trains.get(&place.number)?;
         let section = train.section()?;
         let goal = train.goal();
@@ -278,11 +341,15 @@ impl Dispatcher {
             stretches: section.stretches(train.claimed, end).collect(),
             meetings: section.meetings(train.claimed, end).collect(),
         };
-        let others = self
-            .trains
-            .iter()
-            .filter(|(number, _)| **number != place.number);
-        let mut held = others.map(|(_, train)| &train.holds).chain(standing);
+        let skipped = |number: usize| number == place.number || joining.contains(&Some(number));
+        let others = self.trains.iter().filter(|(number, _)| !skipped(**number));
+        let standing = standing.iter().filter(|(number, _)| match *number {
+            Some(number) => !skipped(number),
+            None => !joining.contains(&None),
+        });
+        let mut held = others
+            .map(|(_, train)| &train.holds)
+            .chain(standing.map(|(_, holds)| holds));
         (!held.any(|held| held.clashes(&wanted))).then_some(end)
     }
 

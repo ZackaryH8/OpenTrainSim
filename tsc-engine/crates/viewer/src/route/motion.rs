@@ -147,13 +147,19 @@ impl Train {
             .collect();
         self.feel_track();
         let line = self.scripts_line();
+        let taken = self.taken_motion(seconds);
         if let Some(drive) = &mut self.drive {
             if let Some((profile, places, train)) = line {
                 drive.set_line(profile, places, train);
             }
             tell_places(drive, None, &self.stock);
             drive.set_bogie_slopes(bogie_slopes);
-            let moved = drive.advance(seconds, slope);
+            let mut moved = drive.advance(seconds, slope);
+            // Its own levers move nothing once the computer has the train.
+            if let Some(motion) = taken {
+                drive.carry_driven(motion.speed);
+                moved = f64::from(motion.metres);
+            }
             if let Some((_, since)) = &mut self.line {
                 *since += moved as f32;
             }

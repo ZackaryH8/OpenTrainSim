@@ -235,7 +235,9 @@ fn blueprint_of(file: &Path, assets: &Path) -> Option<BlueprintId> {
 impl RouteView {
     /// Whether there is a drive that can be saved: in a scenario that is not over.
     pub fn can_save(&self) -> bool {
-        let drive = self.train.as_ref().and_then(|train| train.drive.as_ref());
+        // With the player's train taken by an AI one there is no drive to save.
+        let train = self.train.as_ref().filter(|train| !train.taken);
+        let drive = train.and_then(|train| train.drive.as_ref());
         self.scenario.is_some() && drive.is_some_and(|drive| !drive.scenario().borrow().is_over())
     }
 

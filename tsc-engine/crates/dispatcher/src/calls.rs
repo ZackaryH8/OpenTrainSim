@@ -28,6 +28,44 @@ pub struct Place {
     pub portal: bool,
 }
 
+/// What a train does to its vehicles where it stops (`consist.md`, "AI coupling jobs").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    /// It leaves vehicles there; else it picks them up.
+    pub drop: bool,
+    /// The running numbers of the vehicles, at least one.
+    pub vehicles: Vec<String>,
+}
+
+impl Job {
+    /// The job of a target, if it is one an AI train does. It does nothing about `Marshall`.
+    fn of(target: &Target) -> Option<Self> {
+        let drop = match target.operation.as_str() {
+            "DropOffRailVehicle" => true,
+            "AddToFront" | "AddToBack" => false,
+            _ => return None,
+        };
+        (!target.vehicles.is_empty()).then(|| Self {
+            drop,
+            vehicles: target.vehicles.clone(),
+        })
+    }
+
+    /// Where a train of vehicles `numbers` is cut to drop these off: in front of the vehicle at
+    /// the index returned. `None` unless they are all in it, side by side, at one end, and some
+    /// vehicle stays.
+    pub fn cut(&self, numbers: &[String]) -> Option<usize> {
+        let find = |wanted: &String| numbers.iter().position(|number| number == wanted);
+        let mut at: Vec<_> = self.vehicles.iter().map(find).collect::<Option<_>>()?;
+        at.sort_unstable();
+        let (&first, &last) = (at.first()?, at.last()?);
+        let together = at.windows(2).all(|pair| pair[1] == pair[0] + 1);
+        let cut = if first > 0 { first } else { last + 1 };
+        let at_an_end = first == 0 || last + 1 == numbers.len();
+        (together && at_an_end && cut < numbers.len()).then_some(cut)
+    }
+}
+
 /// One place a train goes to or by.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Call {
@@ -46,6 +84,8 @@ pub struct Call {
     pub reversing: bool,
     /// The train is taken off the route here.
     pub portal: bool,
+    /// Vehicles it drops off or picks up here.
+    pub job: Option<Job>,
 }
 
 /// A train the computer drives.
@@ -138,6 +178,7 @@ pub fn calls(driver: &Driver, find: impl Fn(&str) -> Option<Place>) -> Vec<Call>
             },
             reversing: target.reversing,
             portal,
+            job: Job::of(target).filter(|_| kind == Some(InstructionKind::ConsistOperations)),
         })
     });
     made.collect()
@@ -225,6 +266,38 @@ mod tests {
         assert!(calls[1].waypoint);
         assert!((calls[2].speed - 22.352).abs() < 1e-3);
         assert!(calls[3].portal && calls[3].speed == INTO_PORTAL);
+    }
+
+    #[test]
+    fn vehicles_are_dropped_off_either_end_only() {
+        let numbers: Vec<String> = ["a", "b", "c", "d"].map(String::from).into();
+        let cut = |of: &str| {
+            let vehicles = of.split(' ').map(String::from).collect();
+            Job {
+                drop: true,
+                vehicles,
+            }
+            .cut(&numbers)
+        };
+        assert_eq!(cut("d c"), Some(2));
+        assert_eq!(cut("a b"), Some(2));
+        assert_eq!(cut("a"), Some(1));
+        assert_eq!(cut("b c"), None);
+        assert_eq!(cut("a c"), None);
+        assert_eq!(cut("d x"), None);
+        assert_eq!(cut("a b c d"), None);
+    }
+
+    #[test]
+    fn a_coupling_job_is_handed_on() {
+        let drop = Target {
+            operation: "DropOffRailVehicle".into(),
+            vehicles: vec!["a".into()],
+            ..target("Siding")
+        };
+        let targets = vec![(InstructionKind::ConsistOperations, drop)];
+        let calls = calls(&driver(targets, None), find);
+        assert!(calls[0].job.as_ref().is_some_and(|job| job.drop));
     }
 
     #[test]

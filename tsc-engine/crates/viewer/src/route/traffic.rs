@@ -119,6 +119,7 @@ impl RouteView {
             };
             let calls = dispatcher::calls(driver, find);
             if calls.is_empty() {
+                dispatcher.man(stock.number);
                 continue;
             }
             let service = Service {
@@ -176,14 +177,36 @@ impl Train {
         }
         self.traffic.wait = EVERY;
         self.come_out();
-        let seen = self.others.iter().map(|stock| Seen {
+        let numbers = |index| {
+            let drive = self.drive.as_ref();
+            drive.map_or_else(Vec::new, |drive| drive.numbers(Some(index)))
+        };
+        let seen = self.others.iter().enumerate().map(|(index, stock)| Seen {
+            vehicles: numbers(index),
             number: stock.number,
             ends: stock.ends,
             length: stock.length(),
             under: stock.spans(self.rails()),
         });
-        let seen: Vec<_> = seen.collect();
-        let player = self.player();
+        let mut seen: Vec<_> = seen.collect();
+        if self.taken {
+            // The computer has the player's train.
+            seen.push(Seen {
+                number: self.stock.number,
+                ends: [true, false].map(|front| self.stock.end(self.rails(), front)),
+                length: self.stock.length(),
+                under: self.stock.spans(self.rails()),
+                vehicles: self
+                    .drive
+                    .as_ref()
+                    .map_or_else(Vec::new, |d| d.numbers(None)),
+            });
+        }
+        let player = if self.taken {
+            Player::default()
+        } else {
+            self.player()
+        };
         let now = self.traffic.now;
         let traffic = &mut self.traffic;
         let points = traffic.dispatcher.plan(now, &self.graph, &seen, &player);
@@ -203,7 +226,23 @@ impl Train {
                 self.others[index].trail = under;
             }
         }
+        if self.taken && !self.traffic.dispatcher.front_leads(self.stock.number) {
+            let mut under = self.stock.ribbons(self.rails());
+            under.reverse();
+            self.stock.trail = under;
+        }
         self.set_points(&points);
+    }
+
+    /// How the player's train goes on, if the computer has taken it.
+    pub(super) fn taken_motion(&mut self, seconds: f64) -> Option<Motion> {
+        if !self.taken {
+            return None;
+        }
+        let number = self.stock.number;
+        let ends = [true, false].map(|front| self.stock.end(self.rails(), front));
+        let now = self.traffic.now;
+        Some(self.traffic.dispatcher.drive(number, now, seconds, ends))
     }
 
     /// The driven train as the dispatcher has to know it.
@@ -255,6 +294,10 @@ impl Train {
             under: self.stock.spans(rails),
             ahead,
             way: way.to_vec(),
+            vehicles: self
+                .drive
+                .as_ref()
+                .map_or_else(Vec::new, |drive| drive.numbers(None)),
         }
     }
 

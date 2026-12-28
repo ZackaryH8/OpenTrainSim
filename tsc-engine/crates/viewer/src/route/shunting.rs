@@ -98,6 +98,11 @@ impl Train {
         if self.others.is_empty() && self.stock.cars.len() < 2 {
             return;
         }
+        if self.taken {
+            // The train is not the player's to couple or part any more.
+            self.shunting.couple = false;
+            self.shunting.cuts.clear();
+        }
         let couple = std::mem::take(&mut self.shunting.couple);
         if let Some(touch) = self.shunting.candidate.take().filter(|_| couple) {
             self.couple(touch);
@@ -107,7 +112,9 @@ impl Train {
             self.uncouple(at);
         }
         for front in [true, false] {
-            if let Some(touch) = self.touch(None, front) {
+            if !self.taken
+                && let Some(touch) = self.touch(None, front)
+            {
                 self.meet(touch);
             }
         }
@@ -121,7 +128,9 @@ impl Train {
                 }
             }
         }
-        self.foul();
+        if !self.taken {
+            self.foul();
+        }
     }
 
     /// The driven train is by another.
@@ -259,6 +268,7 @@ impl Train {
         let other = self.stock.cut(at, !ahead, self.last_number, rails);
         println!("uncoupled {} vehicles", other.cars.len());
         self.others.push(other);
+        self.man_if_powered(self.others.len() - 1);
         self.regrouped();
         self.settle(self.others.len() - 1);
         self.take_signals(None);
@@ -319,6 +329,7 @@ impl Train {
                 signals.pass_other(stock.number, &train);
             }
         }
+        self.do_jobs();
     }
 
     /// Every train as coupling jobs see it, the driven one first.
@@ -527,5 +538,6 @@ fn boxes_meet(one: &TrainCar, two: &TrainCar) -> bool {
     })
 }
 
+mod jobs;
 #[cfg(test)]
 mod tests;

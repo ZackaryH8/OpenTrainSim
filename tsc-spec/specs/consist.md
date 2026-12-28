@@ -216,6 +216,16 @@ support by a bump before the wheels act on it, so it reaches the body, the cab a
     - F1 buttons (task-list.md): 6 does what the key does; 7 puts the HUD's track profile in its consist view, where a click on the front
       or rear half of a vehicle cuts in front of or behind it.
 
+### AI coupling jobs
+23a. An AI train does its `cConsistOperations` target at the moment it arrives there. `eOperation` is 0 `Default`, 1 `Marshall`,
+    2 `AddToFront`, 3 `AddToBack`, 4 `DropOffRailVehicle`. For `Marshall` nothing is done.
+23b. **Drop off.** The listed vehicles must all be in the train, side by side, at one end; else nothing happens. The train is cut
+    between them and the rest (rule 18, `UncoupleConsist`): the driver's part goes on.
+23c. **Add to front or back** (both the same). The consist that holds the first listed vehicle is joined to the train (`CoupleAI`),
+    with no test of coupling types or distance. The ends joined are the nearest of the four pairs; the driver's train is the one kept,
+    turned round for front to front, and the other turned round for rear to rear. The absorbed consist loses its driver and is
+    unregistered; if it was the player's, the driver manager forgets the player's consist (`cConsistManager` slot 13).
+
 ## Reversing
 24. **`cConsist::Reverse` reverses the vehicle order and toggles every vehicle's flipped flag**, swaps each vehicle's front and rear
     neighbours, then does the same to the physics consist (cars, bogies, joints). Nothing moves on the track. It was found only as part of
@@ -297,6 +307,8 @@ Readers differ in which speed they take.
 | 16 | `cConsistManager::CheckCouplingCompatibility` | 0x180BBDA50 | 0 no, 1 by itself, 2 manual. |
 | 17 | `cConsistManager::Couple` / `GetCouplingCandidate` / `RequestCoupling` / `Update` | 0x180BBE4C0 / 0x180BBD9C0 / 0x180BBFE20 / 0x180BC4FB0 | |
 | 17 | `cConsistManager::SetCouplingMode` | 0x180BBB7C0 | +216, 1 joins manual types at once |
+| 23a | `cDriver::OnDestinationReached`; `cDriverInstructionTarget::eOperation` | 0x1808B17A0 | |
+| 23b, 23c | `cDriver::DropOffRailVehicles`, `cDriver::CoupleToRailVehicle`, `cConsistManager::CoupleAI` | 0x1808B93E0, 0x1808B99D0, 0x180BBF670 | |
 | 18 | `cConsistManager::AttemptUncoupling` / `UncoupleConsist` / `cConsist::Split` | 0x180BBE8B0 / 0x180BBF480 / 0x180C1B430 | |
 | 19 | `cConsistManager::RequestUncoupling` / `HasPendingUncoupling` | 0x180BBFA80 / 0x180BC4290 | |
 | 20 | `cConsist::distributeBrakePipe` / `setBrakesUnsimulated` | 0x180C330B0 / 0x180C33570 | |

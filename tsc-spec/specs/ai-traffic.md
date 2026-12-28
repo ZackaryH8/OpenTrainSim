@@ -92,8 +92,10 @@ With m the mass of the train with its load, in tonnes:
 Followers move every frame. Ways and timetables are made in steps spread over frames.
 
 ## Edge cases
+- Picking up: the path request lists every consist that holds one of the target's listed vehicles, the player's too, except the train's own.
+  Occupation by those consists is not counted, so the train is given the track they stand on. Contact is then as for any trains (consist.md 15).
 - No installed scenario starts a train in a portal (`InPortalName` is empty in all 2669 AI trains).
-- 30 of the AI trains' instructions are coupling jobs, one is freight.
+- One AI coupling job is installed (a drop-off, GN scenario `51c897da`); what they do: consist.md rules 23a to 23c.
 
 ## IDA references
 
@@ -120,10 +122,11 @@ Followers move every frame. Ways and timetables are made in steps spread over fr
 | 22 | `cSimLiteVehicle::SetControl`, `cSimLiteEngine::IsPlayerDriven` | 0x180C51B40, 0x180C4B030 |
 | 23 | `cDriver::enumeratePortalForStartLocations`; `cConsist::getPortalByName`; `cConsistManager::AddPortalConsist` | 0x1808B0B80; 0x180C38D20; 0x180BBCC80 |
 | 24 | `cPathPropertyBuilder::InsertNodeAtOffset`, `cPathFollower::EnterNode`, `cConsist::PlaceOnTrack` | 0x18119BF30, 0x180880DD0, 0x180C1D290 |
+| Edge cases | the `cTargetEnumerator::VisitTarget` list; `cOccupancyEnumerator` constructor in `CreateOccupationStackEntry`, its `vf1` | 0x1808BBEB0; 0x18119FD80, 0x1811ADF10 |
 
 ## Open questions
 - Which end of a marker a train stops at, and whether its front or its middle goes there (engine Q118).
 - Rescheduling: when a timetable that no longer holds, for example because of the player, is made again, and how much of it.
 - What the player's train keeps the others off (engine Q119).
 - How fast a train may go while it is still in its portal (engine Q122).
-- Coupling and uncoupling by AI trains (0x1808B93E0, 0x1808B99D0).
+- Whether anything slows a train for the stock it is to pick up (engine Q123).
