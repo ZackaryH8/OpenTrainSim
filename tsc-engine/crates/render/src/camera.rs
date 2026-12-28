@@ -11,6 +11,8 @@ pub struct Camera {
     pub yaw: f32,
     /// Radians, positive upwards.
     pub pitch: f32,
+    /// Radians the top of the picture leans to the right. Only a head in a vehicle leans.
+    pub roll: f32,
     /// Horizontal field of view in radians (the game builds its projection from the horizontal
     /// angle, spec: camera-input).
     pub fov: f32,
@@ -26,12 +28,23 @@ impl Camera {
     }
 
     pub fn right(&self) -> Vec3 {
+        let (sin, cos) = self.roll.sin_cos();
+        self.level_right() * cos - self.level_up() * sin
+    }
+
+    pub fn up(&self) -> Vec3 {
+        let (sin, cos) = self.roll.sin_cos();
+        self.level_up() * cos + self.level_right() * sin
+    }
+
+    /// Right and up of the picture before it leans.
+    pub fn level_right(&self) -> Vec3 {
         let (sin, cos) = self.yaw.sin_cos();
         Vec3::new(cos, 0.0, -sin)
     }
 
-    pub fn up(&self) -> Vec3 {
-        self.forward().cross(self.right())
+    pub fn level_up(&self) -> Vec3 {
+        self.forward().cross(self.level_right())
     }
 
     /// The direction, of length 1, through the point `u`, `v` of a picture `aspect` times as
@@ -48,7 +61,7 @@ impl Camera {
     pub(crate) fn view_projection(&self, aspect: f32) -> Mat4 {
         let vertical = 2.0 * ((self.fov / 2.0).tan() / aspect).atan();
         perspective_infinite_reverse(vertical, aspect, Self::NEAR)
-            * look_to_mat4(Vec3::ZERO, self.forward(), Vec3::Y)
+            * look_to_mat4(Vec3::ZERO, self.forward(), self.up())
     }
 }
 
@@ -94,6 +107,7 @@ mod tests {
             position: DVec3::ZERO,
             yaw,
             pitch,
+            roll: 0.0,
             fov: 1.0,
         }
     }

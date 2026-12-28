@@ -72,7 +72,7 @@ Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `Ca
 | `horizontalDirectionalFreedom` | yaw limit either side of the direction, rad; π or more = all round |
 | `verticalDirectionalFreedom` | pitch limit, rad, at most 1.47 |
 | `MinFOV`, `MaxFOV`, `WindowMinFOV`, `WindowMaxFOV` | `s(z̃) = (1 − z̃)²·(Max − Min) + Min` |
-| `Spring?Coefficient`, `Damping?Coefficient` | head sway (not read) |
+| `Spring?Coefficient`, `Damping?Coefficient` | head sway (below), kN/m and kN·s/m; `?` = X, Y, Z |
 
 * Viewpoints are a ring: seat, window, then any extra viewpoints. Left arrow goes back one, Right goes on one. A new
   viewpoint starts looking along its own direction. The extra ones are the blueprint's `TimelineEntry` list of
@@ -88,6 +88,29 @@ Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `Ca
 * Mouse look turns the head within the limits.
 * Passenger view: the first vehicle of the train with a passenger interior. Ctrl+Left / Right moves to the previous /
   next vehicle that has one.
+
+### Head sway
+In both views the eye rides a small rigid body in the vehicle's physics (`cPhysicalCameraProvider`,
+`PhysXCar::addCameraManequin`). It is made when the camera is entered or changes vehicle, not on a change of viewpoint.
+
+* Box of side 0.4 m, mass 0.004 t (4 kg), at `cameraOffset` (X and Z negated when the camera is flipped). No gravity, no
+  collision, linear damping 0, angular damping 3.75 /s. It starts with the vehicle's velocity and spin.
+* Five PhysX distance joints with spring and damper. Each goes from the middle of a face of the box to a point of the
+  vehicle 0.7 m from the box's centre in the same direction, so all start 0.5 m long. A joint pulls or pushes only
+  outside its range of lengths.
+
+| Face | Range (m) | Spring | Damper |
+|---|---|---|---|
+| below | 0.5 – 0.5 | 2·SpringY | DampingY |
+| left, right | 0.01 – 0.25 | SpringX | DampingX |
+| front, back | 0.01 – 0.25 | SpringZ | DampingZ |
+
+* The side joints are therefore always in tension, which adds sideways stiffness across each of them.
+* The camera takes the body's whole pose (interpolated between physics steps), so it tilts, including roll, as well as
+  moves. The eye is that pose plus `viewpoint − cameraOffset` in its axes; the head's own yaw and pitch are applied
+  inside it.
+* TrackIR, when present, adds its own rotation and offset on top.
+* `cRailVehicle::ApplyLateralSway` (a sideways wobble from 10 m/s) has no callers, so nothing in the game does it.
 
 ## External (`cExternalCameraUpdate`)
 Shipped blueprint `Cameras/ExternalCamera001`: `MinTargetDistance 3`, `MaxTargetDistance 100`, `FollowTargetMovement` true.
@@ -207,10 +230,11 @@ Scripted and editor cameras; not used by the number keys.
 | Trackside | `Update` 0x180989BF0, `UpdateShot` 0x18098A0E0, `NewShot` 0x18098A460 | |
 | Coupling | `Update` 0x18098C160, `OnActivate` 0x18098C3B0, `OnKeyEvent` 0x18098E190, `PlaceCamera` 0x18098D4F0 | |
 | Yard | `Update` 0x18098FCB0, `PlaceCamera` 0x18098FF70 | |
+| Head sway | `cCabCameraUpdate::PlaceCamera` 0x180984700 (uses the pose), 0x180986D70 (passes offset and coefficients), `cPhysicalCameraProvider::Update` 0x1809FBCC0, `cPhysicalConsist::CreateInteriorCamera` 0x180B647F0, `vf23` 0x180B64950 (pose), `PhysXCar::addCameraManequin` 0x180B7D950 | |
 | Free | `Update` 0x18097AB70, `ApplyMoveInput` 0x18097B690, `Accelerate` 0x18097BB10, `PlaceCamera` 0x18097BE80, `SmoothLook` 0x18097C580 | |
 
 ## Open questions
 - (Base field of view: answered above; the axis the angle applies to is inferred from the matrix.)
-- Head sway springs; scenery queries (external, trackside); extra cab viewpoints' layout in the blueprint.
+- Scenery queries (external, trackside); extra cab viewpoints' layout in the blueprint.
 - The sign of Ctrl+Up / Down coupling stepping.
 - Nothing here is checked against the running game.

@@ -6,6 +6,7 @@ use glam::Vec3;
 use render::Camera;
 use world::{CabCamera, Viewpoint};
 
+use super::head::Head;
 use super::{BASE_FOV, Held, Lens, Scene, Vehicle, angles, blueprint_angles, mounted};
 
 /// The most a seated head pitches, radians.
@@ -51,12 +52,18 @@ pub struct Seat {
     yaw: f32,
     pitch: f32,
     pub lens: Lens,
+    head: Head,
     /// The limits and field of view range of the viewpoint shown last, for the mouse.
     turn: [f32; 2],
     fov: [f32; 2],
 }
 
 impl Seat {
+    /// Forgets how the head was moving.
+    pub fn settle(&mut self) {
+        self.head = Head::default();
+    }
+
     /// Sits down in `vehicle`, looking straight ahead.
     pub fn sit(&mut self, vehicle: usize) {
         *self = Self {
@@ -164,6 +171,7 @@ impl Seat {
         *self = Self {
             at,
             vehicle: self.vehicle,
+            head: self.head,
             turn: self.turn,
             fov: self.fov,
             ..Self::default()
@@ -193,7 +201,8 @@ impl Seat {
         which: Which,
     ) -> Option<Camera> {
         let vehicle = scene.vehicles.get(self.vehicle)?;
-        let viewpoints = &which(vehicle)?.viewpoints;
+        let camera = which(vehicle)?;
+        let viewpoints = &camera.viewpoints;
         let viewpoint = |at: usize| viewpoints.get(at).or(viewpoints.last());
         if let Some(glide) = &mut self.glide {
             glide.seconds += seconds;
@@ -203,6 +212,12 @@ impl Seat {
             }
         }
         let from = viewpoint(self.at)?;
+        // Everything below is fixed to the vehicle as the head sees it.
+        let seat = Vec3::from(viewpoints.first()?.offset);
+        let vehicle = &Vehicle {
+            place: self.head.ride(&vehicle.place, seat, &camera.sway, seconds),
+            ..vehicle.clone()
+        };
         if let Some(glide) = self.glide {
             let to = viewpoint(glide.to)?;
             return Some(self.on_the_way(vehicle, from, to, glide));
@@ -271,7 +286,10 @@ mod tests {
 
     fn train_with(viewpoints: Vec<Viewpoint>) -> [Vehicle; 1] {
         let mut car = vehicle(0.0, Mat3::IDENTITY);
-        car.cab = Some(CabCamera { viewpoints });
+        car.cab = Some(CabCamera {
+            viewpoints,
+            ..CabCamera::default()
+        });
         [car]
     }
 

@@ -21,6 +21,7 @@ fn aimed(position: DVec3, target: DVec3, fov: f32) -> Camera {
         position,
         yaw,
         pitch,
+        roll: 0.0,
         fov,
     }
 }
@@ -208,6 +209,7 @@ impl Coupling {
             position: above_ground(position, 1.0, scene),
             yaw,
             pitch,
+            roll: 0.0,
             fov: BASE_FOV,
         })
     }
@@ -267,6 +269,7 @@ impl Yard {
             position: above_ground(position, 5.0, scene),
             yaw: 0.0,
             pitch: DOWN,
+            roll: 0.0,
             fov: BASE_FOV,
         })
     }

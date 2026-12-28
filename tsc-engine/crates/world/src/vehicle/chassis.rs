@@ -255,7 +255,17 @@ impl CabCamera {
                     glides: [glides("TransitionIn"), glides("TransitionOut")],
                 });
             }
-            Ok(Self { viewpoints })
+            let each = |prefix: &str| {
+                ["X", "Y", "Z"].map(|axis| {
+                    let field = format!("{prefix}{axis}Coefficient");
+                    update.find_f32(&field).unwrap_or(0.0)
+                })
+            };
+            let sway = Sway {
+                spring: each("Spring"),
+                damping: each("Damping"),
+            };
+            Ok(Self { viewpoints, sway })
         })
     }
 }

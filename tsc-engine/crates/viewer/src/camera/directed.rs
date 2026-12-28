@@ -51,6 +51,7 @@ impl Path {
             position: from.position.lerp(to.position, f64::from(share)),
             yaw,
             pitch,
+            roll: 0.0,
             fov: from.fov + (to.fov - from.fov) * share,
         })
     }

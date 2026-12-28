@@ -184,6 +184,7 @@ mod tests {
             position: glam::DVec3::new(x, 3.0, 0.0),
             yaw: 0.0,
             pitch: 0.0,
+            roll: 0.0,
             fov: 1.0,
         };
         let sounding = |drive: &Drive| {

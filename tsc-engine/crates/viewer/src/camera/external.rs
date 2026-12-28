@@ -223,6 +223,7 @@ impl External {
             position: look_at,
             yaw: heading.x.atan2(heading.z) + self.shown_yaw,
             pitch: -self.shown_pitch,
+            roll: 0.0,
             fov: BASE_FOV * self.scale(),
         };
         camera.position -= camera.forward().as_dvec3() * f64::from(self.distance);

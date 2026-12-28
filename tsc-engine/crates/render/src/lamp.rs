@@ -306,6 +306,7 @@ mod tests {
                 position: DVec3::ZERO,
                 yaw: 0.0,
                 pitch: 0.0,
+                roll: 0.0,
                 fov: 1.0,
             },
             1.0,

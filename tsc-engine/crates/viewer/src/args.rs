@@ -463,6 +463,7 @@ fn parse_camera(text: &str) -> Result<Camera, String> {
             position: DVec3::new(x, y, z),
             yaw: yaw.to_radians() as f32,
             pitch: pitch.to_radians() as f32,
+            roll: 0.0,
             fov: FOV,
         }),
         _ => Err(format!("--camera needs five numbers, not {text:?}")),
@@ -481,6 +482,7 @@ pub fn default_camera(min: [f32; 3], max: [f32; 3]) -> Camera {
         position: DVec3::ZERO,
         yaw,
         pitch,
+        roll: 0.0,
         fov: FOV,
     };
     let distance = radius / f64::from(FOV / 2.0).sin() * 0.8;

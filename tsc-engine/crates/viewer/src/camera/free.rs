@@ -74,6 +74,7 @@ impl Free {
             yaw: this.shown_yaw,
             // Off the pole, so that the picture has an up.
             pitch: (-this.shown_pitch).clamp(super::DOWN, -super::DOWN),
+            roll: 0.0,
             fov: BASE_FOV * this.lens.scale(Lens::OUTSIDE),
         };
 
@@ -170,6 +171,7 @@ mod tests {
             position,
             yaw: 0.0,
             pitch: 0.0,
+            roll: 0.0,
             fov: BASE_FOV,
         });
         camera

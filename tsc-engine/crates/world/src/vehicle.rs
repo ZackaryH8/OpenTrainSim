@@ -193,6 +193,15 @@ pub struct CabCamera {
     /// In the order the Right arrow goes round them: the seat, the window (`HasWindowCamera`),
     /// then the extra positions (`TimelineEntry`). Never empty when read from a file.
     pub viewpoints: Vec<Viewpoint>,
+    pub sway: Sway,
+}
+
+/// The springs the head hangs on, for its sideways, up and forwards directions
+/// (`Spring?Coefficient`, `Damping?Coefficient`: kN/m and kN·s/m). All zero holds it still.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Sway {
+    pub spring: [f32; 3],
+    pub damping: [f32; 3],
 }
 
 /// Somewhere a head can be, with the way it looks at first and its limits.

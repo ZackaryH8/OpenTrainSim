@@ -4,13 +4,14 @@
 mod directed;
 mod external;
 mod free;
+mod head;
 mod head_out;
 mod outside;
 mod seat;
 
 use std::f32::consts::FRAC_PI_2;
 
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Mat3, Vec3};
 use render::{Camera, Placement};
 use saves::Archive;
 use world::{CabCamera, HeadOutCamera};
@@ -231,12 +232,28 @@ fn mounted(
     let (yaw, pitch) = blueprint_angles(Vec3::from(ahead));
     let local = direction(yaw + right, (pitch - down).clamp(DOWN, -DOWN));
     let (yaw, pitch) = angles(vehicle.place.axes * local);
-    Camera {
+    let mut camera = Camera {
         position: vehicle.place.position + (vehicle.place.axes * Vec3::from(offset)).as_dvec3(),
         yaw,
         pitch,
+        roll: 0.0,
         fov,
-    }
+    };
+    camera.roll = lean(&camera, vehicle.place.axes, local);
+    camera
+}
+
+/// How far the picture of `camera` leans, when it looks along `local` in a frame of `axes`.
+fn lean(camera: &Camera, axes: Mat3, local: Vec3) -> f32 {
+    let (yaw, pitch) = angles(local);
+    let own = Camera {
+        yaw,
+        pitch,
+        ..*camera
+    };
+    let up = axes * own.level_up();
+    up.dot(camera.level_right())
+        .atan2(up.dot(camera.level_up()))
 }
 
 /// Every camera, and which one is in use.
@@ -485,6 +502,14 @@ impl Rig {
         if view == View::Cab {
             self.cab.vehicle = scene.driver;
         }
+        // A head that has been looking elsewhere starts again at rest.
+        if view != self.view {
+            match view {
+                View::Cab => self.cab.settle(),
+                View::Passenger => self.passenger.settle(),
+                _ => {}
+            }
+        }
         self.view = view;
     }
 
@@ -522,7 +547,6 @@ impl Rig {
 #[cfg(test)]
 pub(crate) mod test {
     use super::*;
-    use glam::Mat3;
 
     pub fn vehicle(z: f64, axes: Mat3) -> Vehicle {
         Vehicle {
@@ -569,9 +593,25 @@ pub(crate) mod test {
             position: DVec3::new(1.0, 5.0, 2.0),
             yaw: 0.3,
             pitch: -0.1,
+            roll: 0.0,
             fov: base_fov,
         };
         Rig::new(camera, base_fov)
+    }
+
+    #[test]
+    fn a_leaning_vehicle_leans_the_picture_with_it() {
+        let axes = Mat3::from_rotation_y(0.7) * Mat3::from_rotation_z(0.1);
+        let car = vehicle(0.0, axes);
+        // Ahead and out of the side window, up stays the vehicle's up as far as it can.
+        for right in [0.0, 1.2, -2.0] {
+            let camera = mounted(&car, [0.0; 3], [0.0, 0.0, 1.0], right, 0.0, 1.0);
+            assert!(
+                camera.up().dot(axes * Vec3::Y) > 0.999,
+                "{right}: {camera:?}"
+            );
+            assert!(camera.right().dot(camera.forward()).abs() < 1e-5);
+        }
     }
 
     #[test]

@@ -156,6 +156,7 @@ fn the_156_sounds_follow_the_camera() {
         position: glam::DVec3::new(9.0, 3.0, 0.0),
         yaw: 0.0,
         pitch: 0.0,
+        roll: 0.0,
         fov: 1.0,
     };
     for frame in 0..1200 {

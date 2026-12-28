@@ -82,6 +82,7 @@ impl Content {
                     position,
                     yaw,
                     pitch: -0.5,
+                    roll: 0.0,
                     fov: FOV,
                 }
             }
