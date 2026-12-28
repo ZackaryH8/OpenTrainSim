@@ -12,7 +12,7 @@ use crate::placed_sound::Cycle;
 use assets::{Animation, Library, Model, Outline};
 use glam::{Mat3, Mat4, Vec3};
 use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Uploader};
-use signalling::PlacedSound;
+use signalling::{Look, PlacedSound};
 use world::{
     BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, SectionBlueprint,
     SoundPlace, WireKind,
@@ -29,6 +29,9 @@ mod sections;
 mod sounds;
 use crowd::*;
 
+/// Which part of an object, as [`signalling::PartId`].
+type Slots = Arc<[usize]>;
+
 /// A model in an object.
 #[derive(Clone)]
 pub struct Part {
@@ -42,8 +45,9 @@ pub struct Part {
     clock: Option<Face>,
     /// Set if a script may write text on it: the model and the blueprint that names its characters.
     text: Option<Arc<(String, Vec<u8>)>>,
-    /// The name of the object's child it is, or is part of, in lower case; "" for its own.
-    child: Arc<str>,
+    /// Which of the object's children it is in, which of that child's and so on down to its own;
+    /// none for the object's own model.
+    slots: Slots,
     /// Which child of the object that is, and where the blueprint puts it.
     mount: Option<(usize, Mat4)>,
 }
@@ -190,7 +194,8 @@ struct KindSound {
     mount: Option<(usize, Mat4)>,
     /// From the sound to the object.
     to_object: Mat4,
-    child: String,
+    /// Which part of the object it is.
+    part: signalling::PartId,
     proxy: String,
     place: SoundPlace,
 }
@@ -301,8 +306,8 @@ pub struct Crowd {
     hands: HashMap<usize, NodePose>,
     /// The second of the day the clocks show.
     second: Option<u32>,
-    /// The copies that scripts may dress, by the object: their model, placement and child.
-    known: HashMap<Guid, Vec<(usize, usize, Arc<str>)>>,
+    /// The copies that scripts may dress, by the object: their model, placement and part.
+    known: HashMap<Guid, Vec<(usize, usize, Slots)>>,
     /// Where the nodes of the copies that were dressed are, by model and placement.
     dressed: HashMap<(usize, usize), NodePose>,
     /// The models that scripts write text on, by their index in `models`: each is one object's own.

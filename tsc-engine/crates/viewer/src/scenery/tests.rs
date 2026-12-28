@@ -10,7 +10,7 @@ fn a_sound_on_a_child_moves_as_the_route_moves_the_child() {
     let sound = KindSound {
         mount: Some((0, mount)),
         to_object: mount * Mat4::from_translation(Vec3::new(1.0, 2.0, 0.0)),
-        child: "bell".to_owned(),
+        part: vec![0],
         proxy: String::new(),
         place: SoundPlace::Ambient,
     };

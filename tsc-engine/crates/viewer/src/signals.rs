@@ -1,14 +1,13 @@
 //! The route's signals and level crossings for the train on it: running them, keeping them told about the train
 //! and the points, and passing what they say on.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use assets::Library;
 use script::{ScenarioRef, ScenarioState};
 use signalling::{Beyond, Look, Output, Permission, Setups, Signalling, Train};
-use world::{Guid, TrackFollower, TrackGraph};
+use world::{Guid, NearOrigin, TrackFollower, TrackGraph};
 
 use crate::drive::{Drive, in_assets};
 use crate::scenery::{Crowd, Loader};
@@ -194,16 +193,16 @@ impl Signals {
         self.crossings.iter().any(|&(_, id)| id == object)
     }
 
-    /// Gives `tell` what the level crossings have told their sounds, as (object, child, name,
-    /// value).
-    pub fn sound_parameters(&self, mut tell: impl FnMut(Guid, &str, &str, f32)) {
+    /// Gives `tell` the level crossings' objects and what their scripts have made of them.
+    pub fn crossing_looks(&self, mut tell: impl FnMut(Guid, &Look)) {
         for &(number, object) in &self.crossings {
-            self.sim.look(number, |look| {
-                for ((child, name), &value) in &look.sounds {
-                    tell(object, child, name, value);
-                }
-            });
+            self.sim.look(number, |look| tell(object, look));
         }
+    }
+
+    /// Where positions given to scripts are measured from.
+    pub fn set_origin(&mut self, origin: NearOrigin) {
+        self.sim.set_origin(origin);
     }
 
     fn collect(&mut self) {
@@ -244,9 +243,8 @@ impl Signals {
         let here: Vec<Guid> = crowd.scripted().collect();
         for object in here {
             if let Some(&number) = self.numbers.get(&object) {
-                self.sim.look(number, |look| {
-                    crowd.dress(object, &shown(look), &look.moved, &look.texts, loader)
-                });
+                self.sim
+                    .look(number, |look| crowd.dress(object, look, loader));
             }
         }
         self.changed.clear();
@@ -262,30 +260,10 @@ impl Signals {
             let Some(&object) = objects.get(number) else {
                 continue;
             };
-            self.sim.look(number, |look| {
-                crowd.dress(object, &shown(look), &look.moved, &look.texts, loader)
-            });
+            self.sim
+                .look(number, |look| crowd.dress(object, look, loader));
         }
     }
-}
-
-/// Which nodes of a signal show: as its script set them, less what `ActivateEntity` switched off.
-fn shown(look: &Look) -> Cow<'_, BTreeMap<(String, String), bool>> {
-    if look.inactive.is_empty() {
-        return Cow::Borrowed(&look.nodes);
-    }
-    // "" switches off the signal, so every child of it.
-    let off: Vec<&str> = if look.inactive.contains("") {
-        vec!["*"]
-    } else {
-        look.inactive.iter().map(String::as_str).collect()
-    };
-    let mut nodes = look.nodes.clone();
-    nodes.retain(|(of, _), _| !off.iter().any(|&child| child == "*" || child == of));
-    for child in off {
-        nodes.insert((child.to_owned(), "all".to_owned()), false);
-    }
-    Cow::Owned(nodes)
 }
 
 /// The front of a train as the signals are told of it.

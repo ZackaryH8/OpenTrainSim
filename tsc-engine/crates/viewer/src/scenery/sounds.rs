@@ -46,7 +46,7 @@ impl Loader {
                 SceneSound {
                     sound: PlacedSound {
                         object: entity.id,
-                        child: sound.child.clone(),
+                        part: sound.part.clone(),
                         proxy: sound.proxy.clone(),
                         place: sound.place,
                         position: (origin + offset.as_dvec3()).to_array(),
@@ -79,7 +79,7 @@ impl Loader {
                 sounds: vec![KindSound {
                     mount: None,
                     to_object: Mat4::IDENTITY,
-                    child: String::new(),
+                    part: Vec::new(),
                     proxy: sound.proxy,
                     place: sound.place,
                 }],
@@ -88,16 +88,16 @@ impl Loader {
         }
         let blueprint = ObjectBlueprint::read(&bytes).ok()?;
         let mut sounds = Vec::new();
-        for (slot, child) in blueprint.children.iter().enumerate() {
-            if depth == 0 || child.blueprint == *id {
-                continue;
+        for (slot, child) in blueprint.made_children(id, |id| self.is_installed(id)) {
+            if depth == 0 {
+                break;
             }
             let to_parent = Mat4::from_cols_array(&child.matrix);
             let inner = self.kind_sounds(&child.blueprint, depth - 1);
             sounds.extend(inner.sounds.iter().map(|sound| KindSound {
                 mount: Some((slot, to_parent)),
                 to_object: to_parent * sound.to_object,
-                child: child.name.to_lowercase(),
+                part: [slot].iter().chain(&sound.part).copied().collect(),
                 ..sound.clone()
             }));
         }

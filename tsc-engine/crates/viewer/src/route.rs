@@ -976,6 +976,9 @@ impl RouteView {
         self.wake_trains(camera.position, wait);
         self.origin.follow([camera.position.x, camera.position.z]);
         if let Some(train) = &mut self.train {
+            if let Some(signals) = &mut train.signals {
+                signals.set_origin(self.origin);
+            }
             if let Some(drive) = &mut train.drive {
                 drive.set_origin(self.origin);
             }

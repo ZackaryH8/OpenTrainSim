@@ -53,7 +53,7 @@ impl Crowd {
                     axes: place.axes * Mat3::from_mat4(part.to_object),
                 };
                 if scripted.contains_key(id) {
-                    let copy = (at, models[at].1.len(), part.child.clone());
+                    let copy = (at, models[at].1.len(), part.slots.clone());
                     known.entry(*id).or_default().push(copy);
                 }
                 models[at].1.push(placement);
@@ -82,21 +82,19 @@ impl Crowd {
         self.known.keys().copied()
     }
 
-    /// Shows the object as its script has it: the nodes it hid or showed and moved, on the
-    /// whole object (child "" for its own model, `*` for every part) or one child.
-    ///
-    /// `texts` are what scripts wrote, by (child, set), which are written on the models that
-    /// show text.
-    pub fn dress(
-        &mut self,
-        id: Guid,
-        shown: &std::collections::BTreeMap<(String, String), bool>,
-        moved: &HashMap<(String, String), animation::NodePose>,
-        texts: &std::collections::BTreeMap<(String, i32), String>,
-        loader: &Loader,
-    ) {
-        for (at, placement, child) in self.known.get(&id).into_iter().flatten() {
-            let here = |of: &str| of == "*" || of == &**child;
+    /// Shows the object as its script has it: the nodes it hid or showed and moved, the texts it
+    /// wrote and the parts it switched off.
+    pub fn dress(&mut self, id: Guid, look: &Look, loader: &Loader) {
+        let Look {
+            nodes: shown,
+            moved,
+            texts,
+            inactive,
+            ..
+        } = look;
+        for (at, placement, slots) in self.known.get(&id).into_iter().flatten() {
+            let here = |of: &[usize]| *of == **slots;
+            let off = inactive.contains(&**slots);
             if let Some(text) = self.texted.get_mut(at) {
                 let written = |wanted: i32| {
                     texts
@@ -132,6 +130,9 @@ impl Crowd {
                 if here(of) && node != "all" {
                     model.show_node(&mut pose, node, visible);
                 }
+            }
+            if off {
+                model.show_all(&mut pose, false);
             }
             for ((of, node), at) in moved {
                 if here(of) {

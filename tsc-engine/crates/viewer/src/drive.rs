@@ -22,7 +22,7 @@ use script::{
     Callback, Message, RestrictiveSignal, ScenarioState, ScriptHost, ScriptKind, SignalsNear,
     TrackProfile, Value, VehicleObject,
 };
-use signalling::{PlacedSound, Restrictive};
+use signalling::{Look, PlacedSound, Restrictive};
 use winit::keyboard::KeyCode;
 use world::{
     Action, CabCamera, EngineSimBlueprint, Guid, InputMapper, Modifiers, NearOrigin, Traction,
@@ -658,9 +658,10 @@ impl Drive {
         }
     }
 
-    pub fn set_parameter(&mut self, object: Guid, child: &str, name: &str, value: f32) {
+    /// What the script of an object by the line has told its sounds.
+    pub fn tell_object(&mut self, object: Guid, look: &Look) {
         if let Some(audio) = &mut self.audio {
-            audio.set_parameter(object, child, name, value);
+            audio.tell_object(object, look);
         }
     }
 

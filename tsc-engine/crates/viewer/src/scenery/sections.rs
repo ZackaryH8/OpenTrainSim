@@ -97,7 +97,7 @@ impl Loader {
             animation: None,
             clock: None,
             text: None,
-            child: "".into(),
+            slots: Arc::default(),
             mount: None,
         };
         Some(Object {

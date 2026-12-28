@@ -10,7 +10,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use assets::Library;
 use glam::{DVec3, Mat3};
 use script::VehicleObject;
-use signalling::PlacedSound;
+use signalling::{Look, PlacedSound};
 use sound::{Config, Listener, Occlusion, Player, ProxyId, Sample, SampleSource, SoundSystem};
 use world::{BlueprintId, Guid, SoundPlace};
 
@@ -194,8 +194,14 @@ impl Audio {
                 continue;
             };
             let position = DVec3::from_array(sound.position);
-            self.placed
-                .add(tile, sound.object, &sound.child, control, position, cycle);
+            self.placed.add(
+                tile,
+                sound.object,
+                sound.part.clone(),
+                control,
+                position,
+                cycle,
+            );
         }
     }
 
@@ -205,9 +211,9 @@ impl Audio {
             .retain(&mut self.desk.system, |tile| tile.is_none_or(&keep));
     }
 
-    /// A script's `SetParameter` on a child of `object`.
-    pub fn set_parameter(&mut self, object: Guid, child: &str, name: &str, value: f32) {
-        self.placed.set(object, child, name, value);
+    /// What the script of `object` has told its sounds.
+    pub fn tell_object(&mut self, object: Guid, look: &Look) {
+        self.placed.tell(object, &look.sounds, &look.inactive);
     }
 
     /// The volume of everything and of ambient sounds, 0 to 1.

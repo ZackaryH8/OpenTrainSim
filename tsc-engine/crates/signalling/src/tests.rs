@@ -1,9 +1,12 @@
 //! Hand-made signals on hand-made track.
 
-use script::ScenarioState;
-use world::{Connection, End, Guid, Network, Node, Ribbon, TrackFollower, TrackGraph};
+use std::sync::Arc;
 
-use crate::{Link, Output, Place, Restrictive, Setup, Signalling, Train};
+use assets::Animation;
+use script::ScenarioState;
+use world::{Connection, End, Guid, NearOrigin, Network, Node, Ribbon, TrackFollower, TrackGraph};
+
+use crate::{Link, Output, Part, Place, Restrictive, Setup, Signalling, Train};
 
 mod pass;
 
@@ -66,8 +69,27 @@ fn place(ribbon: u64, at: f32) -> TrackFollower {
     }
 }
 
+/// A part with a model.
+fn part(id: &[usize], name: &str) -> Part {
+    Part {
+        id: id.to_vec(),
+        name: name.to_owned(),
+        model: true,
+        sound: false,
+    }
+}
+
+fn sound(id: &[usize], name: &str) -> Part {
+    Part {
+        model: false,
+        sound: true,
+        ..part(id, name)
+    }
+}
+
 fn signal(links: &[Place]) -> Setup {
     Setup {
+        parts: [part(&[], ""), part(&[0], "Head")].into(),
         id: "s".to_owned(),
         links: links
             .iter()
@@ -276,12 +298,131 @@ fn lamps_and_texts_are_kept_for_drawing() {
         assert_eq!(
             nodes,
             [
-                (&(String::new(), "all".to_owned()), &false),
-                (&("head".to_owned(), "red".to_owned()), &true)
+                (&(vec![], "all".to_owned()), &false),
+                (&(vec![0], "red".to_owned()), &true)
             ]
         );
-        assert_eq!(look.texts[&("head".to_owned(), 0)], "12");
+        assert_eq!(look.texts[&(vec![0], 0)], "12");
     });
+}
+
+#[test]
+fn a_script_finds_out_which_parts_its_signal_has() {
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
+        (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
+    });
+    signals.load(vec![Setup {
+        parts: [part(&[], ""), part(&[0], "head"), part(&[0, 0], "aspects")].into(),
+        name: "post".to_owned(),
+        positions: vec![[1.0, 2.0, 3.0], [1.0, 6.0, 3.0], [1500.0, 7.0, 3.0]],
+        ..signal(&[place(1, 100.0)])
+    }]);
+    tell(
+        &mut signals,
+        0,
+        "x, y, z = Call('aspects:getNearPosition') found = x..','..y..','..z\n\
+         none = Call('aspects-led:getNearPosition') == nil\n\
+         x, y, z = Call('getNearPosition') own = x..','..y..','..z\n\
+         x, y, z = Call('post:getNearPosition') post = x..','..y..','..z\n\
+         case = Call('Aspects:getNearPosition') == nil",
+    );
+    assert_eq!(signals.global(0, "found").to_display(), "1500,7,3");
+    assert_eq!(signals.global(0, "own").to_display(), "1,2,3");
+    assert_eq!(signals.global(0, "post").to_display(), "1,2,3");
+    assert_eq!(signals.global(0, "none").to_display(), "true");
+    assert_eq!(signals.global(0, "case").to_display(), "true");
+    // Just into the next tile, whose corner is the nearer; then back, but not far enough.
+    let mut origin = NearOrigin::default();
+    for (camera, expected) in [(1030.0, "476"), (600.0, "476"), (500.0, "1500")] {
+        origin.follow([camera, 0.0]);
+        signals.set_origin(origin);
+        tell(&mut signals, 0, "x = Call('aspects:getNearPosition')");
+        assert_eq!(signals.global(0, "x").to_display(), expected, "{camera}");
+    }
+}
+
+#[test]
+fn a_call_reaches_the_first_part_that_answers() {
+    let clip = |name: &str| {
+        Arc::new(Animation {
+            name: name.to_owned(),
+            duration: 2.0,
+            tracks: Vec::new(),
+        })
+    };
+    let bare = Part {
+        model: false,
+        ..part(&[0], "arm")
+    };
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
+        (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
+    });
+    signals.load(vec![Setup {
+        parts: [part(&[], ""), bare, part(&[1], "arm"), part(&[2], "arm")].into(),
+        // The signal itself has an animation, but not the one asked for.
+        animations: vec![
+            (vec![], "Other".to_owned(), clip("Other")),
+            (vec![1], "Clear".to_owned(), clip("Clear")),
+            (vec![2], "Clear".to_owned(), clip("Clear")),
+        ],
+        ..signal(&[place(1, 100.0)])
+    }]);
+    tell(
+        &mut signals,
+        0,
+        "left = Call('*:AddTime', 'Clear', 0.5)\n\
+         over = Call('*:AddTime', 'Clear', 2)\n\
+         own = Call('AddTime', 'Clear', 1) == nil\n\
+         Call('arm:ActivateNode', 'lamp', 1)\n\
+         Call('Arm:ActivateNode', 'lamp', 1)\n\
+         Call('arm:ActivateEntity', 0)",
+    );
+    assert_eq!(signals.global(0, "left").to_display(), "0");
+    assert_eq!(signals.global(0, "over").to_display(), "0.5");
+    assert_eq!(signals.global(0, "own").to_display(), "true");
+    signals.look(0, |look| {
+        let nodes: Vec<_> = look.nodes.keys().cloned().collect();
+        assert_eq!(nodes, [(vec![1], "lamp".to_owned())]);
+        // Every part can be switched off, so here the first counts.
+        assert!(look.inactive.iter().eq([&vec![0]]));
+    });
+}
+
+#[test]
+fn switching_a_part_switches_what_it_holds_with_it() {
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
+        (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
+    });
+    let (head, lamp, glow) = (vec![0], vec![0, 0], vec![0, 0, 0]);
+    signals.load(vec![Setup {
+        parts: [
+            part(&[], ""),
+            part(&head, "head"),
+            part(&lamp, "lamp"),
+            part(&glow, "glow"),
+            part(&[1], "plate"),
+        ]
+        .into(),
+        ..signal(&[place(1, 100.0)])
+    }]);
+    let mut off = |code: &str| {
+        tell(&mut signals, 0, code);
+        let off = signals.look(0, |look| look.inactive.iter().cloned().collect::<Vec<_>>());
+        off.unwrap()
+    };
+    let all = [head.clone(), lamp.clone(), glow.clone()];
+    assert_eq!(off("Call('lamp:ActivateEntity', 0)"), all[1..]);
+    assert_eq!(off("Call('head:ActivateEntity', 0)"), all);
+    // One that was switched off by itself comes back with what holds it.
+    assert_eq!(off("Call('head:ActivateEntity', 1)"), [[0; 0]; 0]);
+    // And one may be switched on inside what is off.
+    assert_eq!(off("Call('head:ActivateEntity', 0)"), all);
+    assert_eq!(off("Call('glow:ActivateEntity', 1)"), all[..2]);
+    // What is already as wanted is passed over with all in it.
+    assert_eq!(off("Call('glow:ActivateEntity', 0)"), all);
+    assert_eq!(off("Call('lamp:ActivateEntity', 1)"), all[..1]);
+    assert_eq!(off("Call('glow:ActivateEntity', 0)"), [head.clone(), glow]);
+    assert_eq!(off("Call('head:ActivateEntity', 1)"), [vec![0, 0, 0]]);
 }
 
 #[test]
@@ -314,6 +455,14 @@ fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
         signal(&[place(1, 100.0)]),
         Setup {
             script: Some("Crossing.lua".to_owned()),
+            // Only the first sound of a name is told, and only a sound.
+            parts: [
+                part(&[], ""),
+                part(&[0], "Sound"),
+                sound(&[1], "Sound"),
+                sound(&[2], "Sound"),
+            ]
+            .into(),
             crossing: vec![at(1, 500.0)],
             ..Setup::default()
         },
@@ -340,9 +489,10 @@ fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
     );
     assert!(signals.global(1, "heard").is_nil());
     assert_eq!(signals.map_states(1), Some((-1, -1, 2)));
-    let key = ("sound".to_owned(), "CrossingSound".to_owned());
-    let told = signals.look(1, |look| look.sounds.get(&key).copied());
-    assert_eq!(told, Some(Some(1.0)));
+    let key = (vec![1], "CrossingSound".to_owned());
+    signals.look(1, |look| {
+        assert!(look.sounds.iter().eq([(&key, &1.0)]));
+    });
 }
 
 #[test]

@@ -72,19 +72,18 @@ impl Loader {
                 animation,
                 clock,
                 text: own_text.clone(),
-                child: "".into(),
+                slots: Arc::default(),
                 mount: None,
             })
             .into_iter()
             .collect();
-        for (slot, child) in blueprint.children.iter().enumerate() {
-            // A blueprint that holds itself would wait for itself for ever.
-            if depth == 0 || child.blueprint == *id {
-                continue;
+        // A blueprint that holds itself would wait for itself for ever.
+        for (slot, child) in blueprint.made_children(id, |id| self.is_installed(id)) {
+            if depth == 0 {
+                break;
             }
             let to_parent = Mat4::from_cols_array(&child.matrix);
             let inner = self.parts(&child.blueprint, depth - 1);
-            let name: Arc<str> = child.name.to_lowercase().into();
             parts.extend(inner.iter().map(|part| Part {
                 model: part.model.clone(),
                 surfaces: part.surfaces.clone(),
@@ -92,11 +91,16 @@ impl Loader {
                 animation: part.animation.clone(),
                 clock: part.clock.clone(),
                 text: part.text.clone(),
-                child: name.clone(),
+                slots: [slot].iter().chain(&*part.slots).copied().collect(),
                 mount: Some((slot, to_parent)),
             }));
         }
         Ok(parts)
+    }
+
+    pub(super) fn is_installed(&self, id: &BlueprintId) -> bool {
+        let file = (self.library).find_blueprint(&id.provider, &id.product, &id.path);
+        file.is_some()
     }
 
     pub(super) fn model(&self, name: &str) -> Option<Solid> {

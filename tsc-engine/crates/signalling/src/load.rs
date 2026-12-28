@@ -10,7 +10,10 @@ use world::{
     SignalBlueprint, SignalData, SoundPlace,
 };
 
-use crate::{JunctionEnds, Link, Place, Setup};
+use crate::{JunctionEnds, Link, Part, PartId, Place, Setup};
+
+mod parts;
+use parts::Contents;
 
 /// The signals and level crossings of a route, ready to [load](crate::Signalling::load).
 pub struct Setups {
@@ -24,8 +27,8 @@ pub struct Setups {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedSound {
     pub object: Guid,
-    /// The child's name, lower case, as `SetParameter` addresses it.
-    pub child: String,
+    /// Which part of the object it is, as `SetParameter` addresses it.
+    pub part: PartId,
     /// The sound control file (`ProxyName`).
     pub proxy: String,
     pub place: SoundPlace,
@@ -33,18 +36,15 @@ pub struct PlacedSound {
     pub position: [f64; 3],
 }
 
-type Animations = Rc<Vec<(String, String, Arc<Animation>)>>;
-
 /// What the signals of one blueprint share.
 struct Kind {
     blueprint: SignalBlueprint,
-    animations: Animations,
+    contents: Contents,
 }
 
 /// One signal as far as the network tells.
 struct Placed {
-    guid: Guid,
-    blueprint: Option<BlueprintId>,
+    entity: Entity,
     data: SignalData,
     links: Vec<(usize, Link)>,
 }
@@ -94,8 +94,7 @@ pub fn read_setups(
             }
             let number = *numbers.entry(entity.id).or_insert_with(|| {
                 placed.push(Placed {
-                    guid: entity.id,
-                    blueprint: entity.blueprint.clone(),
+                    entity: entity.clone(),
                     data: SignalData::default(),
                     links: Vec::new(),
                 });
@@ -126,7 +125,7 @@ pub fn read_setups(
     let mut signals: Vec<Setup> = placed
         .into_iter()
         .filter_map(|placed| {
-            let id = placed.blueprint?;
+            let id = placed.entity.blueprint.clone()?;
             let kind = kinds
                 .entry(id.clone())
                 .or_insert_with(|| read_kind(library, &id).map(Rc::new))
@@ -147,7 +146,9 @@ pub fn read_setups(
             Some(Setup {
                 id: world::signal_name(&placed.data),
                 plate: placed.data.plate(),
-                guid: placed.guid,
+                guid: placed.entity.id,
+                positions: kind.contents.positions(&placed.entity),
+                name: placed.entity.name,
                 links,
                 stopping: blueprint.stopping,
                 junction_type: blueprint.junction_type,
@@ -155,7 +156,8 @@ pub fn read_setups(
                 aspect_limiting_speed: placed.data.aspect_limiting_speed,
                 client_data: placed.data.client_data,
                 script: blueprint.script.clone(),
-                animations: kind.animations.as_ref().clone(),
+                animations: kind.contents.animations.clone(),
+                parts: kind.contents.parts.clone(),
                 crossing: Vec::new(),
             })
         })
@@ -169,12 +171,15 @@ pub fn read_setups(
             .entry(id.clone())
             .or_insert_with(|| read_crossing(library, &id).map(Rc::new))
             .clone()?;
-        sounds.extend(kind.sounds.iter().filter_map(|sound| sound.placed(&entity)));
+        sounds.extend(kind.contents.sounds(&entity));
         Some(Setup {
             id: entity.id.to_string(),
             guid: entity.id,
             script: kind.script.clone(),
-            animations: kind.animations.as_ref().clone(),
+            animations: kind.contents.animations.clone(),
+            parts: kind.contents.parts.clone(),
+            positions: kind.contents.positions(&entity),
+            name: entity.name,
             crossing: places,
             ..Setup::default()
         })
@@ -198,49 +203,7 @@ pub fn read_setups(
 /// What the crossings of one blueprint share.
 struct CrossingKind {
     script: Option<String>,
-    animations: Animations,
-    sounds: Vec<KindSound>,
-}
-
-/// A sound child of a blueprint.
-struct KindSound {
-    /// Which child it is, for the route's adjustment of it.
-    index: usize,
-    child: String,
-    proxy: String,
-    place: SoundPlace,
-    matrix: [f32; 16],
-}
-
-impl KindSound {
-    /// Where it is on this `entity`. `None` for an entity that is nowhere.
-    fn placed(&self, entity: &Entity) -> Option<PlacedSound> {
-        let placement = entity.placement?;
-        // The route's adjustment is in the child's own frame: its origin goes through that
-        // first, then through the blueprint's matrix. Both are stored by column.
-        let [x, y, z] = entity
-            .child_matrices
-            .get(self.index)
-            .map_or([0.0; 3], |m| [m[12], m[13], m[14]]);
-        let m = &self.matrix;
-        let local: [f32; 3] =
-            std::array::from_fn(|i| m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i]);
-        let [east, north] = placement.position.metres();
-        let mut position = [east, f64::from(placement.height), north];
-        for (axis, along) in local.into_iter().enumerate() {
-            let step = along * placement.scale[axis];
-            for (at, direction) in position.iter_mut().zip(placement.axes[axis]) {
-                *at += f64::from(direction * step);
-            }
-        }
-        Some(PlacedSound {
-            object: entity.id,
-            child: self.child.to_lowercase(),
-            proxy: self.proxy.clone(),
-            place: self.place,
-            position,
-        })
-    }
+    contents: Contents,
 }
 
 fn read_crossing(library: &Library, id: &BlueprintId) -> Option<CrossingKind> {
@@ -250,34 +213,10 @@ fn read_crossing(library: &Library, id: &BlueprintId) -> Option<CrossingKind> {
         .and_then(|bytes| CrossingBlueprint::read(&bytes).map_err(|error| error.to_string()))
         .inspect_err(|error| eprintln!("{}: {error}", id.path))
         .ok()??;
-    let animations = read_animations(library, &blueprint.object);
-    let sounds = read_sounds(library, &blueprint.object);
     Some(CrossingKind {
+        contents: Contents::read(library, id, &blueprint.object),
         script: blueprint.script,
-        animations,
-        sounds,
     })
-}
-
-/// The sound components among an object's children.
-fn read_sounds(library: &Library, object: &ObjectBlueprint) -> Vec<KindSound> {
-    let children = object.children.iter().enumerate();
-    children
-        .filter_map(|(index, child)| {
-            let id = &child.blueprint;
-            let bytes = library
-                .read_blueprint(&id.provider, &id.product, &id.path)?
-                .ok()?;
-            let sound = world::read_sound_blueprint(&bytes).ok().flatten()?;
-            Some(KindSound {
-                index,
-                child: child.name.clone(),
-                proxy: sound.proxy,
-                place: sound.place,
-                matrix: child.matrix,
-            })
-        })
-        .collect()
 }
 
 fn read_kind(library: &Library, id: &BlueprintId) -> Option<Kind> {
@@ -287,85 +226,8 @@ fn read_kind(library: &Library, id: &BlueprintId) -> Option<Kind> {
         .and_then(|bytes| SignalBlueprint::read(&bytes).map_err(|error| error.to_string()))
         .inspect_err(|error| eprintln!("{}: {error}", id.path))
         .ok()??;
-    let animations = read_animations(library, &blueprint.object);
     Some(Kind {
+        contents: Contents::read(library, id, &blueprint.object),
         blueprint,
-        animations,
     })
-}
-
-/// The animations of an object and of its children.
-fn read_animations(library: &Library, object: &ObjectBlueprint) -> Animations {
-    let mut animations = Vec::new();
-    add_animations(library, "", object, &mut animations);
-    for child in &object.children {
-        let id = &child.blueprint;
-        let read = library
-            .read_blueprint(&id.provider, &id.product, &id.path)
-            .and_then(Result::ok)
-            .and_then(|bytes| ObjectBlueprint::read(&bytes).ok());
-        if let Some(object) = read {
-            add_animations(library, &child.name, &object, &mut animations);
-        }
-    }
-    Rc::new(animations)
-}
-
-fn add_animations(
-    library: &Library,
-    child: &str,
-    object: &ObjectBlueprint,
-    animations: &mut Vec<(String, String, Arc<Animation>)>,
-) {
-    for (name, path) in &object.named_animations {
-        match library.read_animation(path) {
-            Some(Ok(animation)) => {
-                animations.push((child.to_owned(), name.clone(), Arc::new(animation)));
-            }
-            Some(Err(error)) => eprintln!("animation {path}: {error}"),
-            None => {}
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use world::{Placement, Position};
-
-    #[test]
-    fn a_sound_stands_where_its_child_of_the_turned_object_is() {
-        let mut matrix = [0.0; 16];
-        // A blueprint that turns the child a quarter way and puts it 2 m along X.
-        (matrix[2], matrix[5], matrix[8], matrix[12], matrix[15]) = (-1.0, 1.0, 1.0, 2.0, 1.0);
-        let sound = KindSound {
-            index: 0,
-            child: "Sound".to_owned(),
-            proxy: "bell".to_owned(),
-            place: SoundPlace::Ambient,
-            matrix,
-        };
-        let mut moved = [0.0; 16];
-        moved[12] = 3.0;
-        let entity = Entity {
-            id: Guid::default(),
-            name: String::new(),
-            blueprint: None,
-            reskin: None,
-            placement: Some(Placement {
-                position: Position {
-                    tile: [1, 0],
-                    offset: [10.0, 20.0],
-                },
-                height: 5.0,
-                axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                scale: [1.0; 3],
-            }),
-            child_matrices: vec![moved],
-            saved_light: None,
-        };
-        let placed = sound.placed(&entity).unwrap();
-        assert_eq!(placed.child, "sound");
-        assert_eq!(placed.position, [1036.0, 5.0, 17.0]);
-    }
 }

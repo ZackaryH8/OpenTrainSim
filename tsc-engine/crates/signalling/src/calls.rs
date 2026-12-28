@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use lua::{LResult, Lua, Throw, Value};
 
-use crate::{CURRENT_MODE, LinkId, Shared, pass, run};
+use crate::{CURRENT_MODE, LinkId, Part, Shared, Signal, pass, run};
 
 /// Runs `OnSignalMessage` of the signal that has link `to`, before returning.
 pub(crate) fn deliver(
@@ -54,7 +54,7 @@ fn print(shared: &Shared, text: &str) {
     let name = data
         .signals
         .get(shared.current.get())
-        .map_or(String::new(), |signal| signal.setup.name());
+        .map_or(String::new(), |signal| signal.setup.label());
     data.log.push(format!("{name}: {text}"));
 }
 
@@ -287,10 +287,9 @@ pub(crate) fn connected_link(shared: &Shared, me: usize, index: usize) -> Option
 /// The calls that only concern the signal itself.
 fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) -> Vec<Value> {
     let mut data = shared.data.borrow_mut();
-    let handled = data.handled;
+    let (handled, origin) = (data.handled, data.origin);
     let data = &mut *data;
     let signal = &mut data.signals[me];
-    let child = child.to_lowercase();
     let setup = &signal.setup;
     // Links past the first have a record in the route.
     let record = usize::try_from(int(args, 0))
@@ -349,44 +348,63 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
         "Set2DMapSignalState" => signal.map_state = int(args, 0),
         "Set2DMapProSignalState" => signal.map_pro_state = int(args, 0),
         "SetCrossingState" => signal.crossing_state = int(args, 0),
+        // Scripts ask this of a child to find out whether they have it.
+        "getNearPosition" => {
+            let Some(part) = setup.part(child, |_| true) else {
+                return Vec::new();
+            };
+            let places = setup.parts.iter().zip(&setup.positions);
+            let place = places.into_iter().find(|(known, _)| known.id == part);
+            let [x, height, z] = place.map_or([0.0; 3], |(_, &place)| place);
+            let [east, north] = origin.metres();
+            return [x - east, height, z - north]
+                .map(|metres| number(metres as f32))
+                .into();
+        }
         "ActivateNode" => {
+            let Some(part) = setup.part(child, |part| part.model) else {
+                return Vec::new();
+            };
             let node = text(args, 0).to_lowercase();
             let shown = flag(args, 1);
             let nodes = &mut signal.look.nodes;
             if node == "all" {
-                nodes.retain(|(of, _), _| *of != child);
+                nodes.retain(|(of, _), _| *of != part);
             }
-            if nodes.insert((child, node), shown) != Some(shown) {
+            if nodes.insert((part, node), shown) != Some(shown) {
                 data.changed.insert(me);
             }
         }
         "ActivateEntity" => {
-            let inactive = &mut signal.look.inactive;
-            let changed = if num(args, 0) == Some(1.0) {
-                inactive.remove(&child)
-            } else {
-                inactive.insert(child)
+            let Some(part) = setup.part(child, |_| true) else {
+                return Vec::new();
             };
-            if changed {
+            let on = num(args, 0) == Some(1.0);
+            if signal.look.switch(&setup.parts, &part, on) {
                 data.changed.insert(me);
             }
         }
         // IDA `cSoundComponent::Lua_SetParameter` 0x180d1d5e0: a plain set of the controller.
         "SetParameter" => {
-            if let Some(value) = num(args, 1) {
-                signal.look.sounds.insert((child, text(args, 0)), value);
+            if let Some(value) = num(args, 1)
+                && let Some(part) = setup.part(child, |part| part.sound)
+            {
+                signal.look.sounds.insert((part, text(args, 0)), value);
             }
         }
         "SetText" => {
+            let Some(part) = setup.part(child, |part| part.model) else {
+                return Vec::new();
+            };
             let written = text(args, 0);
-            let key = (child, int(args, 1));
+            let key = (part, int(args, 1));
             if signal.look.texts.get(&key) != Some(&written) {
                 signal.look.texts.insert(key, written);
                 data.changed.insert(me);
             }
         }
         _ => {
-            let (values, moved) = animate(&mut signal.look, &child, function, args);
+            let (values, moved) = animate(signal, child, function, args);
             if moved {
                 data.changed.insert(me);
             }
@@ -396,63 +414,47 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
     Vec::new()
 }
 
-/// The animation calls, on one part or on all (`*`). Returns what the script gets and
-/// whether any node moved.
-fn animate(
-    look: &mut crate::Look,
-    child: &str,
-    function: &str,
-    args: &[Value],
-) -> (Vec<Value>, bool) {
+/// The animation calls, on the first part `child` names that has the animation: one without it
+/// leaves the call to the next. Returns what the script gets and whether any node moved.
+fn animate(signal: &mut Signal, child: &str, function: &str, args: &[Value]) -> (Vec<Value>, bool) {
     let name = text(args, 0);
-    let mut values = Vec::new();
+    let look = &mut signal.look;
+    let has = |part: &Part| (look.clips.get(&part.id)).is_some_and(|clips| clips.contains(&name));
+    let Some(part) = signal.setup.part(child, has) else {
+        return (Vec::new(), false);
+    };
+    let Some(clips) = look.clips.get_mut(&part).filter(|c| c.contains(&name)) else {
+        return (Vec::new(), false);
+    };
+    let seconds = num(args, 1).unwrap_or(0.0);
+    let value = match function {
+        "AddTime" | "AddAnimTime" => Some(clips.add_time(&name, seconds).unwrap_or(0.0)),
+        "SetTime" => Some(clips.set_time(&name, seconds).unwrap_or(0.0)),
+        "SetAnimTime" => {
+            clips.set_time(&name, seconds);
+            None
+        }
+        "Reset" | "ResetAnim" => {
+            clips.reset(&name);
+            None
+        }
+        "PlayAnim" => {
+            clips.play(&name, flag(args, 1), num(args, 2).unwrap_or(1.0));
+            None
+        }
+        "StopAnim" => {
+            clips.stop(&name);
+            None
+        }
+        "GetAnimTime" => clips.time(&name),
+        "GetAnimLength" => clips.length(&name),
+        _ => return (Vec::new(), false),
+    };
     let mut moved = false;
-    for (part, clips) in &mut look.clips {
-        if child != "*" && part != child {
-            continue;
-        }
-        if !clips.contains(&name) {
-            continue;
-        }
-        let value = match function {
-            "AddTime" | "AddAnimTime" => Some(
-                clips
-                    .add_time(&name, num(args, 1).unwrap_or(0.0))
-                    .unwrap_or(0.0),
-            ),
-            "SetTime" => Some(
-                clips
-                    .set_time(&name, num(args, 1).unwrap_or(0.0))
-                    .unwrap_or(0.0),
-            ),
-            "SetAnimTime" => {
-                clips.set_time(&name, num(args, 1).unwrap_or(0.0));
-                None
-            }
-            "Reset" | "ResetAnim" => {
-                clips.reset(&name);
-                None
-            }
-            "PlayAnim" => {
-                clips.play(&name, flag(args, 1), num(args, 2).unwrap_or(1.0));
-                None
-            }
-            "StopAnim" => {
-                clips.stop(&name);
-                None
-            }
-            "GetAnimTime" => clips.time(&name),
-            "GetAnimLength" => clips.length(&name),
-            _ => return (values, moved),
-        };
-        if values.is_empty() {
-            values.extend(value.map(number));
-        }
-        for pose in clips.apply() {
-            look.moved
-                .insert((part.clone(), pose.node.to_lowercase()), pose);
-            moved = true;
-        }
+    for pose in clips.apply() {
+        let node = (part.clone(), pose.node.to_lowercase());
+        look.moved.insert(node, pose);
+        moved = true;
     }
-    (values, moved)
+    (value.map(number).into_iter().collect(), moved)
 }

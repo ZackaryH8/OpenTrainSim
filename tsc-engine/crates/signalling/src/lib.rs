@@ -23,7 +23,7 @@ use animation::Clips;
 use assets::Animation;
 use lua::{Lua, Table, Value};
 use script::ScenarioRef;
-use world::{End, Guid, TrackFollower, TrackGraph};
+use world::{End, Guid, NearOrigin, TrackFollower, TrackGraph};
 
 pub use links::{Found, LinkId, Links, Place, Walk};
 pub use load::{PlacedSound, Setups, read_setups};
@@ -39,12 +39,30 @@ const PASS_REACH: f32 = 1250.0;
 /// The longest time step a script is told about, seconds (spec: lifecycle rule 7).
 const MAX_DT: f64 = script::MAX_DT;
 
+/// Which part of an object: its child's place among the blueprint's children, then that child's
+/// child's and so on. The object's own model has none.
+pub type PartId = Vec<usize>;
+
+/// The object itself or something it holds, however deep.
+#[derive(Debug, Clone, Default)]
+pub struct Part {
+    pub id: PartId,
+    /// As the blueprint has it: scripts must use the same letter case. "" for the object itself.
+    pub name: String,
+    /// It has a model, so it answers calls about nodes and texts.
+    pub model: bool,
+    /// It is a sound, so it answers `SetParameter`.
+    pub sound: bool,
+}
+
 /// One signal or level crossing as the route and its blueprint have it.
 #[derive(Default)]
 pub struct Setup {
     /// What `GetId` answers.
     pub id: String,
     pub guid: Guid,
+    /// The route's name for it, by which scripts may call it too.
+    pub name: String,
     /// One per link the blueprint has, placed on the track or not.
     pub links: Vec<Link>,
     pub stopping: bool,
@@ -57,8 +75,12 @@ pub struct Setup {
     pub plate: Option<(String, String)>,
     /// The script's path in `Assets`.
     pub script: Option<String>,
-    /// The animations its parts have, by (child, name); child "" is the signal itself.
-    pub animations: Vec<(String, String, Arc<Animation>)>,
+    /// The animations its parts have, by (part, name).
+    pub animations: Vec<(PartId, String, Arc<Animation>)>,
+    /// Itself and everything it holds, each part before what is in it.
+    pub parts: Rc<[Part]>,
+    /// Where each of the parts is, metres from the route's origin: X, height, Z.
+    pub positions: Vec<[f64; 3]>,
     /// Set on a level crossing: where it is on each line that crosses. It has no `links`.
     pub crossing: Vec<Place>,
 }
@@ -108,22 +130,62 @@ pub struct Train<'a> {
 /// How a signal's parts look, as its script set them.
 #[derive(Default)]
 pub struct Look {
-    /// `ActivateNode`: by (child, node), both lower case. Node "all" comes first.
-    pub nodes: BTreeMap<(String, String), bool>,
-    /// The children switched off with `ActivateEntity`, lower case; "" is the whole signal.
-    pub inactive: BTreeSet<String>,
-    /// `SetText`: by (child, text set).
-    pub texts: BTreeMap<(String, i32), String>,
-    /// Nodes its animations have moved, by (child, node).
-    pub moved: HashMap<(String, String), animation::NodePose>,
-    /// `SetParameter`: what its sounds were told, by (child, name).
-    pub sounds: BTreeMap<(String, String), f32>,
-    clips: HashMap<String, Clips>,
+    /// `ActivateNode`: by (part, node), the node in lower case.
+    pub nodes: BTreeMap<(PartId, String), bool>,
+    /// The parts that are switched off (`ActivateEntity`), each for itself.
+    pub inactive: BTreeSet<PartId>,
+    /// `SetText`: by (part, text set).
+    pub texts: BTreeMap<(PartId, i32), String>,
+    /// Nodes its animations have moved, by (part, node).
+    pub moved: HashMap<(PartId, String), animation::NodePose>,
+    /// `SetParameter`: what its sounds were told, by (part, name).
+    pub sounds: BTreeMap<(PartId, String), f32>,
+    /// By part, each before what is in it.
+    clips: BTreeMap<PartId, Clips>,
+}
+
+impl Look {
+    /// `ActivateEntity`: switches a part on or off and then what it holds, passing over what
+    /// already is as wanted, with all in it. Whether anything changed.
+    fn switch(&mut self, parts: &[Part], part: &PartId, on: bool) -> bool {
+        let changed = if on {
+            self.inactive.remove(part)
+        } else {
+            self.inactive.insert(part.clone())
+        };
+        if changed {
+            let inside = parts.iter().filter(|inner| {
+                inner.id.len() == part.len() + 1 && inner.id.starts_with(part.as_slice())
+            });
+            for inner in inside {
+                self.switch(parts, &inner.id, on);
+            }
+        }
+        changed
+    }
 }
 
 impl Setup {
+    /// The part a call to `child` reaches: the first of that name that `answers`, or the first
+    /// of any name for `*`. Without a name only the object itself is asked.
+    fn part(&self, child: &str, answers: impl Fn(&Part) -> bool) -> Option<PartId> {
+        if child.is_empty() {
+            return Some(PartId::new());
+        }
+        let named = |part: &&Part| {
+            let own = if part.id.is_empty() {
+                &self.name
+            } else {
+                &part.name
+            };
+            child == "*" || own == child
+        };
+        let found = self.parts.iter().filter(named).find(|part| answers(part));
+        found.map(|part| part.id.clone())
+    }
+
     /// How it is named in messages.
-    fn name(&self) -> String {
+    fn label(&self) -> String {
         let kind = if self.crossing.is_empty() {
             "signal"
         } else {
@@ -178,6 +240,8 @@ struct Data {
     /// The train the signals are handling.
     handled: Option<Handled>,
     outputs: Vec<Output>,
+    /// Where positions given to scripts are measured from.
+    origin: NearOrigin,
     /// Permission to pass a signal at danger.
     approval: Option<Approval>,
     changed: HashSet<usize>,
@@ -293,13 +357,13 @@ impl Signalling {
                 }
                 let mut look = Look::default();
                 if let Some((primary, secondary)) = &setup.plate {
-                    // ASSUMPTION(Q99): written on the signal's own model only (child "").
-                    look.texts.insert((String::new(), 0), primary.clone());
-                    look.texts.insert((String::new(), 1), secondary.clone());
+                    // ASSUMPTION(Q99): written on the signal's own model only.
+                    look.texts.insert((PartId::new(), 0), primary.clone());
+                    look.texts.insert((PartId::new(), 1), secondary.clone());
                 }
-                for (child, name, animation) in &setup.animations {
+                for (part, name, animation) in &setup.animations {
                     look.clips
-                        .entry(child.to_lowercase())
+                        .entry(part.clone())
                         .or_default()
                         .add(name, animation.clone());
                 }
@@ -591,7 +655,7 @@ impl Signalling {
         for index in 0..self.len() {
             let updates = {
                 let signal = &self.shared.data.borrow().signals[index];
-                signal.wants_update && !signal.look.inactive.contains("")
+                signal.wants_update && !signal.look.inactive.contains([].as_slice())
             };
             if updates {
                 run(
@@ -675,6 +739,11 @@ impl Signalling {
             .iter()
             .map(|signal| signal.setup.guid)
             .collect()
+    }
+
+    /// Where positions given to scripts are measured from.
+    pub fn set_origin(&mut self, origin: NearOrigin) {
+        self.shared.data.borrow_mut().origin = origin;
     }
 
     /// Reads how a signal looks now.
@@ -821,7 +890,7 @@ fn run(
         Ok(values) => Some(values),
         Err(error) => {
             let mut data = shared.data.borrow_mut();
-            let name = data.signals[signal].setup.name();
+            let name = data.signals[signal].setup.label();
             data.log
                 .push(format!("{name}: {function}: {}", error.text()));
             None

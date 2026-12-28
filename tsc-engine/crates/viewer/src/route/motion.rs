@@ -41,9 +41,7 @@ impl Train {
             let train = signals::train_at(stock.follower, length, &stock.trail, speed, stock.class);
             signals.frame(seconds, &train, self.drive.as_mut(), stretch);
             if let Some(drive) = &mut self.drive {
-                signals.sound_parameters(|object, child, name, value| {
-                    drive.set_parameter(object, child, name, value);
-                });
+                signals.crossing_looks(|object, look| drive.tell_object(object, look));
             }
         }
     }

@@ -57,7 +57,7 @@ impl Loader {
     pub fn written(&self, mut object: Object, primary: &str, secondary: &str) -> Object {
         let parts = object.parts.iter().map(|part| {
             let mut part = part.clone();
-            if let Some(source) = part.text.as_ref().filter(|_| part.child.is_empty())
+            if let Some(source) = part.text.as_ref().filter(|_| part.slots.is_empty())
                 && let Some(model) = self.written_model(source, primary, secondary)
             {
                 part.model = model;

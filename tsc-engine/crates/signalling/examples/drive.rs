@@ -265,12 +265,12 @@ fn main() {
                     .nodes
                     .iter()
                     .filter(|&(_, &on)| on)
-                    .map(|((child, node), _)| format!("{child}:{node}"))
+                    .map(|((child, node), _)| format!("{child:?}:{node}"))
                     .collect();
                 shown.extend(
                     look.moved
                         .keys()
-                        .map(|(child, node)| format!("{child}~{node}")),
+                        .map(|(child, node)| format!("{child:?}~{node}")),
                 );
                 shown.sort();
                 shown.join(" ")

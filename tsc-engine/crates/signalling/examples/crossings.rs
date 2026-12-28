@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use assets::Library;
 use script::{ScenarioRef, ScenarioState};
-use signalling::{Signalling, Train};
+use signalling::{PartId, Signalling, Train};
 use world::{Route, TrackGraph};
 
 const SPEED: f32 = 30.0;
@@ -75,8 +75,8 @@ fn main() {
         let mut trail = vec![front.ribbon];
         let mut time = 0.0;
         let mut state = 0;
-        let mut lit: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
-        let mut poses: BTreeMap<(String, String), Vec<animation::NodePose>> = BTreeMap::new();
+        let mut lit: BTreeMap<(PartId, String), Vec<f64>> = BTreeMap::new();
+        let mut poses: BTreeMap<(PartId, String), Vec<animation::NodePose>> = BTreeMap::new();
         let mut sounds = BTreeMap::new();
         let mut failed = BTreeSet::new();
         while left > -RUN[1] {
@@ -119,7 +119,7 @@ fn main() {
                 for (key, &value) in &look.sounds {
                     if sounds.insert(key.clone(), value) != Some(value) {
                         println!(
-                            "  {time:5.1} s, {left:5.0} m: {}:{} = {value}",
+                            "  {time:5.1} s, {left:5.0} m: {:?}:{} = {value}",
                             key.0, key.1
                         );
                     }
@@ -143,11 +143,11 @@ fn main() {
                     format!(", {:.1} s of it with the right one", both as f64 * STEP)
                 })
                 .unwrap_or_default();
-            println!("  {child}:{node}: lit {flashes} times, {seconds:.1} s{together}");
+            println!("  {child:?}:{node}: lit {flashes} times, {seconds:.1} s{together}");
         }
         let moving = poses.iter().filter(|(_, poses)| poses.len() > 2);
         for ((child, node), poses) in moving.take(4) {
-            println!("  {child}:{node}: {} poses", poses.len());
+            println!("  {child:?}:{node}: {} poses", poses.len());
         }
         for line in failed.iter().take(5) {
             println!("  error: {line}");
