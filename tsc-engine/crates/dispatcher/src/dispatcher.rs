@@ -78,11 +78,23 @@ impl Dispatcher {
         self.trains.insert(number, Train::new(service));
     }
 
+    /// Whether any of the trains holds some of this track.
+    pub(crate) fn holds_any(&self, wanted: &Holds) -> bool {
+        self.trains
+            .values()
+            .any(|train| train.holds.clashes(wanted))
+    }
+
     /// Gives up driving a train.
     pub fn remove(&mut self, number: usize) {
         if self.trains.remove(&number).is_some() {
             self.list_users();
         }
+    }
+
+    /// The track the trains go over.
+    pub fn track(&self) -> &Track {
+        &self.track
     }
 
     pub fn is_empty(&self) -> bool {

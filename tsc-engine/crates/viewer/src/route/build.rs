@@ -1,6 +1,9 @@
 //! Puts a train on the track: its cars, text models, and starting speed.
 
+use super::traffic::Traffic;
 use super::*;
+
+mod portals;
 
 impl Train {
     /// Applies script text to the vehicles' own number materials and named text children, of the
@@ -209,7 +212,10 @@ impl Train {
         };
         let vehicles = driven_as(train);
         let mut drive = Drive::open_consist(library, &vehicles, train.driver, throttle)?;
+        let in_portal = |of: &&Placed| !of.consist.portal.is_empty();
+        let portal_trains: Vec<_> = others.iter().filter(in_portal).collect();
         let others = builder.others(others, &graph, &mut drive);
+        let waiting = builder.in_portals(portal_trains, others.len());
         let Builder {
             models, couplers, ..
         } = builder;
@@ -230,7 +236,7 @@ impl Train {
                 trail,
                 awake: true,
             },
-            last_number: others.len(),
+            last_number: others.len() + waiting.len(),
             others,
             shunting: Shunting::default(),
             driver: train.driver,
@@ -259,7 +265,10 @@ impl Train {
             chart,
             whereabouts: Rc::default(),
             guide: Default::default(),
-            traffic: Default::default(),
+            traffic: Traffic {
+                waiting,
+                ..Default::default()
+            },
         };
         train.place_cars();
         for other in 0..train.others.len() {
@@ -528,9 +537,11 @@ impl Builder<'_> {
 
     /// The scenario's other trains, given to the drive too. Those not on the track are left out.
     fn others(&mut self, trains: &[Placed], graph: &TrackGraph, drive: &mut Drive) -> Vec<Stock> {
+        let trains = trains.iter().filter(|of| of.consist.portal.is_empty());
+        let trains: Vec<_> = trains.collect();
         let vehicles: Vec<_> = trains.iter().map(|of| driven_as(&of.train)).collect();
         let on_track: Vec<_> = trains
-            .iter()
+            .into_iter()
             .zip(vehicles)
             .filter_map(|(of, vehicles)| {
                 let Placed { consist, train, .. } = of;

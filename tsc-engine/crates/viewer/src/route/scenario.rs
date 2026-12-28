@@ -35,8 +35,12 @@ impl RouteView {
         let others = scenario
             .consists
             .iter()
-            .filter(|consist| !is_player(consist) && consist.portal.is_empty())
-            .filter(|consist| consist.front.is_some() && !consist.vehicles.is_empty())
+            .filter(|consist| !is_player(consist) && !consist.vehicles.is_empty())
+            // One in a portal comes out only if somebody drives it.
+            .filter(|consist| match consist.portal.is_empty() {
+                true => consist.front.is_some(),
+                false => consist.driver.is_some(),
+            })
             .cloned()
             .enumerate()
             .map(|(order, consist)| (Some(order), consist))

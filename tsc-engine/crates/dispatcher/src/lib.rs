@@ -9,12 +9,14 @@ mod calls;
 mod course;
 mod dispatcher;
 mod holds;
+mod portal;
 mod profile;
 mod train;
 
 pub use calls::{Call, Place, Service, calls, loading_time, standing_time, starts_in};
 pub use course::{LinkSpeed, SignalSpeed};
 pub use dispatcher::{Dispatcher, Player, Progress, Seen, Track};
+pub use portal::{out_after, way_out};
 pub use profile::{Hauled, Performance};
 pub use train::{Motion, State};
 

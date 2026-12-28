@@ -81,6 +81,13 @@ With m the mass of the train with its load, in tonnes:
     - `RPM`, `RPM2`, … for each `PowerUnit` moves towards `IdleRpm` + F / `MaxForce` · (`MaxRpm` − `IdleRpm`) by at most
       `MaxRpmChangePerSecond` · dt, twice a frame. A diesel-electric unit slower than its `ActivationSpeed` (mph) goes to 0 instead.
 
+### Out of a portal
+23. A train whose consist names a portal (`InPortalName`) is not on the map at the start. Its way is looked for from the points of that portal.
+    Without a way it never appears.
+24. On that way an exit node lies its own length from the portal. It goes there like any train, unseen. When it reaches the node, it is put
+    on the track with its front there and its vehicles behind it, so its rear is at the portal, and `InPortalName` is cleared. From then on it
+    is like any other train.
+
 ## Timing
 Followers move every frame. Ways and timetables are made in steps spread over frames.
 
@@ -111,10 +118,12 @@ Followers move every frame. Ways and timetables are made in steps spread over fr
 | 21 | `cDriver::OnDestinationReached` | 0x1808B17A0 |
 | 22 | `cSimLiteEngine::vf0`, `cSimLiteEngineDiesel::vf0`, `vf14`, `cSimLiteEngineDieselElectric::vf14`, `cSimLiteEngineElectric::vf0` | 0x180C4B130, 0x180C4D920, 0x180C4D9A0, 0x180C4DE80, 0x180C568C0 |
 | 22 | `cSimLiteVehicle::SetControl`, `cSimLiteEngine::IsPlayerDriven` | 0x180C51B40, 0x180C4B030 |
+| 23 | `cDriver::enumeratePortalForStartLocations`; `cConsist::getPortalByName`; `cConsistManager::AddPortalConsist` | 0x1808B0B80; 0x180C38D20; 0x180BBCC80 |
+| 24 | `cPathPropertyBuilder::InsertNodeAtOffset`, `cPathFollower::EnterNode`, `cConsist::PlaceOnTrack` | 0x18119BF30, 0x180880DD0, 0x180C1D290 |
 
 ## Open questions
 - Which end of a marker a train stops at, and whether its front or its middle goes there (engine Q118).
 - Rescheduling: when a timetable that no longer holds, for example because of the player, is made again, and how much of it.
 - What the player's train keeps the others off (engine Q119).
-- How trains come out of a portal (`InPortalName`).
+- How fast a train may go while it is still in its portal (engine Q122).
 - Coupling and uncoupling by AI trains (0x1808B93E0, 0x1808B99D0).

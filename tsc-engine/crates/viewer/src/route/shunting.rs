@@ -378,7 +378,7 @@ impl Train {
         }
     }
 
-    fn take_signals(&mut self, train: Option<usize>) {
+    pub(super) fn take_signals(&mut self, train: Option<usize>) {
         let speed = self.drive.as_ref().map_or(0.0, |d| d.speed_of(train));
         let stock = train.map_or(&self.stock, |other| &self.others[other]);
         if let Some(signals) = &mut self.signals {

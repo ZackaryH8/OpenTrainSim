@@ -23,6 +23,7 @@ move the row to QUESTIONS-answered.md. New IDs continue from the highest.
 
 
 - Q93 (open): the track profile's other icons (kinds 0, 4, 5, 6 of `trackprofile_icons.tga`), the type-8 section brackets, and the exact thickness of a marker's stretch are not drawn or are guessed. Original: `kWin::cTrackProfile` 0x180F07F70.
+| Q122 | ai-traffic.md "Out of a portal": does the line speed, or anything else, hold a train back while it is still in its portal? | No: it is out when its own acceleration has taken it its length. | No installed scenario starts a train in a portal: make one in the editor and time it. |
 | Q100 | consist.md: does `eSpawnPointOffsetMiddle` put the middle of the train on the spawn point (`cScenarioManager::placeConsistAtSpawn` 0x180CA5A00)? | Yes, half the length ahead of the point. | Back (rear on the point) and Front fit the installed routes. |
 | Q108 | route-map.md "Open questions": are mileposts, whistle signs or signals ever hidden, is the task text (colour 0) white, and do pictures turn to the object's +Z? | Never hidden; white; +Z. | Needs a screenshot of the map in the game. |
 | Q114 | task-list.md: how do the F1 windows scale with the screen, what happens to a briefing too long for the window, and is colour 0 of their texts white? | They scale as our HUD does; the briefing takes at most 150 px and scrolls with the wheel; white. | A screenshot of the game with F1 open, at 1080p and at another height. |

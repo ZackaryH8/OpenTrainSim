@@ -25,6 +25,8 @@ struct Head {
     points: String,
     /// The driven one first.
     trains: Vec<SavedTrain>,
+    /// Which of the scenario's trains are still in their portals.
+    waiting: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +84,7 @@ impl Head {
                 train.keep(a);
             },
         );
+        archive.values("waiting", &mut self.waiting);
     }
 }
 
@@ -282,13 +285,21 @@ impl RouteView {
         player.driver = tasks.and_then(|own| own.driver.clone());
         scenario.player = Some(player);
         scenario.rolling = None;
+        let waiting: Vec<_> = scenario
+            .others
+            .iter()
+            .filter(|(order, of)| {
+                !of.portal.is_empty() && order.is_some_and(|at| head.waiting.contains(&at))
+            })
+            .cloned()
+            .collect();
         let drivers: Vec<_> = scenario.others.drain(..).map(|(_, of)| of.driver).collect();
         let orders = head.trains.iter().skip(1).map(|saved| saved.order);
         let others = trains.zip(orders).map(|(mut consist, order)| {
             consist.driver = order.and_then(|at| drivers.get(at)?.clone());
             (order, consist)
         });
-        scenario.others = others.collect();
+        scenario.others = others.chain(waiting).collect();
         let states = head.points.bytes().map(|state| state.wrapping_sub(b'0'));
         scenario.states = states.collect();
         self.midnight_offset = head.time - self.clock;
@@ -377,6 +388,12 @@ impl RouteView {
                 .map(|state| char::from(b'0' + state.min(9)))
                 .collect(),
             trains: trains.ok_or("a vehicle is not in the game's Assets folder")?,
+            waiting: train
+                .traffic
+                .waiting
+                .iter()
+                .filter_map(|waiting| waiting.stock.order)
+                .collect(),
         })
     }
 
@@ -454,6 +471,7 @@ mod tests {
             tasks: true,
             points: "0120".into(),
             trains: vec![train(), SavedTrain::default()],
+            waiting: vec![3, 7],
         };
         let mut archive = Archive::writer();
         head.keep(&mut archive);

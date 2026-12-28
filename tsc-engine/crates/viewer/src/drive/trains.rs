@@ -38,6 +38,39 @@ impl Other {
     }
 }
 
+/// What a train can do, from what its blueprints say (`cConsist::CalculatePerformance`).
+fn able(consist: &Consist, fleet: &[Unit]) -> Performance {
+    let hauled = consist.cars.iter().map(|car| {
+        let (max_force, max_speed, power) = match &car.engine {
+            Some(Engine::Electric(it)) => (it.max_force, Some(it.max_speed), 0.0),
+            Some(Engine::Diesel(it)) => (it.max_force, Some(it.max_speed), it.power),
+            Some(Engine::Geared(it)) => (it.max_force, Some(it.max_speed), 0.0),
+            None => (0.0, None, 0.0),
+        };
+        Hauled {
+            mass: car.mass + car.cargo,
+            max_force,
+            brake_force: car.brake * car.mass,
+            max_speed: max_speed.map(|mph| mph * 0.447_04),
+            power,
+            rolling: car.resistance.rolling,
+        }
+    });
+    let hauled: Vec<_> = hauled.collect();
+    let mut drag = 0.0;
+    if let (Some(unit), Some(car)) = (fleet.first(), consist.cars.first()) {
+        let size = &unit.opened.blueprint;
+        drag = car.resistance.drag * size.collision_width * size.collision_height;
+    }
+    Performance::of(&hauled, drag)
+}
+
+/// Whether an engine of the train needs electricity.
+fn needs_wires(consist: &Consist) -> bool {
+    let electric = |car: &Car| matches!(car.engine, Some(Engine::Electric(_)));
+    consist.cars.iter().any(electric)
+}
+
 /// How two trains go together when one end of the driven one meets an end of another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Join {
@@ -137,11 +170,11 @@ impl Drive {
     fn open_other(&mut self, vehicles: &[Vehicle]) -> Result<Other> {
         let mut consist = self.opener.consist(vehicles)?;
         consist.park();
-        let able = self.able(vehicles, &consist)?;
         let fleet = vehicles
             .iter()
             .map(|vehicle| self.opener.unit(vehicle, None))
             .collect::<Result<Vec<_>>>()?;
+        let able = able(&consist, &fleet);
         Ok(Other {
             consist,
             fleet,
@@ -228,39 +261,16 @@ impl Drive {
         moved
     }
 
-    /// What a train can do, from what its blueprints say (`cConsist::CalculatePerformance`).
-    fn able(&mut self, vehicles: &[Vehicle], consist: &Consist) -> Result<Performance> {
-        let hauled = consist.cars.iter().map(|car| {
-            let (max_force, max_speed, power) = match &car.engine {
-                Some(Engine::Electric(it)) => (it.max_force, Some(it.max_speed), 0.0),
-                Some(Engine::Diesel(it)) => (it.max_force, Some(it.max_speed), it.power),
-                Some(Engine::Geared(it)) => (it.max_force, Some(it.max_speed), 0.0),
-                None => (0.0, None, 0.0),
-            };
-            Hauled {
-                mass: car.mass + car.cargo,
-                max_force,
-                brake_force: car.brake * car.mass,
-                max_speed: max_speed.map(|mph| mph * 0.447_04),
-                power,
-                rolling: car.resistance.rolling,
-            }
-        });
-        let hauled: Vec<_> = hauled.collect();
-        let mut drag = 0.0;
-        if let (Some(vehicle), Some(car)) = (vehicles.first(), consist.cars.first()) {
-            let opened = self.opener.open(&vehicle.blueprint)?;
-            let size = &opened.blueprint;
-            drag = car.resistance.drag * size.collision_width * size.collision_height;
-        }
-        Ok(Performance::of(&hauled, drag))
+    /// As [`Self::abilities`], of a train that is not on the route yet.
+    pub fn performance_of(&mut self, vehicles: &[Vehicle]) -> Result<(Performance, bool)> {
+        let train = self.open_other(vehicles)?;
+        Ok((train.able, needs_wires(&train.consist)))
     }
 
     /// What a train without the player can do, and whether it needs electricity.
     pub fn abilities(&self, other: usize) -> Option<(Performance, bool)> {
         let train = self.others.get(other)?;
-        let electric = |car: &Car| matches!(car.engine, Some(Engine::Electric(_)));
-        Some((train.able, train.consist.cars.iter().any(electric)))
+        Some((train.able, needs_wires(&train.consist)))
     }
 
     /// Moves a train the computer drives: all its vehicles go as fast as each other.

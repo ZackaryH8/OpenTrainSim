@@ -9,6 +9,10 @@ use world::Leg;
 use super::guide::line_uses;
 use super::*;
 
+mod portals;
+
+pub(super) use portals::Waiting;
+
 /// Seconds between looks at who may go on.
 const EVERY: f64 = 1.0;
 
@@ -26,10 +30,12 @@ pub(super) struct Traffic {
     pub signals: SignalPlaces,
     /// The speeds signals set for ways past them.
     pub speeds: SignalSpeeds,
+    /// The trains still in their portals.
+    pub waiting: Vec<Waiting>,
     /// Seconds since the scenario started.
     pub now: f64,
     /// Seconds to the next look at who may go on.
-    wait: f64,
+    pub(super) wait: f64,
 }
 
 /// Where the first link of each signal is that trains stop at.
@@ -125,6 +131,35 @@ impl RouteView {
             };
             dispatcher.add(stock.number, service);
         }
+        for waiting in &mut train.traffic.waiting {
+            let mut others = scenario.others.iter();
+            let consist = others.find(|(which, _)| *which == waiting.stock.order);
+            let driver = consist.and_then(|(_, consist)| consist.driver.as_ref());
+            let able = train
+                .drive
+                .as_mut()
+                .map(|drive| drive.performance_of(&waiting.vehicles));
+            let (Some(driver), Some(Ok((performance, electric)))) = (driver, able) else {
+                continue;
+            };
+            let calls = dispatcher::calls(driver, find);
+            let (Some(portal), false) = (places.markers.get(&waiting.portal), calls.is_empty())
+            else {
+                continue;
+            };
+            let mut service = Service {
+                calls,
+                start: dispatcher::starts_in(driver.start_time, scenario.start as f32),
+                start_speed: driver.start_speed,
+                class: driver.service_class,
+                electric,
+                performance,
+            };
+            let (seconds, speed) = dispatcher::out_after(&service, waiting.stock.length());
+            service.start += seconds;
+            service.start_speed = speed;
+            waiting.due = Some((service, portal.clone()));
+        }
         train.traffic.dispatcher = dispatcher;
         train.traffic.wait = 0.0;
     }
@@ -135,10 +170,12 @@ impl Train {
     /// sets the points there.
     pub(super) fn direct(&mut self, seconds: f64) {
         self.traffic.wait -= seconds;
-        if self.traffic.wait > 0.0 || self.traffic.dispatcher.is_empty() {
+        let idle = self.traffic.dispatcher.is_empty() && self.traffic.waiting.is_empty();
+        if self.traffic.wait > 0.0 || idle {
             return;
         }
         self.traffic.wait = EVERY;
+        self.come_out();
         let seen = self.others.iter().map(|stock| Seen {
             number: stock.number,
             ends: stock.ends,
