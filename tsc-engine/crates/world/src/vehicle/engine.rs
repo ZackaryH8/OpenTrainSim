@@ -124,6 +124,14 @@ impl EngineSimBlueprint {
                     .unwrap_or(0.0),
                 fuel: read_fuel_use(system),
                 max_current: system.find_f32("MaxCurrent").unwrap_or_default(),
+                current_limit: match system.flag("HasThyristorControl") {
+                    true => String::new(),
+                    false => system
+                        .find("TractiveEffortVThrottle")
+                        .and_then(|container| container.find_text("CsvFile"))
+                        .unwrap_or_default()
+                        .to_owned(),
+                },
                 power_units: system.objects("PowerUnit").map(read_power_unit).collect(),
                 air_system: system
                     .find("AirSystem")

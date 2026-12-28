@@ -587,6 +587,7 @@ impl Drive {
         self.apply_hand_brakes();
         self.apply_brake_failures();
         let levers = Controls::read(&self.controls());
+        let throttle = levers.throttle.clamp(0.0, 1.0);
         let moved = match &self.bogie_slopes {
             Some(slopes) => self.consist.advance_by_bogie(seconds, levers, slopes),
             None => self.consist.advance(seconds, levers, slope),
@@ -598,6 +599,7 @@ impl Drive {
             moved
         };
         self.show_brake_gauges();
+        self.show_speed_gauges(throttle);
         if seconds > 0.0 {
             let others = self.others.iter_mut().filter(|other| other.awake);
             others.for_each(|other| other.show_gauges(seconds as f32));

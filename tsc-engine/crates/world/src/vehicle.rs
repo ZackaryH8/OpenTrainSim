@@ -546,6 +546,9 @@ pub struct EngineSimBlueprint {
     pub fuel: FuelUse,
     /// `MaxCurrent`, amperes.
     pub max_current: f32,
+    /// `TractiveEffortVThrottle`, kN against percent throttle, where it holds down the current
+    /// shown (no `HasThyristorControl`); empty for none. Same form as a traction curve.
+    pub current_limit: String,
     pub power_units: Vec<PowerUnit>,
     pub air_system: Option<AirSystemBlueprint>,
     /// The engine simulation's Lua script, same form as [`VehicleBlueprint::script`].

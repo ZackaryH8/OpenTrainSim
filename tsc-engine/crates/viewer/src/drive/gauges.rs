@@ -1,7 +1,9 @@
-//! The gauges of engines the computer drives. Nothing simulates them, so what their sounds and
-//! scripts go by is worked out from how the train moves (spec: `ai-traffic.md`, "What its engines show").
+//! The speed and engine gauges the game writes into controls, which cab dials, sounds and scripts
+//! read: the driven vehicle's, and those of engines the computer drives. Nothing simulates the
+//! latter, so theirs are worked out from how the train moves (spec: `ai-traffic.md`, "What its
+//! engines show").
 
-use physics::{Car, Consist};
+use physics::{Car, Consist, Curve, KILONEWTONS_PER_POUND_FORCE};
 use world::PowerUnit;
 
 use super::*;
@@ -11,7 +13,22 @@ use super::*;
 pub(super) struct Dials {
     /// Amperes at full force.
     pub max_current: f32,
+    /// kN against percent throttle: what the current shown is held to. Empty for none.
+    pub current_limit: Curve,
     pub units: Vec<PowerUnit>,
+}
+
+impl Dials {
+    /// The current of an engine of `max_force` (thousands of pounds-force) giving `effort` of it at
+    /// `throttle` (spec: `physics.md`, electric rule 6).
+    fn current(&self, effort: f32, throttle: f32, max_force: f32) -> f32 {
+        let mut part = effort.abs();
+        let max = KILONEWTONS_PER_POUND_FORCE * 1000.0 * max_force;
+        if !self.current_limit.is_empty() && max > 0.0 {
+            part = part.min(self.current_limit.at(100.0 * throttle).abs() / max);
+        }
+        self.max_current * part
+    }
 }
 
 /// How a train without the player moves, and what it is made of.
@@ -62,6 +79,43 @@ fn turn(rpm: f32, unit: &PowerUnit, effort: f32, speed: f32, seconds: f32) -> f3
     // The game takes this step twice a frame.
     let step = 2.0 * unit.rpm_rate.max(0.0) * seconds;
     rpm + (target - rpm).clamp(-step, step)
+}
+
+impl Drive {
+    /// Writes how fast each engine of the player's train goes and the current it draws. The game
+    /// does this for every engine, every tick (`cEngineSimLocoBase::update` runs the controller,
+    /// IDA 0x180c41410): cab dials, sounds and scripts of each car read their own.
+    pub(super) fn show_speed_gauges(&mut self, throttle: f32) {
+        let effort = self.consist.effort();
+        let acceleration = self.consist.acceleration() as f32;
+        for (index, (unit, car)) in self.fleet.iter().zip(&self.consist.cars).enumerate() {
+            let max_force = match &car.engine {
+                Some(Engine::Electric(it)) => Some(it.max_force),
+                Some(Engine::Diesel(it)) => Some(it.max_force),
+                Some(Engine::Geared(it)) => Some(it.max_force),
+                None => None,
+            };
+            // A driving trailer pulls nothing, and its cab still has a speedometer.
+            if max_force.is_none() && index != self.driver {
+                continue;
+            }
+            let speed = self.consist.car_speed(index).abs() as f32;
+            let dials = &unit.opened.dials;
+            let effort = if car.powered { effort } else { 0.0 };
+            let current = max_force
+                .filter(|_| dials.max_current != 0.0)
+                .map(|max| dials.current(effort, throttle, max));
+            let mut object = unit.object.borrow_mut();
+            let controls = &mut object.controls;
+            controls.apply("Speedometer", speed);
+            controls.apply("SpeedometerMPH", speed * 2.236_936);
+            controls.apply("SpeedometerKPH", speed * 3.6);
+            controls.apply("Accelerometer", acceleration);
+            if let Some(current) = current {
+                controls.apply("Ammeter", current);
+            }
+        }
+    }
 }
 
 impl Other {
@@ -141,5 +195,20 @@ mod tests {
             ..unit
         };
         assert_eq!(turn(100.0, &late, 1.0, 5.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn the_throttle_curve_holds_down_the_current_shown() {
+        let mut dials = Dials {
+            max_current: 1000.0,
+            ..Dials::default()
+        };
+        // 10 000 lbf is 44.48 kN, so half of it is 22.24.
+        let max_force = 10.0;
+        assert_eq!(dials.current(-0.8, 1.0, max_force), 800.0);
+        dials.current_limit = Curve::new(vec![[0.0, 0.0], [100.0, 22.241_108]]);
+        assert!((dials.current(0.8, 1.0, max_force) - 500.0).abs() < 0.01);
+        assert!((dials.current(0.8, 0.5, max_force) - 250.0).abs() < 0.01);
+        assert!((dials.current(0.1, 1.0, max_force) - 100.0).abs() < 0.01);
     }
 }

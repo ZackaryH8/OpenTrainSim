@@ -273,6 +273,7 @@ pub(super) fn open_car(
         stores.fuel = simulation.fuel;
         dials = Dials {
             max_current: simulation.max_current,
+            current_limit: curve(&simulation.current_limit)?,
             units: simulation.power_units.clone(),
         };
         if let Some(percent) = simulation.brake_percent {

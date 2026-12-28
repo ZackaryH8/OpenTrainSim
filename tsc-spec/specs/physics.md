@@ -43,7 +43,11 @@ numbers behave while moving and at rest, and what slows the train down.
    vehicle's maximum, where the maximum is stored in pounds-force and converted with
    1 lbf = 4.4482216 N (*static*). It has the vehicle's sign, like speed, and is 0 when coasting
    or braking. See Traction.
-6. **Speedometer**: `SpeedometerMPH` follows `|speed| · 2.23694`.
+6. **Speedometer**: the game writes `Speedometer` = `|speed|` (m/s), `SpeedometerMPH` = `|speed| · 2.23694`,
+   `SpeedometerKPH` = `|speed| · 3.6`, `Accelerometer` (the consist's acceleration) and then the engine's own
+   dials (`Ammeter`; diesels `RpmDial`, `RpmDial2`, ...) into **every** engine of the train each tick, from that
+   engine's own speed (*static*: `cEngineSimLocoBase::update` runs the engine's controller first thing).
+   Scripts do not have to: the Just Trains S stock reads them, for its sounds and speed screen.
 7. **A stopped train does not reach zero.** See Edge cases.
 
 ## Traction: electric vehicles
@@ -317,6 +321,9 @@ Build and address rules: CLAUDE.md, "Spec content rules".
 | Adhesion | `physAdhesion_limitForce`, `physAdhesion_getMu` | `0x180b80f70`, `0x180b81160` | limit, slip and recovery; friction by weather |
 | Force to acceleration | `cRailVehicle_GetTotalMass`, `cRailVehicle_GetBlueprintMass` | `0x180c0c850`, `0x180c10e00` | mass with and without cargo |
 | Force to acceleration | `physVehicle_splitMass`, `physCar_refreshMass` | `0x180b79020`, `0x180b7ccb0` | split between body and bogies; update when the mass changes |
+| Speedometer | `cEngineSimLocoBase::update` -> `0x180be85d0` | `0x180beb730` | runs `handleSimController` for each engine |
+| Speedometer | controller dial pass | `0x180c41410` | writes the speed and accelerometer controls, then `setDialValues` |
+| Speedometer | `cEngineSimDieselOrElectricBase::setDialValues` | `0x180bfccd0` | `Ammeter` from the motor current |
 | Diesel traction | `cEngineSimDieselElectric::calcTractiveForce` | `0x180c01190` | `min(P/\|v\|, curve)`, 0 under 1 kW |
 | Diesel traction | `cEngineSimDieselOrElectricBase::limitAndRampForce` | `0x180bfc770` | thyristor/throttle clamp, ramp by `TimeToGetToMaxForce` |
 | Diesel traction | `cDieselPowerUnit::vf1` | `0x180bfeed0` | RPM target and unit power (thyristor branch at blueprint +156) |
