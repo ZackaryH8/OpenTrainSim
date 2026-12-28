@@ -109,6 +109,8 @@ In both views the eye rides a small rigid body in the vehicle's physics (`cPhysi
 * The camera takes the body's whole pose (interpolated between physics steps), so it tilts, including roll, as well as
   moves. The eye is that pose plus `viewpoint − cameraOffset` in its axes; the head's own yaw and pitch are applied
   inside it.
+* The body is in the same physics world as the vehicle, so both move on the same clock, and the pose is interpolated for
+  drawing. A head moved by the frame time over a vehicle moved in fixed steps is thrown about.
 * TrackIR, when present, adds its own rotation and offset on top.
 * `cRailVehicle::ApplyLateralSway` (a sideways wobble from 10 m/s) has no callers, so nothing in the game does it.
 

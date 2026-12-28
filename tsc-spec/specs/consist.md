@@ -65,7 +65,7 @@ network, because the engine has to choose between one follower per vehicle, per 
    bogies). Each frame the body pose is blended between the previous and current physics step: position by straight lerp,
    rotation by shortest-path quaternion slerp, fraction = how far the frame is into the next fixed step. Bogie poses are not blended.
    - Body: `cRailVehicle::SetPoseFromPhysics` places the model at the physics pose moved back by two body offsets
-     (vehicle +240 along forward, +244 along up; where these come from is not traced).
+     (`CollisionCentreX` along forward, `CollisionCentreY` along up: the body's own origin is the middle of its box).
    - Bogie: `cBogey::SetPoseFromPhysics` yaws the bogie's `Geometry` node by the signed angle between the body's forward and
      the bogie's physics forward, only if it exceeds 0.005 rad.
    - Wheel supports: `cPhysicalConsist::SetWheelSupportFromTrack` puts each axle's kinematic support at that axle's own track
@@ -114,6 +114,46 @@ network, because the engine has to choose between one follower per vehicle, per 
     (`BackPivotX − FrontPivotX` along the track from it). So the two vehicle followers are the **coupling pivots**. A bogie's follower
     is at its `BogeyPivotX`, an axle's at the bogie plus `HorizontalOffset`. In the physics consist the end followers afterwards
     move by the distance the first and last axle followers have moved.
+
+## Suspension
+
+*Static (IDA, 2026-12-28).* Nothing traced. Units: tonnes, metres, seconds. World: PhysX 2, gravity −9.81, fixed step
+1/60 s, scene parameter `NX_ADAPTIVE_FORCE` 0, skin width left at the SDK's default (0.025).
+
+**Bodies.** (i) One kinematic actor per axle: the support, two boxes 1 × 0.4 × 1 m as rails (inner faces
+`WheelGauge/2 − 0.01` either side, tops 0.035 above the track, tilted ±0.001 rad), put at the axle's follower each step
+(rules 8, 10, jolts). (ii) One actor per bogie, with four spheres per axle: two of radius `WheelRadius` on the rails,
+two of radius 0.2 as flanges. Its origin is `1.5·WheelRadius` above the track. Material: no friction, no restitution.
+So a bogie just sits on its supports, 0.01 above the track, held tight both ways. (iii) One actor per car.
+
+| Car actor | Value |
+|---|---|
+| Origin | `CollisionCentreY` up, `CollisionCentreX` forward of the vehicle's origin |
+| Shapes | box `CollisionWidth` × `Height` × `Length`; two upright capsules (r 0.3, h 0.5) under its ends |
+| Mass | total mass − half the blueprint `Mass` (0 = 40); inertia from the shapes |
+| Centre of mass | `(4·EaseOfDerailment − 2)·CollisionHeight` above the origin (blueprint default 0.4375: ¼ of the height below) |
+| Damping | linear 0, angular 0.05; 7 solver iterations (bogie 4) |
+
+The bogies share the other half of the blueprint `Mass` in proportion to `axles · WheelRadius²`.
+
+**Joint** car–bogie (one per bogie, D6, acceleration spring, extrapolation 0.75): anchored at the bogie's
+`BogeyPivotX + PivotOffset.HorizontalOffset`, `PivotOffset.VerticalOffset` above the vehicle's origin (about rail height).
+
+| Freedom | Two or more bogies | One bogie |
+|---|---|---|
+| Vertical, sideways | locked | locked |
+| Along | soft limit 0.001 m | soft limit 0.001 m |
+| Roll | soft limit 0.0035 rad | soft limit 0.0035 rad |
+| Pitch | soft limit 0.0035 rad | locked |
+| Yaw | free (limit ±π) | locked |
+
+Every soft limit has spring `SuspensionStiffness` and damper `SuspensionDamping` (defaults 8e9, 6e7, as stock bogies
+say). A stiffness of 0 locks roll and pitch. Roll and pitch drives (and yaw) are velocity drives to 0 with force limit
+0.05: a little friction.
+
+**What it does.** The weight is some 2 m above the pivots, so it is an inverted pendulum: inside ±0.0035 rad (0.2°) of
+the bogies nothing holds it up, and it rests against one stop, the side gravity and the curve push it to, tipping over
+when that changes. That and the jolts moving the pivots are the body's motion; vertical movement is only the track's.
 
 ## Ride quality (the jolts)
 
@@ -285,6 +325,11 @@ Readers differ in which speed they take.
 | 9 | `cBogey::ApplyYawToNode` | 0x180C50400 | Node yaw. |
 | 9 | `cRailVehicle::CalculateWorldPosition` | 0x180C0F880 | Body pose from bogies. |
 | 9 | `cBogey::GetPivot` / `GetPivotOffset` | 0x180C4E4F0 / 0x180C4E510 | +8 / +224. |
+| Suspension | `physScene_create` / `physConsist_step` / `physWheel_update` | 0x180B668F0 / 0x180B6DBB0 / 0x180B74010 | world and material values; step |
+| Suspension | `ConsistCreateInfoBuilder::setupVehicleInfo` / `physVehicle_splitMass` | 0x180B78810 / 0x180B79020 | car values, masses |
+| Suspension | `ConsistCreateInfoBuilder::setupBogey` / `setupAxlePositions` / `setupBogeyJoint` | 0x180B77DB0 / 0x180B78230 / 0x180B78540 | bogie values, joint anchors and flags |
+| Suspension | `NxWagon::create` / `NxBogey::create` / `NxWagonWheel::vf6` / `NxWagonSphereWheel::vf7` | 0x180B7BDE0 / 0x180B74130 / 0x180B73A60 / 0x180B81560 | actors and shapes |
+| Suspension | `ConsistBuilder::buildJoints` | 0x180B7A9E0 | D6 frames (x up, y forward), limits, springs, drives |
 | 9 | `cPhysicsManager::vf21` / `vf22` | 0x180B5B1D0 / 0x180B5B1E0 | 0.01, 0.025. |
 | 1 | `cRailVehicle::setFollowersCount` | 0x180C13410 | Asserts the count is 2. |
 | 2 | `cConsist::SyncGeometriesToPhysicsConsist` | 0x180C305C0 | The pose array. |
@@ -324,17 +369,21 @@ Readers differ in which speed they take.
 | Speeds | `cAudioConsist::vf12` / `findClosestForWholeConsist` | 0x180D2CE40 / 0x180D2DD30 | nearest vehicle (object `+40`) |
 
 ## Engine notes
+**Suspension.** Bogies stand on their axles as rule 9 (they sit tight on the supports); the car's roll is solved alone
+(`physics`, `sway.rs`), driven by the pivots' sideways acceleration and the bogies' roll, and blended between steps.
+Left out: the 1 mm along, pitch play, the couplers' pull on the bodies, cargo in the friction.
+
 The engine has no rigid-body physics, so build E10 on rule 9 (the game's own non-physics path): put a track follower at each
 axle, at the vehicle's track distance plus `BogeyPivotX + HorizontalOffset` (flipped for a reversed vehicle), then derive
 bogie and body poses as rule 9 says. With rigid spacing this matches what PhysX settles to on track, except for suspension
-movement. Body roll comes from the front bogie's cant only.
+movement. Body roll: see "Suspension".
 
 **Coupling.** One speed and position per vehicle along the track is enough: give each coupling its pivot gap `x`, kept in `[Min, Max]`
 (inelastic, momentum kept), with an implicit spring and damper. The engine solves all speeds of the train together
 (`physics`, `consist/couplers.rs`; joining and cutting in `consist/joining.rs`). This is not how PhysX solves it; check it against a capture. Reuse the thresholds of rule 15 as they are.
 
 ## Open questions
-- Where the body offsets at vehicle +240 / +244 (rule 8) come from.
+- Suspension: capture body roll on straight, curved, canted and rough track, and at a standstill (which side does it rest?).
 - Coupling: how much the hard limits bounce or give in PhysX (the solver, not read).
 - Coupling: who sets the manager's coupling mode (`SetCouplingMode`, rule 17) is not read.
 - Capture to confirm: speeds just before and after coupling, and the pivot gap while pulling and pushing.
