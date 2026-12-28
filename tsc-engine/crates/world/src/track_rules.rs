@@ -20,6 +20,8 @@ pub struct TrackRules {
     pub line: LineType,
     /// `DefaultElectrification` is some kind of wire or rail.
     pub electrified: bool,
+    /// `DefaultRideQuality`'s `LineUnevenness`; 0 where not said.
+    pub ride_quality: f32,
     /// `DefaultSuperelevation`; none where not said.
     pub cant: Cant,
 }
@@ -74,6 +76,10 @@ impl TrackRules {
                 max: number("MaxCantAngleDegrees").to_radians(),
                 per_curvature: number("CurveToAnglePercent"),
             },
+            ride_quality: blueprint
+                .find("DefaultRideQuality")
+                .and_then(|value| value.find_f32("LineUnevenness"))
+                .unwrap_or(0.0),
             line: LineType::named(word("DefaultLineType", "LineType").unwrap_or_default()),
             electrified: word("DefaultElectrification", "Electrification")
                 .is_some_and(|kind| kind != "None"),
@@ -108,6 +114,9 @@ mod tests {
                 <MaxCantAngleDegrees d:type="sFloat32">6</MaxCantAngleDegrees>
                 <CurveToAnglePercent d:type="sFloat32">50</CurveToAnglePercent>
             </Network-iTrackNetworkSuperelevation-cPropertyValue></DefaultSuperelevation>
+            <DefaultRideQuality><Network-iTrackNetworkRideQuality-cPropertyValue>
+                <LineUnevenness d:type="sFloat32">7</LineUnevenness>
+            </Network-iTrackNetworkRideQuality-cPropertyValue></DefaultRideQuality>
             <SpeedUnitValue d:type="cDeltaString">MPH</SpeedUnitValue>
             <ManualJunctionEntity><iTrackRulesBlueprint-sPatternEntityDesc>
                 <TransitionTime d:type="sFloat32">2</TransitionTime>
@@ -122,6 +131,7 @@ mod tests {
         assert_eq!(
             rules,
             TrackRules {
+                ride_quality: 7.0,
                 cant: Cant {
                     max: 6.0_f32.to_radians(),
                     per_curvature: 50.0,

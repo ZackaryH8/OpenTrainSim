@@ -1,7 +1,18 @@
 //! Vehicles coupled together on the track: where each stands, and joining and cutting them.
 
+mod rumble;
+
 use super::*;
 use crate::drive::{Join, headlights};
+
+/// What makes a stretch of track uneven.
+#[derive(Clone, Copy)]
+pub(super) struct Unevenness<'a> {
+    pub properties: &'a Properties,
+    pub rules: &'a Rules,
+    /// The X and Z of the origin tile, which the noise is measured from.
+    pub origin: [f64; 2],
+}
 
 /// The track as vehicles stand on it.
 #[derive(Clone, Copy)]
@@ -234,7 +245,7 @@ impl Stock {
 
     /// Where a car stands and how far each of its bogies is turned: on its axles, or for one
     /// without bogies, on the track under its middle.
-    fn stand(&self, rails: Rails, car: &TrainCar) -> Option<Stood> {
+    fn stand(&self, rails: Rails, car: &TrainCar, rough: Option<Unevenness>) -> Option<Stood> {
         let ahead = if car.flipped { -1.0 } else { 1.0 };
         let bogies: Option<Vec<_>> = car
             .gear
@@ -247,10 +258,14 @@ impl Stock {
                     let behind = car.origin - ahead * (bogie.pivot + offset);
                     let (position, tangent) = self.on_track(rails, behind, car.flipped)?;
                     let under = self.back(rails, behind);
+                    let (knocked, jolt) = rough.map_or((DVec3::ZERO, 0.0), |rough| {
+                        let value = rumble::unevenness(rough.properties, rough.rules, &under);
+                        rumble::knock(position, rough.origin, value)
+                    });
                     Some(place::Axle {
-                        position,
+                        position: position + knocked,
                         tangent,
-                        cant: lean(rails, &under, car.flipped),
+                        cant: lean(rails, &under, car.flipped) + jolt,
                     })
                 })?;
                 Some((bogie, frame))
@@ -285,7 +300,16 @@ impl Stock {
     /// Works out where every car stands, and turns the bogies of their models. A car that
     /// cannot be placed stays where it was.
     pub fn place_cars(&mut self, rails: Rails, models: &[GpuModel]) {
-        let stands: Vec<_> = self.cars.iter().map(|car| self.stand(rails, car)).collect();
+        self.place_cars_on(rails, models, None);
+    }
+
+    /// As [`Self::place_cars`], with the cars knocked about by uneven track.
+    pub fn place_cars_on(&mut self, rails: Rails, models: &[GpuModel], rough: Option<Unevenness>) {
+        let stands: Vec<_> = self
+            .cars
+            .iter()
+            .map(|car| self.stand(rails, car, rough))
+            .collect();
         for (car, stand) in self.cars.iter_mut().zip(stands) {
             let Some(Stood {
                 place,

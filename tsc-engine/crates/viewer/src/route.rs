@@ -199,7 +199,7 @@ pub struct RouteView {
     distance: f64,
     /// Where the camera was when the wanted tiles were last chosen.
     chosen_at: Option<Tile>,
-    /// Where positions given to scripts are measured from.
+    /// Where positions given to scripts, and the track's unevenness, are measured from.
     origin: world::NearOrigin,
     train: Option<Train>,
     /// The vehicle the camera is inside, and whether in its cab.
@@ -383,6 +383,8 @@ struct Train {
     speed: f64,
     /// The speed limits where the track has none laid on it.
     rules: Rules,
+    /// The origin tile as the camera last left it.
+    origin: world::NearOrigin,
     signs: Signs,
     /// The route shows kilometres.
     metric: bool,
@@ -976,6 +978,7 @@ impl RouteView {
         self.wake_trains(camera.position, wait);
         self.origin.follow([camera.position.x, camera.position.z]);
         if let Some(train) = &mut self.train {
+            train.origin = self.origin;
             if let Some(signals) = &mut train.signals {
                 signals.set_origin(self.origin);
             }

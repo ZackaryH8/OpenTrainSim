@@ -6,8 +6,8 @@ use crate::view::View;
 /// The side of a tile in metres.
 pub const TILE_SIZE: f32 = 1024.0;
 
-/// The tile that positions given to scripts are measured from: the camera's, or one it has just
-/// left (spec: `lua-api/getNearPosition.md`).
+/// The tile that positions given to scripts, and the noise of the track's unevenness, are measured
+/// from: the camera's, or one it has just left (specs: `lua-api/getNearPosition.md`, `consist.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NearOrigin([i32; 2]);
 

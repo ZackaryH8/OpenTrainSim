@@ -115,6 +115,25 @@ network, because the engine has to choose between one follower per vehicle, per 
     is at its `BogeyPivotX`, an axle's at the bogie plus `HorizontalOffset`. In the physics consist the end followers afterwards
     move by the distance the first and last axle followers have moved.
 
+## Ride quality (the jolts)
+
+*Static (IDA, 2026-12-28).* Only the physics path has it: `cPhysicalConsist::SetWheelSupportFromTrack` moves each axle's
+support by a bump before the wheels act on it, so it reaches the body, the cab and the head.
+
+* Strength `q` = `LineUnevenness` of the ribbon's `RideQuality` property at the axle (`cTrackRibbon::vf80` 0x180AFD080),
+  else `DefaultRideQuality` of the track rules at the ribbon's start (`sub_180AFD240`), else 0 (blueprint constructor).
+* `q ≤ 0.01`: nothing. Else `b = N(0.06·x, 0.06·z)·q / 4000`, with `x`, `z` the track position relative to the floating
+  origin tile (so the phase changes with the origin). That is `g_FarOriginTile` (0x18171cdd0): after each frame
+  `cGraphicsEngine::vf24` hands the active camera to `sub_18090A690`, which takes the camera's tile once the camera is
+  nearer to that tile's corner than to the current origin's. Other writers only save and restore it. The table
+  repeats every 256 cells (4267 m), which is no multiple of a tile.
+* The support moves `2.5·b` metres along **world** X and takes `−0.6·b` radians of roll about the follower's forward,
+  turning the same way as the cant after rule 8's sign (it is not negated again): negative lowers the right side.
+  The cant itself: [track.md](track.md), "Banking".
+* `N` (`sub_181107640`) is 2D Perlin noise: fade `6t⁵ − 15t⁴ + 10t³`, gradients the four diagonals (hash bit 1 negates
+  x, bit 0 negates y). Its table (`sub_181107550`, seed 0) is `s ← s·0x19660D + 0x3C6EF35F`, entry `(s >> 4) & 255`,
+  256 entries.
+
 ## Coupling
 
 *Static (IDA, 2026-12-25). Field names from the blueprint; values from the stock files.*

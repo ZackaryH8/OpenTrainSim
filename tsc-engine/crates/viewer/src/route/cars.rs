@@ -1,6 +1,6 @@
 //! Where the cars, couplers and lamps of all the trains are, for drawing and for the cameras.
 
-use super::stock::Rails;
+use super::stock::{Rails, Unevenness};
 use super::*;
 
 impl Train {
@@ -110,7 +110,12 @@ impl Train {
             graph: &self.graph,
             shapes: &self.shapes,
         };
-        self.stock.place_cars(rails, &self.models);
+        let rough = Unevenness {
+            properties: &self.properties,
+            rules: &self.rules,
+            origin: self.origin.metres(),
+        };
+        self.stock.place_cars_on(rails, &self.models, Some(rough));
     }
 
     /// Adds the lights of the cars that are on.
