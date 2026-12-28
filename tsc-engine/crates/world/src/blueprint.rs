@@ -240,6 +240,20 @@ impl ObjectBlueprint {
         })
     }
 
+    /// The children the game makes, numbered as `StaticChildrenMatrix` has them: none of a
+    /// blueprint that is not installed (`installed`), nor of the object's own, `own`
+    /// (IDA `cEntityContainer::vf8` 0x1806f2d00).
+    pub fn made_children<'a>(
+        &'a self,
+        own: &'a BlueprintId,
+        installed: impl Fn(&BlueprintId) -> bool + 'a,
+    ) -> impl Iterator<Item = (usize, &'a Child)> {
+        self.children
+            .iter()
+            .filter(move |child| child.blueprint != *own && installed(&child.blueprint))
+            .enumerate()
+    }
+
     /// Whether the object only shows in the editor. The model of a sound, light or particle
     /// emitter is the marker the editor shows for it.
     pub fn is_editor_only(&self) -> bool {
@@ -438,6 +452,28 @@ pub fn read_sound_blueprint(bytes: &[u8]) -> Result<Option<SoundBlueprint>, Erro
 mod tests {
     use super::*;
     use crate::testing::floats;
+
+    #[test]
+    fn only_children_the_game_makes_are_numbered() {
+        let id = |path: &str| BlueprintId {
+            path: path.to_owned(),
+            ..BlueprintId::default()
+        };
+        let object = ObjectBlueprint {
+            children: ["own", "missing", "lamp", "horn"]
+                .map(|path| Child {
+                    name: path.to_owned(),
+                    blueprint: id(path),
+                    matrix: [0.0; 16],
+                })
+                .into(),
+            ..ObjectBlueprint::default()
+        };
+        let own = id("own");
+        let made = object.made_children(&own, |id| id.path != "missing");
+        let made: Vec<_> = made.map(|(at, child)| (at, &*child.name)).collect();
+        assert_eq!(made, [(0, "lamp"), (1, "horn")]);
+    }
 
     #[test]
     fn parts_are_found_whatever_their_fields_are_called() {
