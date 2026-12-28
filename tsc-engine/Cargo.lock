@@ -2667,6 +2667,7 @@ name = "script"
 version = "0.1.0"
 dependencies = [
  "animation",
+ "assets",
  "controls",
  "lua",
  "saves",

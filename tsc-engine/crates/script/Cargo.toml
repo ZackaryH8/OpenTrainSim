@@ -13,3 +13,6 @@ saves = { version = "0.1.0", path = "../saves" }
 lua = { path = "../lua" }
 controls = { path = "../controls" }
 animation = { path = "../animation" }
+
+[dev-dependencies]
+assets = { path = "../assets" }

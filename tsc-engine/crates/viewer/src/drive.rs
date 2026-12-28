@@ -1,14 +1,14 @@
 //! A player's hands on a train: the levers, and the physics that answers them.
 //!
 //! This file holds the `Drive` type and what ties the parts together. The children: `vehicle` builds
-//! the cars from blueprints, `input` turns keys and the mouse into control changes, `brakes` runs the
-//! brake system and AWS, `cargo` the freight and fuel, `doors` the passenger doors, and `report` what
-//! the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
+//! the cars from blueprints, `children` finds what they hold, `input` turns keys and the mouse into
+//! control changes, `brakes` runs the brake system and AWS, `cargo` the freight and fuel, `doors` the
+//! passenger doors, and `report` what the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
 //! watches how well it is driven. `unit` is one vehicle's scripted half, `trains` the trains
 //! the player does not drive and `gauges` what their engines show, and `hearing` what the camera hears.
 
 use std::cell::{Ref, RefCell, RefMut};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use assets::Library;
 use controls::ControlSet;
-use glam::{Mat3, Vec3};
+use glam::{DVec3, Mat3, Vec3};
 use physics::{Car, Consist, Controls, Coupler, Curve, Diesel, Electric, Engine, Resistance};
 use script::{
     Callback, Message, RestrictiveSignal, ScenarioState, ScriptHost, ScriptKind, SignalsNear,
@@ -25,7 +25,7 @@ use script::{
 use signalling::{PlacedSound, Restrictive};
 use winit::keyboard::KeyCode;
 use world::{
-    Action, CabCamera, EngineSimBlueprint, Guid, InputMapper, Modifiers, Traction,
+    Action, CabCamera, EngineSimBlueprint, Guid, InputMapper, Modifiers, NearOrigin, Traction,
     VehicleBlueprint, read_curve,
 };
 
@@ -39,6 +39,7 @@ use crate::placed_sound::Cycle;
 
 mod brakes;
 mod cargo;
+mod children;
 mod conduct;
 mod doors;
 mod gauges;
@@ -53,6 +54,8 @@ mod unit;
 mod vehicle;
 use brakes::*;
 use cargo::*;
+pub(crate) use children::cab_children;
+use children::{Children, children_of};
 pub use conduct::Around;
 use conduct::{Cause, Conduct};
 use gauges::Dials;
@@ -60,8 +63,8 @@ use saving::objects;
 use trains::Other;
 pub use trains::{Join, cutting_order};
 use unit::*;
+pub(crate) use vehicle::in_assets;
 use vehicle::*;
-pub(crate) use vehicle::{cab_children, in_assets};
 
 const DOORS: [&str; 2] = ["DoorsOpenCloseRight", "DoorsOpenCloseLeft"];
 
@@ -147,6 +150,8 @@ pub struct Drive {
     consist: Consist,
     /// The driven vehicle: its levers, and what its scripts see and set.
     vehicle: Rc<RefCell<VehicleObject>>,
+    /// Where positions given to scripts are measured from.
+    origin: NearOrigin,
     /// Every vehicle's scripted half, front to back.
     fleet: Vec<Unit>,
     /// The trains nobody drives.
@@ -414,6 +419,7 @@ impl Drive {
             derailed: false,
             couple_any: false,
             vehicle,
+            origin: NearOrigin::default(),
             fleet,
             host,
             scripted,
@@ -478,13 +484,8 @@ impl Drive {
 
     /// Updates a vehicle's world position, for script calls such as `getNearPosition` and for
     /// its sounds, and which way its axes point.
-    pub fn set_place(
-        &mut self,
-        train: Option<usize>,
-        vehicle: usize,
-        position: [f32; 3],
-        axes: Mat3,
-    ) {
+    pub fn set_place(&mut self, train: Option<usize>, vehicle: usize, position: DVec3, axes: Mat3) {
+        let origin = self.origin.metres();
         let units = match train {
             None => &mut self.fleet,
             Some(other) => match self.others.get_mut(other) {
@@ -494,8 +495,16 @@ impl Drive {
         };
         if let Some(unit) = units.get_mut(vehicle) {
             unit.axes = axes;
-            unit.object.borrow_mut().position = position;
+            let mut object = unit.object.borrow_mut();
+            object.position = position.into();
+            object.axes = axes.to_cols_array_2d();
+            object.origin = origin;
         }
+    }
+
+    /// Where positions given to scripts are measured from, from the next [`set_place`](Self::set_place).
+    pub fn set_origin(&mut self, origin: NearOrigin) {
+        self.origin = origin;
     }
 
     /// What `GetConsistType` answers in the scripts of a train: its driver's `ServiceClass`.

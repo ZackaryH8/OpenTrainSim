@@ -16,7 +16,7 @@ impl Unit {
     fn tiles_from(&self, camera: &render::Camera) -> f64 {
         let [x, _, z] = self.object.borrow().position;
         let eye = camera.position;
-        tiles_apart([x.into(), z.into()], [eye.x, eye.z])
+        tiles_apart([x, z], [eye.x, eye.z])
     }
 }
 
@@ -202,7 +202,7 @@ mod tests {
             };
             drive.carry(0, motion);
             for car in 0..drive.others[0].fleet.len() {
-                let place = [4.0, 0.0, x - 20.0 * car as f32];
+                let place = DVec3::new(4.0, 0.0, f64::from(x) - 20.0 * car as f64);
                 drive.set_place(Some(0), car, place, Mat3::IDENTITY);
             }
             drive.listen(&camera(9.0), None);

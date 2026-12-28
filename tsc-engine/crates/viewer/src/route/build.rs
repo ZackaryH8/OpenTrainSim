@@ -332,18 +332,11 @@ impl TrainCar {
             if text_model.plain {
                 continue;
             }
-            let text = texts
-                .get(&(text_model.name.clone(), 0))
-                .or_else(|| {
-                    texts.iter().find_map(|((name, set), text)| {
-                        (*set == 0 && name.eq_ignore_ascii_case(&text_model.name)).then_some(text)
-                    })
+            let text = texts.get(&(text_model.name.clone(), 0)).or_else(|| {
+                texts.iter().find_map(|((name, set), text)| {
+                    (*set == 0 && name.eq_ignore_ascii_case(&text_model.name)).then_some(text)
                 })
-                .or_else(|| {
-                    (text_model.name.eq_ignore_ascii_case("ExtNumbers"))
-                        .then(|| texts.get(&("ExtNumbers-new".to_owned(), 0)))
-                        .flatten()
-                });
+            });
             let Some(text) = text else {
                 continue;
             };

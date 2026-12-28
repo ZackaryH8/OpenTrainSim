@@ -199,6 +199,8 @@ pub struct RouteView {
     distance: f64,
     /// Where the camera was when the wanted tiles were last chosen.
     chosen_at: Option<Tile>,
+    /// Where positions given to scripts are measured from.
+    origin: world::NearOrigin,
     train: Option<Train>,
     /// The vehicle the camera is inside, and whether in its cab.
     inside: Option<(usize, bool)>,
@@ -593,6 +595,7 @@ impl RouteView {
             source,
             distance,
             chosen_at: None,
+            origin: world::NearOrigin::default(),
             train,
             inside: None,
             midnight_offset: 12.0 * 3600.0,
@@ -971,6 +974,12 @@ impl RouteView {
     /// Loads what the camera needs. With `wait`, only returns when all of it is there.
     pub fn update(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
         self.wake_trains(camera.position, wait);
+        self.origin.follow([camera.position.x, camera.position.z]);
+        if let Some(train) = &mut self.train {
+            if let Some(drive) = &mut train.drive {
+                drive.set_origin(self.origin);
+            }
+        }
         let here = tile_at(camera.position);
         let mut scenery_changed = false;
         if self.chosen_at != Some(here) {

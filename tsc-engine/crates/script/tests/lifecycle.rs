@@ -3,10 +3,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use controls::{ControlSet, Difficulty, Lever, Notches, Setting};
 use script::{
-    Object, ObjectRef, ScenarioState, ScriptHost, ScriptKind, TrackProfile, Value, VehicleObject,
+    Child, ChildKind, Object, ObjectRef, ScenarioState, ScriptHost, ScriptKind, TrackProfile,
+    Value, VehicleObject,
 };
 
 fn lever(speed: f32) -> Lever {
@@ -756,34 +758,137 @@ end
     assert_eq!([get("first"), get("second"), get("ended")], [1.0, 0.0, 0.0]);
 }
 
-#[test]
-fn only_a_child_that_exists_has_a_position() {
-    let v = vehicle();
-    v.borrow_mut().child_names = Some(["extnumbers-new".to_owned()].into());
-    let answers = |child: &str| {
-        let result = obj(&v).borrow_mut().call(child, "getNearPosition", &[]);
-        result.and_then(Result::ok).map_or(0, |values| values.len())
-    };
-    assert_eq!(answers("ExtNumbers-new"), 3);
-    assert_eq!(answers("ExtNumbers"), 0);
-    assert_eq!(answers("*"), 3);
+fn child(name: &str, kind: ChildKind, depth: usize, place: [f32; 3]) -> Child {
+    Child {
+        name: name.to_owned(),
+        kind,
+        depth,
+        place,
+    }
+}
+
+/// What `function` on `target` returns. `None` if nothing answers.
+fn ask(
+    v: &Rc<RefCell<VehicleObject>>,
+    target: &str,
+    function: &str,
+    args: &[f32],
+) -> Option<Vec<f32>> {
+    let args: Vec<_> = args.iter().copied().map(lua::Value::Num).collect();
+    let result = obj(v).borrow_mut().call(target, function, &args)?;
+    Some(result.ok()?.iter().filter_map(lua::Value::to_num).collect())
 }
 
 #[test]
-fn calls_to_a_child_with_its_own_model_stay_on_it() {
-    use script::Object;
-    let vehicle = vehicle();
-    let mut object = vehicle.borrow_mut();
-    object
-        .parts
-        .insert("cabchild".into(), script::ModelPart::default());
+fn a_child_gives_its_own_place_from_the_tile_the_camera_is_at() {
+    let v = vehicle();
+    {
+        let mut v = v.borrow_mut();
+        v.children = Some([child("Driver", ChildKind::Model, 0, [1.0, 2.0, 8.0])].into());
+        v.position = [2058.0, 50.0, 1034.0];
+        // It faces along X: its right is towards -Z.
+        v.axes = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
+        v.origin = [2048.0, 1024.0];
+    }
+    let place = |target: &str| ask(&v, target, "getNearPosition", &[]);
+    assert_eq!(place(""), Some(vec![10.0, 50.0, 10.0]));
+    // The vehicle is the first to answer.
+    assert_eq!(place("*"), Some(vec![10.0, 50.0, 10.0]));
+    assert_eq!(place("Driver"), Some(vec![18.0, 52.0, 9.0]));
+    // Names count letter case.
+    assert_eq!(place("driver"), None);
+    assert_eq!(place("Fireman"), None);
+}
+
+#[test]
+fn a_call_goes_to_the_first_child_that_has_the_function() {
+    let v = vehicle();
+    v.borrow_mut().children = Some(
+        [
+            child("Front", ChildKind::Model, 0, [0.0; 3]),
+            child("Front", ChildKind::Light, 1, [0.0; 3]),
+            child("Smoke", ChildKind::Emitter, 0, [0.0; 3]),
+            child("Steam", ChildKind::Emitter, 0, [0.0; 3]),
+        ]
+        .into(),
+    );
+    assert!(ask(&v, "Front", "Activate", &[1.0]).is_some());
+    assert!(ask(&v, "*", "SetEmitterRate", &[0.5]).is_some());
+    assert_eq!(ask(&v, "Steam", "Activate", &[1.0]), None);
+    assert_eq!(ask(&v, "smoke", "SetEmitterRate", &[1.0]), None);
+    let v = v.borrow();
+    assert_eq!(v.lights["Front"].active, Some(true));
+    assert_eq!(v.lights.len(), 1);
+    assert_eq!(v.emitters["Smoke"].rate, 0.5);
+    assert_eq!(v.emitters.len(), 1);
+}
+
+#[test]
+fn an_animation_is_moved_on_the_first_that_has_it() {
+    let v = vehicle();
+    let clip = |name: &str| {
+        Arc::new(assets::Animation {
+            name: name.to_owned(),
+            duration: 2.0,
+            tracks: Vec::new(),
+        })
+    };
+    {
+        let mut v = v.borrow_mut();
+        v.children = Some(
+            [
+                child("Doors", ChildKind::Model, 0, [0.0; 3]),
+                child("Vents", ChildKind::Model, 0, [0.0; 3]),
+            ]
+            .into(),
+        );
+        v.clips.add("wipers", clip("wipers"));
+        let vents = v.parts.entry("vents".into()).or_default();
+        vents.clips.add("back", clip("back"));
+    }
+    let add = |target: &str, name: &str| {
+        let args = [Value::str(name), Value::Num(3.0)];
+        let result = obj(&v).borrow_mut().call(target, "AddTime", &args);
+        result.map(|values| values.unwrap()[0].to_num().unwrap())
+    };
+    // What does not fit in the animation is returned.
+    assert_eq!(add("*", "back"), Some(1.0));
+    assert_eq!(v.borrow().parts["vents"].clips.time("back"), Some(2.0));
+    assert_eq!(add("Doors", "back"), None);
+    assert_eq!(add("", "back"), None);
+    assert_eq!(add("", "wipers"), Some(1.0));
+}
+
+#[test]
+fn what_a_child_is_told_stays_on_it() {
+    let v = vehicle();
+    v.borrow_mut().children = Some(
+        [
+            child("CabChild", ChildKind::Model, 0, [0.0; 3]),
+            child("Dial", ChildKind::Model, 1, [0.0; 3]),
+            child("Lights", ChildKind::Model, 0, [0.0; 3]),
+        ]
+        .into(),
+    );
     let show = [Value::str("lamp"), Value::Num(0.0)];
-    object.call("CabChild", "ActivateNode", &show);
-    assert!(object.nodes.is_empty());
-    assert!(!object.parts["cabchild"].nodes["lamp"]);
-    // A child without a model of its own is still handled with the vehicle.
-    object.call("Other", "ActivateNode", &show);
-    assert!(!object.nodes["lamp"]);
+    let call = |target: &str| obj(&v).borrow_mut().call(target, "ActivateNode", &show);
+    assert!(call("CabChild").is_some());
+    assert!(call("Other").is_none());
+    assert!(v.borrow().nodes.is_empty());
+    assert!(!v.borrow().parts["cabchild"].nodes["lamp"]);
+    // Switched off with what is in it, and on again with the vehicle.
+    let off = |name: &str| v.borrow().parts[name].inactive;
+    ask(&v, "CabChild", "ActivateEntity", &[0.0]);
+    assert_eq!(["cabchild", "dial"].map(off), [true, true]);
+    assert!(
+        v.borrow()
+            .parts
+            .get("lights")
+            .is_none_or(|part| !part.inactive)
+    );
+    ask(&v, "", "ActivateEntity", &[0.0]);
+    ask(&v, "", "ActivateEntity", &[1.0]);
+    assert_eq!(["cabchild", "dial", "lights"].map(off), [false; 3]);
 }
 
 #[test]

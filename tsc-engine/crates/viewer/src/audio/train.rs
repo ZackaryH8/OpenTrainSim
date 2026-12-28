@@ -211,10 +211,7 @@ impl TrainSound {
     ) {
         let places: Vec<DVec3> = vehicles
             .iter()
-            .map(|(object, _)| {
-                let [x, y, z] = object.position;
-                DVec3::new(x.into(), y.into(), z.into())
-            })
+            .map(|(object, _)| object.position.into())
             .collect();
         let velocities: Vec<[f32; 3]> = self
             .cars

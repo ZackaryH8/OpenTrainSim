@@ -349,13 +349,9 @@ impl Stock {
             let Some(place) = car.place else { continue };
             let scripted = drive.and_then(|drive| drive.lights(train, index));
             for mount in &car.lamps {
-                // The light's own name first, then the children that hold it.
                 let state = scripted.as_ref().and_then(|lights| {
-                    mount.names.iter().rev().find_map(|name| {
-                        lights
-                            .iter()
-                            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                    })
+                    let name = mount.names.last()?;
+                    (lights.iter()).find(|(key, _)| key.eq_ignore_ascii_case(name))
                 });
                 let state = state.map(|(_, state)| state);
                 // Only the vehicle's own children are head and tail lights.

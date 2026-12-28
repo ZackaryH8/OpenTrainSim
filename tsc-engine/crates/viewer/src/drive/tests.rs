@@ -659,3 +659,37 @@ fn a_vacuum_brake_works_in_psi_with_the_rates_as_written() {
     assert!((valve.rates.application - 2.4558).abs() < 0.001);
     assert_eq!(valve.handle.control.full_service_drop, 10.0);
 }
+
+/// Needs the game's files.
+#[test]
+#[ignore = "needs the game's files"]
+fn a_156_headlight_has_a_place_of_its_own() {
+    let library = Arc::new(Library::new(assets()));
+    let path = format!(
+        "{}/AP/Class156Pack01/RailVehicles/Diesel/Liveries/SR_Salt/156_DMSA.bin",
+        assets()
+    );
+    let mut drive = Drive::open(&library, path.as_ref(), 0.0).unwrap();
+    let mut origin = NearOrigin::default();
+    origin.follow([5000.0, 3000.0]);
+    drive.set_origin(origin);
+    drive.set_place(None, 0, DVec3::new(5000.0, 50.0, 3000.0), Mat3::IDENTITY);
+    let place = |child: &str| {
+        let mut object = drive.vehicle.borrow_mut();
+        let answer = script::Object::call(&mut *object, child, "getNearPosition", &[]);
+        let place = answer?.ok()?;
+        Some(place.iter().filter_map(Value::to_num).collect::<Vec<_>>())
+    };
+    assert_eq!(place(""), Some(vec![904.0, 50.0, 952.0]));
+    // Its blueprint puts it at -0.93, 1.54, 11.26, and the driver's figure at the origin.
+    let light = place("HL_D").unwrap();
+    let expected = [903.071, 51.535, 963.256];
+    let near = light
+        .iter()
+        .zip(expected)
+        .all(|(a, b)| (a - b).abs() < 0.01);
+    assert!(near, "{light:?}");
+    assert_eq!(place("Driver"), place(""));
+    assert_eq!(place("hl_d"), None);
+    assert_eq!(place("No such child"), None);
+}

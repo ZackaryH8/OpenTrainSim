@@ -15,6 +15,9 @@ use crate::args::{b, flag, int, n, num, s, text};
 use crate::object::{Callback, Event, Object};
 use crate::track::{NextLimit, SignalsNear, TrackProfile};
 
+mod children;
+pub use children::{Child, ChildKind, Emitter, Light, ModelPart};
+
 /// What the simulation tells a vehicle's scripts. Set it every frame.
 #[derive(Clone, Debug, Default)]
 pub struct VehicleState {
@@ -97,53 +100,6 @@ fn search_range(a: &[Value]) -> (bool, f32, f32) {
     (backwards, min, max)
 }
 
-#[derive(Clone, Debug)]
-pub struct Emitter {
-    pub active: bool,
-    pub rate: f32,
-    pub colour: [f32; 4],
-    pub restarts: u32,
-    pub initial_velocity_multiplier: f32,
-}
-
-impl Default for Emitter {
-    fn default() -> Self {
-        Emitter {
-            active: false,
-            rate: 0.0,
-            colour: [1.0; 4],
-            restarts: 0,
-            initial_velocity_multiplier: 1.0,
-        }
-    }
-}
-
-/// What scripts have done to a light. A value they have not set is `None`, and the light's
-/// blueprint gives it.
-#[derive(Clone, Debug, Default)]
-pub struct Light {
-    /// What `Activate` last set.
-    pub active: Option<bool>,
-    /// `Activate` was called since this was last cleared.
-    pub written: bool,
-    pub colour: Option<[f32; 3]>,
-    pub range: Option<f32>,
-    pub umbra: Option<f32>,
-    pub penumbra: Option<f32>,
-}
-
-/// A child with a model of its own, such as a `CabChild`: what a script does to
-/// `Call("CabChild:...")` stays on it.
-#[derive(Default)]
-pub struct ModelPart {
-    /// Node visibility set by `ActivateNode`.
-    pub nodes: HashMap<String, bool>,
-    /// Its blueprint's animations.
-    pub clips: animation::Clips,
-    /// Switched off with `ActivateEntity`.
-    pub inactive: bool,
-}
-
 pub struct VehicleObject {
     pub controls: ControlSet,
     pub state: VehicleState,
@@ -168,10 +124,15 @@ pub struct VehicleObject {
     /// `SetPowerProportion(index, value)`.
     pub power_proportion: HashMap<i32, f32>,
     pub rv_number: String,
-    /// The names of the blueprint's children, in lower case. `None` if not known, and then
-    /// every name is taken to exist.
-    pub child_names: Option<HashSet<String>>,
-    pub position: [f32; 3],
+    /// What the vehicle holds, each child before what is in it. `None` if not known, and then
+    /// every name is taken to exist and to have the function called.
+    pub children: Option<Rc<[Child]>>,
+    /// Where its model's origin is, metres from the route's origin: X, height, Z.
+    pub position: [f64; 3],
+    /// Its right, up and forward.
+    pub axes: [[f32; 3]; 3],
+    /// The X and Z that positions given to scripts are measured from.
+    pub origin: [f64; 2],
     /// Controls a script has given a value other than 0 (`SetControlValue` /
     /// `SetControlTargetValue`), so the host can tell which levers a script drives.
     pub driven_by_script: HashSet<String>,
@@ -201,8 +162,10 @@ impl VehicleObject {
             failures: HashMap::new(),
             power_proportion: HashMap::new(),
             rv_number: String::new(),
-            child_names: None,
+            children: None,
             position: [0.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            origin: [0.0; 2],
             driven_by_script: HashSet::new(),
             sound_parameters: HashMap::new(),
             inactive: false,
@@ -239,16 +202,6 @@ impl VehicleObject {
     /// Whether the player may move this control right now.
     pub fn player_may_use(&self, name: &str) -> bool {
         !self.locked.contains(name)
-    }
-
-    fn children<'a, T>(map: &'a mut HashMap<String, T>, child: &str) -> Vec<&'a mut T>
-    where
-        T: Default,
-    {
-        if child == "*" {
-            return map.values_mut().collect();
-        }
-        vec![map.entry(child.to_string()).or_default()]
     }
 
     fn control(&self, a: &[Value]) -> Option<String> {
@@ -426,13 +379,10 @@ impl VehicleObject {
                 self.failures.insert(key, num(a, 2)?);
                 vec![]
             }
-            "getNearPosition" => vec![
-                n(self.position[0]),
-                n(self.position[1]),
-                n(self.position[2]),
-            ],
+            "getNearPosition" => self.near([0.0; 3]),
             "setNearPosition" => {
-                self.position = [num(a, 0)?, num(a, 1)?, num(a, 2)?];
+                let [x, height, z] = [num(a, 0)?, num(a, 1)?, num(a, 2)?].map(f64::from);
+                self.position = [x + self.origin[0], height, z + self.origin[1]];
                 vec![]
             }
             // For engine simulations. Going backwards never counts (`cEngine::CheckOverspeed`).
@@ -443,196 +393,6 @@ impl VehicleObject {
                     self.controls.set_value("EmergencyBrake", 1.0);
                     self.stopped_for_speed = true;
                 }
-                vec![]
-            }
-            _ => return None,
-        })
-    }
-
-    /// `ActivateEntity` on the vehicle (""), a child by name, or all of them ("*").
-    fn activate(&mut self, child: &str, active: bool) {
-        if child.is_empty() || child == "*" {
-            self.inactive = !active;
-        }
-        if child == "*" {
-            self.parts
-                .values_mut()
-                .for_each(|part| part.inactive = !active);
-        } else if let Some(part) = self.parts.get_mut(&child.to_ascii_lowercase()) {
-            part.inactive = !active;
-        }
-    }
-
-    fn call_model(&mut self, child: &str, func: &str, a: &[Value]) -> Option<Vec<Value>> {
-        let (nodes, clips) = match self.parts.get_mut(&child.to_ascii_lowercase()) {
-            Some(part) => (&mut part.nodes, &mut part.clips),
-            None => (&mut self.nodes, &mut self.clips),
-        };
-        Some(match func {
-            "ActivateNode" => {
-                nodes.insert(text(a, 0)?, flag(a, 1));
-                vec![]
-            }
-            "SetText" => {
-                // SetText(text, set): `set` is the node's index; one text per call, kept by index
-                let t = text(a, 0)?;
-                self.texts
-                    .insert((child.to_owned(), int(a, 1).unwrap_or(0)), t);
-                vec![]
-            }
-            // The result is what did not fit: past the end positive, before the start negative.
-            "AddTime" | "AddAnimTime" => {
-                let left_over = clips.add_time(&text(a, 0)?, num(a, 1)?);
-                vec![n(left_over.unwrap_or(0.0))]
-            }
-            "SetTime" => {
-                let left_over = clips.set_time(&text(a, 0)?, num(a, 1)?);
-                vec![n(left_over.unwrap_or(0.0))]
-            }
-            "SetAnimTime" => {
-                // Held between 0 and the length, with nothing returned.
-                let (name, time) = (text(a, 0)?, num(a, 1)?);
-                clips.set_time(&name, time);
-                vec![]
-            }
-            "Reset" | "ResetAnim" => {
-                clips.reset(&text(a, 0)?);
-                vec![]
-            }
-            "PlayAnim" => {
-                clips.play(&text(a, 0)?, flag(a, 1), num(a, 2).unwrap_or(1.0));
-                vec![]
-            }
-            "StopAnim" => {
-                clips.stop(&text(a, 0)?);
-                vec![]
-            }
-            "GetAnimTime" => vec![n(clips.time(&text(a, 0)?).unwrap_or(0.0))],
-            "GetAnimLength" => vec![n(clips.length(&text(a, 0)?).unwrap_or(0.0))],
-            _ => return None,
-        })
-    }
-
-    fn call_child(&mut self, child: &str, func: &str, a: &[Value]) -> Option<Vec<Value>> {
-        Some(match func {
-            // Some scripts query a named cab node for its position. Until model-node transforms
-            // are wired into scripts, use the vehicle's current position; the 156 uses only the
-            // height delta to determine the gradient direction (Q30).
-            // Scripts test whether a child exists by whether it answers this.
-            "getNearPosition" => {
-                let known = child == "*"
-                    || (self.child_names.as_ref())
-                        .is_none_or(|names| names.contains(&child.to_ascii_lowercase()));
-                if known {
-                    self.position.iter().copied().map(n).collect()
-                } else {
-                    vec![]
-                }
-            }
-            "SetEmitterActive" => {
-                let v = flag(a, 0);
-                Self::children(&mut self.emitters, child)
-                    .into_iter()
-                    .for_each(|e| e.active = v);
-                vec![]
-            }
-            "GetEmitterActive" => vec![b(self.emitters.get(child).is_some_and(|e| e.active))],
-            "SetEmitterRate" => {
-                let v = num(a, 0)?;
-                Self::children(&mut self.emitters, child)
-                    .into_iter()
-                    .for_each(|e| e.rate = v);
-                vec![]
-            }
-            "GetEmitterRate" => vec![n(self.emitters.get(child).map_or(0.0, |e| e.rate))],
-            "SetEmitterColour" => {
-                let c = [num(a, 0)?, num(a, 1)?, num(a, 2)?, num(a, 3).unwrap_or(1.0)];
-                Self::children(&mut self.emitters, child)
-                    .into_iter()
-                    .for_each(|e| e.colour = c);
-                vec![]
-            }
-            "GetEmitterColour" => {
-                let c = self.emitters.get(child).map_or([1.0; 4], |e| e.colour);
-                c.iter().map(|v| n(*v)).collect()
-            }
-            "RestartEmitter" => {
-                Self::children(&mut self.emitters, child)
-                    .into_iter()
-                    .for_each(|e| e.restarts += 1);
-                vec![]
-            }
-            "SetInitialVelocityMultiplier" => {
-                let v = num(a, 0)?;
-                Self::children(&mut self.emitters, child)
-                    .into_iter()
-                    .for_each(|e| e.initial_velocity_multiplier = v);
-                vec![]
-            }
-            "Activate" => {
-                let v = flag(a, 0);
-                Self::children(&mut self.lights, child)
-                    .into_iter()
-                    .for_each(|l| {
-                        l.active = Some(v);
-                        l.written = true;
-                    });
-                vec![]
-            }
-            "SetColour" => {
-                let c = [num(a, 0)?, num(a, 1)?, num(a, 2)?];
-                Self::children(&mut self.lights, child)
-                    .into_iter()
-                    .for_each(|l| l.colour = Some(c));
-                vec![]
-            }
-            "GetColour" => {
-                let c = self
-                    .lights
-                    .get(child)
-                    .and_then(|l| l.colour)
-                    .unwrap_or([1.0; 3]);
-                c.iter().map(|v| n(*v)).collect()
-            }
-            "SetRange" => {
-                let v = num(a, 0)?;
-                Self::children(&mut self.lights, child)
-                    .into_iter()
-                    .for_each(|l| l.range = Some(v));
-                vec![]
-            }
-            "GetRange" => vec![n(self
-                .lights
-                .get(child)
-                .and_then(|l| l.range)
-                .unwrap_or(10.0))],
-            "SetUmbraAngle" => {
-                let v = num(a, 0)?;
-                Self::children(&mut self.lights, child)
-                    .into_iter()
-                    .for_each(|l| l.umbra = Some(v));
-                vec![]
-            }
-            "GetUmbraAngle" => vec![n(self
-                .lights
-                .get(child)
-                .and_then(|l| l.umbra)
-                .unwrap_or(0.0))],
-            "SetPenumbraAngle" => {
-                let v = num(a, 0)?;
-                Self::children(&mut self.lights, child)
-                    .into_iter()
-                    .for_each(|l| l.penumbra = Some(v));
-                vec![]
-            }
-            "GetPenumbraAngle" => vec![n(self
-                .lights
-                .get(child)
-                .and_then(|l| l.penumbra)
-                .unwrap_or(0.0))],
-            "SetParameter" => {
-                self.sound_parameters
-                    .insert((child.to_string(), text(a, 0)?), num(a, 1)?);
                 vec![]
             }
             _ => return None,
@@ -655,22 +415,19 @@ impl Object for VehicleObject {
             self.activate(child, num(args, 0) == Some(1.0));
             return Some(Ok(vec![]));
         }
-        let r = if child.is_empty() {
-            self.call_control(func, args)
-                .or_else(|| self.call_vehicle(func, args))
-                .or_else(|| self.call_model(child, func, args))
-        } else {
-            self.call_child(child, func, args)
-                .or_else(|| {
-                    if child == "*" {
-                        self.call_control(func, args)
-                            .or_else(|| self.call_vehicle(func, args))
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| self.call_model(child, func, args))
-        };
+        // The vehicle comes before what it holds, and the first that answers is the only one.
+        let own = (child.is_empty() || child == "*")
+            .then(|| {
+                self.call_control(func, args)
+                    .or_else(|| self.call_vehicle(func, args))
+                    .or_else(|| self.call_model(None, func, args))
+            })
+            .flatten();
+        let r = own.or_else(|| {
+            (!child.is_empty())
+                .then(|| self.call_child(child, func, args))
+                .flatten()
+        });
         r.map(Ok)
     }
 

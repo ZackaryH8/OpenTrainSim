@@ -27,7 +27,8 @@ pub(super) struct Opened {
     pub sim_script: Option<String>,
     pub stores: Stores,
     pub dials: Dials,
-    names: Option<HashSet<String>>,
+    /// What it holds, and the animations of each of those.
+    children: Option<Children>,
     wheels: Vec<(String, f32)>,
     /// At its own front and back.
     couplings: [Option<CouplingBlueprint>; 2],
@@ -61,7 +62,7 @@ impl Opener {
         let library = &self.library;
         let (car, blueprint, sim_script, stores, dials) = open_car(library, path)?;
         let opened = Rc::new(Opened {
-            names: child_names(library, path),
+            children: children_of(library, path),
             wheels: wheels_of(library, &blueprint),
             couplings: blueprint
                 .couplings
@@ -124,10 +125,11 @@ impl Opener {
             if let Some(number) = number {
                 object.rv_number = number;
             }
-            object.child_names = opened.names.clone();
+            if let Some(children) = &opened.children {
+                children.give(&mut object);
+            }
             object.state.is_engine = opened.car.engine.is_some();
             object.state.is_dead = vehicle.disabled;
-            add_cab_parts(&self.library, &vehicle.blueprint, &mut object);
             Animator::new(
                 &self.library,
                 &blueprint.animations,

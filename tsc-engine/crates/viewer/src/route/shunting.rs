@@ -458,7 +458,7 @@ pub(super) fn tell_places(drive: &mut Drive, train: Option<usize>, stock: &Stock
         let Some(Placement { position, axes }) = car.place else {
             continue;
         };
-        drive.set_place(train, index, position.as_vec3().into(), axes);
+        drive.set_place(train, index, position, axes);
     }
     drive.set_class(train, stock.class);
 }

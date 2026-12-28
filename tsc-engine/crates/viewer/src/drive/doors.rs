@@ -35,7 +35,7 @@ impl Drive {
             let (right, left) = (DOORS[0], DOORS[1]);
             let hand = unit.axes.x_axis;
             let side = platform.filter(|_| standing).map(|platform| {
-                if on_right([x, z].map(f64::from), hand, platform) {
+                if on_right([x, z], hand, platform) {
                     right
                 } else {
                     left

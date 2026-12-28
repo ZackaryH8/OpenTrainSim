@@ -275,7 +275,7 @@ impl Animator {
                     changed.shown.push((node.clone(), *shown));
                 }
             }
-            let off = object.inactive || part.inactive;
+            let off = part.inactive;
             let was_off = self.parts_off.contains(name);
             if off != was_off || turned {
                 changed.off = Some(off);
