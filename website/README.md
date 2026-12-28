@@ -1,0 +1,38 @@
+# Website
+
+The project's website: [React](https://react.dev) with [React Router](https://reactrouter.com). Every
+page is written out as plain HTML when it is built, so it needs no server.
+
+```sh
+npm install
+npm run dev         # http://localhost:5173, changes show at once
+npm run typecheck
+npm run build       # writes build/client
+npm run preview     # shows what was built
+```
+
+## Adding a page
+
+1. Write `app/routes/<name>.tsx`.
+2. Add it to `app/routes.ts`.
+3. Add its address to `prerender` in `react-router.config.ts`, or opening it directly gives a 404.
+
+## Keeping it true
+
+- Only say something works if it does. The two lists are at the top of `app/routes/home.tsx`; change
+  the date there when you check them.
+- The keys in `app/routes/getting-started.tsx` follow the program's Controls page and `VIEWING.md`.
+
+## Cloudflare Pages
+
+Connect the repository and set:
+
+| Setting | Value |
+|---|---|
+| Root directory | `website` |
+| Build command | `npm run build` |
+| Build output directory | `build/client` |
+| Build watch paths | `website/*` |
+
+Then add `opentrainsim.co.uk` under Custom domains. Link previews and canonical addresses use the domain in
+`app/project.ts`.

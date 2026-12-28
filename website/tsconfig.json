@@ -1,0 +1,15 @@
+{
+  "include": ["app", "*.ts", ".react-router/types/**/*"],
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    "types": ["node", "vite/client"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "rootDirs": [".", "./.react-router/types"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  }
+}

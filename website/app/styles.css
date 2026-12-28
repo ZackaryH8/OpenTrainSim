@@ -1,0 +1,347 @@
+/* The yellow is the warning panel on the front of a British train; the rest stays plain. */
+:root {
+  --yellow: #f5b51f;
+  --ink: #12181f;
+  --soft: #4d5864;
+  --line: #c9cfd5;
+  --link: #0b4f8a;
+  --pad: clamp(1rem, 4vw, 2.5rem);
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #fff;
+  color: var(--ink);
+  font: 1.0625rem/1.55 "Archivo Variable", Arial, sans-serif;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+figure,
+ul,
+pre {
+  margin: 0;
+}
+
+h1,
+h2 {
+  text-wrap: balance;
+}
+
+h1 {
+  max-width: 20ch;
+  font-size: clamp(2.1rem, 5.4vw, 3.6rem);
+  font-weight: 750;
+  font-stretch: 92%;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  word-spacing: 0.08em;
+}
+
+h2 {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-stretch: 94%;
+  line-height: 1.2;
+}
+
+h3 {
+  font-size: 1.0625rem;
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 3px;
+}
+
+img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+code {
+  font: 0.92em ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+pre {
+  overflow-x: auto;
+  padding: 0.8rem 1rem;
+  background: var(--ink);
+  color: #fff;
+}
+
+.wrap {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-inline: var(--pad);
+}
+
+.skip {
+  position: absolute;
+  left: -100vw;
+  padding: 0.6rem 1rem;
+  background: #fff;
+}
+
+.skip:focus {
+  left: 0;
+  z-index: 1;
+}
+
+/* Top bar and yellow panel */
+
+.bar,
+.panel {
+  background: var(--yellow);
+}
+
+.bar a,
+.panel a {
+  color: var(--ink);
+}
+
+.bar :focus-visible,
+.panel :focus-visible {
+  outline-color: var(--ink);
+}
+
+.bar .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+  padding-block: 1rem;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.name img {
+  width: 34px;
+}
+
+nav {
+  display: flex;
+  gap: 1.5rem;
+}
+
+nav [aria-current] {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.title {
+  padding-block: clamp(1.75rem, 5vw, 3.5rem) clamp(2rem, 5vw, 3.5rem);
+}
+
+.lead {
+  max-width: 40rem;
+  margin-top: 1.1rem;
+  font-size: 1.2rem;
+  line-height: 1.5;
+}
+
+.downloads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-top: 1.75rem;
+}
+
+.downloads a {
+  font-weight: 650;
+}
+
+.downloads a[href^="http"] {
+  padding: 0.7rem 1.1rem;
+  background: var(--ink);
+  color: #fff;
+  text-decoration: none;
+}
+
+.downloads a[href^="http"]:hover {
+  background: #2b3642;
+}
+
+.need {
+  margin-top: 1.1rem;
+}
+
+/* The main picture hangs over the panel's lower edge */
+
+.overlapped {
+  padding-bottom: clamp(4rem, 14vw, 11rem);
+}
+
+.main-picture {
+  margin-top: calc(-1 * clamp(4rem, 14vw, 11rem));
+}
+
+figcaption,
+.note {
+  margin-top: 0.6rem;
+  color: var(--soft);
+  font-size: 0.97rem;
+}
+
+/* Sections */
+
+section {
+  margin-top: clamp(3rem, 7vw, 5rem);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 1rem 3rem;
+}
+
+.split + .split {
+  margin-top: clamp(2.25rem, 5vw, 3.25rem);
+}
+
+.split > div {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 42rem;
+}
+
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5rem 3rem;
+  margin-top: 1.75rem;
+}
+
+.ledger h3 {
+  padding-bottom: 0.5rem;
+  border-bottom: 3px solid var(--ink);
+}
+
+dl > div {
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+dt {
+  font-weight: 650;
+}
+
+dd {
+  color: var(--soft);
+}
+
+.pictures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem 1.5rem;
+}
+
+.keys {
+  columns: 2;
+  column-gap: 3rem;
+  margin-top: 1.75rem;
+}
+
+table {
+  width: 100%;
+  margin-bottom: 2.25rem;
+  border-collapse: collapse;
+  break-inside: avoid;
+}
+
+caption {
+  padding-bottom: 0.5rem;
+  border-bottom: 3px solid var(--ink);
+  font-weight: 700;
+  text-align: left;
+}
+
+th,
+td {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  width: 10.5rem;
+  padding-right: 1rem;
+  font-weight: 650;
+}
+
+footer {
+  margin-top: clamp(3.5rem, 8vw, 6rem);
+  background: var(--ink);
+  color: #dfe4e9;
+  font-size: 0.97rem;
+}
+
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1.5rem 3rem;
+  padding-block: 2.25rem;
+}
+
+footer p {
+  flex: 1 1 24rem;
+  max-width: 40rem;
+}
+
+footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+footer a {
+  color: #fff;
+}
+
+footer :focus-visible {
+  outline-color: var(--yellow);
+}
+
+@media (max-width: 46rem) {
+  .split,
+  .ledger,
+  .pictures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .keys {
+    columns: 1;
+  }
+}

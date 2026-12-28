@@ -47,6 +47,7 @@ See [VIEWING.md](VIEWING.md) for driving, controls and options.
 |---|---|
 | [tsc-engine/](tsc-engine/) | The engine: one Rust crate per subsystem, open items in [TODO.md](tsc-engine/TODO.md) |
 | [tsc-spec/](tsc-spec/) | Behaviour and file-format specs, open items in [TODO.md](tsc-spec/TODO.md), and capture tools |
+| [website/](website/) | The project's website |
 
 ## Contributing
 
