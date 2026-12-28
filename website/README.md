@@ -36,5 +36,5 @@ Hosted as a Worker that only serves files, set up in `wrangler.jsonc`. Connect t
 | Preview (non-production branch) deploy command | `npx wrangler versions upload` |
 | Build watch paths | `website/*` |
 
-Then add `opentrainsim.co.uk` under Domains. Link previews and canonical addresses use the domain in
+The domains are in `wrangler.jsonc` and the security headers in `public/_headers`. Link previews and canonical addresses use the domain in
 `app/project.ts`.

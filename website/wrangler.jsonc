@@ -2,6 +2,11 @@
   // The site is only files: there is no Worker script. "name" has to match the project's name in Cloudflare.
   "name": "opentrainsim",
   "compatibility_date": "2026-12-01",
+  // Cloudflare makes the DNS records and certificates for these when the site is deployed.
+  "routes": [
+    { "pattern": "opentrainsim.co.uk", "custom_domain": true },
+    { "pattern": "www.opentrainsim.co.uk", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./build/client",
     "not_found_handling": "404-page"
