@@ -23,6 +23,7 @@ use crate::route::named_texture_set;
 
 mod crowd;
 mod digits;
+pub(crate) use digits::clock_texts;
 mod models;
 mod sections;
 mod sounds;

@@ -71,12 +71,21 @@ impl Loader {
     /// The clock's model showing `second` of the day (bin-blueprint.md "Clocks").
     pub(super) fn show(&self, digits: &Digits, second: u32) -> GpuModel {
         let mut model = digits.model.clone();
-        let text = format!("{:02}{:02}", second / 3600, second / 60 % 60);
-        set_text(&mut model, &text, false, &digits.primary);
-        let text = format!("{:02}", second % 60);
-        set_text(&mut model, &text, true, &digits.secondary);
+        let [primary, secondary] = clock_texts(second);
+        set_text(&mut model, &primary, false, &digits.primary);
+        set_text(&mut model, &secondary, true, &digits.secondary);
         GpuModel::new(&self.uploader, &model, |texture| {
             self.texture(&digits.folder, texture)
         })
     }
+}
+
+/// The primary and secondary text of a digital clock at `second` of the day: hours with minutes,
+/// and seconds (bin-blueprint.md "Clocks").
+pub(crate) fn clock_texts(second: u32) -> [String; 2] {
+    let (hours, minutes) = (second / 3600 % 24, second / 60 % 60);
+    [
+        format!("{hours:02}{minutes:02}"),
+        format!("{:02}", second % 60),
+    ]
 }

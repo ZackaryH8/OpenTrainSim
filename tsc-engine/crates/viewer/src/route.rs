@@ -323,6 +323,8 @@ struct CabPart {
     path: std::path::PathBuf,
     primary: HashMap<String, String>,
     secondary: HashMap<String, String>,
+    /// For a digital clock, which shows the time without a script: whether it has seconds.
+    clock: Option<bool>,
     /// The primary and secondary text the model shows.
     texts: [Option<String>; 2],
     model: GpuModel,
@@ -1102,8 +1104,9 @@ impl RouteView {
     ) {
         self.ground
             .set_distant(self.source.style.distant_colour(self.surroundings.season()));
+        let second = (self.midnight_offset + self.clock).rem_euclid(86400.0) as u32;
         if let Some(train) = &mut self.train {
-            train.update_text_models(renderer, camera.position);
+            train.update_text_models(renderer, camera.position, second);
             if let Some((car, false)) = self.inside {
                 train.load_interior(car, renderer);
             }

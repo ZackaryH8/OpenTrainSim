@@ -27,6 +27,11 @@ pub(super) fn load_cab_parts(
             let (model, source) = open_model(&path, &[], renderer)
                 .inspect_err(|error| eprintln!("{}: {error}", child.name))
                 .ok()?;
+            let clock = matches!(part.clock, Some(world::Clock::Digital)).then(|| {
+                let textures = source.materials.iter().flat_map(|of| &of.textures);
+                let mut names = textures.map(|name| name.to_ascii_lowercase());
+                names.any(|name| name.contains("secondarynumber_"))
+            });
             let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
             Some(CabPart {
                 name: child.name,
@@ -34,6 +39,7 @@ pub(super) fn load_cab_parts(
                 path,
                 primary: set("PrimaryNamedTextureSet"),
                 secondary: set("SecondaryNamedTextureSet"),
+                clock,
                 texts: [None, None],
                 pose: model.rest_pose(),
                 mesh: PickMesh::new(&source),

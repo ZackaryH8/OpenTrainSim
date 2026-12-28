@@ -31,6 +31,13 @@ fn hands_turn_with_the_time_of_day() {
 }
 
 #[test]
+fn digital_clocks_write_hours_with_minutes_and_seconds() {
+    assert_eq!(clock_texts(0), ["0000", "00"]);
+    assert_eq!(clock_texts(9 * 3600 + 5 * 60 + 7), ["0905", "07"]);
+    assert_eq!(clock_texts(86_399), ["2359", "59"]);
+}
+
+#[test]
 fn shared_values_are_made_once_and_dropped_when_unused() {
     let shared = Shared::<u8, Arc<u8>>::default();
     let first = shared.get(1, || Arc::new(5));

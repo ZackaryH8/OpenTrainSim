@@ -4,8 +4,8 @@ use super::*;
 
 impl Train {
     /// Applies script text to the vehicles' own number materials and named text children, of the
-    /// driven train and of those by `eye`.
-    pub(super) fn update_text_models(&mut self, renderer: &mut Renderer, eye: DVec3) {
+    /// driven train and of those by `eye`, and the `second` of the day on the cab's clocks.
+    pub(super) fn update_text_models(&mut self, renderer: &mut Renderer, eye: DVec3, second: u32) {
         /// Letters further off than this cannot be read, metres.
         const LEGIBLE: f64 = 400.0;
         let Some(drive) = &self.drive else { return };
@@ -19,11 +19,16 @@ impl Train {
         }
         let texts = drive.texts(None, self.driver);
         for part in &mut self.cab_parts {
-            let wanted = [0, 1].map(|set| {
-                texts.iter().find_map(|((name, at), text)| {
-                    (*at == set && name.eq_ignore_ascii_case(&part.name)).then(|| text.clone())
+            let wanted = if let Some(seconds) = part.clock {
+                let [primary, secondary] = crate::scenery::clock_texts(second);
+                [Some(primary), seconds.then_some(secondary)]
+            } else {
+                [0, 1].map(|set| {
+                    texts.iter().find_map(|((name, at), text)| {
+                        (*at == set && name.eq_ignore_ascii_case(&part.name)).then(|| text.clone())
+                    })
                 })
-            });
+            };
             if part.texts == wanted {
                 continue;
             }
