@@ -37,6 +37,10 @@ components (model, lights, sounds, particle emitter, script, collision and so on
 3. Deactivating first switches the components off. If any component refuses, nothing else changes.
    The flag is cleared only if the object is **not** free to run; for an ordinary object it stays set.
 4. Repeating the present state does nothing.
+5. The object's children are switched with it, and theirs in turn: the component that holds them passes the call on
+   to each child whose active flag is set. By rule 3 a child switched off by itself usually keeps that flag, so
+   switching its parent off and on again switches the child on too. A child already in the wanted state is passed
+   over with all it holds, and a child can be switched on inside a parent that is off.
 
 ## Timing
 Immediate.
@@ -54,6 +58,7 @@ scripts were not searched).
 - `cEntity::SetComponentsActive` 0x1806fa600 (flag 4 of +0x50; asks each component's `Activate` first)
 - `cEntity::IsActive` 0x1806f8360, `cEntity::AreComponentsActive` 0x1806f8350, `cEntity::GetOwner` 0x1806f9c80
 - `cEntity::vf11` 0x1806f8460: the "free to run" test (hold count +0x54, then the owner)
+- `cEntityContainer::Activate` 0x1806f4460: passes it on to the children
 - `cEntityBlueprint::IsMissing` 0x1806bbf70, `cMissingEntityBlueprint::IsMissing` 0x1806fe530
 - `cSceneryRender::Activate` 0x1808e5c60, `cPointLightComponent::Activate` 0x1809bc5c0,
   `cSoundComponent::Activate` 0x180d1ca70, `cEmitterComponent::Activate` 0x180b50270,

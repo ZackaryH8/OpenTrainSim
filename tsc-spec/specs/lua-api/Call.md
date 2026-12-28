@@ -25,7 +25,11 @@ Subsystem: (tbd)
 
 Static analysis: with no colon, the entity's own functions are tried, then its components'. With a colon, the
 search starts at the **topmost parent** of the calling script's entity, not at the entity itself; `*` matches
-every name. So `Call("*:GetSimulationTime", 0)` reaches the script component's own function, and extra
+every name. The search goes down depth first, to any depth, and an object comes before what is in it. Names must
+match exactly, letter case included. It stops at the first object that answers; the others are not called. Several
+children of one name are therefore not all reached. An object without the function does not answer, and neither
+does one whose function returns -1 internally: the animation calls (`AddTime`, `SetTime`, `Reset`) do that when the
+object has no animation of that name, so `*:AddTime` reaches the first object that has it. So `Call("*:GetSimulationTime", 0)` reaches the script component's own function, and extra
 arguments do not change which function is found.
 
 ## Timing
@@ -44,8 +48,9 @@ Name: registered in GameManagerVC64.dll. No trace yet.
 | Function | Address | What is there |
 |---|---|---|
 | `cScriptState::Lua_Call` | 0x180d0e440 | takes the target off the stack, calls the owning entity |
-| `cEntity::CallFunction` | 0x1806f8c50 | splits at the colon, walks to the topmost parent, handles `*` |
+| `cEntity::CallFunction` (IDB `cEntity::vf17`) | 0x1806f8c50 | splits at the colon, walks to the topmost parent, handles `*` |
 | `cEntity::ScanEntities` | 0x1806faee0 | name match, then depth-first over children until one answers |
+| `ScanEntities`' visitor | 0x1806fc570 | goes on to the next child only while nothing has answered |
 | `cEntity::CallOwnFunction` | 0x1806fb0d0 | the entity's function table, then each component's |
 
 ## Open questions
