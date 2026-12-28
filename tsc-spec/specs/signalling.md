@@ -62,6 +62,8 @@ Route (`Networks/Tracks.bin`):
   the rules' unit, never converted.
 - In the Great Western route: 2021 components and 3010 link properties = 2021 with index 0, plus 989 others (indices 1..8),
   and exactly 989 `cLinkData` entries. Not every link the blueprint allows is placed.
+- Link `SpeedLimit` is 0 on most installed routes. Some set 15 to 75 (route `1f8f9c40…`) or 20 (`00000034-f002…`),
+  and some -9 or -8 (`00000046…`, `00000090…`, `00000034-f002…`), meaning not known. AI trains ignore values of 0 or less.
 
 ### Link indices and link records
 

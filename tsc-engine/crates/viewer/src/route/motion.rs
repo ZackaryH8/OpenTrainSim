@@ -12,6 +12,7 @@ impl Train {
         }
         self.guide.by_hand = motors.iter().map(|&(by_hand, _)| by_hand).collect();
         self.traffic.signals = traffic::stopping_signals(&setups.signals);
+        self.traffic.speeds = traffic::signal_speeds(&setups.signals, self.metric);
         let motors = motors.into_iter().map(|(_, seconds)| seconds).collect();
         let (length, speed) = self.size_and_speed();
         let stock = &self.stock;

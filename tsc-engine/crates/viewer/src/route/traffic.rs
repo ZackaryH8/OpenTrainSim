@@ -1,7 +1,9 @@
 //! The trains the computer drives: what the dispatcher is told of the route, and the trains moved
 //! as it says (spec: `ai-traffic.md`).
 
-use dispatcher::{Dispatcher, Motion, Place, Player, Seen, Service, State, Track};
+use dispatcher::{
+    Dispatcher, LinkSpeed, Motion, Place, Player, Seen, Service, SignalSpeed, State, Track,
+};
 use world::Leg;
 
 use super::guide::line_uses;
@@ -14,6 +16,7 @@ const EVERY: f64 = 1.0;
 const STANDING: f32 = 0.1;
 
 type SignalPlaces = HashMap<Guid, Vec<(f32, bool)>>;
+type SignalSpeeds = HashMap<Guid, Vec<SignalSpeed>>;
 
 /// The computer's trains.
 #[derive(Default)]
@@ -21,6 +24,8 @@ pub(super) struct Traffic {
     pub dispatcher: Dispatcher,
     /// Where trains are held: by ribbon, metres along it, and whether going towards its finish.
     pub signals: SignalPlaces,
+    /// The speeds signals set for ways past them.
+    pub speeds: SignalSpeeds,
     /// Seconds since the scenario started.
     pub now: f64,
     /// Seconds to the next look at who may go on.
@@ -36,6 +41,35 @@ pub(super) fn stopping_signals(setups: &[signalling::Setup]) -> SignalPlaces {
         on.push((place.at, place.forward));
     }
     places
+}
+
+/// The speeds of the further links of signals trains stop at, `metric` for a route in km/h.
+pub(super) fn signal_speeds(setups: &[signalling::Setup], metric: bool) -> SignalSpeeds {
+    let unit = if metric { 1.0 / 3.6 } else { 0.447_04 };
+    let mut speeds = SignalSpeeds::new();
+    for setup in setups.iter().filter(|setup| setup.stopping) {
+        let Some(head) = setup.links.first().and_then(|link| link.place) else {
+            continue;
+        };
+        let links = setup.links.iter().skip(1).filter_map(|link| {
+            let place = link.place?;
+            Some(LinkSpeed {
+                ribbon: place.ribbon,
+                at: place.at,
+                forward: place.forward,
+                speed: link.record.speed_limit.max(0) as f32 * unit,
+            })
+        });
+        let links: Vec<_> = links.collect();
+        if links.iter().any(|link| link.speed > 0.0) {
+            speeds.entry(head.ribbon).or_default().push(SignalSpeed {
+                at: head.at,
+                forward: head.forward,
+                links,
+            });
+        }
+    }
+    speeds
 }
 
 impl RouteView {
@@ -56,6 +90,7 @@ impl RouteView {
         let mut dispatcher = Dispatcher::new(Track {
             lines: train.guide.lines.clone(),
             signals: train.traffic.signals.clone(),
+            speeds: train.traffic.speeds.clone(),
         });
         let find = |name: &str| {
             let marker = places.waits.get(name).copied().unwrap_or_default();
@@ -242,5 +277,36 @@ mod tests {
         let places = stopping_signals(&setups);
         assert_eq!(places[&Guid([7, 0])], [(10.0, false)]);
         assert_eq!(places.len(), 1);
+    }
+
+    #[test]
+    fn links_give_their_speeds_in_the_routes_unit() {
+        let link = |at, speed_limit| Link {
+            place: Some(signalling::Place {
+                ribbon: Guid([7, 0]),
+                at,
+                forward: true,
+            }),
+            record: world::LinkData {
+                speed_limit,
+                ..world::LinkData::default()
+            },
+            ..Link::default()
+        };
+        let setup = Setup {
+            stopping: true,
+            links: vec![link(10.0, 0), link(20.0, -9), link(30.0, 36)],
+            ..Setup::default()
+        };
+        let speeds = signal_speeds(&[setup], true);
+        let [signal] = &speeds[&Guid([7, 0])][..] else {
+            panic!("{speeds:?}");
+        };
+        let [none, set] = &signal.links[..] else {
+            panic!("{signal:?}");
+        };
+        assert_eq!((signal.at, none.at, set.at), (10.0, 20.0, 30.0));
+        assert_eq!(none.speed, 0.0);
+        assert!((set.speed - 10.0).abs() < 1e-4);
     }
 }

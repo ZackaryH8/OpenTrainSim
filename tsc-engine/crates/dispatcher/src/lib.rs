@@ -13,6 +13,7 @@ mod profile;
 mod train;
 
 pub use calls::{Call, Place, Service, calls, loading_time, standing_time, starts_in};
+pub use course::{LinkSpeed, SignalSpeed};
 pub use dispatcher::{Dispatcher, Player, Progress, Seen, Track};
 pub use profile::{Hauled, Performance};
 pub use train::{Motion, State};

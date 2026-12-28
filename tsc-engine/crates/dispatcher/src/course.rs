@@ -16,6 +16,39 @@ pub struct Track {
     /// The signals trains stop at, by ribbon: metres along it, and whether for trains towards its
     /// finish.
     pub signals: HashMap<Guid, Vec<(f32, bool)>>,
+    /// The stopping signals that have a speed for a way past them, by the ribbon of their first
+    /// link.
+    pub speeds: HashMap<Guid, Vec<SignalSpeed>>,
+}
+
+/// A signal with speeds for ways past it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalSpeed {
+    /// Where its first link is, metres along the ribbon.
+    pub at: f32,
+    /// Whether it is for trains towards the ribbon's finish.
+    pub forward: bool,
+    /// All its further links, also those without a speed.
+    pub links: Vec<LinkSpeed>,
+}
+
+/// The speed of one further link of a signal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinkSpeed {
+    pub ribbon: Guid,
+    pub at: f32,
+    pub forward: bool,
+    /// m/s; 0 for none.
+    pub speed: f32,
+}
+
+/// A part of a section on which a signal holds the speed down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Slow {
+    pub from: f32,
+    pub to: f32,
+    /// m/s.
+    pub limit: f32,
 }
 
 /// One ribbon of a section.
@@ -74,6 +107,8 @@ pub(crate) struct Section {
     pub signals: Vec<f32>,
     /// Where lines meet or cross, and which place of the route each is.
     pub meetings: Vec<(f32, usize)>,
+    /// Where signals set a lower speed.
+    pub slows: Vec<Slow>,
     /// The calls made on it, in order.
     pub marks: Vec<Mark>,
     /// How far the front goes: the last call, or far enough to turn round.
@@ -187,6 +222,7 @@ impl Course {
             let halt = next.map(|next| turning_place(&sections[index], next, calls, length));
             let section = &mut sections[index];
             section.signals.sort_by(f32::total_cmp);
+            section.slows = slows(section, track);
             let last = section.marks.last().map_or(section.end(), |mark| mark.at);
             section.halt = halt.unwrap_or(last);
         }
@@ -198,6 +234,35 @@ impl Course {
         let before = self.sections.iter().take(section);
         before.map(|section| section.spans.len()).sum()
     }
+}
+
+/// The speeds of signals for the way the section takes past them. Each holds from its signal to
+/// the first of its links on the way, or until another signal sets one.
+fn slows(section: &Section, track: &Track) -> Vec<Slow> {
+    let heads = section.spans.iter().flat_map(|span| {
+        let speeds = track.speeds.get(&span.leg.ribbon).into_iter().flatten();
+        let facing = speeds.filter(|signal| signal.forward == span.leg.forward);
+        facing.map(|signal| (span.along(signal.at), signal))
+    });
+    let slow = heads.filter_map(|(from, signal)| {
+        let passed = signal.links.iter().filter_map(|link| {
+            let leg =
+                |span: &&Span| span.leg.ribbon == link.ribbon && span.leg.forward == link.forward;
+            let at = section.spans.iter().filter(leg).map(|s| s.along(link.at));
+            let mut ahead = at.filter(|&at| at > from);
+            ahead.next().map(|at| (at, link.speed))
+        });
+        let (to, limit) = passed.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        (limit > 0.0).then_some(Slow { from, to, limit })
+    });
+    let mut slows: Vec<Slow> = slow.collect();
+    slows.sort_by(|a, b| a.from.total_cmp(&b.from));
+    for index in 1..slows.len() {
+        let next = slows[index].from;
+        let before = &mut slows[index - 1];
+        before.to = before.to.min(next);
+    }
+    slows
 }
 
 /// The far end of the marker that the last of `spans` lies on.
@@ -275,6 +340,42 @@ pub(crate) mod tests {
             held,
             [(Guid([1, 0]), 900.0, 1000.0), (Guid([2, 0]), 0.0, 100.0)]
         );
+    }
+
+    #[test]
+    fn a_signal_slows_the_way_up_to_its_link_that_the_way_passes() {
+        let (graph, mut track) = line();
+        let link = |ribbon, at, speed| LinkSpeed {
+            ribbon: Guid([ribbon, 0]),
+            at,
+            forward: true,
+            speed,
+        };
+        let signal = |at, links| SignalSpeed {
+            at,
+            forward: true,
+            links,
+        };
+        let way = legs(&[(1, true), (2, true), (3, true)]);
+        let calls = [call(3, 200.0, 800.0)];
+        let slows = |track: &Track| {
+            let course = Course::new(&way, &[3], &calls, (&graph, track), &ABLE, 100.0);
+            let slows = course.sections[0].slows.iter();
+            slows.map(|s| (s.from, s.to, s.limit)).collect::<Vec<_>>()
+        };
+        // The way does not go past the link on ribbon 9, and passes a signal on the way to the
+        // other one.
+        let far = signal(900.0, vec![link(9, 100.0, 1.0), link(3, 100.0, 5.0)]);
+        track.speeds.insert(Guid([1, 0]), vec![far]);
+        assert_eq!(slows(&track), [(900.0, 2100.0, 5.0)]);
+        // A later signal's speed takes over, though it is higher.
+        let near = signal(500.0, vec![link(3, 500.0, 9.0)]);
+        track.speeds.insert(Guid([2, 0]), vec![near]);
+        assert_eq!(slows(&track), [(900.0, 1500.0, 5.0), (1500.0, 2500.0, 9.0)]);
+        // The first link passed counts, also when it has no speed.
+        let none = signal(900.0, vec![link(3, 100.0, 5.0), link(2, 100.0, 0.0)]);
+        track.speeds.insert(Guid([1, 0]), vec![none]);
+        assert_eq!(slows(&track), [(1500.0, 2500.0, 9.0)]);
     }
 
     #[test]

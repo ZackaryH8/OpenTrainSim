@@ -45,7 +45,9 @@ With m the mass of the train with its load, in tonnes:
 ### How fast it goes
 13. On each ribbon: the lower of its lowest primary limit and the top speed, times the target's `Performance` / 100. The limit counts as
     mph here, whatever the route's unit.
-14. A signal's speed for the way taken lowers it too, in the route's own unit.
+14. A signal's speed for the way taken lowers it too, in the unit of the track rules, not scaled by `Performance`. For each
+    signal trains stop at that faces the train, the first of its further links (index 1 up) that the way passes is taken. If its
+    `SpeedLimit` is above 0, it holds from the signal to that link. A later signal whose link has one replaces it.
 15. Between these it speeds up with (10), and brakes with (11) so that it is down to each lower speed where that begins.
 
 ### Who goes first
@@ -101,7 +103,7 @@ Followers move every frame. Ways and timetables are made in steps spread over fr
 | 10 to 12 | `cConsist::CalculatePerformance` | 0x180C394B0 |
 | 10 to 12 | `cSimLiteVehicle::GetMaxForce`, `GetMaxBrakeForce`, `GetMaxSpeed` | 0x180C4B380, 0x180C51AE0, 0x180C4B390 |
 | 13 | `cPathFinder::CanUseRibbon` | 0x1811950F0 |
-| 14 | signal speeds of a way | 0x181199950 |
+| 14 | `cPathPropertyBuilder::ApplySignalSpeeds` (and occupation extensions), `ConvertSpeedLimit`; `cSignalProperty::GetLinkSpeedLimit` | 0x181199950, 0x18119C280; 0x180AEC420 |
 | 15 | `cPathOccupationScheduler::EnumerateForward`, `EnumerateBackward`; `mathsUtility::SpeedAndDurationAtDistance` | 0x18119E240, 0x18119F350; 0x181105970 |
 | 16 | `IsRegionStart`, `IsRegionEnd`, `CreateOccupationStackEntry`, `OnRegionExit` | 0x18119F8F0, 0x18119FA40, 0x18119FD80, 0x1811A0010 |
 | 17 | `SetupPathAtFallbackNode`; the search for a free time | 0x18119DC70; 0x1811AE150 |

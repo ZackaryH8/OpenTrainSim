@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use dispatcher::{
-    Dispatcher, Performance, Place, Player, Seen, Service, State, Stretch, Track, calls, starts_in,
+    Dispatcher, LinkSpeed, Performance, Place, Player, Seen, Service, SignalSpeed, State, Stretch,
+    Track, calls, starts_in,
 };
 use world::{Direction, Guid, LineUse, Network, Property, PropertyKind, TrackFollower, TrackGraph};
 
@@ -103,6 +104,67 @@ fn places<'a>(
     (places, signals)
 }
 
+/// The speeds of signals' further links, taken as mph; every signal is taken to stop trains.
+fn speeds<'a>(
+    properties: impl Iterator<Item = (Guid, &'a Property)>,
+) -> HashMap<Guid, Vec<SignalSpeed>> {
+    let mut heads = HashMap::new();
+    let mut links = Vec::new();
+    let mut records = HashMap::new();
+    for (ribbon, property) in properties {
+        let PropertyKind::Item {
+            class,
+            entity,
+            link: Some(link),
+            forward,
+            signal,
+            ..
+        } = &property.kind
+        else {
+            continue;
+        };
+        if class != "Signal" {
+            continue;
+        }
+        if let Some(data) = signal {
+            records.insert(entity.id, &data.links);
+        }
+        let place = (ribbon, property.from, *forward);
+        if *link == 0 {
+            heads.insert(entity.id, place);
+        } else {
+            links.push((entity.id, *link, place));
+        }
+    }
+    let mut signals: HashMap<Guid, SignalSpeed> = HashMap::new();
+    let mut ribbons = HashMap::new();
+    for (signal, link, (ribbon, at, forward)) in links {
+        let record = usize::try_from(link - 1)
+            .ok()
+            .and_then(|index| records.get(&signal)?.get(index));
+        let speed = record.map_or(0, |record| record.speed_limit);
+        if let Some(&(head, from, facing)) = heads.get(&signal) {
+            ribbons.insert(signal, head);
+            let found = signals.entry(signal).or_insert(SignalSpeed {
+                at: from,
+                forward: facing,
+                links: Vec::new(),
+            });
+            found.links.push(LinkSpeed {
+                ribbon,
+                at,
+                forward,
+                speed: speed.max(0) as f32 * 0.447_04,
+            });
+        }
+    }
+    let mut by_ribbon: HashMap<Guid, Vec<SignalSpeed>> = HashMap::new();
+    for (signal, speed) in signals {
+        by_ribbon.entry(ribbons[&signal]).or_default().push(speed);
+    }
+    by_ribbon
+}
+
 fn run(network: &Network, folder: &std::path::Path) -> Option<(String, [usize; 6])> {
     let scenario = world::Scenario::open(folder).ok()?;
     let mut graph = TrackGraph::new(network);
@@ -113,12 +175,15 @@ fn run(network: &Network, folder: &std::path::Path) -> Option<(String, [usize; 6
         .added
         .iter()
         .map(|(ribbon, p)| (*ribbon, p));
-    let (places, signals) = places(own.chain(added));
+    let properties: Vec<_> = own.chain(added).collect();
+    let speeds = speeds(properties.iter().copied());
+    let (places, signals) = places(properties.iter().copied());
     let lines = network.ribbons.iter();
     let lines = lines.map(|r| (r.id, LineUse::new(r.length, &r.properties, None)));
     let mut dispatcher = Dispatcher::new(Track {
         lines: lines.collect(),
         signals,
+        speeds,
     });
     let mut trains = Vec::new();
     for consist in &scenario.consists {

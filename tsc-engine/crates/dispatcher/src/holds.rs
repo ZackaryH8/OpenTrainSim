@@ -103,6 +103,7 @@ pub(crate) mod tests {
         let track = Track {
             lines: lines.collect(),
             signals: signals.collect::<HashMap<_, _>>(),
+            ..Track::default()
         };
         (graph, track)
     }

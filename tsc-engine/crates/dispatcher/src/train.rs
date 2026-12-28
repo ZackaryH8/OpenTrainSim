@@ -209,6 +209,9 @@ impl Train {
             }
             allowed = allowed.min(to(span.limit, span.start));
         }
+        for slow in section.slows.iter().filter(|slow| slow.to > self.at) {
+            allowed = allowed.min(to(slow.limit, slow.from));
+        }
         let passed = section.marks.iter().filter_map(|mark| {
             let call = self.service.calls.get(mark.call + self.first)?;
             let ahead = mark.call + self.first >= self.call && !call.waypoint;
