@@ -1,5 +1,12 @@
 # Contributing
 
+## Reporting problems
+
+- **Something wrong in one train, route or scenario:** report it in
+  [OpenTrainSim-compat](https://github.com/ZackaryH8/OpenTrainSim-compat), whatever the cause. It has one
+  issue per add-on.
+- **A fault in the engine itself:** open an issue here. Link the add-on reports it explains.
+
 ## Pick something
 
 Open items are in [tsc-engine/TODO.md](tsc-engine/TODO.md) (code) and

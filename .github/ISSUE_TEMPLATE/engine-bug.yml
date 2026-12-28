@@ -1,0 +1,59 @@
+name: Engine bug
+description: A fault in OpenTrainSim itself, not tied to one add-on
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Seen it in only one train, route or scenario? [Report it here instead](https://github.com/ZackaryH8/OpenTrainSim-compat/issues/new/choose).
+
+        **Do not upload game or add-on files, or decompiled code.** Screenshots are fine.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you did, what you saw, and what Train Simulator Classic does instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it
+      description: The route, train and steps, or the full command you ran.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Part of the simulator
+      options:
+        - Not sure
+        - Drawing
+        - Driving and physics
+        - Menus and HUD
+        - Scripts and scenarios
+        - Signals and track
+        - Sound
+        - Installing or updating
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: OpenTrainSim build
+      description: The build number shown in the menu, or the commit if you built it yourself.
+      placeholder: Build 2
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and graphics card
+      placeholder: Windows 11, RTX 3060
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, messages or affected add-ons
+      description: If you ran it from a terminal, paste what it printed, but remove your user name from any paths. Link any compatibility reports this explains.
