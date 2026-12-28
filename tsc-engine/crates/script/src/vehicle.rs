@@ -414,9 +414,16 @@ impl VehicleObject {
                 self.power_proportion.insert(int(a, 0)?, num(a, 1)?);
                 vec![]
             }
-            "SetFailureValue" | "SetBrakeFailureValue" => {
+            "SetBrakeFailureValue" => {
                 let key = text(a, 0)?;
                 self.failures.insert(key, num(a, 1)?);
+                vec![]
+            }
+            // (component, name, value): for sub-components, which the game never makes, so the
+            // value is only kept.
+            "SetFailureValue" => {
+                let key = text(a, 1)?;
+                self.failures.insert(key, num(a, 2)?);
                 vec![]
             }
             "getNearPosition" => vec![

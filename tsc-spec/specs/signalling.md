@@ -369,6 +369,12 @@ Skipped with `-DisableSignals`.
 - `-DisableSignals` (a command line option) turns off the consist walk `cConsist::vf111` and the property event
   dispatcher.
 
+## Theatre indicators (seen headless, installed scripts)
+
+The stock Pro scripts read `GetLinkFeatherChar` (the character code), turn it into the character themselves and call
+`SetText` on the head's `Theatre Indicator` child (set 0), whose model has a `primarydigits_1` text. So they need
+nothing of the game beyond `SetText`. Their debug line naming `theatre_character_<code>` is only text.
+
 ## IDA references
 
 IDB names are used where they exist; the `sub_` ones listed here were renamed in this pass.

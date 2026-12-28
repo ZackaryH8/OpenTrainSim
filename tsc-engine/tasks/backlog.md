@@ -49,3 +49,5 @@
 - Game menus: what is left is in `tasks/E43.md`. Viewer setup screen: Q112 (which blueprint a consist's
   metadata is looked up by)
 - `ActivateEntity`: hides models and stops `Update`, but leaves the entity's lights, sounds and emitters as they were.
+- Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
+  one. Level crossings: no road traffic; a resumed save does not call `SetState` (Q89)

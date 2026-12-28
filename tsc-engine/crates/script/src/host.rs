@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 
 use lua::{Lua, Value};
 
-use crate::args::{b, flag, int, text};
+use crate::args::{aligned, b, flag, int, text};
 use crate::object::{Callback, Event, ObjectRef};
 use crate::scenario::ScenarioRef;
 use crate::train::{self, Train};
@@ -558,6 +558,7 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
         ));
     };
     let (child, func) = split_target(&target);
+    let args = aligned(func, &a[1..]);
     match func {
         "BeginUpdate" => {
             ctx.wants_update.set(true);
@@ -571,11 +572,11 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
         // `Lua_SetDebugDisplay`): they only hand a string / a flag to the owning object's debug
         // text, so nothing in the simulation changes.
         "SetStateName" if child.is_empty() => {
-            *ctx.state_name.borrow_mut() = text(&a, 1).unwrap_or_default();
+            *ctx.state_name.borrow_mut() = text(&args, 0).unwrap_or_default();
             return Ok(vec![]);
         }
         "SetDebugDisplay" if child.is_empty() => {
-            ctx.debug_display.set(flag(&a, 1));
+            ctx.debug_display.set(flag(&args, 0));
             return Ok(vec![]);
         }
         // Registered by every script component (IDA: cScriptComponent::Lua_GetSimulationTime):
@@ -606,7 +607,7 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
             .flatten()
             .any(|&(v, _)| v == owner_key(owner))
     {
-        let Some(id) = int(&a, 1) else {
+        let Some(id) = int(&args, 0) else {
             return Ok(vec![]);
         };
         let sent = train::send(
@@ -614,8 +615,8 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
             &ctx.log,
             owner_key(owner),
             id,
-            &text(&a, 2).unwrap_or_default(),
-            int(&a, 3).unwrap_or(0),
+            &text(&args, 1).unwrap_or_default(),
+            int(&args, 2).unwrap_or(0),
         );
         // 1 or 0, as `GetIsPlayer` pushes (a capture shows the number 1).
         return Ok(vec![b(sent)]);
@@ -623,7 +624,7 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
     let Ok(mut o) = owner.try_borrow_mut() else {
         return Ok(vec![]);
     };
-    match o.call(child, func, &a[1..]) {
+    match o.call(child, func, &args) {
         Some(r) => r,
         None => Ok(vec![]),
     }
@@ -639,7 +640,7 @@ fn sys_call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
     let Ok(mut s) = ctx.scenario.try_borrow_mut() else {
         return Ok(vec![]);
     };
-    match s.syscall(path, func, &a[1..]) {
+    match s.syscall(path, func, &aligned(func, &a[1..])) {
         Some(r) => r,
         None => Ok(vec![]),
     }

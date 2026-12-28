@@ -2,6 +2,9 @@
 //! change of a signal's state near the train, and what the next signal ahead shows.
 //!
 //! `cargo run -rp signalling --example drive -- <RailWorks> <route folder> [signal number] [km]`
+//!
+//! `SCRIPT=part` counts the signal number among the signals whose script's path has `part` in
+//! it, and prints how their arms and lamps stand as the train goes.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -95,10 +98,17 @@ fn main() {
     };
     let setups = signalling::read_setups(&network, &library, limit);
     println!("links with no track limit: {}", missing.get());
+    let script = std::env::var("SCRIPT").unwrap_or_default();
+    let chosen: Vec<bool> = setups
+        .signals
+        .iter()
+        .map(|s| !script.is_empty() && s.script.as_ref().is_some_and(|path| path.contains(&script)))
+        .collect();
     let heads: Vec<Option<TrackFollower>> = setups
         .signals
         .iter()
         .filter(|s| s.crossing.is_empty() && s.stopping)
+        .filter(|s| script.is_empty() || s.script.as_ref().is_some_and(|p| p.contains(&script)))
         .map(|s| s.links.first().and_then(|l| l.place))
         .collect();
     let mut scripts: HashMap<String, usize> = HashMap::new();
@@ -212,6 +222,7 @@ fn main() {
     let mut time = 0.0;
     let mut next_report = 0.0;
     let mut logged = 0;
+    let mut shows = 0;
     let mut ahead_head: Option<(usize, f32)> = None;
     let mut passed: Vec<(usize, f32)> = Vec::new();
     let mut checks = 0;
@@ -243,6 +254,31 @@ fn main() {
                 logged += 1;
                 println!("{travelled:8.0} m: {line}");
             }
+        }
+        for signal in sim.take_changed() {
+            if !chosen[signal] || shows >= 200 {
+                continue;
+            }
+            shows += 1;
+            let look = sim.look(signal, |look| {
+                let mut shown: Vec<String> = look
+                    .nodes
+                    .iter()
+                    .filter(|&(_, &on)| on)
+                    .map(|((child, node), _)| format!("{child}:{node}"))
+                    .collect();
+                shown.extend(
+                    look.moved
+                        .keys()
+                        .map(|(child, node)| format!("{child}~{node}")),
+                );
+                shown.sort();
+                shown.join(" ")
+            });
+            println!(
+                "{travelled:8.0} m: signal {signal} shows {}",
+                look.unwrap_or_default()
+            );
         }
         let near = sim.links_ahead(front, 3000.0);
         let mut back = front;

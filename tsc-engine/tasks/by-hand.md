@@ -12,4 +12,6 @@ Only tested headless or by screenshot:
 - Task list (F1): long briefings, the scroll bar, the signal and points buttons (F1, a row, the wheel, Load Passengers and Close tried in Xvfb)
 - E12: brake with `'`; also a vacuum train (Black Five and Mk1s), a Class 47 with a vacuum wagon (its loco brake must let go),
   and Class 66 container wagons: a light application grows to full along the train, as in the game (brakes.md)
+- Level crossings: compare the bell and motor with the game by ear (level-crossings.md)
+- Theatre indicator: see a letter on one in the window (only the script's `SetText` checked)
 - Headlight glare at night, beside the game: size, the diagonal streak (`/`), lens ghosts and their hiding (lights.md rule 5)

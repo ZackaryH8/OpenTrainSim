@@ -230,8 +230,8 @@ impl ScenarioState {
                 one(n(self.stats.get(&k).copied().unwrap_or(0.0)))
             }
             ("AchievementManager" | "", "SetStatValueFloat" | "SetStatValueInt") => {
-                let k = text(a, 0)?;
-                self.stats.insert(k, num(a, 1).unwrap_or(0.0));
+                let k = text(a, 1)?;
+                self.stats.insert(k, num(a, 0).unwrap_or(0.0));
                 Some(vec![])
             }
             _ => None,

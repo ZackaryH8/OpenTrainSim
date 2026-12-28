@@ -1,6 +1,113 @@
-//! Reading script arguments the way the game does: leniently.
+//! Reading script arguments the way the game does: from the top of the stack, and leniently.
+
+use std::borrow::Cow;
 
 use lua::Value;
+
+/// How many values the game reads for a function, and whether all of them must be there.
+fn arity(function: &str) -> Option<(usize, bool)> {
+    let all = |count| Some((count, true));
+    // ASSUMPTION(Q121): with some left out, those given are the first ones.
+    let up_to = |count| Some((count, false));
+    match function {
+        "ActivateEntity"
+        | "Activate"
+        | "BeginConditionCheck"
+        | "EndConditionCheck"
+        | "CancelDeferredEvent"
+        | "GetAnimLength"
+        | "GetAnimTime"
+        | "GetConditionStatus"
+        | "GetCurvatureAhead"
+        | "GetLocalisedString"
+        | "GetStatValueFloat"
+        | "GetStatValueInt"
+        | "IsDialogueSoundPlaying"
+        | "IsVideoMessagePlaying"
+        | "LookAt"
+        | "PlayDialogueSound"
+        | "Reset"
+        | "ResetAnim"
+        | "RestoreCameraToDefault"
+        | "SetDebugDisplay"
+        | "SetEmitterActive"
+        | "SetEmitterRate"
+        | "SetInitialVelocityMultiplier"
+        | "SetPenumbraAngle"
+        | "SetRange"
+        | "SetRVNumber"
+        | "SetStateName"
+        | "SetUmbraAngle"
+        | "StopAnim"
+        | "StopDialogueSound"
+        | "StopHighlightControl"
+        | "StopVideoMessage"
+        | "TestCondition"
+        | "TriggerScenarioComplete"
+        | "TriggerScenarioFailure"
+        | "UnhideDriverInstruction" => all(1),
+        "ActivateCamera"
+        | "ActivateNode"
+        | "AddAnimTime"
+        | "AddTime"
+        | "ControlExists"
+        | "GetControlMaximum"
+        | "GetControlMinimum"
+        | "GetControlTargetValue"
+        | "GetControlValue"
+        | "GetWiperValue"
+        | "IsAtDestination"
+        | "IsControlLocked"
+        | "SetAnimTime"
+        | "SetBrakeFailureValue"
+        | "SetParameter"
+        | "SetPowerProportion"
+        | "SetStatValueFloat"
+        | "SetStatValueInt"
+        | "SetText"
+        | "SetTime"
+        | "TriggerDeferredEvent" => all(2),
+        "JumpTo"
+        | "LockControl"
+        | "PlayAnim"
+        | "RegisterRecordedMessage"
+        | "SendConsistMessage"
+        | "SetColour"
+        | "SetControlTargetValue"
+        | "SetControlValue"
+        | "SetFailureValue"
+        | "SetWiperValue"
+        | "setNearPosition" => all(3),
+        "LookAtControl" => all(4),
+        "AddTenderWater"
+        | "GetCurrentSpeedLimit"
+        | "GetCurvature"
+        | "GetGradient"
+        | "SetCurrentWeatherEventChain" => up_to(1),
+        "HighlightControl" | "GetNextRestrictiveSignal" | "GetNextSpeedLimit" | "ShowMessage" => {
+            up_to(3)
+        }
+        "SetEmitterColour" | "ShowAlertMessageExt" => up_to(4),
+        "PlayVideoMessage" => up_to(5),
+        "ShowInfoMessageExt" => up_to(6),
+        _ => None,
+    }
+}
+
+/// The arguments of `function` as the game reads them: from the top of the stack, the last one
+/// first. So extra ones at the front are never read, and missing ones are the first ones, read
+/// as nil (spec: lua-runtime, "Argument order in native functions").
+pub fn aligned<'a>(function: &str, args: &'a [Value]) -> Cow<'a, [Value]> {
+    let Some((count, required)) = arity(function) else {
+        return Cow::Borrowed(args);
+    };
+    if args.len() >= count || !required {
+        return Cow::Borrowed(&args[args.len().saturating_sub(count)..]);
+    }
+    let mut padded = vec![Value::Nil; count - args.len()];
+    padded.extend_from_slice(args);
+    Cow::Owned(padded)
+}
 
 pub fn num(a: &[Value], i: usize) -> Option<f32> {
     a.get(i).and_then(Value::to_num)
@@ -39,4 +146,31 @@ pub fn b(v: bool) -> Value {
 
 pub fn s(v: &str) -> Value {
     Value::str(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(function: &str, args: &[f32]) -> Vec<Option<f32>> {
+        let args: Vec<_> = args.iter().copied().map(n).collect();
+        aligned(function, &args).iter().map(Value::to_num).collect()
+    }
+
+    #[test]
+    fn extra_arguments_in_front_are_not_read() {
+        assert_eq!(
+            read("GetControlValue", &[7.0, 1.0, 0.0]),
+            [Some(1.0), Some(0.0)]
+        );
+        assert_eq!(read("GetNextSpeedLimit", &[9.0, 1.0, 2.0, 3.0]).len(), 3);
+    }
+
+    #[test]
+    fn missing_arguments_are_the_first_ones() {
+        assert_eq!(read("SetControlValue", &[5.0]), [None, None, Some(5.0)]);
+        // Where some may be left out, the ones given stay where they are.
+        assert_eq!(read("GetNextSpeedLimit", &[1.0]), [Some(1.0)]);
+        assert_eq!(read("FormatString", &[1.0, 2.0]), [Some(1.0), Some(2.0)]);
+    }
 }
