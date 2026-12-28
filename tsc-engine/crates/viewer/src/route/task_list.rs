@@ -147,10 +147,10 @@ impl RouteView {
         self.train.as_ref().is_some_and(Train::can_couple)
     }
 
-    /// Shows this target as the next stop until it is over.
-    pub fn pick_task(&mut self, target: (usize, usize)) {
+    /// Shows this target as the next stop until it is over, or with `None` the current one.
+    pub fn pick_task(&mut self, target: Option<(usize, usize)>) {
         if let Some(task) = &mut self.task {
-            task.picked = Some(target);
+            task.picked = target;
         }
     }
 }

@@ -2,11 +2,13 @@
 //! scenario's name and briefing, the stops and other tasks with their times, and beside them
 //! buttons for what can be done where the train is.
 //!
-//! `draw` draws it and notes where everything is, so that the mouse is tested against exactly what
-//! is on the screen; `flow` breaks its texts into lines.
+//! `draw` draws it in the game's look and `modern` in the interface's own; each notes where
+//! everything is, so that the mouse is tested against exactly what is on the screen. `flow`
+//! breaks its texts into lines.
 
 mod draw;
 mod flow;
+mod modern;
 #[cfg(test)]
 mod tests;
 
@@ -210,20 +212,28 @@ impl TaskList {
         self.wait = 0.0;
     }
 
-    /// `seconds` have passed. `offers` is only asked now and then.
-    pub fn update(&mut self, seconds: f64, live: &Live) {
+    /// Puts the list away for a map or a menu. It is made again when it shows.
+    pub fn hide(&mut self) {
+        self.made_from = None;
+        self.dragging = false;
+    }
+
+    /// `seconds` have passed. True if the list now marks the current target anew, as when it
+    /// opens: a stop picked before is then forgotten.
+    pub fn update(&mut self, seconds: f64, live: &Live) -> bool {
         self.clock += seconds;
         self.wait -= seconds;
         let Some(timetable) = live.timetable else {
             self.rows.clear();
             self.selected = None;
-            return;
+            return false;
         };
         let results = timetable.progress().map(|(_, results)| results.to_vec());
         let now = Some((results.collect(), timetable.next()));
         if self.made_from == now {
-            return;
+            return false;
         }
+        let anew = (self.made_from.as_ref()).is_none_or(|(_, next)| *next != timetable.next());
         self.made_from = now;
         self.rows = tasks::rows(
             timetable.progress(),
@@ -238,6 +248,39 @@ impl TaskList {
             .iter()
             .position(|row| next == Some((row.instruction, row.target)));
         self.seek = true;
+        anew
+    }
+
+    /// Fits rows of these `heights` into `room` pixels of the list, and returns the top and
+    /// end of each from the top of the first.
+    fn place_rows(&mut self, heights: &[f32], room: f32) -> Vec<[f32; 2]> {
+        let mut top = 0.0;
+        let spans: Vec<_> = heights
+            .iter()
+            .map(|tall| {
+                let from = top;
+                top += tall;
+                [from, top]
+            })
+            .collect();
+        let mut list = self.list;
+        self.seek_in(&mut list, &spans, room);
+        self.list = list;
+        self.spans.clone_from(&spans);
+        spans
+    }
+
+    /// Fits `scroll` to rows at `spans` in `room` pixels, and brings the selected one into
+    /// view if it is to.
+    fn seek_in(&self, scroll: &mut Scroll, spans: &[[f32; 2]], room: f32) {
+        scroll.fit(spans.last().map_or(0.0, |&[_, end]| end), room);
+        if self.seek
+            && let Some(&[from, to]) = self.selected.and_then(|row| spans.get(row))
+        {
+            // As little as shows all of it.
+            let least = (to - room).max(0.0);
+            scroll.at = scroll.at.clamp(least.min(from), from).min(scroll.most);
+        }
     }
 
     /// Whether it is time to give it the buttons again.

@@ -211,14 +211,7 @@ impl TaskList {
             spans.push([top, top + ROW[1] * s]);
             top += ROW[1] * s;
         }
-        scroll.fit(top, area[3]);
-        if self.seek
-            && let Some(&[from, to]) = self.selected.and_then(|row| spans.get(row))
-        {
-            // As little as shows all of it.
-            let least = (to - area[3]).max(0.0);
-            scroll.at = scroll.at.clamp(least.min(from), from).min(scroll.most);
-        }
+        self.seek_in(scroll, &spans, area[3]);
         pen.clipped(area, |pen| {
             for (index, row) in self.rows.iter().enumerate() {
                 let [from, to] = spans[index].map(|at| area[1] + at - scroll.at);
@@ -283,7 +276,7 @@ impl TaskList {
     }
 
     /// How strong the light behind the selected row is; it breathes once a row was clicked.
-    fn glow(&self) -> f32 {
+    pub(super) fn glow(&self) -> f32 {
         if !self.focused {
             return 40.0 / 128.0;
         }

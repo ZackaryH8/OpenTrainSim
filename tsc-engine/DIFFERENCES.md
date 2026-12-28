@@ -151,3 +151,11 @@ Agreed: 2026-12-27. Status: implemented in `camera::external`.
   the half turn, so that end is then seen from the other side and 2 and 3 seem to be swapped. See rule 7 of "External"
   in `../tsc-spec/specs/camera-input.md`.
 - **Engine:** remembered angles are used as they are; only angles carried over from the other vehicle take the half turn.
+
+## D05 Closing the task list goes back to the current stop
+
+Agreed: 2026-12-28. Status: implemented in `viewer::window`.
+
+- **Original:** a stop picked in the task list stays marked after the list is closed, until it is done or the list is
+  opened again. See rule 9 of `../tsc-spec/specs/task-list.md`.
+- **Engine:** closing the list, by F1 or its button, also goes back to the current stop.

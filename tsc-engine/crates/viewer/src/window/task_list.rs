@@ -36,18 +36,28 @@ impl View {
             .get_or_insert_with(|| TaskList::new(game, &mut self.overlay, &self.renderer));
         tasks.toggle();
         tasks.point(self.pointer);
+        // Closing puts the card back on the current stop (D05).
+        if !tasks.is_open() {
+            route.pick_task(None);
+        }
         self.tooltip = None;
     }
 
     pub(super) fn run_tasks(&mut self, seconds: f64) {
         if !self.tasks_shown() {
+            if let Some(tasks) = &mut self.tasks {
+                tasks.hide();
+            }
             return;
         }
         let (Some(tasks), Some(route)) = (&mut self.tasks, self.content.route_mut()) else {
             return;
         };
-        if let Some(live) = route.on_map() {
-            tasks.update(seconds, &live);
+        if route
+            .on_map()
+            .is_some_and(|live| tasks.update(seconds, &live))
+        {
+            route.pick_task(None);
         }
         if tasks.wants_offers() {
             tasks.set_offers(route.offers());
@@ -62,7 +72,12 @@ impl View {
         if let Some(tasks) = &mut self.tasks
             && let Some(about) = self.content.route_mut().and_then(|route| route.about())
         {
-            tasks.draw(&mut self.overlay, &about, size, Ui::hud_scale(size.1));
+            let scale = Ui::hud_scale(size.1);
+            if self.ui.settings.classic_hud {
+                tasks.draw(&mut self.overlay, &about, size, scale);
+            } else {
+                tasks.draw_modern(&mut self.overlay, &about, size, scale);
+            }
         }
     }
 
@@ -94,8 +109,8 @@ impl View {
             .then(|| tasks.press())
             .flatten();
         match (reply, self.content.route_mut()) {
-            (Some(Reply::Close), _) => tasks.toggle(),
-            (Some(Reply::Pick(target)), Some(route)) => route.pick_task(target),
+            (Some(Reply::Close), _) => self.toggle_tasks(),
+            (Some(Reply::Pick(target)), Some(route)) => route.pick_task(Some(target)),
             (Some(Reply::Play(message)), Some(route)) => route.play_again(message),
             (Some(Reply::Do(action)), Some(route)) => {
                 if let Some(said) = route.act(action) {

@@ -40,8 +40,10 @@ loaded, but the key does not open it.
 7. A `Timetabled` target ends with "Arr HH:MM Dep HH:MM". Departure is scenario start + `DueTime`, arrival is `Duration`
    earlier, both mod 86 400 s. Formats: `RS_TXT_WINDOWSMANAGER_DIALOGASSIGNMENTDETAILS_ARRIVALTIMES`, `…_DEPARTURETIMES`.
 8. The current target's row is selected. The list is made again when the driver or the current target changes.
-9. Clicking a row: with the map open, the map goes there. Else the label in the world (name and distance) marks that
-   target in place of the current one until it succeeds or fails.
+9. Selecting a row (a click, or the list selecting it itself): with the map open, the map goes there. Else the label in
+   the world (name and distance) marks that target in place of the current one until it succeeds or fails.
+   Closing the windows leaves the label where it is. Each time the list is made again (rule 8, and so on opening) it
+   selects the current target, which puts the label back on it. From reading the code; not tried in the game.
 
 ### Buttons
 10. 80 × 80 px each in a column with room for 6, pictures from `2013_ui_HUD_Action_Icons` (cells of 80 px, 85 px apart,
@@ -102,6 +104,8 @@ Every frame while shown. The drive is not paused.
 | 6, 7 | (unnamed), `addSentenceOneName`, `addSentenceTwoNames` | 0x180F3B650, 0x180F3CB20, 0x180F3CEC0 | sentence, times |
 | 6 | `cTextElement::vf8` | 0x18114C440 | colours are stored B, G, R, A |
 | 9 | `kWin::cTaskList::showTargetOfLink`, `cInteractiveDriverOverlay::setTarget`, `drawTarget` | 0x180F3B1D0, 0x180F05510, 0x180F05530 | |
+| 9 | `cSmoothListBox::addItem`, `selectItem`, `vf66` (sends message 4099 on every selection) | 0x1807F5420, 0x1807F5A10, 0x1807F7A90 | `cTaskList::sendMessage` answers it with `showTargetOfLink` |
+| 9 | `cInteractiveDriverOverlay::update`, `onShowWindow` | 0x180F05490, 0x180F05310 | drops the picked target; no time limit |
 | 10 | `kWin::cContextSensitiveMenu::rebuildIcons` | 0x180F3E820 | |
 | 11–13 | `kWin::cContextSensitiveMenu::collectActions` | 0x180F3EAE0 | |
 | 13 | `findJunction`, `isSignalAtDanger`, `canCycleCab` | 0x180F3FD10, 0x180F408D0, 0x180F40CC0 | |

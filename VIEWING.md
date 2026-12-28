@@ -117,7 +117,8 @@ A camera the train has nothing for (no passenger view, say) does nothing. A mode
   task goes there, Control and a click goes to that place. A right click, Back or F5 closes it. `--ui map` with
   `--screenshot` takes a picture of it, and `MAP_ZOOM=-5` turns the wheel five notches back first.
 - **Task list:** F1 opens and closes the briefing and the list of stops with their times, over the drive. A click on a stop
-  shows it on the card at the top until it is done. The buttons on the right load passengers, couple, uncouple, ask to pass a signal at danger and
+  shows it on the card at the top until it is done or the list is closed. The window follows the HUD style,
+  classic or modern. The buttons on the right load passengers, couple, uncouple, ask to pass a signal at danger and
   switch points. `--ui tasks` with `--screenshot` takes a picture of it.
 - **Other trains:** a scenario's other trains stand on the route. They don't move by themselves yet.
 - **Coupling:** drive up to a train gently (under 6 mph). Automatic couplings join on contact; for others press **Ctrl+Shift+C**, the Couple

@@ -797,8 +797,8 @@ impl View {
         if self.ui.screen == Screen::Closed {
             self.run(seconds);
             self.run_map(seconds);
-            self.run_tasks(seconds);
         }
+        self.run_tasks(seconds);
         let shows_the_drive = self.ui.shows_the_drive();
         if shows_the_drive {
             self.content.update(&mut self.renderer, &self.camera, false);

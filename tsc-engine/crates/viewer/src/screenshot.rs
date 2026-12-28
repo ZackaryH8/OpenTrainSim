@@ -162,7 +162,12 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
             tasks.update(0.0, &live);
             tasks.set_offers(route.offers());
             let about = route.about().ok_or("the task list needs a scenario")?;
-            tasks.draw(&mut overlay, &about, SIZE, Ui::hud_scale(SIZE.1));
+            let scale = Ui::hud_scale(SIZE.1);
+            if std::env::var_os("CLASSIC_HUD").is_some() {
+                tasks.draw(&mut overlay, &about, SIZE, scale);
+            } else {
+                tasks.draw_modern(&mut overlay, &about, SIZE, scale);
+            }
             beside = WIDTH * Ui::hud_scale(SIZE.1);
         }
         route.draw_scenario(&mut overlay, &renderer, SIZE, args.hud != Mode::Off, beside);
