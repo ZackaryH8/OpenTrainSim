@@ -6,6 +6,7 @@
   [OpenTrainSim-compat](https://github.com/ZackaryH8/OpenTrainSim-compat), whatever the cause. It has one
   issue per add-on.
 - **A fault in the engine itself:** open an issue here. Link the add-on reports it explains.
+- **A question, or not sure where it belongs:** ask on [Discord](https://discord.gg/9tQWc7UnmR).
 
 ## Pick something
 

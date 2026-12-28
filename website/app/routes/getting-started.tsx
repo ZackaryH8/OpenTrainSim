@@ -1,5 +1,5 @@
 import { pageMeta } from "../meta";
-import { DOWNLOADS, file, REPO } from "../project";
+import { DISCORD, DOWNLOADS, file, REPO } from "../project";
 
 export const meta = () =>
   pageMeta(
@@ -130,6 +130,9 @@ export default function GettingStarted() {
           <p>
             Builds are numbered. When there is a newer one, an update button appears at the top of
             the menu. <a href={`${REPO}/releases`}>All builds are on GitHub</a>.
+          </p>
+          <p>
+            Stuck? <a href={DISCORD}>Ask on Discord</a>.
           </p>
         </div>
       </section>

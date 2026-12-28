@@ -5,7 +5,7 @@ import cab from "../images/cab.webp";
 import ely from "../images/ely.webp";
 import menu from "../images/menu.webp";
 import { pageMeta } from "../meta";
-import { COMPAT, DOWNLOADS, file, REPO } from "../project";
+import { COMPAT, DISCORD, DOWNLOADS, file, REPO } from "../project";
 
 export const meta = () =>
   pageMeta(
@@ -131,6 +131,9 @@ export default function Home() {
           <p>
             <a href={`${COMPAT}/issues?q=is%3Aissue`}>Look through the add-on reports</a> or{" "}
             <a href={`${COMPAT}/issues/new/choose`}>write a new one</a>.
+          </p>
+          <p>
+            For questions, or just to talk about it, <a href={DISCORD}>join the Discord</a>.
           </p>
         </div>
       </section>

@@ -14,6 +14,8 @@ project is not affiliated with or endorsed by Dovetail Games or any add-on publi
 
 The routes and trains in these pictures are separately installed game and add-on content, and are not included.
 
+Website: [opentrainsim.co.uk](https://opentrainsim.co.uk) · Questions and chat: [Discord](https://discord.gg/9tQWc7UnmR)
+
 ## Download
 
 Get the newest build for Windows, Linux or macOS from

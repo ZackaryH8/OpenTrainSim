@@ -3,3 +3,6 @@ contact_links:
   - name: Problem with a train, route or scenario
     url: https://github.com/ZackaryH8/OpenTrainSim-compat/issues/new/choose
     about: Something wrong in one particular add-on, whatever the cause. These are tracked in a separate repository.
+  - name: Question or chat
+    url: https://discord.gg/9tQWc7UnmR
+    about: Ask on Discord if you need help, or are not sure where something belongs.

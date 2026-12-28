@@ -4,7 +4,7 @@ import "./styles.css";
 import type { ReactNode } from "react";
 import { Link, Links, Meta, NavLink, Outlet, Scripts, ScrollRestoration } from "react-router";
 
-import { COMPAT, file, REPO } from "./project";
+import { COMPAT, DISCORD, file, REPO } from "./project";
 
 export function Layout({ children }: { children: ReactNode }) {
   return (
@@ -40,6 +40,7 @@ export default function Root() {
           </Link>
           <nav aria-label="Main">
             <NavLink to="/getting-started">Getting started</NavLink>
+            <a href={DISCORD}>Discord</a>
             <a href={REPO}>GitHub</a>
           </nav>
         </div>
@@ -55,6 +56,9 @@ export default function Root() {
             add-on content, and are not included.
           </p>
           <ul>
+            <li>
+              <a href={DISCORD}>Discord</a>
+            </li>
             <li>
               <a href={REPO}>Source code</a>
             </li>

@@ -3,6 +3,7 @@
 export const SITE = "https://opentrainsim.co.uk";
 export const REPO = "https://github.com/ZackaryH8/OpenTrainSim";
 export const COMPAT = "https://github.com/ZackaryH8/OpenTrainSim-compat";
+export const DISCORD = "https://discord.gg/9tQWc7UnmR";
 export const file = (path: string) => `${REPO}/blob/master/${path}`;
 
 const newest = `${REPO}/releases/latest/download`;
