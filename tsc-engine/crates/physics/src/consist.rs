@@ -231,6 +231,8 @@ pub struct Consist {
     effort: f32,
     /// Seconds not yet run, less than one step.
     spare: f64,
+    /// Seconds of whole steps run.
+    ran: f64,
     /// Each diesel car's force so far, kN, magnitude only: it builds up slowly.
     built: Vec<f32>,
     /// Whether the driver's valve was in `Emergency` at the last step.
@@ -259,6 +261,7 @@ impl Consist {
             acceleration: 0.0,
             effort: 0.0,
             spare: 0.0,
+            ran: 0.0,
             built: Vec::new(),
             in_emergency: false,
             emergency_events: Vec::new(),
@@ -276,6 +279,7 @@ impl Consist {
         archive.value("acceleration", &mut self.acceleration);
         archive.value("effort", &mut self.effort);
         archive.value("spare", &mut self.spare);
+        archive.value("ran", &mut self.ran);
         archive.value("in-emergency", &mut self.in_emergency);
         archive.each("car", &mut self.cars, |archive, car| car.keep(archive));
         self.speeds.resize(cars, 0.0);
@@ -353,6 +357,17 @@ impl Consist {
         self.run(seconds, controls, &force)
     }
 
+    /// The share of the next step that has passed, 0 to 1.
+    pub fn share(&self) -> f64 {
+        (self.spare / STEP).clamp(0.0, 1.0)
+    }
+
+    /// Seconds of motion run so far, in whole steps: the time between two places of the train.
+    /// It stands still through a call too short to make a step.
+    pub fn ran(&self) -> f64 {
+        self.ran
+    }
+
     /// Like `advance`, but each car's bogies have their own slope: `slopes[car][bogie]`, rise per
     /// metre in the direction the train runs (spec: Gradient, rule 2). A car missing from
     /// `slopes`, or with an empty list, feels none.
@@ -371,6 +386,7 @@ impl Consist {
         let mut moved = 0.0;
         while self.spare >= STEP {
             self.spare -= STEP;
+            self.ran += STEP;
             moved += self.step(controls, gradient);
         }
         moved

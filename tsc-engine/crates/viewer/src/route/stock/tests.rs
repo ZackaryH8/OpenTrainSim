@@ -64,3 +64,72 @@ fn a_car_leans_into_a_bend_whichever_way_it_faces() {
     assert_eq!([roll(true, false), roll(false, true)], [-0.05; 2]);
     assert_eq!([roll(false, false), roll(true, true)], [0.05; 2]);
 }
+
+#[test]
+fn placing_cars_again_leaves_them_drawn_between_steps() {
+    // The lettering does this while a frame is drawn, after the camera has been placed.
+    let ribbon = Guid([1, 0]);
+    let graph = TrackGraph::new(&Network {
+        ribbons: vec![Ribbon {
+            id: ribbon,
+            length: 100.0,
+            heights: vec![],
+            properties: vec![],
+            curves: vec![],
+            superelevated: false,
+            one_way: None,
+        }],
+        ..Network::default()
+    });
+    let curve = world::Curve {
+        start: Position {
+            tile: [0; 2],
+            offset: [0.0; 2],
+        },
+        direction: [0.0, 1.0],
+        length: 100.0,
+        shape: CurveShape::Straight,
+    };
+    let shapes = Shapes::from([(ribbon, (vec![curve], Vec::new()))]);
+    let rails = Rails {
+        graph: &graph,
+        shapes: &shapes,
+    };
+    let follower = TrackFollower {
+        ribbon,
+        at: 50.0,
+        forward: true,
+    };
+    let mut stock = Stock {
+        service: String::new(),
+        class: 0,
+        order: None,
+        number: 0,
+        cars: vec![TrainCar::default()],
+        follower,
+        trail: vec![ribbon],
+        ends: [follower; 2],
+        awake: true,
+    };
+    let rough = Unevenness {
+        properties: &Default::default(),
+        rules: &Default::default(),
+        origin: Default::default(),
+    };
+    let mut placed = |between| {
+        stock.cars[0].between = between;
+        stock.place_cars(rails, &[], rough);
+        stock.cars[0].place.expect("the car is on the track")
+    };
+    let now = placed(None);
+    let was = Placement {
+        position: now.position - DVec3::Z * 0.4,
+        ..now
+    };
+    let drawn = placed(Some(crate::camera::Step {
+        was,
+        now,
+        share: 0.5,
+    }));
+    assert!((now.position.z - drawn.position.z - 0.2).abs() < 1e-6);
+}

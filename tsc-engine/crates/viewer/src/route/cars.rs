@@ -11,6 +11,7 @@ impl Train {
             let driven = self.drive.as_ref().filter(|_| index == self.driver);
             Some(camera::Vehicle {
                 place: car.place?,
+                step: car.between,
                 centre,
                 width,
                 length,
@@ -115,7 +116,7 @@ impl Train {
             rules: &self.rules,
             origin: self.origin.metres(),
         };
-        self.stock.place_cars_on(rails, &self.models, Some(rough));
+        self.stock.place_cars(rails, &self.models, rough);
     }
 
     /// Adds the lights of the cars that are on.

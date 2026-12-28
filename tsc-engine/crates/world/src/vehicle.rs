@@ -49,6 +49,8 @@ pub struct VehicleBlueprint {
     /// game adds it to the Z of cab and passenger camera positions (IDA:
     /// `cCabCameraUpdate` 0x180984700 adds `cRailVehicle::GetCollisionCentre`'s X).
     pub collision_centre_x: f32,
+    /// `EaseOfDerailment`: how high the body's weight sits in its box.
+    pub ease_of_derailment: f32,
     /// The collision box across, up and along, metres.
     pub collision_width: f32,
     pub collision_height: f32,
@@ -172,6 +174,11 @@ pub struct BogieBlueprint {
     /// Metres forwards of the bogie's middle where the body rests (the first `PivotOffset`
     /// entry's `HorizontalOffset`); 0 if there is none.
     pub pivot_offset: f32,
+    /// The first `PivotOffset` entry's `VerticalOffset`: metres above the rails that the body
+    /// rolls about.
+    pub pivot_height: f32,
+    /// `SuspensionStiffness` and `SuspensionDamping`, per unit of mass.
+    pub suspension: [f32; 2],
     /// `Powered`: the engine drives this bogie.
     pub powered: bool,
 }
@@ -259,6 +266,7 @@ impl VehicleBlueprint {
                 collision_centre_x: body.find_f32("CollisionCentreX").unwrap_or(0.0),
                 collision_width: body.find_f32("CollisionWidth").unwrap_or(0.0),
                 collision_height: body.find_f32("CollisionHeight").unwrap_or(0.0),
+                ease_of_derailment: body.find_f32("EaseOfDerailment").unwrap_or(0.4375),
                 collision_length: body.find_f32("CollisionLength").unwrap_or(0.0),
                 numbering_list: body
                     .find("NumberingList")

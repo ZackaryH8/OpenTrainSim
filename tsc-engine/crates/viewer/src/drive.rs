@@ -561,6 +561,16 @@ impl Drive {
         scenario.weather.chain_request.take()
     }
 
+    /// Seconds of motion the physics has run.
+    pub fn ran(&self) -> f64 {
+        self.consist.ran()
+    }
+
+    /// The share of the physics' next step that has passed.
+    pub fn share(&self) -> f64 {
+        self.consist.share()
+    }
+
     /// Runs the physics and returns how far the front vehicle went along its way, metres.
     /// `slope` is the rise per metre in the direction it faces.
     pub fn advance(&mut self, seconds: f64, slope: f32) -> f64 {

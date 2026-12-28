@@ -119,6 +119,7 @@ impl Train {
     }
 
     pub(super) fn advance(&mut self, seconds: f64) {
+        let clock = self.clock;
         self.advance_front(seconds);
         self.roll_others(seconds);
         self.run_signals(seconds);
@@ -129,6 +130,9 @@ impl Train {
         }
         self.shunt();
         self.place_cars();
+        let physics = self.drive.as_ref().filter(|_| !self.taken);
+        self.stock
+            .ride(self.clock - clock, physics.map(Drive::share));
     }
 
     pub(super) fn advance_front(&mut self, seconds: f64) {
@@ -154,11 +158,16 @@ impl Train {
             }
             tell_places(drive, None, &self.stock);
             drive.set_bogie_slopes(bogie_slopes);
+            let ran = drive.ran();
             let mut moved = drive.advance(seconds, slope);
             // Its own levers move nothing once the computer has the train.
             if let Some(motion) = taken {
                 drive.carry_driven(motion.speed);
                 moved = f64::from(motion.metres);
+                // The computer's train moves by the frame, not by the physics' steps.
+                self.clock += seconds;
+            } else {
+                self.clock += drive.ran() - ran;
             }
             if let Some((_, since)) = &mut self.line {
                 *since += moved as f32;
@@ -169,6 +178,7 @@ impl Train {
             }
             return;
         }
+        self.clock += seconds;
         let left = self.stock.roll(&self.graph, (self.speed * seconds) as f32);
         if left > 0.0 {
             // The end of the track: go back the way it came.

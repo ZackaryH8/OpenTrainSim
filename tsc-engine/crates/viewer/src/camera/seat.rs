@@ -215,7 +215,9 @@ impl Seat {
         // Everything below is fixed to the vehicle as the head sees it.
         let seat = Vec3::from(viewpoints.first()?.offset);
         let vehicle = &Vehicle {
-            place: self.head.ride(&vehicle.place, seat, &camera.sway, seconds),
+            place: self
+                .head
+                .ride_vehicle(vehicle, seat, &camera.sway, scene.clock),
             ..vehicle.clone()
         };
         if let Some(glide) = self.glide {

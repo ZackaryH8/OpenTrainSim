@@ -1,9 +1,11 @@
 //! Vehicles coupled together on the track: where each stands, and joining and cutting them.
 
 mod rumble;
+mod suspension;
 
 use super::*;
 use crate::drive::{Join, headlights};
+pub(super) use suspension::{Held, Ride};
 
 /// What makes a stretch of track uneven.
 #[derive(Clone, Copy)]
@@ -283,6 +285,8 @@ impl Stock {
                 yaws: yaws.collect(),
                 frames: bogies.iter().map(|(_, frame)| Some(*frame)).collect(),
                 slopes,
+                supports: [bogies.first(), bogies.last()]
+                    .map(|bogie| bogie.map_or(0.0, |(_, frame)| roll_of(frame.axes))),
             });
         }
         let (position, forward) = self.on_track(rails, car.origin, car.flipped)?;
@@ -294,21 +298,17 @@ impl Stock {
             yaws: Vec::new(),
             frames: Vec::new(),
             slopes: Vec::new(),
+            supports: [roll_of(axes); 2],
         })
     }
 
-    /// Works out where every car stands, and turns the bogies of their models. A car that
-    /// cannot be placed stays where it was.
-    pub fn place_cars(&mut self, rails: Rails, models: &[GpuModel]) {
-        self.place_cars_on(rails, models, None);
-    }
-
-    /// As [`Self::place_cars`], with the cars knocked about by uneven track.
-    pub fn place_cars_on(&mut self, rails: Rails, models: &[GpuModel], rough: Option<Unevenness>) {
+    /// Works out where every car stands, knocked about by uneven track, and turns the bogies
+    /// of their models. A car that cannot be placed stays where it was.
+    pub fn place_cars(&mut self, rails: Rails, models: &[GpuModel], rough: Unevenness) {
         let stands: Vec<_> = self
             .cars
             .iter()
-            .map(|car| self.stand(rails, car, rough))
+            .map(|car| self.stand(rails, car, Some(rough)))
             .collect();
         for (car, stand) in self.cars.iter_mut().zip(stands) {
             let Some(Stood {
@@ -316,11 +316,15 @@ impl Stock {
                 yaws,
                 frames,
                 slopes,
+                supports,
             }) = stand
             else {
                 continue;
             };
-            car.place = Some(place);
+            let held = Held { place, supports };
+            car.held = Some(held);
+            // Also called between two steps, as when lettering changes: it stays where it is drawn.
+            car.place = Some(car.drawn(&held));
             car.frames = frames;
             car.slopes = slopes;
             let Some(model) = car.model.and_then(|index| models.get(index)) else {
@@ -449,6 +453,11 @@ impl Stock {
             }
         }
     }
+}
+
+/// How far a level frame has been rolled about its forward, positive leaning left.
+fn roll_of(axes: Mat3) -> f32 {
+    axes.x_axis.y.clamp(-1.0, 1.0).asin()
 }
 
 /// The roll the banking of the track at `under` gives a car there, about the way it faces:

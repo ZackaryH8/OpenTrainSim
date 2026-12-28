@@ -4,6 +4,7 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 
 ## Open
 
+- **E50** Suspension: built from IDA; left is a capture from the game to compare with. [notes](tasks/E50.md)
 - **E47** Moving AI trains: they run and are heard; left are coupling jobs, checks in the window. [notes](tasks/E47.md)
 - **E43** The game's own menus (`menu-ui/`): every screen. [notes](tasks/E43.md)
 - **E40** Sound: confirm by ear, then the unresearched parts. [notes](tasks/E40.md)

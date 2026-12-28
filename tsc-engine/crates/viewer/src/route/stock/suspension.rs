@@ -1,0 +1,159 @@
+//! How each car's body rides on its bogies (spec: consist, "Suspension"): its roll, moved on by
+//! the physics' steps, and where it is drawn between two of them.
+
+use physics::STEP;
+use physics::sway::{Roll, Support};
+
+use super::*;
+use crate::camera::Step;
+use crate::place::blend;
+
+/// Seconds without a move beyond which the motion is forgotten.
+const GAP: f64 = 0.25;
+/// Metres a second, and metres, beyond which a car has been put somewhere else.
+const FASTEST: f64 = 150.0;
+const LEEWAY: f64 = 5.0;
+
+/// Where a car's bogies hold it, before its body rolls.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::route) struct Held {
+    pub place: Placement,
+    /// The roll of the front and the rear bogie.
+    pub supports: [f32; 2],
+}
+
+/// What was seen when the body was last moved on.
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    point: DVec3,
+    velocity: Option<DVec3>,
+    supports: [f32; 2],
+    /// Seconds the velocity was taken over.
+    over: f64,
+}
+
+/// A car's body in motion.
+#[derive(Debug, Clone, Default)]
+pub(in crate::route) struct Ride {
+    /// `None` until the car has been seen: it starts upright on its front bogie.
+    roll: Option<Roll>,
+    sample: Option<Sample>,
+    /// Seconds since the sample, and those of them not yet stepped.
+    elapsed: f64,
+    owed: f64,
+    /// The last two places the body was stepped to, and the seconds between them.
+    steps: Option<(Placement, Placement, f64)>,
+}
+
+impl Ride {
+    /// The car as its bogies and the body's roll have it now.
+    pub fn place(&self, held: &Held, gear: &RunningGear) -> Placement {
+        let Some((_, pivot_height)) = gear.body else {
+            return held.place;
+        };
+        let angle = self.roll.map_or(held.supports[0], |roll| roll.angle);
+        let axes = held.place.axes;
+        let turn = Mat3::from_axis_angle(axes.z_axis, angle - held.supports[0]);
+        let arm = axes.y_axis * pivot_height;
+        Placement {
+            position: held.place.position + (arm - turn * arm).as_dvec3(),
+            axes: turn * axes,
+        }
+    }
+
+    /// Moves the body on by `seconds` of the car's motion.
+    fn advance(&mut self, held: &Held, gear: &RunningGear, seconds: f64) {
+        let Some((body, pivot_height)) = gear.body else {
+            return;
+        };
+        if seconds <= 0.0 {
+            return;
+        }
+        self.elapsed += seconds;
+        self.owed += seconds;
+        let steps = (self.owed / STEP + 1e-6).floor();
+        if steps < 1.0 {
+            return;
+        }
+        self.owed = (self.owed - steps * STEP).max(0.0);
+        let over = std::mem::take(&mut self.elapsed);
+
+        let axes = held.place.axes;
+        // Under the body's weight, along the line it rolls about.
+        let point = held.place.position
+            + (axes.y_axis * pivot_height + axes.z_axis * gear.ahead).as_dvec3();
+        let moved = |from: &Sample| from.point.distance(point);
+        let last = self
+            .sample
+            .filter(|from| over <= GAP && moved(from) <= LEEWAY + FASTEST * over);
+        if last.is_none() {
+            self.steps = None;
+            if self.sample.is_some() {
+                self.roll = None;
+            }
+        }
+        let velocity = last.map(|from| (point - from.point) / over);
+        let right = DVec3::new(f64::from(axes.z_axis.z), 0.0, f64::from(-axes.z_axis.x))
+            .normalize_or_zero();
+        let sideways = last
+            .and_then(|from| Some((velocity? - from.velocity?) / ((over + from.over) / 2.0)))
+            .map_or(0.0, |change| change.dot(right) as f32);
+        let supports = std::array::from_fn(|at| Support {
+            roll: held.supports[at],
+            rate: last.map_or(0.0, |from| {
+                (held.supports[at] - from.supports[at]) / over as f32
+            }),
+        });
+        let roll = self.roll.get_or_insert(Roll {
+            angle: held.supports[0],
+            rate: 0.0,
+        });
+        for _ in 0..(steps as u32).min((GAP / STEP) as u32) {
+            roll.step(&body, supports, sideways);
+        }
+        self.sample = Some(Sample {
+            point,
+            velocity,
+            supports: held.supports,
+            over,
+        });
+        let now = self.place(held, gear);
+        let was = self.steps.map_or(now, |(_, last, _)| last);
+        self.steps = Some((was, now, over));
+    }
+
+    /// The two steps to draw between, `share` of a physics step having passed since the last.
+    fn between(&self, share: f64) -> Option<Step> {
+        let (was, now, over) = self.steps?;
+        let share = 1.0 - (1.0 - share) * STEP / over;
+        Some(Step {
+            was,
+            now,
+            share: share.clamp(0.0, 1.0) as f32,
+        })
+    }
+}
+
+impl TrainCar {
+    /// Where the car is drawn: between two of the physics' steps, if those move it. The camera
+    /// inside goes by the same place, so nothing may draw the car at the last step instead.
+    pub(super) fn drawn(&self, held: &Held) -> Placement {
+        match self.between {
+            Some(step) => blend(&step.was, &step.now, step.share),
+            None => self.ride.place(held, &self.gear),
+        }
+    }
+}
+
+impl Stock {
+    /// Moves the bodies on by `seconds`. `share` is given for a train the physics moves: the
+    /// share of its next step that has passed, which its cars are drawn ahead by.
+    pub(in crate::route) fn ride(&mut self, seconds: f64, share: Option<f64>) {
+        for car in &mut self.cars {
+            let Some(held) = car.held else { continue };
+            car.ride.advance(&held, &car.gear, seconds);
+            car.between = share.and_then(|share| car.ride.between(share));
+            car.place = Some(car.drawn(&held));
+        }
+    }
+}

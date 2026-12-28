@@ -85,10 +85,20 @@ impl View {
     }
 }
 
+/// Two places of a vehicle a physics step apart, and the share of the way between them.
+#[derive(Debug, Clone, Copy)]
+pub struct Step {
+    pub was: Placement,
+    pub now: Placement,
+    pub share: f32,
+}
+
 /// A vehicle of the train, front to back, as the cameras see it.
 #[derive(Debug, Clone)]
 pub struct Vehicle {
     pub place: Placement,
+    /// The physics steps `place` lies between, if the physics moves the vehicle.
+    pub step: Option<Step>,
     /// Metres up from the origin to the middle of the collision box.
     pub centre: f32,
     /// The collision box, metres.
@@ -109,6 +119,9 @@ pub struct Scene<'a> {
     pub driver: usize,
     /// Metres per second, positive towards the front.
     pub speed: f32,
+    /// Seconds of motion behind where the vehicles stand. It does not run with the frames: the
+    /// physics moves them in whole steps.
+    pub clock: f64,
     /// The terrain height at a place.
     pub ground: &'a dyn Fn(DVec3) -> Option<f64>,
     /// The point of the track, and its direction, this many metres beyond the front (`true`)
@@ -550,6 +563,7 @@ pub(crate) mod test {
 
     pub fn vehicle(z: f64, axes: Mat3) -> Vehicle {
         Vehicle {
+            step: None,
             place: Placement {
                 position: DVec3::new(0.0, 0.0, z),
                 axes,
@@ -578,6 +592,7 @@ pub(crate) mod test {
             vehicles,
             driver: 0,
             speed: 0.0,
+            clock: 0.0,
             ground: &flat,
             track: &straight,
             sees: &|_, _| true,

@@ -6,6 +6,9 @@ use glam::{DVec3, Mat3, Quat, Vec3};
 use render::Placement;
 use world::Sway;
 
+use super::Vehicle;
+use crate::place::blend;
+
 /// Tonnes, so that springs in kN/m need no conversion.
 const MASS: f32 = 0.004;
 /// Metres from the middle of the box to a face, where a link is fixed.
@@ -20,6 +23,8 @@ const SPIN_DAMPING: f32 = 3.75;
 const STEP: f32 = 1.0 / 240.0;
 /// Metres from its place beyond which the vehicle has been put somewhere else.
 const LOST: f64 = 1.0;
+/// Seconds of motion after which what was last seen is no longer the step before this one.
+const STALE: f64 = 0.25;
 
 /// One link: the way it goes from the head, and what it is made of.
 struct Link {
@@ -66,53 +71,82 @@ struct Body {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Head {
-    /// Where the vehicle had the head's place at the last update, and how it was turned.
-    was: Option<(DVec3, Quat)>,
+    /// Where the vehicle had the head's place when it last moved, how it was turned, and the
+    /// clock then.
+    was: Option<(DVec3, Quat, f64)>,
     body: Option<Body>,
+    /// What was seen at the last two physics steps, and the clock of the later.
+    seen: Option<([Placement; 2], f64)>,
 }
 
 impl Head {
-    /// Moves the head on by `seconds` in a vehicle now at `vehicle`, hung at `seat` (metres in
-    /// its axes). Returns the vehicle as the head sees it: what is fixed in that frame moves and
-    /// tilts with the head.
-    pub fn ride(
+    /// [`Self::ride`] in a vehicle that may be drawn between two physics steps: the head moves
+    /// with the steps, and is drawn between them the same way.
+    pub fn ride_vehicle(
         &mut self,
-        vehicle: &Placement,
+        vehicle: &Vehicle,
         seat: Vec3,
         sway: &Sway,
-        seconds: f32,
+        clock: f64,
     ) -> Placement {
+        let Some(step) = vehicle.step else {
+            self.seen = None;
+            return self.ride(&vehicle.place, seat, sway, clock);
+        };
+        let now = self.ride(&step.now, seat, sway, clock);
+        let places = match self.seen {
+            Some((places, at)) if at == clock => places,
+            Some(([_, last], at)) if clock - at <= STALE => [last, now],
+            // Not looked through for a while: nothing to draw from but this step.
+            _ => [now; 2],
+        };
+        self.seen = Some((places, clock));
+        blend(&places[0], &places[1], step.share)
+    }
+
+    /// Moves the head on to `clock`, seconds of the vehicle's motion, in a vehicle now at
+    /// `vehicle`, hung at `seat` (metres in its axes). Returns the vehicle as the head sees it:
+    /// what is fixed in that frame moves and tilts with the head.
+    ///
+    /// The clock is the physics', not the frames': a frame in which the vehicle has not stepped
+    /// must not look like a stop, nor one with two steps like a jolt.
+    pub fn ride(&mut self, vehicle: &Placement, seat: Vec3, sway: &Sway, clock: f64) -> Placement {
         if sway.spring == [0.0; 3] {
             return *vehicle;
         }
         let place = vehicle.position + (vehicle.axes * seat).as_dvec3();
         let turn = Quat::from_mat3(&vehicle.axes).normalize();
-        if seconds > 0.0 {
-            match self.was {
-                Some((from, from_turn)) => {
-                    let moved = (place - from).as_vec3() / seconds;
-                    let body = self.body.get_or_insert(Body {
-                        position: from,
-                        velocity: moved,
-                        turn: from_turn,
-                        spin: Vec3::ZERO,
-                    });
-                    let steps = (seconds / STEP).ceil().max(1.0);
-                    let step = seconds / steps;
-                    let links = links(sway);
-                    for at in 0..steps as u32 {
-                        // Forces are taken at the start of the step, as the head is.
-                        let share = at as f32 / steps;
-                        let here = from.lerp(place, f64::from(share));
-                        body.step(here, from_turn.slerp(turn, share), moved, &links, step);
-                    }
-                    if body.position.distance(place) > LOST || !body.position.is_finite() {
-                        self.body = None;
-                    }
+        match self.was {
+            // Not stepped since: the head has not moved either.
+            Some((.., at)) if clock == at => {}
+            Some((from, from_turn, at)) if clock > at => {
+                let seconds = (clock - at) as f32;
+                let moved = (place - from).as_vec3() / seconds;
+                let body = self.body.get_or_insert(Body {
+                    position: from,
+                    velocity: moved,
+                    turn: from_turn,
+                    spin: Vec3::ZERO,
+                });
+                let steps = (seconds / STEP).ceil().max(1.0);
+                let step = seconds / steps;
+                let links = links(sway);
+                for at in 0..steps as u32 {
+                    // Forces are taken at the start of the step, as the head is.
+                    let share = at as f32 / steps;
+                    let here = from.lerp(place, f64::from(share));
+                    body.step(here, from_turn.slerp(turn, share), moved, &links, step);
                 }
-                None => self.body = None,
+                if body.position.distance(place) > LOST || !body.position.is_finite() {
+                    self.body = None;
+                }
+                self.was = Some((place, turn, clock));
             }
-            self.was = Some((place, turn));
+            // The first sight of the vehicle, or a clock put back.
+            _ => {
+                self.body = None;
+                self.was = Some((place, turn, clock));
+            }
         }
         let Some(body) = self.body else {
             return *vehicle;
@@ -154,6 +188,7 @@ impl Body {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Step, test};
     use super::*;
 
     /// A shipped cab camera's values.
@@ -173,7 +208,8 @@ mod tests {
                 position: at(from + frame as f32 * FRAME),
                 axes: Mat3::IDENTITY,
             };
-            let seen = head.ride(&vehicle, SEAT, &SWAY, FRAME);
+            let clock = f64::from(from + frame as f32 * FRAME);
+            let seen = head.ride(&vehicle, SEAT, &SWAY, clock);
             offset = (seen.position + (seen.axes * SEAT).as_dvec3()
                 - vehicle.position
                 - SEAT.as_dvec3())
@@ -188,6 +224,42 @@ mod tests {
         let at = |t: f32| DVec3::new(0.0, 0.0, f64::from(40.0 * t));
         let offset = drive(&mut head, 0.0, 10.0, at);
         assert!(offset.length() < 2e-3, "{offset}");
+    }
+
+    #[test]
+    fn frames_between_the_physics_steps_leave_the_head_still() {
+        // 144 frames a second over 60 steps: most frames find the vehicle where it was.
+        let mut head = Head::default();
+        for frame in 0..1440_u32 {
+            let step = f64::from(frame * 60 / 144) / 60.0;
+            let vehicle = Placement {
+                position: DVec3::Z * (40.0 * step),
+                axes: Mat3::IDENTITY,
+            };
+            let seen = head.ride(&vehicle, SEAT, &SWAY, step);
+            let offset = (seen.position - vehicle.position).length();
+            assert!(offset < 2e-3, "{frame}: {offset}");
+        }
+    }
+
+    #[test]
+    fn a_view_come_back_to_is_drawn_where_the_vehicle_is_now() {
+        let at = |z| Placement {
+            position: DVec3::Z * z,
+            axes: Mat3::IDENTITY,
+        };
+        let vehicle = |z| Vehicle {
+            step: Some(Step {
+                was: at(z),
+                now: at(z),
+                share: 0.5,
+            }),
+            ..test::vehicle(z, Mat3::IDENTITY)
+        };
+        let mut head = Head::default();
+        head.ride_vehicle(&vehicle(0.0), SEAT, &SWAY, 0.0);
+        let seen = head.ride_vehicle(&vehicle(600.0), SEAT, &SWAY, 20.0);
+        assert!((seen.position.z - 600.0).abs() < 1e-3, "{}", seen.position);
     }
 
     #[test]
@@ -222,7 +294,7 @@ mod tests {
     fn a_vehicle_put_elsewhere_takes_the_head_with_it() {
         let mut head = Head::default();
         drive(&mut head, 0.0, 1.0, |_| DVec3::ZERO);
-        let offset = drive(&mut head, 0.0, 1.0, |_| DVec3::new(500.0, 0.0, 0.0));
+        let offset = drive(&mut head, 1.0 + FRAME, 1.0, |_| DVec3::new(500.0, 0.0, 0.0));
         assert!(offset.length() < 1e-3, "{offset}");
     }
 
@@ -233,8 +305,8 @@ mod tests {
             axes: Mat3::IDENTITY,
         };
         let mut head = Head::default();
-        for _ in 0..3 {
-            let seen = head.ride(&vehicle, SEAT, &Sway::default(), FRAME);
+        for frame in 0..3 {
+            let seen = head.ride(&vehicle, SEAT, &Sway::default(), f64::from(frame));
             assert_eq!(seen.position, vehicle.position);
         }
     }

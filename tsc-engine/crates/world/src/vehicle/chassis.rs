@@ -179,6 +179,15 @@ impl BogieBlueprint {
                     .next()
                     .and_then(|pivot| pivot.find_f32("HorizontalOffset"))
                     .unwrap_or(0.0),
+                pivot_height: bogie
+                    .objects("PivotOffset")
+                    .next()
+                    .and_then(|pivot| pivot.find_f32("VerticalOffset"))
+                    .unwrap_or(0.0),
+                suspension: [
+                    bogie.find_f32("SuspensionStiffness").unwrap_or(8e9),
+                    bogie.find_f32("SuspensionDamping").unwrap_or(6e7),
+                ],
                 powered: bogie.find_text("Powered") == Some("eTrue") || bogie.flag("Powered"),
             })
         })

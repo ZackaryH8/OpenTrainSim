@@ -1,7 +1,7 @@
 //! Where a vehicle's bogies and body stand, from where its axles are on the track
 //! (tsc-spec/specs/consist.md, "Placing bogies and bodies", rule 9).
 
-use glam::{DVec3, Mat3, Vec3};
+use glam::{DVec3, Mat3, Quat, Vec3};
 use render::Placement;
 
 /// The model origin sits this far above the track.
@@ -42,6 +42,16 @@ fn frame(forward: Vec3, roll: f32) -> Option<Mat3> {
     let right = Vec3::new(forward.z, 0.0, -forward.x).try_normalize()?;
     let level = Mat3::from_cols(right, forward.cross(right), forward);
     Some(Mat3::from_axis_angle(forward, roll) * level)
+}
+
+/// The place `share` of the way from `was` to `now`: straight between them, turned the short
+/// way round.
+pub fn blend(was: &Placement, now: &Placement, share: f32) -> Placement {
+    let turn = |axes: Mat3| Quat::from_mat3(&axes).normalize();
+    Placement {
+        position: was.position.lerp(now.position, f64::from(share)),
+        axes: Mat3::from_quat(turn(was.axes).slerp(turn(now.axes), share)),
+    }
 }
 
 /// A bogie's pose from its first and last axle. `axle` answers for an offset along the

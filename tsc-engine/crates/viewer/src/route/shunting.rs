@@ -296,7 +296,12 @@ impl Train {
         if let Some(drive) = &self.drive {
             stock.open_gaps(drive.gaps_of(Some(other)));
         }
-        stock.place_cars(rails, &self.models);
+        let rough = stock::Unevenness {
+            properties: &self.properties,
+            rules: &self.rules,
+            origin: self.origin.metres(),
+        };
+        stock.place_cars(rails, &self.models, rough);
         stock.ends = [true, false].map(|front| stock.end(rails, front));
         if let Some(drive) = &mut self.drive {
             tell_places(drive, Some(other), stock);
@@ -328,6 +333,9 @@ impl Train {
                 let train = stock.signalled(speed as f32);
                 signals.pass_other(stock.number, &train);
             }
+        }
+        for stock in &mut self.others {
+            stock.ride(seconds, None);
         }
         self.do_jobs();
     }

@@ -118,6 +118,9 @@ impl Train {
                     frames: Vec::new(),
                     slopes: Vec::new(),
                     place: None,
+                    held: None,
+                    ride: Default::default(),
+                    between: None,
                     views: args
                         .loco
                         .as_deref()
@@ -142,6 +145,7 @@ impl Train {
             properties,
             rules,
             origin: Default::default(),
+            clock: 0.0,
             metric: route_metric(route),
             secondary: false,
             line: None,
@@ -248,6 +252,7 @@ impl Train {
             properties,
             rules,
             origin: Default::default(),
+            clock: 0.0,
             metric: route_metric(route),
             secondary: false,
             line: None,
@@ -529,6 +534,9 @@ impl Builder<'_> {
             frames: Vec::new(),
             slopes: Vec::new(),
             place: None,
+            held: None,
+            ride: Default::default(),
+            between: None,
             views: read_views(library, &vehicle.blueprint),
             lamps: bytes
                 .as_deref()

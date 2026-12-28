@@ -161,6 +161,7 @@ impl RunningGear {
         else {
             return Self::default();
         };
+        let mut suspensions = Vec::new();
         let mut bogies: Vec<_> = vehicle
             .bogies
             .iter()
@@ -174,6 +175,7 @@ impl RunningGear {
                     .ok()?;
                 let mut axles: Vec<_> = read.axles.iter().map(|axle| axle.offset).collect();
                 axles.sort_by(|a, b| b.total_cmp(a));
+                suspensions.push((bogie.forward, read.pivot_height, read.suspension));
                 (!axles.is_empty()).then_some(place::Bogie {
                     pivot: bogie.forward,
                     pivot_offset: read.pivot_offset,
@@ -183,7 +185,24 @@ impl RunningGear {
             })
             .collect();
         bogies.sort_by(|a, b| b.pivot.total_cmp(&a.pivot));
+        // The front bogie's, for all of them.
+        let front = suspensions.into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
+        let size = [vehicle.collision_width, vehicle.collision_height];
+        let body = front.filter(|_| size.iter().all(|&side| side > 0.0)).map(
+            |(_, pivot_height, suspension)| {
+                let body = physics::sway::Body::new(
+                    vehicle.mass,
+                    size,
+                    vehicle.collision_centre - pivot_height,
+                    vehicle.ease_of_derailment,
+                    suspension,
+                );
+                (body, pivot_height)
+            },
+        );
         Self {
+            body,
+            ahead: vehicle.collision_centre_x,
             bogies,
             collision: [
                 vehicle.collision_centre,

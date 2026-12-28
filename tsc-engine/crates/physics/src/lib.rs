@@ -11,6 +11,7 @@ mod consist;
 mod curve;
 mod dynamic_brake;
 mod handle_valve;
+pub mod sway;
 mod vacuum_brake;
 
 pub use air_brake::{AirBrake, AirBrakeData, Auxiliary, Distributor, Emergency};

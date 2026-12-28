@@ -267,6 +267,8 @@ struct Stood {
     yaws: Vec<f32>,
     frames: Vec<Option<place::Frame>>,
     slopes: Vec<f32>,
+    /// The roll of the front and the rear bogie.
+    supports: [f32; 2],
 }
 
 #[derive(Clone, Default)]
@@ -304,6 +306,11 @@ struct TrainCar {
     slopes: Vec<f32>,
     /// Where it stands, from the last time the train was put on the track.
     place: Option<Placement>,
+    /// Where its bogies hold it, and how its body rides on them.
+    held: Option<stock::Held>,
+    ride: stock::Ride,
+    /// The physics steps it is drawn between.
+    between: Option<camera::Step>,
     views: Views,
     /// Its lamps, with the children that hold them.
     lamps: Vec<lamps::Mount>,
@@ -359,6 +366,11 @@ struct RunningGear {
     collision: [f32; 3],
     /// The front and back end of the vehicle: metres along it and up from its origin.
     ends: [[f32; 2]; 2],
+    /// How the body rolls, and the metres above the origin it rolls about. `None` for a vehicle
+    /// whose blueprint does not give the box.
+    body: Option<(physics::sway::Body, f32)>,
+    /// Metres the middle of the collision box lies ahead of the origin.
+    ahead: f32,
 }
 
 /// Models running along the track, one behind the other.
@@ -381,6 +393,8 @@ struct Train {
     shapes: Shapes,
     /// What holds along each ribbon, or stands beside it.
     properties: Properties,
+    /// Seconds of motion behind where the cars stand: what the head in a view moves by.
+    clock: f64,
     /// Metres per second, in the direction the follower faces. Used without `drive`.
     speed: f64,
     /// The speed limits where the track has none laid on it.
@@ -916,6 +930,7 @@ impl RouteView {
             vehicles: &vehicles,
             driver,
             speed,
+            clock: train.map_or(0.0, |train| train.clock),
             ground: &ground,
             track: &track,
             sees: &sees,
