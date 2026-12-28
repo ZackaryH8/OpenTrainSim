@@ -7,10 +7,13 @@ each installer just long enough to drop that MSI, kills it, then extracts the 7z
 
   ap-install <exe-or-dir> [...]        main packs first, "Patch" exes last (patches overwrite)
   ap-install --dry-run <exe-or-dir>    list what the archive would write, change nothing
-  ap-install --run-bat                 only run Assets/InstallMe.bat's steps on the installed game
+  ap-install --run-bat [BAT]           only run the steps of BAT (default Assets/InstallMe.bat) on the
+                                       installed game; with --dry-run, list what is missing
 The packs ship Assets/InstallMe.bat, which the real installer runs last: it copies the shared body
 models (.GeoPcDx) into each livery folder, because the pack may not ship them. Without it the trains
-are invisible. After each install this runs the same steps (Copy, 7za extract, Del) with native 7z.
+are invisible. After each install this runs the same steps (Copy, 7za extract) with native 7z. Every
+pack has its own InstallMe.bat under the same name, so it is taken from the pack being installed,
+never from Assets, where an earlier pack's may lie.
 
 Env overrides: RAILWORKS_DIR, STEAM_ROOT, PROTON, COMPAT_DATA.
 """
@@ -108,7 +111,8 @@ def install(exe: Path, dry: bool):
         r = sh("7z", "x", mode, f"-o{RW}", data, "-y")
         tail = [l for l in r.stdout.splitlines() if l.startswith(("Files:", "Folders:", "Size:"))]
         print("   " + "  ".join(tail))
-        run_bat(False)
+        sh("7z", "e", f"-o{work}", data, "Assets/InstallMe.bat", "-y")
+        run_bat(work / "InstallMe.bat", False)
 
 
 def resolve(base: Path, rel: str, create=False) -> Path:
@@ -123,10 +127,9 @@ def resolve(base: Path, rel: str, create=False) -> Path:
     return path
 
 
-def run_bat(dry: bool):
-    """The steps of Assets/InstallMe.bat: Copy "a" "b", 7za.exe e "archive" inner -o"dir" -y, Del."""
+def run_bat(bat: Path, dry: bool):
+    """The steps of a pack's InstallMe.bat: Copy "a" "b", 7za.exe e "archive" inner -o"dir" -y."""
     assets = RW / "Assets"
-    bat = resolve(assets, "InstallMe.bat")
     if not bat.exists():
         print("   no InstallMe.bat")
         return
@@ -164,6 +167,10 @@ def run_bat(dry: bool):
             if not dry:
                 outdir.mkdir(parents=True, exist_ok=True)
                 sh("7z", "e", f"-o{outdir}", archive, inner.replace("\\", "/"), "-y")
+        elif cmd == "del" and not words[-1].lower().endswith("7za.exe"):
+            old = resolve(assets, words[-1])
+            if old.exists():
+                print(f"   the pack wants this deleted, left alone: {old}")
         # `Del 7za.exe` and anything else is for the Windows installer: ignored.
     print(f"   InstallMe.bat: {done} {'to write' if dry else 'written'}, {skipped} already there or skipped")
 
@@ -172,7 +179,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", type=Path, help="installer .exe files or folders containing them")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--run-bat", action="store_true", help="only run the steps of Assets/InstallMe.bat")
+    ap.add_argument("--run-bat", nargs="?", type=Path, const=RW / "Assets/InstallMe.bat", metavar="BAT",
+                    help="only run the steps of this InstallMe.bat (default: the one in Assets)")
     a = ap.parse_args()
     for need in ("7z", "ps"):
         if not shutil.which(need):
@@ -181,7 +189,7 @@ def main():
         if not p.exists():
             sys.exit(f"not found: {p} (set RAILWORKS_DIR / PROTON / COMPAT_DATA)")
     if a.run_bat:
-        run_bat(a.dry_run)
+        run_bat(a.run_bat, a.dry_run)
         return
     exes = []
     for p in a.paths:
