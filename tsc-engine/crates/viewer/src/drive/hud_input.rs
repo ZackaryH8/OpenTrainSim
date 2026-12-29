@@ -37,17 +37,11 @@ fn switch_control(controls: &ControlSet, switch: HudSwitch) -> Option<&'static s
     first_of(controls, &names)
 }
 
-/// Where the lights go from `value` at the next click: round their places, evenly over the range.
-// ASSUMPTION(Q125): the button's three pictures are the ends and the middle of the range.
-fn next_light(value: f32, minimum: f32, maximum: f32) -> f32 {
-    let steps = f32::from(LIGHTS - 1);
-    let range = maximum - minimum;
-    if range <= 0.0 {
-        return minimum;
-    }
-    let place = ((value - minimum) / range * steps).round();
-    let next = if place >= steps { 0.0 } else { place + 1.0 };
-    minimum + range * next / steps
+/// What the lights are set to at the next click: the number of the button's next picture, as the
+/// original does it, whatever the control's range.
+fn next_light(value: f32) -> f32 {
+    let next = value.round().clamp(0.0, f32::from(LIGHTS - 1)) + 1.0;
+    if next < f32::from(LIGHTS) { next } else { 0.0 }
 }
 
 impl Drive {
@@ -104,7 +98,7 @@ impl Drive {
             }
             (HudSwitch::Horn, false) => controls.set_target(name, minimum),
             (HudSwitch::Lights, true) => {
-                controls.set_target(name, next_light(value, minimum, maximum));
+                controls.set_target(name, next_light(value));
             }
             (_, true) => controls.toggle(name),
             (_, false) => {}
@@ -155,9 +149,9 @@ mod tests {
 
     #[test]
     fn the_lights_go_round_their_places() {
-        assert_eq!(next_light(0.0, 0.0, 2.0), 1.0);
-        assert_eq!(next_light(1.0, 0.0, 2.0), 2.0);
-        assert_eq!(next_light(2.0, 0.0, 2.0), 0.0);
-        assert_eq!(next_light(-1.0, -1.0, 1.0), 0.0);
+        assert_eq!(next_light(0.0), 1.0);
+        assert_eq!(next_light(1.0), 2.0);
+        assert_eq!(next_light(2.0), 0.0);
+        assert_eq!(next_light(3.0), 0.0);
     }
 }

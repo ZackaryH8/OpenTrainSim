@@ -84,4 +84,5 @@ Kept because code cites the IDs.
 | Q112 | which blueprint a consist is looked up by in the pack metadata? | The consist blueprint's own (`PreLoad`). An entry lists several IDs (menus.md). |
 | Q116 | how does the game know a vehicle has one cab (task-list.md rule 15)? | `NumberOfCabs`: either end only for `eDoubleCab`. The spec and engine had it backwards (task-list.md). |
 | Q121 | what does a function with optional arguments read when fewer are passed? | By kind, from the last argument; a wrong kind waits for the next read (lua-runtime.md). |
+| Q125 | where do the HUD button's clicks put the lights? | At 0, 1, 2 in turn, not spread over the range (controls.md). |
 | Q118 | at which end of a marker does an AI train stop, with which part of it, and what does one do whose last target is to be passed at speed? | The front, at the far end. It gets there at that speed, unbraked, and is moved no further (ai-traffic.md rules 5 and 21). |
