@@ -1,18 +1,15 @@
 //! The window and its event loop: input, the frame, and the screens around a drive.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use render::{Antialiasing, Camera, Overlay, Renderer, most_samples};
-use winit::application::ApplicationHandler;
-use winit::event::{
-    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
-};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Cursor, CursorIcon, CustomCursor, Fullscreen, Window, WindowId};
+use winit::event::{ElementState, MouseButton};
+use winit::event_loop::ActiveEventLoop;
+use winit::keyboard::KeyCode;
+use winit::window::{Cursor, CursorIcon, CustomCursor, Fullscreen, Window};
 
 use crate::args::Args;
 use crate::camera::{Arrow, Held, Rig, View as Seen, base_fov};
@@ -29,21 +26,13 @@ use crate::ui::settings::Settings;
 use crate::ui::{From, Request, Screen, Start, Ui};
 
 mod couplings;
+mod events;
 mod hud;
 mod lock;
 mod map;
 mod task_list;
-
-pub fn run(args: &Args) -> Result<()> {
-    let event_loop = EventLoop::new()?;
-    let mut app = App {
-        args,
-        view: None,
-        error: None,
-    };
-    event_loop.run_app(&mut app)?;
-    app.error.map_or(Ok(()), Err)
-}
+use events::Opening;
+pub use events::run;
 
 /// Runs the program afresh, without the command line, which may name the old game folder.
 fn restart() -> std::io::Result<()> {
@@ -53,11 +42,24 @@ fn restart() -> std::io::Result<()> {
         .map(drop)
 }
 
-struct App<'a> {
-    args: &'a Args,
-    view: Option<View>,
-    /// Why the program had to stop.
-    error: Option<Box<dyn std::error::Error>>,
+/// What the window is called before there is something to say about the drive.
+fn program_name(args: &Args) -> String {
+    let name = args.path.file_stem().unwrap_or_default();
+    let name = name.to_string_lossy();
+    if name.is_empty() {
+        "OpenTrainSim".to_owned()
+    } else {
+        name.into_owned()
+    }
+}
+
+/// The game's folder: the one that holds the route named on the command line, if one is.
+fn game_folder(args: &Args) -> PathBuf {
+    let route = args.path.is_dir().then(|| std::path::absolute(&args.path));
+    let route = route.and_then(|path| path.ok());
+    // <RailWorks>/Content/Routes/<id>
+    let folder = route.as_deref().and_then(|path| path.ancestors().nth(3));
+    folder.map_or_else(world::install_dir, Path::to_owned)
 }
 
 struct View {
@@ -109,217 +111,15 @@ struct View {
     debug: bool,
 }
 
-impl ApplicationHandler for App<'_> {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.view.is_some() {
-            return;
-        }
-        match View::new(self.args, event_loop) {
-            Ok(view) => self.view = Some(view),
-            Err(error) => {
-                self.error = Some(error);
-                event_loop.exit();
-            }
-        }
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(view) = &mut self.view else { return };
-        if !matches!(event, WindowEvent::RedrawRequested) {
-            view.dirty = true;
-        }
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => view.resize(size.width, size.height),
-            WindowEvent::KeyboardInput { event, .. } => {
-                let PhysicalKey::Code(key) = event.physical_key else {
-                    return;
-                };
-                if event.state == ElementState::Pressed {
-                    if key == KeyCode::KeyQ && view.held().ctrl {
-                        event_loop.exit();
-                        return;
-                    }
-                    if key == KeyCode::F11 {
-                        view.ui.settings.fullscreen = !view.ui.settings.fullscreen;
-                        view.ui.settings.save();
-                        view.apply_settings();
-                        return;
-                    }
-                    if view.ui.screen != Screen::Closed {
-                        if let Some(request) = view.ui.key(key, event.text.as_deref())
-                            && view.obey(request)
-                        {
-                            event_loop.exit();
-                        }
-                        return;
-                    }
-                    if key == KeyCode::Escape {
-                        view.open_ui(Screen::Pause);
-                        return;
-                    }
-                    if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
-                        && !event.repeat
-                        && view
-                            .content
-                            .route_mut()
-                            .is_some_and(|route| route.close_message())
-                    {
-                        return;
-                    }
-                    if view.is_locked() {
-                        return;
-                    }
-                    if !event.repeat {
-                        view.press(key);
-                    }
-                    if view.ui.screen != Screen::Closed {
-                        return;
-                    }
-                    view.keys.insert(key);
-                } else {
-                    // One that did nothing when it went down does nothing now.
-                    if !view.keys.remove(&key) {
-                        return;
-                    }
-                    let modifiers = view.modifiers();
-                    if let Some(arrow) = arrow(key) {
-                        view.rig.release(arrow);
-                    } else if camera_key(key, false).is_none()
-                        && let Some(drive) = view.content.drive_mut()
-                    {
-                        drive.key_up(key, modifiers);
-                    }
-                }
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                // Wherever it comes up, also over the map or a menu.
-                if button == MouseButton::Left && state == ElementState::Released {
-                    view.release_hud();
-                }
-                if view.ui.screen == Screen::Closed && view.map_open() {
-                    let pressed = state == ElementState::Pressed;
-                    let message = pressed && view.click_message(button);
-                    if !message {
-                        view.click_map(button, pressed);
-                    }
-                } else if view.ui.screen == Screen::Closed {
-                    let pressed = state == ElementState::Pressed;
-                    // Messages are over the task list.
-                    let message = pressed && view.click_message(button);
-                    if !message && !view.is_locked() && !view.click_tasks(button, pressed) {
-                        view.click(button, pressed);
-                    }
-                } else if button == MouseButton::Left
-                    && state == ElementState::Pressed
-                    && let Some(request) = view.ui.click()
-                    && view.obey(request)
-                {
-                    event_loop.exit();
-                }
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                view.pointer = [position.x, position.y];
-                view.ui.pointer(view.pointer);
-                if let Some(tasks) = &mut view.tasks {
-                    tasks.point(view.pointer);
-                }
-                if view.map_open() {
-                    view.point_map();
-                } else if view.ui.screen == Screen::Closed && !view.is_locked() {
-                    view.point();
-                }
-            }
-            WindowEvent::CursorLeft { .. } => {
-                view.tooltip = None;
-                view.ui.pointer([-1.0; 2]);
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                // 120 units a notch, as the game gets them.
-                let units = match delta {
-                    MouseScrollDelta::LineDelta(_, lines) => lines * 120.0,
-                    MouseScrollDelta::PixelDelta(at) => at.y as f32,
-                };
-                if view.ui.screen != Screen::Closed {
-                    view.ui.wheel(units / 120.0);
-                } else if view.map_open() {
-                    if let Some(map) = &mut view.map {
-                        map.wheel(units);
-                    }
-                } else if view.on_tasks() {
-                    if let Some(tasks) = &mut view.tasks {
-                        tasks.wheel(units / 120.0);
-                    }
-                } else if !view.is_locked() {
-                    view.rig.wheel(units);
-                }
-            }
-            // A release can be missed (a key let go in another window, or by the compositor), so
-            // the modifiers the system reports win over the keys seen.
-            WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                if !state.shift_key() {
-                    view.keys.remove(&KeyCode::ShiftLeft);
-                    view.keys.remove(&KeyCode::ShiftRight);
-                }
-                if !state.control_key() {
-                    view.keys.remove(&KeyCode::ControlLeft);
-                    view.keys.remove(&KeyCode::ControlRight);
-                }
-            }
-            // Releases are not reported to a window without focus.
-            WindowEvent::Focused(false) => {
-                view.drop_keys();
-                view.looking = false;
-                view.release_hud();
-                view.release_cab();
-            }
-            WindowEvent::RedrawRequested => {
-                if let Err(error) = view.frame() {
-                    self.error = Some(error);
-                    event_loop.exit();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if let (Some(view), DeviceEvent::MouseMotion { delta: (x, y) }) = (&mut self.view, event)
-            && view.looking
-            && !view.is_locked()
-        {
-            let fast = view.held().fast;
-            view.rig.look(x as f32, y as f32, fast);
-        }
-    }
-
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(view) = &mut self.view else { return };
-        view.dirty |= view.ui.poll();
-        // A screen that hides the drive only changes when something happens, so it is only
-        // drawn then: the program sleeps in between.
-        if view.ui.shows_the_drive() || view.pending.is_some() || view.dirty {
-            event_loop.set_control_flow(ControlFlow::Poll);
-            view.window.request_redraw();
-        } else {
-            let soon = Instant::now() + Duration::from_millis(50);
-            event_loop.set_control_flow(ControlFlow::WaitUntil(soon));
-        }
-    }
-}
-
 impl View {
-    fn new(args: &Args, event_loop: &ActiveEventLoop) -> Result<Self> {
-        let mut name = args
-            .path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        if name.is_empty() {
-            "OpenTrainSim".clone_into(&mut name);
-        }
+    fn new(args: &Args, opening: Opening) -> Result<Self> {
+        let Opening {
+            window,
+            instance,
+            surface,
+            cursors,
+        } = opening;
+        let name = program_name(args);
         let mut settings = Settings::load();
         if args.hud_given {
             settings.hud = args.hud;
@@ -339,14 +139,6 @@ impl View {
         } else {
             f64::from(settings.distance) * 1000.0
         };
-        let attributes = Window::default_attributes()
-            .with_title(&name)
-            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(event_loop.owned_display_handle()),
-        ));
-        let surface = instance.create_surface(window.clone())?;
         let (adapter, device, queue) = pollster::block_on(open_gpu(&instance, Some(&surface)))?;
         let size = window.inner_size();
         let mut config = surface
@@ -387,7 +179,6 @@ impl View {
         let game = content
             .route_mut()
             .map_or_else(world::install_dir, |route| route.game_folder().to_owned());
-        let cursors = Cursors::load(Some(&game), event_loop);
         let mut ui = Ui::new(&game, settings);
         ui.update.start();
         // Without a train chosen on the command line, ask.
@@ -1043,9 +834,9 @@ struct Cursors {
 
 impl Cursors {
     /// The game's hands, or the system's where they cannot be read.
-    fn load(game: Option<&Path>, event_loop: &ActiveEventLoop) -> Self {
+    fn load(game: &Path, event_loop: &ActiveEventLoop) -> Self {
         let hand = |file, fallback: CursorIcon| {
-            game.and_then(|game| cursor::read(&game.join("data/cursors").join(file)))
+            cursor::read(&game.join("data/cursors").join(file))
                 .and_then(|picture| {
                     let [x, y] = picture.hotspot;
                     CustomCursor::from_rgba(picture.rgba, picture.width, picture.height, x, y).ok()
