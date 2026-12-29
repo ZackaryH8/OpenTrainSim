@@ -28,10 +28,14 @@ fn finds_the_files_of_a_message() {
     };
     let popup = words.popup("0CD9C548-6AB5-428A-935F-3BB3FAD9A5B7", "intro.html");
     let plain = words.popup("Plain", "Some words");
+    // Where the file system ignores case, a found path keeps the case that was asked for, so
+    // compare the files rather than the spelling.
+    let picture = popup.picture.map(|p| p.canonicalize().unwrap());
+    let expected = folder.join("Reverser.PNG").canonicalize().unwrap();
     std::fs::remove_dir_all(&folder).unwrap();
     assert_eq!(popup.title, "Title");
     assert_eq!(popup.paragraphs, ["Hello"]);
-    assert_eq!(popup.picture, Some(folder.join("Reverser.PNG")));
+    assert_eq!(picture, Some(expected));
     assert_eq!(plain.title, "Plain");
     assert_eq!(plain.paragraphs, ["Some words"]);
 }
