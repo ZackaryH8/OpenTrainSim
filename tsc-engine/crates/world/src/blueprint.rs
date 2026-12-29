@@ -18,6 +18,8 @@ pub struct ObjectBlueprint {
     pub named_animations: Vec<(String, String)>,
     /// Set if the object shows the time of day.
     pub clock: Option<Clock>,
+    /// Sight lines stop at the model (`Pickable` is not `eFalse`).
+    pub pickable: bool,
     /// The model is only seen from inside (`ViewType` `InternalView`).
     pub internal_view: bool,
     /// The model is seen from inside and outside (`ViewType` `AllViews`).
@@ -203,6 +205,7 @@ impl ObjectBlueprint {
             let animation = animations.find(|name| !name.is_empty()).map(str::to_owned);
             let internal_view =
                 parts().any(|part| part.find_text("ViewType") == Some("InternalView"));
+            let pickable = !parts().any(|part| part.find_text("Pickable") == Some("eFalse"));
             let all_views = parts().any(|part| part.find_text("ViewType") == Some("AllViews"));
             let named_animations = parts()
                 .flat_map(|part| part.objects("AnimSet"))
@@ -237,6 +240,7 @@ impl ObjectBlueprint {
                 named_animations,
                 clock,
                 internal_view,
+                pickable,
                 all_views,
                 light,
                 children,

@@ -172,7 +172,13 @@ Vehicle blueprint `HeadOutCameraBlueprint` → `cHeadOutCameraBlueprint`: `Prima
   The same `u` picks the side (`u < 0.5`: the other side), so one side only gets the `Far` shot.
 * A side shot must see the track, or the third row is used instead: a pick ray from the camera to the track at 0, 0.5,
   1, 1.5 and 2 × `StepAhead` beyond the leading end; it passes at three clear, fails at three blocked. Hits on the
-  player's train do not block.
+  player's train do not block. The ray ends at the track point itself and is tested twice:
+  * against scenery whose render blueprint has `Pickable` `eTrue` (the default; many stations and bridges are `eFalse`),
+    on one mesh per object (its collision geometry if it has one, by the look of the code). A hit nearer than the point
+    blocks, unless it is the player's train. Procedural vegetation is another manager and is not asked;
+  * against the collision of every network (track, road, lofts).
+  Before the five looks, a test at the camera's own place can reject the shot (not decoded; a 1 m radius by its look).
+  Whether terrain counts is not settled: neither call was seen to test it.
 * The camera stays put and looks at the leading vehicle (collision centre).
 * When the distance to the train has started to grow (by more than 0.1 m between frames) and is at least `StepAhead`,
   a new shot is taken.
@@ -237,6 +243,7 @@ Scripted and editor cameras; not used by the number keys.
 | External | `Update` 0x18097D500, `PlaceCamera` 0x18097D6F0, `ApplyMoveInput` 0x18097EB90, `OnAxisInput` 0x1809814C0, `OnTargetChanged` 0x18097E460, `LiftAboveConsistVehicle` 0x180980BB0, `KeepAboveGround` 0x1809808F0 | |
 | Head out | `Update` 0x180988010, `PlaceCamera` 0x180988460, `OnKeyEvent` 0x180989350, `OnAxisInput` 0x1809894A0 | |
 | Trackside | `Update` 0x180989BF0, `UpdateShot` 0x18098A0E0, `NewShot` 0x18098A460 | |
+| Trackside sight | `CanSeeTrack` 0x18098B0A0, `CanSeePoint` 0x18098B3D0, `cSceneryRender::vf17_o48` 0x1808E9200 (`Pickable`, +0x48), `cSceneryRender::pick` 0x1808E9A20 | pick flags 0x101010 |
 | Coupling | `Update` 0x18098C160, `OnActivate` 0x18098C3B0, `OnKeyEvent` 0x18098E190, `PlaceCamera` 0x18098D4F0 | |
 | Yard | `Update` 0x18098FCB0, `PlaceCamera` 0x18098FF70 | |
 | Inside and outside | `cCabCameraUpdate::vf7` 0x180982CB0, `vf8` 0x180982F70, `cEntityContainer::SetLocation` 0x1806F6A00, `cSceneryRender::SetLocation` 0x1808E5770 (`AddToScene` 0x1808EB530, `RemoveFromScene` 0x1808EB6B0) | |

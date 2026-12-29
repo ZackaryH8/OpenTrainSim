@@ -38,6 +38,8 @@ pub struct Part {
     model: Arc<GpuModel>,
     /// Its surfaces, for what can be seen past it.
     surfaces: Arc<PickMesh>,
+    /// Whether a sight line stops at them.
+    pickable: bool,
     to_object: Mat4,
     /// What it plays all the time.
     animation: Option<Arc<Animation>>,
@@ -287,7 +289,7 @@ impl Loader {
 pub struct Crowd {
     pub models: Vec<(Arc<GpuModel>, Vec<Placement>)>,
     /// The surfaces of each model, in the same order.
-    surfaces: Vec<Arc<PickMesh>>,
+    surfaces: Vec<Option<Arc<PickMesh>>>,
     /// For each placement of each model: what moves it, if anything.
     moving: Vec<Vec<Option<Moving>>>,
     /// The models that show the time, by their index in `models`.

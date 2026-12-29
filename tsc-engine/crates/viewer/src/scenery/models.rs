@@ -68,6 +68,7 @@ impl Loader {
             .map(|(model, surfaces)| Part {
                 model,
                 surfaces,
+                pickable: blueprint.pickable,
                 to_object: Mat4::IDENTITY,
                 animation,
                 clock,
@@ -87,6 +88,7 @@ impl Loader {
             parts.extend(inner.iter().map(|part| Part {
                 model: part.model.clone(),
                 surfaces: part.surfaces.clone(),
+                pickable: part.pickable,
                 to_object: to_parent * part.to_object,
                 animation: part.animation.clone(),
                 clock: part.clock.clone(),

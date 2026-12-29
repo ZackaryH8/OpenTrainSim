@@ -11,7 +11,8 @@ const NEAR: f32 = 7.0;
 const FAR: f32 = 15.0;
 const UNDER: f32 = 5.0;
 const OVER: f32 = 10.0;
-// ASSUMPTION(Q77): the game looks for the rail itself; this is what stands in for it, metres up.
+// The game's ray ends at the rail itself (`cTrackSideCameraUpdate::CanSeePoint`); this stands in
+// for it, metres up, as our ray would hit the ground under the rail.
 const LOOKED_AT: f64 = 0.5;
 
 /// A camera at `position` looking at `target`.

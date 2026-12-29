@@ -93,6 +93,8 @@ impl Loader {
         let part = Part {
             model: Arc::new(gpu),
             surfaces: Arc::new(PickMesh::new(model)),
+            // Track, road and lofts are hit whatever their blueprints say.
+            pickable: true,
             to_object: Mat4::IDENTITY,
             animation: None,
             clock: None,

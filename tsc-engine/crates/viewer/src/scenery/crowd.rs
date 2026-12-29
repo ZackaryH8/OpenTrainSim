@@ -24,7 +24,7 @@ impl Crowd {
                 let mut add = |models: &mut Vec<(Arc<GpuModel>, Vec<Placement>)>| {
                     models.push((part.model.clone(), Vec::new()));
                     moving.push(Vec::new());
-                    surfaces.push(part.surfaces.clone());
+                    surfaces.push(part.pickable.then(|| part.surfaces.clone()));
                     if let Some(face) = &part.clock {
                         clocks.push((models.len() - 1, face.clone()));
                     }
@@ -157,6 +157,7 @@ impl Crowd {
         self.models
             .iter()
             .zip(&self.surfaces)
+            .filter_map(|(model, surfaces)| Some((model, surfaces.as_ref()?)))
             .any(|((model, placements), surfaces)| {
                 placements.iter().any(|place| {
                     // Objects nowhere near the line are passed over before their triangles.
