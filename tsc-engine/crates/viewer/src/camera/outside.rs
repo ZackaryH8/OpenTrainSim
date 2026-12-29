@@ -141,8 +141,10 @@ enum Side {
 /// A camera close to where two vehicles couple.
 #[derive(Debug, Clone)]
 pub struct Coupling {
-    /// Counted from the front of the train: 0 is the front end, the last is the rear end.
-    at: usize,
+    /// The vehicle looked at, counted from the front of the train.
+    vehicle: usize,
+    /// Which of its ends: the one towards the front of the train, or the other.
+    front: bool,
     side: Side,
     /// Metres above, seen from the top.
     height: f32,
@@ -152,7 +154,8 @@ pub struct Coupling {
 impl Default for Coupling {
     fn default() -> Self {
         Self {
-            at: 0,
+            vehicle: 0,
+            front: true,
             side: Side::Top,
             height: 10.0,
             zoom_speed: 7.0,
@@ -164,16 +167,32 @@ impl Default for Coupling {
 const SIDE: f32 = 2.0;
 const HEIGHT: [f32; 2] = [5.0, 25.0];
 impl Coupling {
-    pub fn pressed(&mut self, arrow: Arrow, ctrl: bool, vehicles: usize) {
+    pub fn pressed(&mut self, arrow: Arrow, ctrl: bool, scene: &Scene) {
         if ctrl {
-            // Left and Right jump to the ends of the train; Up and Down step along it.
-            // ASSUMPTION(Q76): Up steps towards the front; the game's sign is not settled.
-            self.at = match arrow {
-                Arrow::Left => 0,
-                Arrow::Right => vehicles,
-                Arrow::Up => self.at.saturating_sub(1),
-                Arrow::Down => (self.at + 1).min(vehicles),
-            };
+            let last = scene.vehicles.len().saturating_sub(1);
+            self.vehicle = self.vehicle.min(last);
+            match arrow {
+                // Left and Right jump to the ends of the train.
+                Arrow::Left => (self.vehicle, self.front) = (0, true),
+                Arrow::Right => (self.vehicle, self.front) = (last, false),
+                // Up and Down go a vehicle towards the front or rear as the player's vehicle
+                // faces, keeping the end looked at.
+                Arrow::Up | Arrow::Down => {
+                    let turned = turned(scene, scene.driver);
+                    if (arrow == Arrow::Up) != turned {
+                        match self.vehicle.checked_sub(1) {
+                            Some(vehicle) => self.vehicle = vehicle,
+                            // As in the game: no way back to the front end by this key when
+                            // the player's vehicle faces the front.
+                            None => self.front |= turned,
+                        }
+                    } else if self.vehicle < last {
+                        self.vehicle += 1;
+                    } else {
+                        self.front = false;
+                    }
+                }
+            }
             return;
         }
         match arrow {
@@ -195,7 +214,7 @@ impl Coupling {
             self.height = (self.height + step).clamp(HEIGHT[0], HEIGHT[1]);
             self.zoom_speed = (self.zoom_speed + 7.5 * seconds).min(25.0);
         }
-        let (point, forward) = coupling(scene, self.at.min(scene.vehicles.len()))?;
+        let (point, forward) = coupling(scene, self.vehicle, self.front)?;
         let right = Vec3::new(forward.z, 0.0, -forward.x);
         let (position, yaw, pitch) = match self.side {
             Side::Top => (
@@ -216,10 +235,8 @@ impl Coupling {
     }
 }
 
-/// The coupling point `at` places from the front, and the way the train faces there.
-fn coupling(scene: &Scene, at: usize) -> Option<(DVec3, Vec3)> {
-    // The vehicle behind the point, or for the rear end the last one.
-    let index = at.min(scene.vehicles.len().checked_sub(1)?);
+/// Which way along its own length a vehicle's front of the train is.
+fn towards_front(scene: &Scene, index: usize) -> Option<Vec3> {
     let vehicle = scene.vehicles.get(index)?;
     let place = |index: usize| {
         scene
@@ -227,18 +244,31 @@ fn coupling(scene: &Scene, at: usize) -> Option<(DVec3, Vec3)> {
             .get(index)
             .map_or(vehicle.place.position, |v| v.place.position)
     };
-    // Which of the vehicle's ends is towards the front of the train.
     let to_front = (place(index.saturating_sub(1)) - place(index + 1)).as_vec3();
     let along = vehicle.place.axes.z_axis;
-    let forward = if along.dot(to_front) < 0.0 {
+    Some(if along.dot(to_front) < 0.0 {
         -along
     } else {
         along
-    };
-    // The end towards the front of the train, or for the rear coupling the one away from it. Of
-    // the vehicle's own ends the front one is on `along`.
-    let faces_front = along.dot(forward) > 0.0;
-    let own_front = faces_front != (at > index);
+    })
+}
+
+/// Whether a vehicle stands in the train with its front towards the rear.
+fn turned(scene: &Scene, index: usize) -> bool {
+    towards_front(scene, index).is_some_and(|forward| {
+        let along = scene.vehicles[index].place.axes.z_axis;
+        along.dot(forward) < 0.0
+    })
+}
+
+/// The place of one end of a vehicle, and the direction to the front of the train there.
+fn coupling(scene: &Scene, index: usize, front: bool) -> Option<(DVec3, Vec3)> {
+    let index = index.min(scene.vehicles.len().checked_sub(1)?);
+    let vehicle = scene.vehicles.get(index)?;
+    let along = vehicle.place.axes.z_axis;
+    let forward = towards_front(scene, index)?;
+    // Of the vehicle's own ends the front one is on `along`.
+    let own_front = front != turned(scene, index);
     let [x, y] = vehicle.ends[if own_front { 0 } else { 1 }];
     let point = vehicle.place.position + (along * x).as_dvec3() + DVec3::Y * f64::from(y.max(0.0));
     Some((
@@ -327,9 +357,9 @@ mod tests {
         let turned = Mat3::from_rotation_y(std::f32::consts::PI);
         let train = [vehicle(0.0, turned), vehicle(-20.0, Mat3::IDENTITY)];
         let scene = scene(&train);
-        for (at, z) in [(0, 10.0), (1, -10.0), (2, -30.0)] {
-            let (point, forward) = coupling(&scene, at).unwrap();
-            assert!((point.z - z).abs() < 1e-4, "{at}: {point}");
+        for (vehicle, front, z) in [(0, true, 10.0), (1, true, -10.0), (1, false, -30.0)] {
+            let (point, forward) = coupling(&scene, vehicle, front).unwrap();
+            assert!((point.z - z).abs() < 1e-4, "{vehicle} {front}: {point}");
             assert!(forward.z > 0.99, "{forward}");
         }
     }
@@ -340,22 +370,48 @@ mod tests {
         one.ends = [[11.0, 0.9], [-9.0, -0.3]];
         let train = [one];
         let scene = scene(&train);
-        let (front, _) = coupling(&scene, 0).unwrap();
+        let (front, _) = coupling(&scene, 0, true).unwrap();
         assert!((front.z - 11.0).abs() < 1e-5 && (front.y - 0.9).abs() < 1e-5);
         // A negative height is floored at 0.
-        let (rear, _) = coupling(&scene, 1).unwrap();
+        let (rear, _) = coupling(&scene, 0, false).unwrap();
         assert!((rear.z + 9.0).abs() < 1e-5 && rear.y == 0.0);
     }
 
     #[test]
-    fn control_left_and_right_jump_to_the_ends() {
+    fn control_arrows_move_along_the_train() {
+        let train = [0.0, -20.0, -40.0].map(|z| vehicle(z, Mat3::IDENTITY));
+        let scene = scene(&train);
         let mut camera = Coupling::default();
-        camera.pressed(Arrow::Right, true, 5);
-        assert_eq!(camera.at, 5);
-        camera.pressed(Arrow::Up, true, 5);
-        assert_eq!(camera.at, 4);
-        camera.pressed(Arrow::Left, true, 5);
-        assert_eq!(camera.at, 0);
+        let mut press = |arrow| {
+            camera.pressed(arrow, true, &scene);
+            (camera.vehicle, camera.front)
+        };
+        assert_eq!(press(Arrow::Right), (2, false));
+        assert_eq!(press(Arrow::Up), (1, false));
+        assert_eq!(press(Arrow::Up), (0, false));
+        // The front end is only reached again by Left.
+        assert_eq!(press(Arrow::Up), (0, false));
+        assert_eq!(press(Arrow::Left), (0, true));
+        assert_eq!(press(Arrow::Down), (1, true));
+        assert_eq!(press(Arrow::Down), (2, true));
+        assert_eq!(press(Arrow::Down), (2, false));
+    }
+
+    #[test]
+    fn a_turned_driver_turns_up_and_down_round() {
+        let turned = Mat3::from_rotation_y(std::f32::consts::PI);
+        let train = [vehicle(0.0, Mat3::IDENTITY), vehicle(-20.0, turned)];
+        let mut scene = scene(&train);
+        scene.driver = 1;
+        let mut camera = Coupling::default();
+        let mut press = |arrow| {
+            camera.pressed(arrow, true, &scene);
+            (camera.vehicle, camera.front)
+        };
+        assert_eq!(press(Arrow::Up), (1, true));
+        assert_eq!(press(Arrow::Up), (1, false));
+        assert_eq!(press(Arrow::Down), (0, false));
+        assert_eq!(press(Arrow::Down), (0, true));
     }
 
     #[test]

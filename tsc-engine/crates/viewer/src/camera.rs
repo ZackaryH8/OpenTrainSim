@@ -556,7 +556,7 @@ impl Rig {
             View::Front | View::Rear if step != 0 && ctrl => {
                 self.external.step_target(step, scene.vehicles.len());
             }
-            View::Coupling => self.coupling.pressed(arrow, ctrl, scene.vehicles.len()),
+            View::Coupling => self.coupling.pressed(arrow, ctrl, scene),
             _ => {}
         }
     }

@@ -193,8 +193,20 @@ Vehicle blueprint `HeadOutCameraBlueprint` → `cHeadOutCameraBlueprint`: `Prima
 * Sides: `DistanceSide` out from the coupling, level, looking across the train.
 * Ctrl+Left jumps to the **front** end of the train's first vehicle, Ctrl+Right to the **rear** end of its last vehicle
   (`cCouplingCameraUpdate::vf24` 0x18098E190: first / last vehicle of the consist; flag +0x7C = 1 front, 0 rear).
-  Ctrl+Up / Ctrl+Down (`vf34` 0x18098C800, `vf36` 0x18098CDA0) step to the neighbouring coupling along the consist (Up the
-  way `vf34` walks, Down the other; the sign is **not settled**, Up = towards the front is the working guess).
+  Ctrl+Up / Ctrl+Down (`vf34` 0x18098C800, `vf36` 0x18098CDA0) go to the neighbouring **vehicle** and keep the flag, so
+  the same end of it. Up is towards the front **as the player's vehicle faces** (its direction along the track against
+  its direction in the consist), Down towards its rear; if that vehicle is turned in the consist, the walk through the
+  consist is reversed. At the end of the consist:
+
+  | Player's vehicle | Key past the last vehicle | Result |
+  |---|---|---|
+  | facing the consist's front | Up (at the first vehicle) | nothing |
+  | facing the consist's front | Down (at the last vehicle) | flag 0: rear end of the last vehicle |
+  | turned | Up (at the last vehicle) | flag 0: rear end of the last vehicle |
+  | turned | Down (at the first vehicle) | flag 1: front end of the first vehicle |
+
+  So facing forwards, the front end of the train is not reached again by Up once the flag is 0: Up stops at the rear end
+  of the first vehicle, and only Ctrl+Left gets back.
 * **Coupling point** (`PlaceCamera` 0x18098D4F0): vehicle origin + `Z·X_p + Y·max(0, Y_p)`, where `(X_p, Y_p)` is the
   vehicle's `FrontPivotX/Y` (front end) or `BackPivotX/Y` (rear end), read through `cRailVehicle::vf9` 0x180C04C60
   (blueprint +0x168/+0x170). So the height is the blueprint's pivot Y (not a constant), floored at 0, and along the
@@ -244,7 +256,8 @@ Scripted and editor cameras; not used by the number keys.
 | Head out | `Update` 0x180988010, `PlaceCamera` 0x180988460, `OnKeyEvent` 0x180989350, `OnAxisInput` 0x1809894A0 | |
 | Trackside | `Update` 0x180989BF0, `UpdateShot` 0x18098A0E0, `NewShot` 0x18098A460 | |
 | Trackside sight | `CanSeeTrack` 0x18098B0A0, `CanSeePoint` 0x18098B3D0, `cSceneryRender::vf17_o48` 0x1808E9200 (`Pickable`, +0x48), `cSceneryRender::pick` 0x1808E9A20 | pick flags 0x101010 |
-| Coupling | `Update` 0x18098C160, `OnActivate` 0x18098C3B0, `OnKeyEvent` 0x18098E190, `PlaceCamera` 0x18098D4F0 | |
+| Coupling | `Update` 0x18098C160, `OnActivate` 0x18098C3B0, `OnKeyEvent` 0x18098E190, `PlaceCamera` 0x18098D4F0, `vf34` 0x18098C800 (Ctrl+Up), `vf36` 0x18098CDA0 (Ctrl+Down) | |
+| Consist order | `cConsistEntityList` vtable 0x1812A2940: a front-to-rear list, `vf13` 0x180C52C70 steps towards the front, `vf14` 0x180C52C40 towards the rear (through `cConsist::vf43` / `vf44`) | |
 | Yard | `Update` 0x18098FCB0, `PlaceCamera` 0x18098FF70 | |
 | Inside and outside | `cCabCameraUpdate::vf7` 0x180982CB0, `vf8` 0x180982F70, `cEntityContainer::SetLocation` 0x1806F6A00, `cSceneryRender::SetLocation` 0x1808E5770 (`AddToScene` 0x1808EB530, `RemoveFromScene` 0x1808EB6B0) | |
 | Head sway | `cCabCameraUpdate::PlaceCamera` 0x180984700 (uses the pose), 0x180986D70 (passes offset and coefficients), `cPhysicalCameraProvider::Update` 0x1809FBCC0, `cPhysicalConsist::CreateInteriorCamera` 0x180B647F0, `vf23` 0x180B64950 (pose), `PhysXCar::addCameraManequin` 0x180B7D950 | |
@@ -253,5 +266,4 @@ Scripted and editor cameras; not used by the number keys.
 ## Open questions
 - (Base field of view: answered above; the axis the angle applies to is inferred from the matrix.)
 - Scenery queries (external, trackside); extra cab viewpoints' layout in the blueprint.
-- The sign of Ctrl+Up / Down coupling stepping.
 - Nothing here is checked against the running game.
