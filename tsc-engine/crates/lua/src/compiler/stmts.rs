@@ -16,6 +16,7 @@ impl Compiler {
             max: 2,
             ups: vec![],
             line: f.line,
+            locvars: vec![],
         });
         self.open_block(false);
         for p in &f.params {
@@ -29,6 +30,7 @@ impl Compiler {
         self.stmts(&f.body)?;
         self.fs().line = f.end_line;
         self.emit(abc(RETURN, 0, 1, 0));
+        self.end_locals(0);
         let fs = self.fss.pop().unwrap();
         let proto = Proto {
             source: self.chunk.clone(),
@@ -41,6 +43,7 @@ impl Compiler {
             k: fs.k,
             p: fs.protos,
             lines: fs.lines,
+            locvars: fs.locvars,
         };
         Ok((Rc::new(proto), fs.ups))
     }

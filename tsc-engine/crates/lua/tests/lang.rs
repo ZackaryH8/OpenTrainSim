@@ -231,7 +231,7 @@ check!(error_level0, "print(pcall(error, 'x', 0))", "false\tx");
 check!(
     runtime_errors,
     "print(pcall(function() return nil + 1 end)) print(pcall(function() local t t.x = 1 end)) print(pcall(function() undefined() end))",
-    "false\ttest:1: attempt to perform arithmetic on a nil value\nfalse\ttest:1: attempt to index a nil value\nfalse\ttest:1: attempt to call a nil value"
+    "false\ttest:1: attempt to perform arithmetic on a nil value\nfalse\ttest:1: attempt to index local `t' (a nil value)\nfalse\ttest:1: attempt to call global `undefined' (a nil value)"
 );
 check!(
     compare_error,

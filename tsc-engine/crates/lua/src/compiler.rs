@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use crate::opcode::*;
 use crate::parser::*;
-use crate::value::{Proto, Value};
+use crate::value::{LocVar, Proto, Value};
 
 mod exprs;
 mod scope;
@@ -20,6 +20,8 @@ struct LocalVar {
     name: String,
     reg: usize,
     block: usize,
+    /// Index of this local's entry in `Fs::locvars`.
+    info: usize,
 }
 
 struct BlockInfo {
@@ -55,6 +57,7 @@ struct Fs {
     max: usize,
     ups: Vec<UpDesc>,
     line: i32,
+    locvars: Vec<LocVar>,
 }
 
 #[derive(Clone, Copy)]
