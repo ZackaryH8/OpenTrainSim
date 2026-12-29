@@ -86,9 +86,15 @@ mod tests {
             find("plain"),
         ];
         let missing = [find(r"..\textures\[00]other"), find(r"nowhere\[00]main")];
+        // Where the file system ignores case, a found path keeps the case that was asked for,
+        // so compare the files rather than the spelling.
+        let real = |path: Option<PathBuf>| path.map(|p| p.canonicalize().unwrap());
+        let found = found.map(real);
+        let expected = [Some(shared), Some(beside.clone()), Some(beside)].map(real);
+        let (in_twin, twin) = (real(in_twin), real(Some(twin)));
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(found, [Some(shared), Some(beside.clone()), Some(beside)]);
+        assert_eq!(found, expected);
         assert_eq!(missing, [None, None]);
-        assert_eq!(in_twin, Some(twin));
+        assert_eq!(in_twin, twin);
     }
 }
