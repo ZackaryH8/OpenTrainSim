@@ -109,6 +109,8 @@ struct View {
     /// Seconds until the panel gets a new reading.
     panel_wait: f64,
     debug: bool,
+    /// What the debug view shows of the GPU, and since when.
+    gpu_lines: Option<(Instant, Vec<String>)>,
 }
 
 impl View {
@@ -162,6 +164,9 @@ impl View {
         let mut renderer = Renderer::new(device, queue, config.format, samples);
         crate::route::load_named_shaders(&mut renderer, &world::install_dir());
         renderer.set_antialiasing(Antialiasing::of_level(settings.antialiasing));
+        renderer
+            .uploader()
+            .set_largest_texture(args.textures.unwrap_or(settings.largest_texture()));
         let (mut content, camera) = Content::load(&args, &mut renderer)?;
         // From the screen at the start only, as in the game: a window resized later keeps it.
         let screen = window
@@ -227,6 +232,7 @@ impl View {
             fps: 0.0,
             panel_wait: 0.0,
             debug: false,
+            gpu_lines: None,
         })
     }
 
@@ -294,6 +300,9 @@ impl View {
             .set_fullscreen(settings.fullscreen.then_some(Fullscreen::Borderless(None)));
         self.renderer
             .set_antialiasing(Antialiasing::of_level(settings.antialiasing));
+        self.renderer
+            .uploader()
+            .set_largest_texture(self.args.textures.unwrap_or(settings.largest_texture()));
         self.args.distance = f64::from(settings.distance) * 1000.0;
         let base_fov = base_fov(settings.fov, self.screen);
         // The paused picture changes at once too.
@@ -672,8 +681,15 @@ impl View {
             && !map_open
             && self.ui.screen == Screen::Closed
             && self.ui.settings.hud == Mode::Off
-            && let Some(lines) = self.content.debug_lines()
+            && let Some(mut lines) = self.content.debug_lines()
         {
+            // Going through all that is on the GPU takes a while, so not every frame.
+            let stale = |(since, _): &(Instant, Vec<String>)| since.elapsed().as_secs() >= 1;
+            if self.gpu_lines.as_ref().is_none_or(stale) {
+                self.gpu_lines = Some((Instant::now(), crate::gpu_report::lines(&self.renderer)));
+            }
+            let gpu = self.gpu_lines.iter().flat_map(|(_, lines)| lines);
+            lines.extend(gpu.cloned());
             let width = 430.0;
             let height = 24.0 + lines.len() as f32 * 18.0;
             self.overlay
@@ -705,7 +721,9 @@ impl View {
         self.renderer.queue().present(target);
         self.dirty = false;
         if self.ui.shows_the_drive() {
-            self.frames.count();
+            self.frames.count(&self.renderer);
+        } else {
+            self.frames.last = Instant::now();
         }
         // The loading screen is on the window now; loading may take a while.
         if let Some(start) = self.pending.take() {
@@ -883,9 +901,11 @@ fn draw_tooltip(overlay: &mut Overlay, size: (u32, u32), [x, y]: [f64; 2], text:
     overlay.text(left + 6.0, top + 4.0, HEIGHT, [0.95, 0.95, 0.95, 1.0], text);
 }
 
-/// Prints the frame rate every few seconds.
+/// Prints the frame rate every few seconds, the longest frame and the GPU memory used.
 struct FrameCounter {
     since: Instant,
+    last: Instant,
+    longest: Duration,
     frames: u32,
 }
 
@@ -893,17 +913,27 @@ impl FrameCounter {
     const SECONDS: f64 = 5.0;
 
     fn new() -> Self {
+        let now = Instant::now();
         Self {
-            since: Instant::now(),
+            since: now,
+            last: now,
+            longest: Duration::ZERO,
             frames: 0,
         }
     }
 
-    fn count(&mut self) {
+    fn count(&mut self, renderer: &Renderer) {
         self.frames += 1;
+        self.longest = self.longest.max(self.last.elapsed());
+        self.last = Instant::now();
         let seconds = self.since.elapsed().as_secs_f64();
         if seconds >= Self::SECONDS {
-            println!("{:.0} frames per second", f64::from(self.frames) / seconds);
+            let memory = renderer.memory().map_or(0, |memory| memory.used >> 20);
+            println!(
+                "{:.0} frames per second, longest {} ms, {memory} MB on the GPU",
+                f64::from(self.frames) / seconds,
+                self.longest.as_millis(),
+            );
             *self = Self::new();
         }
     }

@@ -58,6 +58,10 @@ usage: viewer [options]                    choose a route and train in the windo
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
   --hud full|minimal|off     which HUD a driven train starts with (full)
   --screenshot FILE.png      save one picture instead of opening a window
+  --gpu-memory MB            draw less when more than this much GPU memory is used; without it, when
+                             the GPU is nearly full
+  --textures PIXELS          the most pixels along a side of a texture. Without it, in the window, as on the
+                             settings page
   --ui setup|pause|settings|controls|map|tasks
                              with --screenshot: the screen of the interface to show
 
@@ -124,6 +128,10 @@ pub struct Args {
     /// Blueprint path of the weather, in the game's core pack.
     pub weather: Option<&'static str>,
     pub screenshot: Option<PathBuf>,
+    /// How much GPU memory to use, bytes.
+    pub gpu_memory: Option<u64>,
+    /// The most pixels along a side of a texture.
+    pub textures: Option<u32>,
     /// The camera to start with.
     pub view: Option<View>,
     /// The HUD to start with.
@@ -233,6 +241,8 @@ pub const FOV: f32 = BASE_FOV;
 
 /// `None` if the user asked for help.
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
+    let mut gpu_memory = None;
+    let mut textures = None;
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
     let (mut poses, mut set, mut keys) = (Vec::new(), Vec::new(), Vec::new());
     let mut clicks = Vec::new();
@@ -345,6 +355,14 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                     other => return Err(format!("--hud is full, minimal or off, not {other:?}")),
                 };
             }
+            "--gpu-memory" => {
+                let megabytes: f64 = parse_number("--gpu-memory", &value()?)?;
+                gpu_memory = Some((megabytes.max(0.0) * f64::from(1 << 20)) as u64);
+            }
+            "--textures" => {
+                let pixels: f64 = parse_number("--textures", &value()?)?;
+                textures = Some(pixels.max(1.0) as u32);
+            }
             "--screenshot" => screenshot = Some(value()?.into()),
             // Spelt as the game has it, and an angle it does not take is passed over as there.
             "-SetFOV" => set_fov = None,
@@ -395,6 +413,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         season,
         weather,
         screenshot,
+        gpu_memory,
+        textures,
         view,
         hud,
         panel,

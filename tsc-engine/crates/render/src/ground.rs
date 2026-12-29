@@ -122,11 +122,11 @@ impl Ground {
         let levels = (0..Self::LEVELS)
             .map(|level| {
                 let indices = indices(1 << level);
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("ground indices"),
-                    contents: bytemuck::cast_slice(&indices),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
+                let buffer = renderer.uploader().fixed_buffer(
+                    "ground indices",
+                    bytemuck::cast_slice(&indices),
+                    wgpu::BufferUsages::INDEX,
+                );
                 (buffer, indices.len() as u32)
             })
             .collect();
@@ -159,40 +159,40 @@ impl Ground {
         self.distant = colour;
     }
 
-    /// Uploads a tile, counted from the route's origin.
-    pub fn tile(&self, renderer: &Renderer, tile: [i32; 2], data: &GroundTileData) -> GroundTile {
+    /// Uploads a tile, counted from the route's origin. `None` if there is no room for it.
+    pub fn tile(
+        &self,
+        renderer: &Renderer,
+        tile: [i32; 2],
+        data: &GroundTileData,
+    ) -> Option<GroundTile> {
         let device = renderer.device();
-        let buffer = |contents: &[u8], usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ground tile"),
-                contents,
-                usage,
-            })
-        };
+        let buffer =
+            |contents: &[u8], usage| renderer.uploader().buffer("ground tile", contents, usage);
         let cells: Vec<u32> = data
             .cells
             .iter()
             .map(|cell| cell.start << 8 | cell.len().min(255) as u32)
             .collect();
-        let cells = buffer(bytemuck::cast_slice(&cells), wgpu::BufferUsages::STORAGE);
+        let cells = buffer(bytemuck::cast_slice(&cells), wgpu::BufferUsages::STORAGE)?;
         let layers = buffer(
             bytemuck::cast_slice(&data.layers),
             wgpu::BufferUsages::STORAGE,
-        );
+        )?;
         let (lowest, highest) = data
             .points
             .iter()
             .fold((f32::MAX, f32::MIN), |(low, high), point| {
                 (low.min(point.height), high.max(point.height))
             });
-        GroundTile {
+        Some(GroundTile {
             corner: DVec3::new(f64::from(tile[0]) * TILE, 0.0, f64::from(tile[1]) * TILE),
             lowest,
             highest,
             vertices: buffer(
                 bytemuck::cast_slice(&vertices(&data.points)),
                 wgpu::BufferUsages::VERTEX,
-            ),
+            )?,
             bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("ground tile"),
                 layout: &self.tile_layout,
@@ -207,7 +207,7 @@ impl Ground {
                     },
                 ],
             }),
-        }
+        })
     }
 
     /// Draws the tiles that can be seen. The frame's bind group has to be set already.
@@ -381,6 +381,10 @@ fn palette(
 ) -> wgpu::BindGroup {
     let (device, queue) = (renderer.device(), renderer.queue());
     let most = device.limits().max_texture_array_layers;
+    // They are small to begin with, so they only shrink when other textures shrink a lot.
+    let largest = (renderer.uploader().largest_texture() / 4).clamp(1, PICTURE);
+    let skipped = (PICTURE / largest).ilog2().min(PICTURE_MIPS - 1);
+    let first = pixels_before(skipped);
     let mut data = Vec::new();
     let mut entries = Vec::new();
     let mut count = 0;
@@ -390,13 +394,13 @@ fn palette(
         }
         entries.push(count << 1 | u32::from(pictures.len() == 8));
         for picture in pictures {
-            data.extend(pixels(picture.as_ref()));
+            data.extend_from_slice(&pixels(picture.as_ref())[first..]);
             count += 1;
         }
     }
     if count == 0 {
         // A texture cannot be empty.
-        data = pixels(None);
+        data = pixels(None).split_off(first);
         entries.push(0);
         count = 1;
     }
@@ -405,11 +409,11 @@ fn palette(
         &wgpu::TextureDescriptor {
             label: Some("ground pictures"),
             size: wgpu::Extent3d {
-                width: PICTURE,
-                height: PICTURE,
+                width: PICTURE >> skipped,
+                height: PICTURE >> skipped,
                 depth_or_array_layers: count,
             },
-            mip_level_count: PICTURE_MIPS,
+            mip_level_count: PICTURE_MIPS - skipped,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -433,7 +437,7 @@ fn palette(
     });
     // Detail is added signed, so grey adds nothing.
     let detail = detail
-        .and_then(|picture| texture::upload(device, queue, picture))
+        .and_then(|picture| texture::upload(device, queue, picture, u32::MAX))
         .unwrap_or_else(|| texture::solid(device, queue, [128, 128, 128, 255]));
     // The original sets no minifying filter for it, which Direct3D takes as nearest.
     let detail_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -445,11 +449,10 @@ fn palette(
         ..Default::default()
     });
     let storage = |contents| {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("ground palette"),
-            contents,
-            usage: wgpu::BufferUsages::STORAGE,
-        })
+        let usage = wgpu::BufferUsages::STORAGE;
+        renderer
+            .uploader()
+            .fixed_buffer("ground palette", contents, usage)
     };
     let entries = storage(bytemuck::cast_slice(&entries));
     let choices = choose_pictures().map(u32::from);
@@ -490,11 +493,17 @@ fn palette(
     })
 }
 
+/// The bytes of a picture's first `levels` mip levels.
+fn pixels_before(levels: u32) -> usize {
+    let side = |level: u32| (PICTURE >> level) as usize;
+    (0..levels).map(|level| side(level).pow(2) * 4).sum()
+}
+
 /// All mip levels of a picture, with its detail in alpha. The detail is made from the lowest bits
 /// of blue, separately for each level.
 fn pixels(picture: Option<&Texture>) -> Vec<u8> {
     let size = |level: u32| (PICTURE >> level) as usize;
-    let bytes: usize = (0..PICTURE_MIPS).map(|level| size(level).pow(2) * 4).sum();
+    let bytes = pixels_before(PICTURE_MIPS);
     // The original takes no other formats either.
     let usable = picture.filter(|t| matches!(t.format, PixelFormat::Bgra8 | PixelFormat::Bgrx8));
     let mips = usable.and_then(|texture| {

@@ -65,7 +65,7 @@ impl Crowd {
                 moving[at].push(part.animation.as_ref().map(|animation| Moving {
                     animation: animation.clone(),
                     time: start_time(&placement, animation.duration) + elapsed,
-                    pose: part.model.rest_pose(),
+                    pose: part.model.nodes().rest_pose(),
                 }));
             }
         }
@@ -87,9 +87,9 @@ impl Crowd {
     pub fn throw(&mut self, object: Guid, ratio: f32) {
         for (at, placement, animation) in self.levers.get(&object).into_iter().flatten() {
             let model = &self.models[*at].0;
-            let mut pose = model.rest_pose();
+            let mut pose = model.nodes().rest_pose();
             apply(model, &mut pose, animation, ratio * animation.duration);
-            model.solve(&mut pose);
+            model.nodes().solve(&mut pose);
             self.dressed.insert((*at, *placement), pose);
         }
     }
@@ -135,25 +135,25 @@ impl Crowd {
             let Some((model, _)) = self.models.get(*at) else {
                 continue;
             };
-            let mut pose = model.rest_pose();
+            let mut pose = model.nodes().rest_pose();
             // "all" sorts where its name falls, so it goes first by hand.
             for ((_, _), &visible) in shown
                 .iter()
                 .filter(|((of, node), _)| here(of) && node == "all")
             {
-                model.show_all(&mut pose, visible);
+                model.nodes().show_all(&mut pose, visible);
             }
             for ((of, node), &visible) in shown {
                 if here(of) && node != "all" {
-                    model.show_node(&mut pose, node, visible);
+                    model.nodes().show_node(&mut pose, node, visible);
                 }
             }
             if off {
-                model.show_all(&mut pose, false);
+                model.nodes().show_all(&mut pose, false);
             }
             for ((of, node), at) in moved {
                 if here(of) {
-                    model.pose_node(
+                    model.nodes().pose_node(
                         &mut pose,
                         node,
                         at.translation.map(Vec3::from),
@@ -162,7 +162,7 @@ impl Crowd {
                     );
                 }
             }
-            model.solve(&mut pose);
+            model.nodes().solve(&mut pose);
             self.dressed.insert((*at, *placement), pose);
         }
     }
@@ -188,7 +188,7 @@ impl Crowd {
                     }
                     let into = place.axes.inverse();
                     surfaces.blocks(into * -offset, into * line, 1.0, |node| {
-                        model.node_matrix(node, None)
+                        model.nodes().node_matrix(node, None)
                     })
                 })
             })
@@ -204,7 +204,7 @@ impl Crowd {
                 }
                 moving.time = (moving.time + seconds) % length;
                 apply(model, &mut moving.pose, &moving.animation, moving.time);
-                model.solve(&mut moving.pose);
+                model.nodes().solve(&mut moving.pose);
             }
         }
     }
@@ -220,12 +220,15 @@ impl Crowd {
             match face {
                 Face::Digits(digits) => *model = Arc::new(loader.show(digits, second)),
                 Face::Hands(hands) => {
-                    let pose = self.hands.entry(*at).or_insert_with(|| model.rest_pose());
+                    let pose = self
+                        .hands
+                        .entry(*at)
+                        .or_insert_with(|| model.nodes().rest_pose());
                     for (animation, turn) in hands.iter().zip(turns(second)) {
                         let Some(animation) = animation else { continue };
                         apply(model, pose, animation, turn * animation.duration);
                     }
-                    model.solve(pose);
+                    model.nodes().solve(pose);
                 }
             }
         }
@@ -264,7 +267,7 @@ pub(super) fn turns(second: u32) -> [f32; 3] {
 /// Puts a model's nodes where an animation has them at `time`.
 pub(super) fn apply(model: &GpuModel, nodes: &mut NodePose, animation: &Animation, time: f32) {
     for pose in animation.sample(time) {
-        model.pose_node(
+        model.nodes().pose_node(
             nodes,
             pose.node,
             pose.translation.map(Vec3::from),

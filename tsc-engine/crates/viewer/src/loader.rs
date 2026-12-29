@@ -18,6 +18,9 @@ use crate::ui::ScenarioItem;
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+/// Bytes taken from the GPU at a time.
+const BLOCK: u64 = 16 << 20;
+
 /// Opens the GPU, using one that can draw to `surface` if given.
 pub async fn open_gpu(
     instance: &wgpu::Instance,
@@ -38,6 +41,10 @@ pub async fn open_gpu(
             required_features: REQUIRED_FEATURES
                 | (adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
             required_limits: adapter.limits(),
+            // Larger blocks than this mostly stay half empty once tiles come and go.
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: BLOCK..BLOCK,
+            },
             ..Default::default()
         })
         .await?;
@@ -197,7 +204,7 @@ impl Content {
 
 fn load_model(args: &Args, renderer: &mut Renderer) -> Result<(GpuModel, NodePose, Camera)> {
     let (gpu_model, model) = open_model(&args.path, &args.hidden, renderer)?;
-    let mut pose = gpu_model.rest_pose();
+    let mut pose = gpu_model.nodes().rest_pose();
     for (file, seconds) in &args.poses {
         let animation = assets::read_animation(&assets::read_file(file)?)
             .map_err(|error| format!("{}: {error}", file.display()))?;
@@ -212,11 +219,11 @@ fn load_model(args: &Args, renderer: &mut Renderer) -> Result<(GpuModel, NodePos
             ..Update::default()
         };
         for change in &update.poses {
-            if !gpu_model.has_node(&change.node) {
+            if !gpu_model.nodes().has_node(&change.node) {
                 eprintln!("there is no node called {}", change.node);
             }
         }
-        apply(&gpu_model, &mut pose, &update);
+        apply(gpu_model.nodes(), &mut pose, &update);
     }
     let camera = args
         .camera
@@ -224,24 +231,37 @@ fn load_model(args: &Args, renderer: &mut Renderer) -> Result<(GpuModel, NodePos
     Ok((gpu_model, pose, camera))
 }
 
-/// Reads a model and puts it on the GPU, leaving out the `hidden` nodes.
-pub fn open_model(
-    path: &Path,
-    hidden: &[String],
-    renderer: &mut Renderer,
-) -> Result<(GpuModel, assets::Model)> {
+/// Reads a model file of any pack.
+pub fn read_model(path: &Path) -> Result<Model> {
     let bytes = assets::read_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
     // Add-on packs scramble their models; the key is in the pack, found from the file's path.
     let key = pack_key(path);
     let model = assets::read_model_with_key(&bytes, key.as_deref())
         .map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(model)
+}
+
+/// Puts the model read from `path` on the GPU, with its textures.
+pub fn upload(uploader: &Uploader, path: &Path, model: &Model) -> GpuModel {
+    GpuModel::new(uploader, model, |name| texture_beside(uploader, path, name))
+}
+
+/// The texture with this name in the model at `path`.
+pub fn texture_beside(uploader: &Uploader, path: &Path, name: &str) -> Option<GpuTexture> {
     let folder = path.parent().unwrap_or(Path::new(""));
-    let uploader = renderer.uploader().clone();
-    let mut gpu_model = GpuModel::new(&uploader, &model, |name| {
-        load_texture(&uploader, folder, name)
-            .inspect_err(|error| eprintln!("texture {name}: {error}"))
-            .ok()
-    });
+    load_texture(uploader, folder, name)
+        .inspect_err(|error| eprintln!("texture {name}: {error}"))
+        .ok()
+}
+
+/// Reads a model and puts it on the GPU, leaving out the `hidden` nodes.
+pub fn open_model(
+    path: &Path,
+    hidden: &[String],
+    renderer: &mut Renderer,
+) -> Result<(GpuModel, Model)> {
+    let model = read_model(path)?;
+    let mut gpu_model = upload(renderer.uploader(), path, &model);
     renderer.prepare(&gpu_model);
     for name in hidden {
         if !gpu_model.set_visible(name, false) {
@@ -271,89 +291,6 @@ pub fn start_rig(args: &Args, camera: Camera, base_fov: f32) -> Rig {
         rig.select(view);
     }
     rig
-}
-
-/// One named texture set's text on a model.
-pub struct Text<'a> {
-    pub text: &'a str,
-    /// Written with the secondary set, not the primary one.
-    pub secondary: bool,
-    /// The texture of each character in the set.
-    pub digits: &'a std::collections::HashMap<String, String>,
-}
-
-/// Opens a model that shows `texts` with the characters of its named texture sets.
-pub fn open_text_model(path: &Path, texts: &[Text], renderer: &mut Renderer) -> Result<GpuModel> {
-    let bytes = assets::read_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let key = pack_key(path);
-    let mut model = assets::read_model_with_key(&bytes, key.as_deref())
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    for text in texts {
-        set_text(&mut model, text.text, text.secondary, text.digits);
-    }
-    let folder = path.parent().unwrap_or(Path::new(""));
-    let uploader = renderer.uploader().clone();
-    let gpu_model = GpuModel::new(&uploader, &model, |name| {
-        load_texture(&uploader, folder, name)
-            .inspect_err(|error| eprintln!("texture {name}: {error}"))
-            .ok()
-    });
-    renderer.prepare(&gpu_model);
-    Ok(gpu_model)
-}
-
-/// Writes `text` on a model as the game does (lua-api/SetText): the `primarynumber_N` textures
-/// take the
-/// N-th character counted from the end, and of the nodes `primarydigits_<count>` only the one
-/// for the text's length is shown.
-pub(crate) fn set_text(
-    model: &mut Model,
-    text: &str,
-    secondary: bool,
-    digits: &std::collections::HashMap<String, String>,
-) {
-    let set = if secondary { "secondary" } else { "primary" };
-    let characters: Vec<char> = text.chars().rev().collect();
-    let slot = format!("{set}number_");
-    // The slot is named by the end of the texture's name, whatever the material is called.
-    for texture in model.materials.iter_mut().flat_map(|m| &mut m.textures) {
-        let name = texture.to_ascii_lowercase();
-        let character = name
-            .rfind(&slot)
-            .and_then(|at| name[at + slot.len()..].parse().ok())
-            .and_then(|position: usize| characters.get(position));
-        let Some(character) = character else { continue };
-        let character = character.to_string();
-        let drawn = digits.get(&character).or_else(|| {
-            digits
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(&character))
-                .map(|(_, drawn)| drawn)
-        });
-        // A character the set lacks leaves the model's own texture.
-        if let Some(drawn) = drawn {
-            texture.clone_from(drawn);
-        }
-    }
-    let node = format!("{set}digits_");
-    let transforms = &model.transforms;
-    model.draws.retain(|draw| {
-        let mut at = draw.transform;
-        while let Some(transform) = at.and_then(|at| transforms.get(at)) {
-            let count = lower_suffix(&transform.name, &node)
-                .or_else(|| lower_suffix(&transform.name, &format!("decal_{node}")));
-            if count.is_some_and(|count| count != characters.len()) {
-                return false;
-            }
-            at = transform.parent;
-        }
-        true
-    });
-}
-
-/// The number that follows `prefix` (given in lower case) in a name, whatever its case.
-fn lower_suffix(name: &str, prefix: &str) -> Option<usize> {
-    name.to_ascii_lowercase().strip_prefix(prefix)?.parse().ok()
 }
 
 /// The key of the pack a model file is in, if its path is `.../Assets/<Provider>/<Product>/...`.

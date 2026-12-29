@@ -1,16 +1,23 @@
 //! Models on the GPU: vertices, materials, and where each copy of a model stands.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use assets::{AlphaBlend, Material, Model, NamedShaders, Technique};
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec3, Mat3, Mat4, Quat, Vec2, Vec3};
-use wgpu::util::DeviceExt;
+use glam::{DVec3, Mat3, Mat4, Vec2, Vec3};
 
 use crate::camera::View;
 use crate::renderer::Uploader;
 use crate::stages::{MAX_TEXTURES, StageProgram, later_passes, textures_used};
 use crate::texture::GpuTexture;
+
+mod mesh;
+mod nodes;
+pub(crate) use mesh::{INSTANCE_SLOT, NOTHING, layouts};
+use mesh::{Mesh, Range};
+pub use nodes::{NodePose, Nodes};
 
 /// Where a copy of a model stands in the world.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,26 +25,6 @@ pub struct Placement {
     pub position: DVec3,
     /// The directions of the model's X, Y and Z in the world, as long as it is stretched.
     pub axes: Mat3,
-}
-
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-pub(crate) struct GpuVertex {
-    position: [f32; 3],
-    normal: [f32; 3],
-    uv: [[f32; 2]; 2],
-    tangent: [f32; 3],
-    colour: [u8; 4],
-    /// The third and fourth sets, which only named shaders use.
-    more_uv: [[f32; 2]; 2],
-}
-
-impl GpuVertex {
-    // 6 to 10 are the instance's.
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
-        0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x3,
-        5 => Unorm8x4, 11 => Float32x2, 12 => Float32x2
-    ];
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -52,6 +39,9 @@ pub(crate) struct MaterialUniform {
     scroll: [f32; 2],
     stages: StageProgram,
 }
+
+/// The size of what a material gives its shader.
+pub(crate) const MATERIAL_BYTES: u64 = size_of::<MaterialUniform>() as u64;
 
 /// The looks we can draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -332,10 +322,13 @@ fn material_uniform(material: &Material, style: &Style) -> MaterialUniform {
 }
 
 /// A material on the GPU.
+#[derive(Clone)]
 pub(crate) struct GpuMaterial {
     /// One for each texture it shows in turn. Never empty.
     frames: Vec<wgpu::BindGroup>,
     frames_per_second: f32,
+    /// Kept so that it is known which textures are in use.
+    _textures: Vec<GpuTexture>,
 }
 
 impl GpuMaterial {
@@ -350,14 +343,90 @@ fn frame_at(time: f64, per_second: f32, count: usize) -> usize {
     (time * f64::from(per_second)).rem_euclid(count as f64) as usize % count
 }
 
+/// Puts the materials of one model on the GPU, and each texture they share once.
+struct Textures<'a, F> {
+    uploader: &'a Uploader,
+    load: F,
+    found: HashMap<String, Option<GpuTexture>>,
+}
+
+impl<'a, F: FnMut(&str) -> Option<GpuTexture>> Textures<'a, F> {
+    fn new(uploader: &'a Uploader, load: F) -> Self {
+        Self {
+            uploader,
+            load,
+            found: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, name: Option<&String>, fallback: &GpuTexture) -> GpuTexture {
+        let Some(name) = name else {
+            return fallback.clone();
+        };
+        let load = &mut self.load;
+        let found = self.found.entry(name.to_lowercase());
+        let found = found.or_insert_with(|| load(name)).clone();
+        found.unwrap_or_else(|| fallback.clone())
+    }
+
+    fn material(&mut self, material: &Material, style: &Style) -> GpuMaterial {
+        let uploader = self.uploader;
+        let mut others: [GpuTexture; MAX_TEXTURES - 1] =
+            std::array::from_fn(|_| uploader.white.clone());
+        match (style.key.look, style.technique) {
+            (Look::Bumped, _) => {
+                others[0] = self.get(material.textures.get(1), &uploader.flat_normal);
+            }
+            (Look::LightMapped, _) => {
+                others[0] = self.get(material.textures.get(1), &uploader.white);
+            }
+            (Look::Stages, Some(technique)) => {
+                let used = textures_used(technique);
+                for (slot, other) in others.iter_mut().enumerate() {
+                    if used[slot + 1] {
+                        *other = self.get(material.textures.get(slot + 1), &uploader.white);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let uniform = material_uniform(material, style);
+        let (frames_per_second, names) = match &material.frames {
+            Some(frames) => (
+                frames.per_second,
+                frames.textures.iter().map(Some).collect(),
+            ),
+            None => (0.0, vec![material.textures.first()]),
+        };
+        let mut textures = others.to_vec();
+        let frames = names
+            .into_iter()
+            .map(|name| {
+                let first = self.get(name, &uploader.grey);
+                let [second, third, fourth] = &others;
+                let group = uploader.material_bind_group(
+                    bytemuck::bytes_of(&uniform),
+                    [&first, second, third, fourth],
+                );
+                textures.push(first);
+                group
+            })
+            .collect();
+        GpuMaterial {
+            frames,
+            frames_per_second,
+            _textures: textures,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct GpuDraw {
     pub key: PipelineKey,
     pub stage: Stage,
     pub material: usize,
     pub node: Option<usize>,
-    pub base_vertex: i32,
-    pub first_index: u32,
-    pub index_count: u32,
+    pub range: Range,
     lod: Vec<Lod>,
     /// In the model's space.
     sort_point: Vec3,
@@ -369,6 +438,7 @@ pub(crate) struct GpuDraw {
 }
 
 /// Limits to the distance at which something shows.
+#[derive(Clone)]
 struct Lod {
     /// In the model's space.
     point: Vec3,
@@ -378,49 +448,51 @@ struct Lod {
 
 /// A model on the GPU, to be drawn any number of times.
 pub struct GpuModel {
-    pub(crate) vertices: wgpu::Buffer,
-    pub(crate) indices: wgpu::Buffer,
+    pub(crate) mesh: Arc<Mesh>,
     /// `None` where nothing is ever drawn.
     pub(crate) materials: Vec<Option<GpuMaterial>>,
     pub(crate) draws: Vec<GpuDraw>,
-    nodes: Vec<Node>,
+    nodes: Arc<Nodes>,
     /// Around everything, in the model's space.
     centre: Vec3,
     radius: f32,
     /// Nothing shows further away than this.
     visible_to: f32,
-    /// Kept so that it is known which textures are in use.
-    _textures: Vec<GpuTexture>,
+    /// Nothing was left out for lack of room.
+    whole: bool,
 }
 
-struct Node {
-    name: String,
-    /// From the node to the model.
-    to_model: Mat4,
-    /// From the node to its parent, as the model file has it.
-    rest: Mat4,
-    parent: Option<usize>,
-    visible: bool,
-    /// `Some(true)` for a node (or a child of one) that only shows at night, `Some(false)` for
-    /// one that only shows by day.
-    only_at_night: Option<bool>,
+/// Finds out whether a model was made with everything it needs.
+struct Check {
+    refusals: u32,
+    missing: Cell<bool>,
 }
 
-/// Where the nodes of one copy of a model are. Copies that are not posed use the model's own.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NodePose {
-    /// From the node to its parent.
-    local: Vec<Mat4>,
-    visible: Vec<bool>,
-    /// From the node to the model.
-    to_model: Vec<Mat4>,
-    /// Nothing of this copy is drawn; what its nodes show is kept for when it is again.
-    off: bool,
-}
+impl Check {
+    fn new(uploader: &Uploader) -> Self {
+        Self {
+            refusals: uploader.refusals(),
+            missing: Cell::new(false),
+        }
+    }
 
-impl NodePose {
-    pub fn set_off(&mut self, off: bool) {
-        self.off = off;
+    /// `load`, noting when it has no answer.
+    fn loader(
+        &self,
+        mut load: impl FnMut(&str) -> Option<GpuTexture>,
+    ) -> impl FnMut(&str) -> Option<GpuTexture> {
+        move |name| {
+            let found = load(name);
+            self.missing.set(self.missing.get() || found.is_none());
+            found
+        }
+    }
+
+    /// Another thread may have been refused something meanwhile, or a texture may be missing for
+    /// another reason. That does no harm: the model is then loaded again for nothing.
+    fn is_whole(&self, uploader: &Uploader) -> bool {
+        let now = uploader.refusals();
+        now == self.refusals && !(self.missing.get() && now > 0)
     }
 }
 
@@ -431,122 +503,68 @@ impl GpuModel {
     }
 
     /// Uploads a model. `load_texture` gets each texture name once; where it has no answer, a
-    /// plain grey, a flat normal map or a light map without shade is used.
+    /// plain grey, a flat normal map or a light map without shade is used. A model there is no room
+    /// for on the GPU draws nothing.
     pub fn new(
         uploader: &Uploader,
         model: &Model,
-        mut load_texture: impl FnMut(&str) -> Option<GpuTexture>,
+        load_texture: impl FnMut(&str) -> Option<GpuTexture>,
     ) -> Self {
-        let mut vertices = Vec::new();
-        let mut buffer_starts = Vec::new();
-        for buffer in &model.vertex_buffers {
-            buffer_starts.push(vertices.len() as u32);
-            vertices.extend(buffer.vertices.iter().map(|v| GpuVertex {
-                position: v.position,
-                normal: v.normal,
-                uv: [v.uv[0], v.uv[1]],
-                tangent: v.tangent,
-                colour: v.colour,
-                more_uv: [v.uv[2], v.uv[3]],
-            }));
-        }
-
+        let check = Check::new(uploader);
+        let load_texture = check.loader(load_texture);
         let named = uploader.named_shaders();
         let styles: Vec<_> = model
             .materials
             .iter()
             .map(|material| style(material, named))
             .collect();
-        let mut textures = HashMap::new();
-        let mut texture = |name: Option<&String>, fallback: &GpuTexture| {
-            let Some(name) = name else {
-                return fallback.clone();
-            };
-            textures
-                .entry(name.to_lowercase())
-                .or_insert_with(|| load_texture(name))
-                .clone()
-                .unwrap_or_else(|| fallback.clone())
-        };
-        let materials = model
-            .materials
-            .iter()
-            .zip(&styles)
-            .map(|(material, style)| {
-                let Some(style) = style else {
-                    // Nothing draws with it, so its textures are not worth loading.
-                    return None;
-                };
-                let mut others: [GpuTexture; MAX_TEXTURES - 1] =
-                    std::array::from_fn(|_| uploader.white.clone());
-                match (style.key.look, style.technique) {
-                    (Look::Bumped, _) => {
-                        others[0] = texture(material.textures.get(1), &uploader.flat_normal);
-                    }
-                    (Look::LightMapped, _) => {
-                        others[0] = texture(material.textures.get(1), &uploader.white);
-                    }
-                    (Look::Stages, Some(technique)) => {
-                        let used = textures_used(technique);
-                        for (slot, other) in others.iter_mut().enumerate() {
-                            if used[slot + 1] {
-                                *other = texture(material.textures.get(slot + 1), &uploader.white);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                let uniform = material_uniform(material, style);
-                let (frames_per_second, names) = match &material.frames {
-                    Some(frames) => (
-                        frames.per_second,
-                        frames.textures.iter().map(Some).collect(),
-                    ),
-                    None => (0.0, vec![material.textures.first()]),
-                };
-                let frames = names
-                    .into_iter()
-                    .map(|name| {
-                        let first = texture(name, &uploader.grey);
-                        let [second, third, fourth] = &others;
-                        uploader.material_bind_group(
-                            bytemuck::bytes_of(&uniform),
-                            [&first, second, third, fourth],
-                        )
-                    })
-                    .collect();
-                Some(GpuMaterial {
-                    frames,
-                    frames_per_second,
-                })
-            })
+        let mut textures = Textures::new(uploader, load_texture);
+        let materials = model.materials.iter().zip(&styles);
+        // Nothing draws with one that has no style, so its textures are not worth loading.
+        let materials = materials
+            .map(|(material, style)| Some(textures.material(material, style.as_ref()?)))
             .collect();
 
-        let nodes = nodes(model);
+        let nodes = Nodes::new(model);
         let in_model = |point: [f32; 3], node: Option<usize>| {
-            let point = Vec3::from(point);
-            node.map_or(point, |node| nodes[node].to_model.transform_point3(point))
+            nodes
+                .node_matrix(node, None)
+                .transform_point3(Vec3::from(point))
         };
-        let draws: Vec<_> = model
+        // The draws of the file that show, each with what draws it and when.
+        let seen: Vec<_> = model
             .draws
             .iter()
-            .filter_map(|draw| Some((draw, styles[draw.material]?)))
-            .flat_map(|(draw, style)| {
+            .enumerate()
+            .filter_map(|(number, draw)| {
+                let style = styles[draw.material]?;
                 // The model can ask for sorting where the material does not blend.
                 let stage = if draw.sort.is_some() {
                     Stage::Sorted
                 } else {
                     style.stage
                 };
-                let later = later_pass_keys(style.key, style.technique)
-                    .into_iter()
-                    .map(move |key| (draw, key, Stage::Sorted));
-                passes(style.key, stage)
-                    .into_iter()
-                    .map(move |key| (draw, key, stage))
-                    .chain(later)
+                let first = passes(style.key, stage).into_iter().map(|key| (key, stage));
+                let later = later_pass_keys(style.key, style.technique).into_iter();
+                let later = later.map(|key| (key, Stage::Sorted));
+                Some((number, first.chain(later).collect::<Vec<_>>()))
             })
-            .map(|(draw, key, stage)| {
+            .collect();
+        let keys: Vec<(usize, Vec<PipelineKey>)> = seen
+            .iter()
+            .map(|(number, passes)| (*number, passes.iter().map(|(key, _)| *key).collect()))
+            .collect();
+        let mesh = Mesh::new(uploader, model, &keys);
+        let (mesh, ranges) = mesh.unwrap_or_else(|| (Mesh::empty(uploader), Vec::new()));
+        let draws: Vec<_> = seen
+            .into_iter()
+            .zip(ranges)
+            .flat_map(|((number, passes), range)| {
+                let passes = passes.into_iter();
+                passes.map(move |(key, stage)| (number, range, key, stage))
+            })
+            .map(|(number, range, key, stage)| {
+                let draw = &model.draws[number];
                 let (centre, radius, spread) = draw_bounds(model, draw, key.shape);
                 GpuDraw {
                     key,
@@ -556,9 +574,7 @@ impl GpuModel {
                     stage,
                     material: draw.material,
                     node: draw.transform,
-                    base_vertex: (buffer_starts[draw.vertex_buffer] + draw.base_vertex) as i32,
-                    first_index: draw.first_index,
-                    index_count: draw.index_count,
+                    range,
                     lod: draw
                         .lod
                         .iter()
@@ -577,179 +593,75 @@ impl GpuModel {
             .collect();
 
         let (centre, radius) = bounds(model, &nodes);
-        let visible_to = draws.iter().map(GpuDraw::visible_to).fold(0.0, f32::max);
-        let buffer = |label, contents, usage| {
-            uploader
-                .device()
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                })
-        };
         Self {
-            vertices: buffer(
-                "vertices",
-                bytemuck::cast_slice(&vertices),
-                wgpu::BufferUsages::VERTEX,
-            ),
-            indices: buffer(
-                "indices",
-                bytemuck::cast_slice(&model.indices),
-                wgpu::BufferUsages::INDEX,
-            ),
+            mesh: Arc::new(mesh),
             materials,
+            visible_to: visible_to(&draws),
             draws,
-            nodes,
+            nodes: Arc::new(nodes),
             centre,
             radius,
-            visible_to,
-            _textures: textures.into_values().flatten().collect(),
+            whole: check.is_whole(uploader),
         }
     }
 
-    /// Shows or hides a node and everything below it. Returns whether there is such a node.
-    pub fn set_visible(&mut self, name: &str, visible: bool) -> bool {
-        let mut found = false;
-        for node in self
-            .nodes
-            .iter_mut()
-            .filter(|n| n.name.eq_ignore_ascii_case(name))
-        {
-            node.visible = visible;
-            found = true;
-        }
-        found
-    }
-
-    /// Where every node is and which show, for a copy of this model: the model's own, until
-    /// [`pose_node`](Self::pose_node) and [`show_node`](Self::show_node) change it.
-    pub fn rest_pose(&self) -> NodePose {
-        NodePose {
-            local: self.nodes.iter().map(|n| n.rest).collect(),
-            visible: self.nodes.iter().map(|n| n.visible).collect(),
-            to_model: self.nodes.iter().map(|n| n.to_model).collect(),
-            off: false,
-        }
-    }
-
-    /// `pose`, which was of `old`, for this model: the same file read with other text on it. Only
-    /// nodes that differ at rest (the digits for the text's length) take this model's visibility;
-    /// what was posed, shown or hidden since stays.
-    pub fn take_pose(&self, old: &GpuModel, mut pose: NodePose) -> NodePose {
-        for ((visible, node), before) in pose.visible.iter_mut().zip(&self.nodes).zip(&old.nodes) {
-            if node.visible != before.visible {
-                *visible = node.visible;
-            }
-        }
-        pose
-    }
-
-    /// Moves the nodes called `name` in `pose`, as animations do: where `translation` or
-    /// `rotation` is given it replaces the one the model file has. `scale` replaces the scale.
-    /// Returns whether there is such a node. Call [`solve`](Self::solve) once all are set.
-    pub fn pose_node(
+    /// This model with other textures and some of its draws left out, as for lettering. It shares
+    /// the triangles, and every material that is the same in `before`, which this model was made
+    /// with, and `after`. `shows` tells whether what hangs from a node is drawn.
+    pub fn dressed(
         &self,
-        pose: &mut NodePose,
-        name: &str,
-        translation: Option<Vec3>,
-        rotation: Option<Quat>,
-        scale: Option<Vec3>,
-    ) -> bool {
-        let mut found = false;
-        for (index, node) in self.matching(name) {
-            let (rest_scale, turn, shift) = node.rest.to_scale_rotation_translation();
-            pose.local[index] = Mat4::from_scale_rotation_translation(
-                scale.unwrap_or(rest_scale),
-                rotation.unwrap_or(turn),
-                translation.unwrap_or(shift),
-            );
-            found = true;
-        }
-        found
-    }
-
-    /// Turns the nodes called `name` by `angle` radians about their own X axis from where the
-    /// model has them at rest: a wheel's spin.
-    pub fn spin_node(&self, pose: &mut NodePose, name: &str, angle: f32) -> bool {
-        let mut found = false;
-        for (index, node) in self.matching(name) {
-            let (scale, turn, shift) = node.rest.to_scale_rotation_translation();
-            pose.local[index] = Mat4::from_scale_rotation_translation(
-                scale,
-                turn * Quat::from_rotation_x(angle),
-                shift,
-            );
-            found = true;
-        }
-        found
-    }
-
-    /// Shows or hides the nodes called `name` in `pose`. Only their own meshes: the game keeps a
-    /// flag for each node and hides nothing below it (the AP Class 365's unlit DRA button is a
-    /// child of the lit one).
-    pub fn show_node(&self, pose: &mut NodePose, name: &str, visible: bool) -> bool {
-        let mut found = false;
-        for (index, _) in self.matching(name) {
-            pose.visible[index] = visible;
-            found = true;
-        }
-        found
-    }
-
-    /// Shows or hides every node of `pose`.
-    pub fn show_all(&self, pose: &mut NodePose, visible: bool) {
-        pose.visible.fill(visible);
-    }
-
-    /// Works out where each node of `pose` is after the changes.
-    pub fn solve(&self, pose: &mut NodePose) {
-        for index in 0..self.nodes.len() {
-            let mut to_model = pose.local[index];
-            let mut parent = self.nodes[index].parent;
-            while let Some(above) = parent {
-                to_model = pose.local[above] * to_model;
-                parent = self.nodes[above].parent;
-            }
-            pose.to_model[index] = to_model;
+        uploader: &Uploader,
+        before: &[Material],
+        after: &[Material],
+        shows: impl Fn(Option<usize>) -> bool,
+        load_texture: impl FnMut(&str) -> Option<GpuTexture>,
+    ) -> Self {
+        let check = Check::new(uploader);
+        let load_texture = check.loader(load_texture);
+        let named = uploader.named_shaders();
+        let mut textures = Textures::new(uploader, load_texture);
+        let materials = self.materials.iter().zip(before.iter().zip(after));
+        let materials = materials
+            .map(|(own, (before, after))| {
+                let own = own.as_ref()?;
+                let style = (before != after).then(|| style(after, named)).flatten();
+                Some(style.map_or_else(|| own.clone(), |style| textures.material(after, &style)))
+            })
+            .collect();
+        let draws = self.draws.iter().filter(|draw| shows(draw.node));
+        let draws: Vec<_> = draws.cloned().collect();
+        Self {
+            mesh: self.mesh.clone(),
+            materials,
+            visible_to: visible_to(&draws),
+            draws,
+            nodes: self.nodes.clone(),
+            centre: self.centre,
+            radius: self.radius,
+            whole: self.whole && check.is_whole(uploader),
         }
     }
 
-    /// The first node with this name.
-    pub fn find_node(&self, name: &str) -> Option<usize> {
-        self.matching(name).next().map(|(index, _)| index)
+    /// Whether nothing of it was left out because the GPU was full. If something was, it is worth
+    /// loading again once there is room.
+    pub fn is_whole(&self) -> bool {
+        self.whole
     }
 
-    /// Whether the model has a node with this name.
-    pub fn has_node(&self, name: &str) -> bool {
-        self.matching(name).next().is_some()
+    /// Whether another model was made from it with [`dressed`](Self::dressed), and is still there.
+    pub fn shares_mesh(&self) -> bool {
+        Arc::strong_count(&self.mesh) > 1
     }
 
-    /// The size of the model's own node list, which a pose must match.
-    pub fn node_count(&self) -> usize {
-        self.nodes.len()
+    /// What can be moved and hidden in each copy of it.
+    pub fn nodes(&self) -> &Arc<Nodes> {
+        &self.nodes
     }
 
-    fn matching<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (usize, &'a Node)> {
-        self.nodes
-            .iter()
-            .enumerate()
-            .filter(move |(_, n)| n.name.eq_ignore_ascii_case(name))
-    }
-
-    /// Whether `pose` has the node shown, by day or by night.
-    pub fn shows_node(&self, node: Option<usize>, pose: Option<&NodePose>) -> bool {
-        self.is_visible(node, pose, false) || self.is_visible(node, pose, true)
-    }
-
-    fn is_visible(&self, node: Option<usize>, pose: Option<&NodePose>, night: bool) -> bool {
-        node.is_none_or(|index| {
-            pose.map_or(self.nodes[index].visible, |pose| {
-                !pose.off && pose.visible[index]
-            }) && self.nodes[index]
-                .only_at_night
-                .is_none_or(|only| only == night)
-        })
+    /// Shows or hides a node in every copy, with everything below it. Returns whether there is
+    /// such a node.
+    pub fn set_visible(&mut self, name: &str, visible: bool) -> bool {
+        Arc::make_mut(&mut self.nodes).set_visible(name, visible)
     }
 
     /// How near a copy of the model comes to the camera, and the matrix from it to the space
@@ -769,12 +681,6 @@ impl GpuModel {
         })
     }
 
-    pub fn node_matrix(&self, node: Option<usize>, pose: Option<&NodePose>) -> Mat4 {
-        node.map_or(Mat4::IDENTITY, |node| {
-            pose.map_or(self.nodes[node].to_model, |pose| pose.to_model[node])
-        })
-    }
-
     /// `place` is a matrix from [`place`](Self::place).
     pub(crate) fn shows(
         &self,
@@ -783,7 +689,7 @@ impl GpuModel {
         pose: Option<&NodePose>,
         night: bool,
     ) -> bool {
-        self.is_visible(draw.node, pose, night)
+        self.nodes.is_visible(draw.node, pose, night)
             && draw.lod.iter().all(|range| {
                 let distance = place.transform_point3(range.point).length();
                 distance <= range.nearer_than && distance > range.further_than
@@ -814,6 +720,11 @@ impl GpuDraw {
         let limits = self.lod.iter().map(|range| range.nearer_than);
         limits.fold(f32::INFINITY, f32::min)
     }
+}
+
+/// The distance beyond which none of the draws shows.
+fn visible_to(draws: &[GpuDraw]) -> f32 {
+    draws.iter().map(GpuDraw::visible_to).fold(0.0, f32::max)
 }
 
 /// The centre and radius of a sphere around the vertices of a draw, and how far its shader can
@@ -848,17 +759,16 @@ fn draw_bounds(model: &Model, draw: &assets::Draw, shape: Shape) -> (Vec3, f32, 
 }
 
 /// The centre and radius of a sphere around all vertices.
-fn bounds(model: &Model, nodes: &[Node]) -> (Vec3, f32) {
+fn bounds(model: &Model, nodes: &Nodes) -> (Vec3, f32) {
     let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for draw in &model.draws {
         let vertices = &model.vertex_buffers[draw.vertex_buffer].vertices;
+        let to_model = nodes.node_matrix(draw.transform, None);
         let range = draw.first_index as usize..(draw.first_index + draw.index_count) as usize;
         for &index in &model.indices[range] {
             let vertex = &vertices[(draw.base_vertex + index) as usize];
             let mut point = Vec3::from(vertex.position);
-            if let Some(node) = draw.transform {
-                point = nodes[node].to_model.transform_point3(point);
-            }
+            point = to_model.transform_point3(point);
             // Shaders that face the camera move corners by the second texture coordinate.
             // For others it is small, so this only makes the sphere a little large.
             let spread = vertex.uv[1].map(f32::abs).iter().sum::<f32>();
@@ -873,55 +783,6 @@ fn bounds(model: &Model, nodes: &[Node]) -> (Vec3, f32) {
     ((min + max) / 2.0, (max - min).length() / 2.0)
 }
 
-fn nodes(model: &Model) -> Vec<Node> {
-    let mut nodes: Vec<Node> = model
-        .transforms
-        .iter()
-        .map(|transform| {
-            let mut to_model = Mat4::from_cols_array(&transform.local);
-            let mut parent = transform.parent;
-            while let Some(index) = parent {
-                let above = &model.transforms[index];
-                to_model = Mat4::from_cols_array(&above.local) * to_model;
-                parent = above.parent;
-            }
-            Node {
-                name: transform.name.clone(),
-                to_model,
-                rest: Mat4::from_cols_array(&transform.local),
-                parent: transform.parent,
-                visible: true,
-                only_at_night: None,
-            }
-        })
-        .collect();
-    // Like the original, only the last node of each kind is switched with the time of day.
-    let last = |matches: fn(&str) -> bool| nodes.iter().rposition(|n| matches(&n.name));
-    let (night, day) = (last(is_night_name), last(is_day_name));
-    for index in 0..nodes.len() {
-        let mut node = Some(index);
-        while let Some(at) = node {
-            if Some(at) == night {
-                nodes[index].only_at_night = Some(true);
-            } else if Some(at) == day {
-                nodes[index].only_at_night = Some(false);
-            }
-            node = nodes[at].parent;
-        }
-    }
-    nodes
-}
-
-/// Whether a node is for the night: its name ends in `_night` or has `night` in it.
-fn is_night_name(name: &str) -> bool {
-    name.to_ascii_lowercase().contains("night")
-}
-
-/// Whether a node is for the day: its name ends in `_day`.
-fn is_day_name(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with("_day")
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -933,9 +794,7 @@ mod tests {
             stage: Stage::Solid,
             material: 0,
             node: None,
-            base_vertex: 0,
-            first_index: 0,
-            index_count: 0,
+            range: Range::default(),
             lod: Vec::new(),
             sort_point: Vec3::ZERO,
             centre: Vec3::X,
@@ -956,14 +815,6 @@ mod tests {
         );
         let farthest = sheared.transform_vector3(Vec3::new(1.0, 1.0, 0.0).normalize() * 2.0);
         assert!(draw.sphere(&sheared).1 >= farthest.length() + 0.5);
-    }
-
-    #[test]
-    fn day_and_night_names() {
-        assert!(super::is_night_name("Lamp_Night"));
-        assert!(super::is_night_name("nightglow"));
-        assert!(super::is_day_name("Windows_day"));
-        assert!(!super::is_day_name("day_windows"));
     }
 
     use super::*;

@@ -8,7 +8,7 @@ use animation::{Exterior, NodePose};
 use assets::{Animation, Library};
 use controls::{ControlSet, Difficulty};
 use glam::{Quat, Vec3};
-use render::GpuModel;
+use render::Nodes;
 use script::VehicleObject;
 use world::VehicleAnimations;
 
@@ -324,7 +324,7 @@ fn position(controls: &ControlSet, name: &str, value: f32) -> f32 {
 }
 
 /// Puts an update on a copy of the vehicle's own model, whose nodes are in `pose`.
-pub fn apply(model: &GpuModel, pose: &mut render::NodePose, update: &Update) {
+pub fn apply(model: &Nodes, pose: &mut render::NodePose, update: &Update) {
     move_to(model, pose, &update.poses);
     for (node, angle) in &update.spins {
         model.spin_node(pose, node, *angle);
@@ -335,7 +335,7 @@ pub fn apply(model: &GpuModel, pose: &mut render::NodePose, update: &Update) {
 }
 
 /// As [`apply`], for a copy of the vehicle's cab.
-pub fn apply_cab(model: &GpuModel, pose: &mut render::NodePose, update: &Update) {
+pub fn apply_cab(model: &Nodes, pose: &mut render::NodePose, update: &Update) {
     move_to(model, pose, &update.cab_poses);
     show(model, pose, &update.cab_shown);
     show(model, pose, &update.shown);
@@ -345,13 +345,13 @@ pub fn apply_cab(model: &GpuModel, pose: &mut render::NodePose, update: &Update)
 
 /// As [`apply`], for a child of the driven vehicle that is seen from the cab. The cab's
 /// visibility objects may name its nodes too.
-pub fn apply_part(model: &GpuModel, pose: &mut render::NodePose, name: &str, update: &Update) {
+pub fn apply_part(model: &Nodes, pose: &mut render::NodePose, name: &str, update: &Update) {
     show(model, pose, &update.cab_shown);
     apply_child(model, pose, name, update);
 }
 
 /// As [`apply`], for a child of a vehicle that is seen from outside (the AP Class 365's `lights`).
-pub fn apply_child(model: &GpuModel, pose: &mut render::NodePose, name: &str, update: &Update) {
+pub fn apply_child(model: &Nodes, pose: &mut render::NodePose, name: &str, update: &Update) {
     switch(pose, update.off);
     for part in update
         .parts
@@ -371,7 +371,7 @@ fn switch(pose: &mut render::NodePose, off: Option<bool>) {
     }
 }
 
-fn move_to(model: &GpuModel, pose: &mut render::NodePose, changes: &[NodePose]) {
+fn move_to(model: &Nodes, pose: &mut render::NodePose, changes: &[NodePose]) {
     for change in changes {
         let scale = Vec3::splat(if change.mirrored { -1.0 } else { 1.0 });
         model.pose_node(
@@ -384,7 +384,7 @@ fn move_to(model: &GpuModel, pose: &mut render::NodePose, changes: &[NodePose]) 
     }
 }
 
-fn show(model: &GpuModel, pose: &mut render::NodePose, shown: &[(String, bool)]) {
+fn show(model: &Nodes, pose: &mut render::NodePose, shown: &[(String, bool)]) {
     for (node, shown) in shown {
         model.show_node(pose, node, *shown);
     }

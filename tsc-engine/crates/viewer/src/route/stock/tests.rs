@@ -118,7 +118,7 @@ fn placing_cars_again_leaves_them_drawn_between_steps() {
     };
     let mut placed = |between| {
         stock.cars[0].between = between;
-        stock.place_cars(rails, &[], rough);
+        stock.place_cars(rails, rough);
         stock.cars[0].place.expect("the car is on the track")
     };
     let now = placed(None);

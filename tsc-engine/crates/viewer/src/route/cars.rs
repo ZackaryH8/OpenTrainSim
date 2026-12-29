@@ -116,7 +116,7 @@ impl Train {
             rules: &self.rules,
             origin: self.origin.metres(),
         };
-        self.stock.place_cars(rails, &self.models, rough);
+        self.stock.place_cars(rails, rough);
     }
 
     /// Adds the lights of the cars that are on.
@@ -140,21 +140,19 @@ impl Train {
         self.stock.cars.get(self.driver)?.place
     }
 
-    /// Where each model stands, in the order of `models`. The outside of the car the camera is
-    /// inside is left out.
+    /// The vehicles within `distance` metres of `eye`, without the outside of the one the camera is
+    /// `inside`, if there is something to see there.
     pub(super) fn placements(
         &self,
         inside: Option<(usize, bool)>,
         eye: DVec3,
         distance: f64,
-    ) -> (Vec<Vec<Placement>>, Vec<Vec<Option<&NodePose>>>) {
-        let mut places = vec![Vec::new(); self.models.len()];
-        let mut poses = vec![Vec::new(); self.models.len()];
+    ) -> stock::Drawn<'_> {
+        let mut drawn = stock::Drawn::default();
         let hidden = inside.filter(|&inside| self.interior(inside).is_some());
         for (train, stock) in self.seen(eye, distance) {
-            let hidden = hidden.filter(|_| train.is_none());
-            stock.add_places(hidden, &mut places, &mut poses);
+            stock.add_places(hidden.filter(|_| train.is_none()), &mut drawn);
         }
-        (places, poses)
+        drawn
     }
 }

@@ -7,6 +7,9 @@ use super::*;
 use crate::drive::{Join, headlights};
 pub(super) use suspension::{Held, Ride};
 
+mod drawn;
+pub(super) use drawn::Drawn;
+
 /// What makes a stretch of track uneven.
 #[derive(Clone, Copy)]
 pub(super) struct Unevenness<'a> {
@@ -304,7 +307,7 @@ impl Stock {
 
     /// Works out where every car stands, knocked about by uneven track, and turns the bogies
     /// of their models. A car that cannot be placed stays where it was.
-    pub fn place_cars(&mut self, rails: Rails, models: &[GpuModel], rough: Unevenness) {
+    pub fn place_cars(&mut self, rails: Rails, rough: Unevenness) {
         let stands: Vec<_> = self
             .cars
             .iter()
@@ -327,19 +330,19 @@ impl Stock {
             car.place = Some(car.drawn(&held));
             car.frames = frames;
             car.slopes = slopes;
-            let Some(model) = car.model.and_then(|index| models.get(index)) else {
+            let Some(nodes) = car.model.as_ref().and_then(|model| model.nodes()) else {
                 continue;
             };
             let mut turned = false;
             for (bogie, yaw) in car.gear.bogies.iter().zip(yaws) {
-                if model.has_node(&bogie.geometry) {
-                    let pose = car.pose.get_or_insert_with(|| model.rest_pose());
+                if nodes.has_node(&bogie.geometry) {
+                    let pose = car.pose.get_or_insert_with(|| nodes.rest_pose());
                     let turn = Some(Quat::from_rotation_y(yaw));
-                    turned |= model.pose_node(pose, &bogie.geometry, None, turn, None);
+                    turned |= nodes.pose_node(pose, &bogie.geometry, None, turn, None);
                 }
             }
             if let Some(pose) = car.pose.as_mut().filter(|_| turned) {
-                model.solve(pose);
+                nodes.solve(pose);
             }
         }
     }
@@ -420,35 +423,32 @@ impl Stock {
         }
     }
 
-    /// Adds where its models stand to the lists of each, in the order of `Train::models`, but
-    /// not the outside of the car the camera is `inside`, in its cab if the second is set. In the
-    /// passenger view that car's children for the inside are drawn; the cab draws its own.
-    pub fn add_places<'a>(
-        &'a self,
-        inside: Option<(usize, bool)>,
-        places: &mut [Vec<Placement>],
-        poses: &mut [Vec<Option<&'a NodePose>>],
-    ) {
+    /// Adds its models that are on the GPU to what is drawn, but not the outside of the car the
+    /// camera is `inside`, in its cab if the second is set. In the passenger view that car's
+    /// children for the inside are drawn; the cab draws its own.
+    pub fn add_places<'a>(&'a self, inside: Option<(usize, bool)>, drawn: &mut Drawn<'a>) {
         for (index, car) in self.cars.iter().enumerate() {
             let hidden = inside.is_some_and(|(car, _)| car == index);
             let seated = inside == Some((index, false));
-            if let (false, Some(model), Some(place)) = (hidden, car.model, car.place) {
-                places[model].push(place);
-                poses[model].push(car.pose.as_ref());
+            let Some(place) = car.place else { continue };
+            let own = || car.lettered.clone().or_else(|| car.model.as_ref()?.model());
+            if let (false, Some(model)) = (hidden, own()) {
+                drawn.add(model, place, car.pose.as_ref());
             }
-            let Some(parent) = car.place else { continue };
-            for text in car.text_models.iter().filter(|text| match text.internal {
+            for child in car.text_models.iter().filter(|child| match child.internal {
                 true => seated,
-                false => !hidden || text.all_views,
+                false => !hidden || child.all_views,
             }) {
-                let Some(model) = text.model else { continue };
-                let matrix = text.matrix;
-                let offset = parent.axes * matrix.w_axis.truncate();
-                places[model].push(Placement {
-                    position: parent.position + DVec3::from(offset),
-                    axes: parent.axes * Mat3::from_mat4(matrix),
-                });
-                poses[model].push(text.pose.as_ref());
+                let plain = || child.model.as_ref().filter(|_| child.plain)?.model();
+                let Some(model) = child.lettered.clone().or_else(plain) else {
+                    continue;
+                };
+                let offset = place.axes * child.matrix.w_axis.truncate();
+                let placement = Placement {
+                    position: place.position + DVec3::from(offset),
+                    axes: place.axes * Mat3::from_mat4(child.matrix),
+                };
+                drawn.add(model, placement, child.pose.as_ref());
             }
         }
     }

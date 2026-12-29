@@ -365,14 +365,18 @@ impl Ui {
                 let level = settings.antialiasing as i32 + step;
                 settings.antialiasing = level.rem_euclid(levels) as usize;
             }
-            5 => settings.fullscreen = !settings.fullscreen,
-            6 => settings.vsync = !settings.vsync,
-            7 => settings.show_fps = !settings.show_fps,
-            8 => settings.exit_on_spad = !settings.exit_on_spad,
-            9 => settings.couple_on_contact = !settings.couple_on_contact,
-            10 => settings.couple_any_type = !settings.couple_any_type,
+            5 => {
+                let levels = settings::TEXTURES.len() as i32;
+                settings.textures = (settings.textures as i32 + step).rem_euclid(levels) as usize;
+            }
+            6 => settings.fullscreen = !settings.fullscreen,
+            7 => settings.vsync = !settings.vsync,
+            8 => settings.show_fps = !settings.show_fps,
+            9 => settings.exit_on_spad = !settings.exit_on_spad,
+            10 => settings.couple_on_contact = !settings.couple_on_contact,
+            11 => settings.couple_any_type = !settings.couple_any_type,
             _ => {
-                let volume = if row == 11 {
+                let volume = if row == 12 {
                     &mut settings.volume
                 } else {
                     &mut settings.ambient_volume
@@ -489,7 +493,7 @@ impl Ui {
 
 /// Rows of the settings page; the last is the game's folder.
 const ROWS: usize = FOLDER_ROW + 1;
-const FOLDER_ROW: usize = 13;
+const FOLDER_ROW: usize = 14;
 
 /// A page's card in the middle of the window, with its title and a Done button. Returns the
 /// left, top and width of the room inside.
@@ -511,7 +515,7 @@ fn page(canvas: &mut Canvas, size: (u32, u32), title: &str, wide: f32, tall: f32
 }
 
 fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: (u32, u32)) {
-    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 736.0);
+    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 776.0);
     let on = |value: bool| if value { "On" } else { "Off" }.to_owned();
     let rows: [(&str, String); FOLDER_ROW] = [
         (
@@ -542,6 +546,10 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
         (
             "Antialiasing",
             Antialiasing::LEVELS[settings.antialiasing].0.to_owned(),
+        ),
+        (
+            "Textures loaded from now on",
+            settings::TEXTURES[settings.textures].0.to_owned(),
         ),
         ("Full screen  (F11)", on(settings.fullscreen)),
         ("Vertical sync", on(settings.vsync)),

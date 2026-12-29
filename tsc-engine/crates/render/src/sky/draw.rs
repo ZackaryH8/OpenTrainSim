@@ -2,7 +2,6 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use wgpu::util::DeviceExt;
 
 use super::{Layer, Sky, SkySprite, placed, turn};
 use crate::renderer::{DEPTH_FORMAT, Uploader, layout};
@@ -187,13 +186,7 @@ impl SkyMeshes {
             )
         };
         let (sun, moon) = (sprite(sun), sprite(moon));
-        let buffer = |label, contents, usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
-        };
+        let buffer = |label, contents, usage| uploader.fixed_buffer(label, contents, usage);
         Self {
             vertices: buffer(
                 "sky vertices",

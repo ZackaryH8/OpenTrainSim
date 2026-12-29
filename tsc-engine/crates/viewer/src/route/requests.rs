@@ -130,9 +130,9 @@ impl RouteView {
         let train = self.train.as_ref()?;
         let node = train.drive.as_ref()?.cab_node_of(control)?;
         let cab = train.cab.iter();
-        let cab = cab.map(|(model, _)| (model, Mat4::IDENTITY, train.cab_pose.as_ref()));
+        let cab = cab.map(|(model, _)| (model.nodes(), Mat4::IDENTITY, train.cab_pose.as_ref()));
         let parts = train.cab_parts.iter();
-        let parts = parts.map(|part| (&part.model, part.matrix, Some(&part.pose)));
+        let parts = parts.map(|part| (part.model.nodes(), part.matrix, Some(&part.pose)));
         cab.chain(parts).find_map(|(model, matrix, pose)| {
             let node = model.node_matrix(Some(model.find_node(node)?), pose);
             Some((matrix * node).w_axis.truncate())

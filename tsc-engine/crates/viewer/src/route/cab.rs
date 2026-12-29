@@ -33,6 +33,8 @@ pub(super) fn load_cab_parts(
                 let mut names = textures.map(|name| name.to_ascii_lowercase());
                 names.any(|name| name.contains("secondarynumber_"))
             });
+            let mesh = PickMesh::new(&source);
+            let blank = Lettered::new(model, source);
             let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
             Some(CabPart {
                 name: child.name,
@@ -42,9 +44,10 @@ pub(super) fn load_cab_parts(
                 secondary: set("SecondaryNamedTextureSet"),
                 clock,
                 texts: [None, None],
-                pose: model.rest_pose(),
-                mesh: PickMesh::new(&source),
-                model,
+                pose: blank.model().nodes().rest_pose(),
+                mesh,
+                model: blank.model().clone(),
+                blank,
             })
         })
         .collect()
@@ -93,6 +96,7 @@ pub(super) fn text_geometry(
                 digits,
                 text: None,
                 model: None,
+                lettered: None,
                 plain: !is_text,
                 internal,
                 all_views: child_blueprint.all_views,

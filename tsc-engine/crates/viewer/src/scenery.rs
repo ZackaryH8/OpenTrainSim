@@ -18,7 +18,8 @@ use world::{
     SoundPlace, WireKind,
 };
 
-use crate::loader::{Result, set_text};
+use crate::lettering::{Lettered, Text};
+use crate::loader::Result;
 use crate::route::named_texture_set;
 
 mod crowd;
@@ -69,7 +70,7 @@ type Written = (String, Vec<u8>, String, String);
 
 /// A digital clock's model before its digits are written.
 struct Digits {
-    model: Model,
+    model: Lettered,
     folder: String,
     primary: HashMap<String, String>,
     secondary: HashMap<String, String>,
@@ -203,6 +204,11 @@ pub struct Object {
 }
 
 impl Object {
+    /// Whether nothing of it was left out for lack of room on the GPU.
+    pub fn is_whole(&self) -> bool {
+        self.parts.iter().all(|part| part.model.is_whole())
+    }
+
     /// Its first model and where that stands.
     pub fn into_model(self) -> Option<(Arc<GpuModel>, Placement)> {
         Some((self.parts.first()?.model.clone(), self.place))
@@ -218,6 +224,8 @@ pub struct Loader {
     animations: Shared<String, Option<Arc<Animation>>>,
     sections: Shared<BlueprintId, Option<Arc<Section>>>,
     textures: Shared<PathBuf, Option<GpuTexture>>,
+    /// Models that text is written on, by their path and the blueprint that names the characters.
+    faces: Shared<(String, Vec<u8>), Option<Arc<Digits>>>,
     /// Models with text written on them, by what they are made from and the primary and
     /// secondary text.
     written: Shared<Written, Option<Arc<GpuModel>>>,
@@ -241,6 +249,7 @@ impl Loader {
             animations: Shared::default(),
             sections: Shared::default(),
             textures: Shared::default(),
+            faces: Shared::default(),
             written: Shared::default(),
         }
     }
@@ -266,11 +275,30 @@ impl Loader {
         })
     }
 
+    /// Drops what lacks something the GPU had no room for, so that it is loaded anew.
+    pub fn forget_broken(&self) {
+        let whole = |model: &Option<Arc<GpuModel>>| model.as_ref().is_some_and(|m| m.is_whole());
+        self.written.retain(whole);
+        self.faces.retain(|face| {
+            face.as_ref()
+                .is_some_and(|face| face.model.model().is_whole())
+        });
+        self.blueprints
+            .retain(|parts| parts.iter().all(|part| part.model.is_whole()));
+        self.models
+            .retain(|model| model.as_ref().is_some_and(|(model, _)| model.is_whole()));
+        self.textures.retain(Option::is_some);
+    }
+
     /// Drops what no object uses any more.
     pub fn forget_unused(&self) {
         // In this order, because each holds on to the next.
         self.written
             .retain(|model| model.as_ref().is_none_or(|m| Arc::strong_count(m) > 1));
+        self.faces.retain(|face| {
+            face.as_ref()
+                .is_none_or(|face| face.model.model().shares_mesh())
+        });
         self.sections
             .retain(|section| section.as_ref().is_none_or(|s| Arc::strong_count(s) > 1));
         self.blueprints.retain(|parts| Arc::strong_count(parts) > 1);

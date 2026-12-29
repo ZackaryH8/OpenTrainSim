@@ -8,8 +8,12 @@ impl Loader {
         let key = self.library.model_key(geometry);
         let set =
             |field| named_texture_set(&self.library, blueprint, field).ok_or("no digit textures");
+        let source = assets::read_model_with_key(&assets::read_file(path)?, key.as_deref())?;
+        let model = GpuModel::new(&self.uploader, &source, |texture| {
+            self.texture(folder, texture)
+        });
         Ok(Digits {
-            model: assets::read_model_with_key(&assets::read_file(path)?, key.as_deref())?,
+            model: Lettered::new(model, source),
             folder: folder.to_owned(),
             primary: set("PrimaryNamedTextureSet")?,
             secondary: set("SecondaryNamedTextureSet").unwrap_or_default(),
@@ -18,17 +22,25 @@ impl Loader {
 
     /// The model with `primary` and `secondary` written on it.
     pub(super) fn write(&self, digits: &Digits, primary: &str, secondary: &str) -> GpuModel {
-        let mut model = digits.model.clone();
-        set_text(&mut model, primary, false, &digits.primary);
-        set_text(&mut model, secondary, true, &digits.secondary);
-        GpuModel::new(&self.uploader, &model, |texture| {
+        let text = |text, secondary, digits| Text {
+            text,
+            secondary,
+            digits,
+        };
+        let texts = [
+            text(primary, false, &digits.primary),
+            text(secondary, true, &digits.secondary),
+        ];
+        digits.model.write(&self.uploader, &texts, |texture| {
             self.texture(&digits.folder, texture)
         })
     }
 
     /// The characters a model can be written with, from its blueprint.
-    pub(super) fn text_face(&self, source: &(String, Vec<u8>)) -> Option<Digits> {
-        self.digits(&source.0, &source.1).ok()
+    pub(super) fn text_face(&self, source: &(String, Vec<u8>)) -> Option<Arc<Digits>> {
+        self.faces.get(source.clone(), || {
+            self.digits(&source.0, &source.1).ok().map(Arc::new)
+        })
     }
 
     /// A model with `primary` and `secondary` written on it, made once however often it is
@@ -70,13 +82,8 @@ impl Loader {
 
     /// The clock's model showing `second` of the day (bin-blueprint.md "Clocks").
     pub(super) fn show(&self, digits: &Digits, second: u32) -> GpuModel {
-        let mut model = digits.model.clone();
         let [primary, secondary] = clock_texts(second);
-        set_text(&mut model, &primary, false, &digits.primary);
-        set_text(&mut model, &secondary, true, &digits.secondary);
-        GpuModel::new(&self.uploader, &model, |texture| {
-            self.texture(&digits.folder, texture)
-        })
+        self.write(digits, &primary, &secondary)
     }
 }
 

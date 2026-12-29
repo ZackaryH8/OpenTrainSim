@@ -7,6 +7,14 @@ use render::Antialiasing;
 
 use crate::hud::Mode;
 
+/// How detailed textures are: the name, and the most pixels along a side.
+pub const TEXTURES: [(&str, u32); 4] = [
+    ("Full", u32::MAX),
+    ("Up to 2048", 2048),
+    ("Up to 1024", 1024),
+    ("Up to 512", 512),
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub hud: Mode,
@@ -18,6 +26,8 @@ pub struct Settings {
     pub fov: Option<f32>,
     /// Which of [`Antialiasing::LEVELS`].
     pub antialiasing: usize,
+    /// Which of [`TEXTURES`].
+    pub textures: usize,
     pub vsync: bool,
     pub fullscreen: bool,
     pub show_fps: bool,
@@ -49,6 +59,7 @@ impl Default for Settings {
             distance: 4,
             fov: None,
             antialiasing: Antialiasing::DEFAULT_LEVEL,
+            textures: 0,
             vsync: true,
             fullscreen: false,
             show_fps: false,
@@ -117,6 +128,10 @@ impl Settings {
                         settings.antialiasing = level;
                     }
                 }
+                "textures" => {
+                    let known = value.parse().ok().filter(|&level| level < TEXTURES.len());
+                    settings.textures = known.unwrap_or(settings.textures);
+                }
                 "vsync" => settings.vsync = on,
                 "fullscreen" => settings.fullscreen = on,
                 "show_fps" => settings.show_fps = on,
@@ -148,11 +163,12 @@ impl Settings {
             .fov
             .map_or("default".to_owned(), |degrees| degrees.to_string());
         format!(
-            "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
+            "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\ntextures={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
              exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\nvolume={}\nambient_volume={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
             self.classic_hud,
             self.distance,
             self.antialiasing,
+            self.textures,
             self.vsync,
             self.fullscreen,
             self.show_fps,
@@ -167,6 +183,11 @@ impl Settings {
             self.start.0,
             self.start.1,
         )
+    }
+
+    /// The most pixels along a side of a texture.
+    pub fn largest_texture(&self) -> u32 {
+        TEXTURES[self.textures].1
     }
 
     /// The volume of everything and of ambient sounds, 0 to 1.
@@ -222,6 +243,7 @@ mod tests {
             distance: 7,
             fov: Some(62.5),
             antialiasing: 6,
+            textures: 2,
             vsync: false,
             fullscreen: true,
             show_fps: true,
@@ -260,7 +282,8 @@ mod tests {
 
     #[test]
     fn keeps_defaults_for_nonsense() {
-        let settings = Settings::parse("distance=far\nfov=200\nantialiasing=12\nwhat\nhud=loud\n");
+        let settings =
+            Settings::parse("distance=far\nfov=200\nantialiasing=12\ntextures=4\nwhat\nhud=loud\n");
         assert_eq!(settings, Settings::default());
     }
 }

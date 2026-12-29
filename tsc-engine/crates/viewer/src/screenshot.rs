@@ -33,6 +33,9 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     if let Some(level) = args.antialiasing {
         renderer.set_antialiasing(Antialiasing::of_level(level));
     }
+    if let Some(pixels) = args.textures {
+        renderer.uploader().set_largest_texture(pixels);
+    }
     let (mut content, mut camera) = Content::load(args, &mut renderer)?;
     camera.fov = base_fov(args.set_fov, SIZE);
     let mut rig = start_rig(args, camera, camera.fov);

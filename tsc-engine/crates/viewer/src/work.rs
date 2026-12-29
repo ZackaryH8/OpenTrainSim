@@ -21,6 +21,13 @@ pub struct Workers<K, V> {
 
 impl<K: Copy + Eq + Hash + Send + 'static, V: Send + 'static> Workers<K, V> {
     pub fn new(job: impl Fn(K) -> V + Send + Sync + 'static) -> Self {
+        // One processor is left for drawing.
+        let threads =
+            thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).max(1));
+        Self::with_threads(threads, job)
+    }
+
+    pub fn with_threads(threads: usize, job: impl Fn(K) -> V + Send + Sync + 'static) -> Self {
         let queue = Arc::new((
             Mutex::new(Queue {
                 waiting: Vec::new(),
@@ -31,9 +38,6 @@ impl<K: Copy + Eq + Hash + Send + 'static, V: Send + 'static> Workers<K, V> {
         ));
         let (sender, results) = channel();
         let job = Arc::new(job);
-        // One processor is left for drawing.
-        let threads =
-            thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).max(1));
         for _ in 0..threads {
             let (queue, sender, job) = (queue.clone(), sender.clone(), job.clone());
             thread::spawn(move || work(&queue, &sender, &*job));

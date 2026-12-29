@@ -7,7 +7,7 @@
 //! `scenario` runs a scenario's tasks.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -29,15 +29,19 @@ use world::{
 use crate::animate;
 use crate::args::Args;
 use crate::audio::Under;
+use crate::budget::Budget;
 use crate::camera::{self, Rig};
 use crate::career::Career;
 use crate::coupler::{self, Couplers};
 use crate::dash;
 use crate::drive::{Drive, Opening, Places, Vehicle};
 use crate::fleet;
+use crate::garage::{Garage, Stored};
+use crate::gauge::Gauge;
 use crate::hud;
 use crate::lamps;
-use crate::loader::{Result, Text, open_model};
+use crate::lettering::{Lettered, Text};
+use crate::loader::{Result, open_model};
 use crate::place;
 use crate::points::{Blade, Lever, Points};
 use crate::popup::{Next, Popups, Words};
@@ -65,6 +69,7 @@ mod motion;
 mod permission;
 mod platforms;
 mod requests;
+mod room;
 mod running;
 mod saving;
 mod scenario;
@@ -202,6 +207,13 @@ pub struct RouteView {
     source: Arc<Source>,
     /// How far to see, in metres.
     distance: f64,
+    budget: Budget,
+    gauge: Option<Gauge>,
+    /// Frames until the next look at the budget, and what did not fit the GPU by the last one.
+    next_look: u32,
+    refusals: u32,
+    /// The scenery tiles that lack something, to be loaded anew while they stay in place.
+    broken: HashSet<Tile>,
     /// Where the camera was when the wanted tiles were last chosen.
     chosen_at: Option<Tile>,
     /// Where positions given to scripts, and the track's unevenness, are measured from.
@@ -280,8 +292,10 @@ struct Stood {
 struct TrainCar {
     /// An engine, not a wagon or a tender.
     engine: bool,
-    /// Index into `Train::models`; `None` if the pack has no model for it.
-    model: Option<usize>,
+    /// `None` if the pack has no model for it.
+    model: Option<Rc<Stored>>,
+    /// The model with `root_text` on it.
+    lettered: Option<Arc<GpuModel>>,
     /// Faces the back of the train.
     flipped: bool,
     /// Metres from the front of the train to the middle of this vehicle.
@@ -302,8 +316,6 @@ struct TrainCar {
     root_digits: HashMap<String, String>,
     /// Last root text uploaded, so the base model is rebuilt only when scripts change it.
     root_text: Option<String>,
-    /// Path needed to rebuild the vehicle's own procedural text.
-    model_path: Option<std::path::PathBuf>,
     gear: RunningGear,
     /// Each bogie's last pose, kept for a bogie that has fewer than two axles.
     frames: Vec<Option<place::Frame>>,
@@ -341,7 +353,10 @@ struct CabPart {
     clock: Option<bool>,
     /// The primary and secondary text the model shows.
     texts: [Option<String>; 2],
-    model: GpuModel,
+    /// The model as its file has it.
+    blank: Lettered,
+    /// The model with `texts` on it.
+    model: Arc<GpuModel>,
     mesh: PickMesh,
     pose: NodePose,
 }
@@ -350,10 +365,14 @@ struct CabPart {
 struct TextModel {
     name: String,
     matrix: Mat4,
-    path: std::path::PathBuf,
     digits: HashMap<String, String>,
     text: Option<String>,
-    model: Option<usize>,
+    /// Where its file is.
+    path: std::path::PathBuf,
+    /// `None` until the train is put together, or if the file cannot be read.
+    model: Option<Rc<Stored>>,
+    /// The model with `text` on it.
+    lettered: Option<Arc<GpuModel>>,
     /// A child that shows no text, such as the lights: loaded once.
     plain: bool,
     /// Only seen from inside, such as the screens of a saloon.
@@ -382,7 +401,8 @@ struct RunningGear {
 
 /// Models running along the track, one behind the other.
 struct Train {
-    models: Vec<GpuModel>,
+    /// The models of the vehicles of all trains.
+    garage: Garage,
     /// The coupler models of the cars.
     couplers: Couplers,
     /// The driven train's vehicles.
@@ -620,6 +640,11 @@ impl RouteView {
             workers,
             source,
             distance,
+            budget: Budget::new(args.gpu_memory),
+            gauge: Gauge::new(renderer.device()),
+            next_look: 0,
+            refusals: 0,
+            broken: HashSet::new(),
             chosen_at: None,
             origin: world::NearOrigin::default(),
             train,
@@ -975,7 +1000,7 @@ impl RouteView {
         let direction = (into * camera.ray(at[0], at[1], aspect)).normalize();
         let pose = train.cab_pose.as_ref();
         let hit = mesh.nearest(origin, direction, REACH, |node| {
-            Some(model.node_matrix(node, pose))
+            Some(model.nodes().node_matrix(node, pose))
         });
         // An added part only counts where it is shown and takes input: many are drawn over the
         // cab's own levers, which are still the ones to point at.
@@ -983,8 +1008,8 @@ impl RouteView {
         let parts = train.cab_parts.iter().filter_map(|part| {
             let pose = Some(&part.pose);
             let place = |node| {
-                let shown = part.model.shows_node(node, pose);
-                shown.then(|| part.matrix * part.model.node_matrix(node, pose))
+                let shown = part.model.nodes().shows_node(node, pose);
+                shown.then(|| part.matrix * part.model.nodes().node_matrix(node, pose))
             };
             let (distance, node) = part.mesh.nearest(origin, direction, REACH, place)?;
             node.is_some_and(|node| drive.cab_takes(node))
@@ -1014,6 +1039,18 @@ impl RouteView {
 
     /// Loads what the camera needs. With `wait`, only returns when all of it is there.
     pub fn update(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
+        /// Times what did not fit is loaded again right away, each with less of everything.
+        const AGAIN: usize = 2;
+        self.load(renderer, camera, wait);
+        for _ in 0..AGAIN {
+            if !self.keep_within(renderer) || !wait {
+                break;
+            }
+            self.load(renderer, camera, wait);
+        }
+    }
+
+    fn load(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
         self.wake_trains(camera.position, wait);
         self.origin.follow([camera.position.x, camera.position.z]);
         if let Some(train) = &mut self.train {
@@ -1024,6 +1061,10 @@ impl RouteView {
             if let Some(drive) = &mut train.drive {
                 drive.set_origin(self.origin);
             }
+        }
+        let (distance, tight) = (self.seen_distance(), self.budget.level().tight);
+        if let Some(train) = &mut self.train {
+            train.load_models(renderer, camera.position, distance, (wait, tight));
         }
         let here = tile_at(camera.position);
         let mut scenery_changed = false;
@@ -1047,11 +1088,17 @@ impl RouteView {
             match done {
                 Done::Ground(data) => {
                     let uploaded = data.map(|data| self.ground.tile(renderer, tile, &data));
-                    self.ground_tiles.insert(tile, uploaded);
+                    // One there was no room for is asked for again.
+                    if !matches!(uploaded, Some(None)) {
+                        self.ground_tiles.insert(tile, uploaded.flatten());
+                    }
                 }
                 Done::Scenery(objects, (mut blades, mut levers), sounds, lamps) => {
                     self.lamp_tiles.insert(tile, lamps);
-                    self.place_sounds(tile, &sounds);
+                    // Those of a tile that is loaded anew are playing.
+                    if !self.broken.remove(&tile) || !self.scenery_tiles.contains_key(&tile) {
+                        self.place_sounds(tile, &sounds);
+                    }
                     for blade in &mut blades {
                         renderer.prepare(&blade.model);
                         // The train's track knows how the points are set now.
@@ -1095,17 +1142,19 @@ impl RouteView {
     fn choose(&mut self, here: Tile) {
         self.chosen_at = Some(here);
         // A little further than needed, so that going back and forth loads nothing.
-        let reach = self.distance / f64::from(TILE_SIZE);
+        let reach = self.seen_distance() / f64::from(TILE_SIZE);
         let near = |tile: Tile, spare: f64| is_within(tile, here, reach + spare);
-        self.ground_tiles.retain(|&tile, _| near(tile, 2.0));
-        self.scenery_tiles.retain(|&tile, _| near(tile, 2.0));
-        self.lamp_tiles.retain(|&tile, _| near(tile, 2.0));
-        self.blades.retain(|&tile, _| near(tile, 2.0));
-        self.levers.retain(|&tile, _| near(tile, 2.0));
+        let kept = if self.budget.level().tight { 1.0 } else { 2.0 };
+        self.ground_tiles.retain(|&tile, _| near(tile, kept));
+        self.scenery_tiles.retain(|&tile, _| near(tile, kept));
+        self.broken.retain(|&tile| near(tile, kept));
+        self.lamp_tiles.retain(|&tile, _| near(tile, kept));
+        self.blades.retain(|&tile, _| near(tile, kept));
+        self.levers.retain(|&tile, _| near(tile, kept));
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
-            drive.keep_sound_tiles(|tile| near(tile, 2.0));
+            drive.keep_sound_tiles(|tile| near(tile, kept));
         }
-        self.source.forget(|tile| near(tile, 3.0));
+        self.source.forget(|tile| near(tile, kept + 1.0));
 
         let steps = reach.ceil() as i32 + 1;
         let mut wanted: Vec<Job> = (-steps..=steps)
@@ -1113,7 +1162,8 @@ impl RouteView {
             .filter(|&tile| near(tile, 1.0))
             .flat_map(|tile| {
                 let ground = !self.ground_tiles.contains_key(&tile);
-                let scenery = !self.scenery_tiles.contains_key(&tile);
+                let scenery =
+                    !self.scenery_tiles.contains_key(&tile) || self.broken.contains(&tile);
                 let ground = ground.then_some(Job::Ground(tile));
                 ground
                     .into_iter()
@@ -1153,7 +1203,11 @@ impl RouteView {
 
     /// Whether a tile can be seen from anywhere on `here`, with `spare` tiles more.
     fn is_near(&self, tile: Tile, here: Tile, spare: f64) -> bool {
-        is_within(tile, here, self.distance / f64::from(TILE_SIZE) + spare)
+        is_within(
+            tile,
+            here,
+            self.seen_distance() / f64::from(TILE_SIZE) + spare,
+        )
     }
 
     pub fn draw(
@@ -1191,10 +1245,10 @@ impl RouteView {
                 poses,
             })
             .collect();
-        let (train_places, train_poses) = self
+        let vehicles = self
             .train
             .as_ref()
-            .map(|train| train.placements(self.inside, camera.position, self.distance))
+            .map(|train| train.placements(self.inside, camera.position, self.seen_distance()))
             .unwrap_or_default();
         let cab_place: Vec<_> = self
             .train
@@ -1215,7 +1269,7 @@ impl RouteView {
         let coupler_places = self
             .train
             .as_ref()
-            .map(|train| train.coupler_places(camera.position, self.distance))
+            .map(|train| train.coupler_places(camera.position, self.seen_distance()))
             .unwrap_or_default();
         let coupler_poses: Vec<Vec<Option<&NodePose>>> = coupler_places
             .iter()
@@ -1226,15 +1280,7 @@ impl RouteView {
             .as_ref()
             .and_then(|train| train.cab_pose.as_ref())];
         if let Some(train) = &self.train {
-            for ((model, placements), poses) in
-                train.models.iter().zip(&train_places).zip(&train_poses)
-            {
-                batches.push(Batch {
-                    model,
-                    placements,
-                    poses,
-                });
-            }
+            batches.extend(vehicles.batches());
             for ((model, placements), poses) in train
                 .couplers
                 .models
@@ -1308,7 +1354,7 @@ impl RouteView {
         if let Some(train) = &self.train {
             train.add_lamps(
                 eye,
-                self.distance,
+                self.seen_distance(),
                 darkness,
                 seconds,
                 &mut lamp_list,

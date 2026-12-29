@@ -8,6 +8,7 @@ mod camera;
 mod ground;
 mod lamp;
 mod levels;
+mod memory;
 mod model;
 mod overlay;
 mod pick;
@@ -21,7 +22,8 @@ pub use ground::{
     Ground, GroundPictures, GroundPoint, GroundTile, GroundTileData, GroundTileLayer,
 };
 pub use lamp::{Cone, Flare, FlareArt, Ghost, Lamp};
-pub use model::{GpuModel, NodePose, Placement, WIRE_SHADER};
+pub use memory::{FrameCounts, MemoryReport};
+pub use model::{GpuModel, NodePose, Nodes, Placement, WIRE_SHADER};
 pub use overlay::{Font, Image, Overlay};
 pub use pick::PickMesh;
 pub use renderer::{

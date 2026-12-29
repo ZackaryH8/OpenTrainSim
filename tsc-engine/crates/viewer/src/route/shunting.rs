@@ -301,7 +301,7 @@ impl Train {
             rules: &self.rules,
             origin: self.origin.metres(),
         };
-        stock.place_cars(rails, &self.models, rough);
+        stock.place_cars(rails, rough);
         stock.ends = [true, false].map(|front| stock.end(rails, front));
         if let Some(drive) = &mut self.drive {
             tell_places(drive, Some(other), stock);

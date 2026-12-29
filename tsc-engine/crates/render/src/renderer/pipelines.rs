@@ -70,6 +70,7 @@ impl Renderer {
         let instance_attributes = wgpu::vertex_attr_array![
             6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Uint32x2
         ];
+        let (corners, [tangent, second_uv, more_uv]) = layouts(&key);
         self.device()
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(&format!("{key:?}")),
@@ -85,16 +86,15 @@ impl Renderer {
                     }),
                     compilation_options: Default::default(),
                     buffers: &[
-                        Some(wgpu::VertexBufferLayout {
-                            array_stride: size_of::<GpuVertex>() as u64,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &GpuVertex::ATTRIBUTES,
-                        }),
+                        Some(corners),
                         Some(wgpu::VertexBufferLayout {
                             array_stride: size_of::<Instance>() as u64,
                             step_mode: wgpu::VertexStepMode::Instance,
                             attributes: &instance_attributes,
                         }),
+                        Some(tangent),
+                        Some(second_uv),
+                        Some(more_uv),
                     ],
                 },
                 primitive: wgpu::PrimitiveState {

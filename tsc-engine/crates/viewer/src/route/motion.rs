@@ -209,26 +209,26 @@ impl Train {
             let Some(car) = stock.and_then(|stock| stock.cars.get_mut(vehicle)) else {
                 continue;
             };
-            if let Some(model) = car.model.and_then(|index| self.models.get(index)) {
-                let pose = car.pose.get_or_insert_with(|| model.rest_pose());
-                animate::apply(model, pose, &update);
+            if let Some(nodes) = car.model.as_ref().and_then(|model| model.nodes()) {
+                let pose = car.pose.get_or_insert_with(|| nodes.rest_pose());
+                animate::apply(nodes, pose, &update);
             }
             for child in car.text_models.iter_mut().filter(|child| child.plain) {
-                let Some(model) = child.model.and_then(|index| self.models.get(index)) else {
+                let Some(nodes) = child.model.as_ref().and_then(|model| model.nodes()) else {
                     continue;
                 };
-                let pose = child.pose.get_or_insert_with(|| model.rest_pose());
-                animate::apply_child(model, pose, &child.name, &update);
+                let pose = child.pose.get_or_insert_with(|| nodes.rest_pose());
+                animate::apply_child(nodes, pose, &child.name, &update);
             }
             if train.is_some() || vehicle != self.driver {
                 continue;
             }
             if let Some((cab, _)) = &self.cab {
-                let pose = self.cab_pose.get_or_insert_with(|| cab.rest_pose());
-                animate::apply_cab(cab, pose, &update);
+                let pose = self.cab_pose.get_or_insert_with(|| cab.nodes().rest_pose());
+                animate::apply_cab(cab.nodes(), pose, &update);
             }
             for part in &mut self.cab_parts {
-                animate::apply_part(&part.model, &mut part.pose, &part.name, &update);
+                animate::apply_part(part.model.nodes(), &mut part.pose, &part.name, &update);
             }
         }
     }

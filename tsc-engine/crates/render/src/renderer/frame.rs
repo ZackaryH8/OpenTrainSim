@@ -46,7 +46,7 @@ pub(super) fn plan<'a>(
         if !model.shows(draw, place, *pose, night) {
             return None;
         }
-        let matrix = place * model.node_matrix(draw.node, *pose);
+        let matrix = place * model.nodes().node_matrix(draw.node, *pose);
         let (centre, radius) = draw.sphere(&matrix);
         if !view.sees(centre, radius) {
             return None;

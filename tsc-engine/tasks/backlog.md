@@ -8,7 +8,7 @@
   viewer: not found yet (rail material is plain `LoftTexDiff`, no reflection).
 - Track drawing: third rail runs through junctions unchanged; not yet
   compared with the running game; no point levers or motors beside the track
-- Cameras (camera-input.md): joystick cycle, cinematic / derailment / untethered, extra cab viewpoints, scenery lift of the outside camera, `SwitchToNextFrontCab`, script `ActivateCamera`; passenger view sound
+- Cameras (camera-input.md): joystick cycle, cinematic / derailment / untethered, extra cab viewpoints, scenery lift of the outside camera, `SwitchToNextFrontCab`; passenger view sound
 - Animation: coupling animations, look at animated scenery and cab clips
 - Trains: `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
 - Diesel: start-up, field diverts; the geared model (Class 166) has assumed shift thresholds and gear units, and the flat unit power ignores the RPM curve (Q17, Q31)
@@ -17,7 +17,6 @@
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
   still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"). Generated
   coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game
-- Models: single-file `viewer/src/loader.rs` doesn't use pack keys
 - Lua VM: no stack traces in errors, no variable names in arithmetic or concatenation errors (coroutine limits: Q22)
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
@@ -48,3 +47,7 @@
 - `ActivateEntity`: hides models and stops `Update`, but leaves the entity's lights, sounds and emitters as they were.
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
   one. Level crossings: no road traffic; a resumed save does not call `SetState` (Q89)
+- GPU memory (`viewer/src/budget.rs`, `gauge.rs`): tried with made-up limits and refusals on an Intel laptop, not on a
+  card of its own that is really full. If wgpu cannot even make its copy buffers, it loses the GPU, and the drive with it
+- Start of a scenario: some 1200 signal scripts call `ActivateNode` 230 000 times a frame for the first ten frames
+  (160 ms each on the laptop). The calls are the scripts' own; only a faster Lua call path would help

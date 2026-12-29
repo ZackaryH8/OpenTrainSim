@@ -14,8 +14,10 @@ use glam::Mat4;
 use crate::camera::{Camera, View};
 use crate::ground::{Ground, GroundTile};
 use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
+use crate::memory::{FrameCounts, MemoryReport};
 use crate::model::{
-    GpuDraw, GpuModel, GpuVertex, Look, Mark, NodePose, PipelineKey, Placement, Shape, Stage,
+    GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, NodePose, PipelineKey, Placement, Shape, Stage,
+    layouts,
 };
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
@@ -135,6 +137,7 @@ pub struct Renderer {
     most_samples: u32,
     post: Post,
     targets: Option<Targets>,
+    counts: FrameCounts,
 }
 
 impl Renderer {
@@ -221,16 +224,7 @@ impl Renderer {
             sky_pipelines,
             sky_meshes: None,
             instances: instance_buffer(&device, 1024),
-            uploader: Uploader {
-                grey: texture::solid(&device, &queue, [128, 128, 128, 255]),
-                white: texture::solid(&device, &queue, [255; 4]),
-                flat_normal: texture::solid(&device, &queue, [128, 128, 255, 255]),
-                material_layout,
-                named_shaders: Arc::default(),
-                files: Arc::default(),
-                device,
-                queue,
-            },
+            uploader: Uploader::new(device, queue, material_layout),
             format,
             shader,
             pipeline_layout,
@@ -246,7 +240,26 @@ impl Renderer {
             most_samples,
             post,
             targets: None,
+            counts: FrameCounts::default(),
         }
+    }
+
+    /// What the program has on the GPU. Goes through all of it, so not for every frame.
+    pub fn memory(&self) -> Option<MemoryReport> {
+        MemoryReport::of(self.device())
+    }
+
+    /// Makes what every frame needs anew, after some of it may not have fitted the GPU.
+    pub fn rebuild_frame(&mut self) {
+        self.targets = None;
+        self.instances = instance_buffer(self.device(), 1024);
+        self.lamp_list = lamp_list_buffer(self.device(), 4096);
+        self.bind_frame();
+    }
+
+    /// What the last frame drew.
+    pub fn counts(&self) -> FrameCounts {
+        self.counts
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -333,13 +346,13 @@ impl Renderer {
         &self.uploader.queue
     }
 
-    /// For loading things on other threads.
     /// The game's named shaders, from [`NamedShaders::of_game`]. Models uploaded before this
     /// draw their older blended materials by name instead.
     pub fn set_named_shaders(&mut self, shaders: NamedShaders) {
         self.uploader.named_shaders = Arc::new(shaders);
     }
 
+    /// For loading things on other threads.
     pub fn uploader(&self) -> &Uploader {
         &self.uploader
     }
@@ -404,6 +417,13 @@ impl Renderer {
             self.environment.night,
             &lamps[..lamp_count as usize],
         );
+        let triangles =
+            |call: &Call| call.instances.len() * call.draw.range.index_count as usize / 3;
+        self.counts = FrameCounts {
+            calls: calls.len(),
+            copies: instances.len(),
+            triangles: calls.iter().map(triangles).sum(),
+        };
         if size_of_val(lamp_list.as_slice()) as u64 > self.lamp_list.size() {
             self.lamp_list = lamp_list_buffer(self.device(), lamp_list.len().next_power_of_two());
             self.bind_frame();
@@ -506,7 +526,7 @@ impl Renderer {
     }
 
     fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {
-        pass.set_vertex_buffer(1, self.instances.slice(..));
+        pass.set_vertex_buffer(INSTANCE_SLOT as u32, self.instances.slice(..));
         for Call {
             model,
             draw,
@@ -521,10 +541,10 @@ impl Renderer {
             };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(1, material.at(time), &[]);
-            pass.set_vertex_buffer(0, model.vertices.slice(..));
-            pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-            let range = draw.first_index..draw.first_index + draw.index_count;
-            pass.draw_indexed(range, draw.base_vertex, instances.clone());
+            model.mesh.set(pass, &draw.key, &self.uploader.nothing);
+            let range = draw.range;
+            let indices = range.first_index..range.first_index + range.index_count;
+            pass.draw_indexed(indices, range.base_vertex, instances.clone());
         }
     }
 }

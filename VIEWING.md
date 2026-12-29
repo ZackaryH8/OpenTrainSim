@@ -82,6 +82,8 @@ one to start with. Its buttons and levers cannot be clicked yet; drive with the 
 | `--camera X,Y,Z,YAW,PITCH` | Start position (metres) and look direction (degrees). On a route, Y is height above ground. |
 | `--distance KM` | How far to draw on a route (default 4, max 30). |
 | `--antialiasing LEVEL` | The game's levels: 0 off, 1 FXAA, 2 / 3 FXAA with 4x / 8x MSAA, 4 to 11 FXAA with SSAA (1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2). Without it, the settings page (2 at first). |
+| `--textures PIXELS` | The most pixels along a side of a texture. Without it, the settings page (full at first). At 512 the ground's pictures are halved too. |
+| `--gpu-memory MB` | Draw less when more than this much GPU memory is used. Without it, that happens when the GPU is nearly full. |
 | `-SetFOV=DEGREES` | The game's own field of view switch, more than 0 and less than 180. The angle is for a 4:3 screen and grows on wider ones (75 gives 87.5 at 16:9), as in the game. Without it, the "Field of view" of the Settings page, which works the same way; its Default is 75 degrees across on every screen. |
 | `--hide NODE[,NODE...]` | Hide named nodes of a model, and everything attached to them. |
 | `--anim FILE.ban[@SECONDS]` | Pose a model as this animation is SECONDS in (default 0); repeat for several. |
@@ -138,6 +140,9 @@ A camera the train has nothing for (no passenger view, say) does nothing. A mode
 
 ## Notes
 
+- **GPU memory** is in the F5 view (with the HUD off). When the GPU is nearly full, the console says
+  so and the view gets shorter in steps, down to 1 km, and newly loaded textures smaller. It comes
+  back after about a minute with room to spare. Trains run the same all the while.
 - Test scenery on route `00000001-0000-0000-0000-000000000000`. Liverpool–Manchester has no assets, and ECML models come out scrambled.
 - Prefer diesel/electric vehicles; steam locos aren't supported yet.
 - `--train MODEL.GeoPcDx --speed M/S` runs a model along the track at a fixed speed.

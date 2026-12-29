@@ -4,61 +4,9 @@ use super::traffic::Traffic;
 use super::*;
 
 mod portals;
+mod texts;
 
 impl Train {
-    /// Applies script text to the vehicles' own number materials and named text children, of the
-    /// driven train and of those by `eye`, and the `second` of the day on the cab's clocks.
-    pub(super) fn update_text_models(&mut self, renderer: &mut Renderer, eye: DVec3, second: u32) {
-        /// Letters further off than this cannot be read, metres.
-        const LEGIBLE: f64 = 400.0;
-        let Some(drive) = &self.drive else { return };
-        let others = self.others.iter_mut().enumerate();
-        let near = others.filter(|(_, other)| other.awake && other.is_near(eye, LEGIBLE));
-        let near = near.map(|(index, other)| (Some(index), other));
-        for (train, stock) in std::iter::once((None, &mut self.stock)).chain(near) {
-            for (vehicle, car) in stock.cars.iter_mut().enumerate() {
-                car.write(&drive.texts(train, vehicle), &mut self.models, renderer);
-            }
-        }
-        let texts = drive.texts(None, self.driver);
-        for part in &mut self.cab_parts {
-            let wanted = if let Some(seconds) = part.clock {
-                let [primary, secondary] = crate::scenery::clock_texts(second);
-                [Some(primary), seconds.then_some(secondary)]
-            } else {
-                [0, 1].map(|set| {
-                    texts.iter().find_map(|((name, at), text)| {
-                        (*at == set && name.eq_ignore_ascii_case(&part.name)).then(|| text.clone())
-                    })
-                })
-            };
-            if part.texts == wanted {
-                continue;
-            }
-            let sets = [(&wanted[0], &part.primary), (&wanted[1], &part.secondary)];
-            let written: Vec<_> = sets
-                .iter()
-                .enumerate()
-                .filter_map(|(set, (text, digits))| {
-                    Some(Text {
-                        text: text.as_deref()?,
-                        secondary: set == 1,
-                        digits,
-                    })
-                })
-                .collect();
-            match crate::loader::open_text_model(&part.path, &written, renderer) {
-                Ok(model) => {
-                    part.pose = model.take_pose(&part.model, part.pose.clone());
-                    part.model = model;
-                }
-                Err(error) => eprintln!("{} text: {error}", part.name),
-            }
-            part.texts = wanted;
-        }
-        self.place_cars();
-    }
-
     /// One model on the route's first stretch of track (`--train`).
     pub(super) fn new(
         args: &Args,
@@ -67,7 +15,9 @@ impl Train {
         library: &Arc<Library>,
         renderer: &mut Renderer,
     ) -> Result<Self> {
-        let (model, _) = open_model(path, &args.hidden, renderer)?;
+        let (model, source) = open_model(path, &args.hidden, renderer)?;
+        let mut garage = Garage::new(renderer.uploader());
+        let model = garage.keep(path, Lettered::new(model, source));
         let (graph, shapes, properties, rules, track_sounds, signals, chart) =
             read_track(route, library, Default::default())?;
         let (ribbon, _) = start_ribbon(route)?;
@@ -89,7 +39,7 @@ impl Train {
             forward: true,
         };
         let mut train = Self {
-            models: vec![model],
+            garage,
             couplers: Couplers::default(),
             stock: Stock {
                 number: 0,
@@ -102,7 +52,8 @@ impl Train {
                 follower,
                 cars: vec![TrainCar {
                     engine: true,
-                    model: Some(0),
+                    model: Some(model),
+                    lettered: None,
                     flipped: false,
                     behind: 0.0,
                     length: 20.0,
@@ -113,7 +64,6 @@ impl Train {
                     text_models,
                     root_digits,
                     root_text: None,
-                    model_path: Some(path.to_owned()),
                     gear: RunningGear::default(),
                     frames: Vec::new(),
                     slopes: Vec::new(),
@@ -190,14 +140,15 @@ impl Train {
         let mut builder = Builder {
             library,
             kit: lamps::Kit::new(library.clone(), renderer.uploader().clone()),
+            garage: Garage::new(renderer.uploader()),
+            now: true,
             renderer,
-            models: Vec::new(),
-            loaded: HashMap::new(),
-            plain: HashMap::new(),
             couplers: Couplers::default(),
             known: HashMap::new(),
         };
         let cars = builder.cars(&train.vehicles);
+        // The other trains are read when the camera comes to them.
+        builder.now = false;
         // The front of the train, and the ribbons it stands on, back to front.
         let behind = cars.last().map_or(0.0, |car| car.behind + car.length / 2.0);
         let (follower, trail) = match stand {
@@ -226,10 +177,10 @@ impl Train {
         let others = builder.others(others, &graph, &mut drive);
         let waiting = builder.in_portals(portal_trains, others.len());
         let Builder {
-            models, couplers, ..
+            garage, couplers, ..
         } = builder;
         let mut train = Self {
-            models,
+            garage,
             couplers,
             stock: Stock {
                 number: 0,
@@ -312,82 +263,6 @@ impl Train {
     }
 }
 
-impl TrainCar {
-    /// Applies the text its scripts gave it.
-    fn write(
-        &mut self,
-        texts: &HashMap<(String, i32), String>,
-        models: &mut Vec<GpuModel>,
-        renderer: &mut Renderer,
-    ) {
-        let car = self;
-        if let (Some(path), Some(digits), Some(text)) = (
-            car.model_path.as_deref(),
-            (!car.root_digits.is_empty()).then_some(&car.root_digits),
-            texts.get(&(String::new(), 0)),
-        ) && car.root_text.as_ref() != Some(text)
-        {
-            match crate::loader::open_text_model(
-                path,
-                &[Text {
-                    text,
-                    secondary: false,
-                    digits,
-                }],
-                renderer,
-            ) {
-                Ok(model) => {
-                    // Scripts report a change once, so what they hid must stay hidden.
-                    let old = car.model.and_then(|index| models.get(index));
-                    car.pose = old
-                        .zip(car.pose.take())
-                        .map(|(old, pose)| model.take_pose(old, pose));
-                    car.model = Some(models.len());
-                    models.push(model);
-                    car.root_text = Some(text.clone());
-                }
-                Err(error) => eprintln!("vehicle text: {error}"),
-            }
-        }
-        for text_model in &mut car.text_models {
-            // The lights and the like were loaded with the train.
-            if text_model.plain {
-                continue;
-            }
-            let text = texts.get(&(text_model.name.clone(), 0)).or_else(|| {
-                texts.iter().find_map(|((name, set), text)| {
-                    (*set == 0 && name.eq_ignore_ascii_case(&text_model.name)).then_some(text)
-                })
-            });
-            let Some(text) = text else {
-                continue;
-            };
-            if text_model.text.as_ref() == Some(text) {
-                continue;
-            }
-            match crate::loader::open_text_model(
-                &text_model.path,
-                &[Text {
-                    text,
-                    secondary: false,
-                    digits: &text_model.digits,
-                }],
-                renderer,
-            ) {
-                Ok(model) => {
-                    let index = models.len();
-                    models.push(model);
-                    text_model.model = Some(index);
-                    text_model.text = Some(text.clone());
-                }
-                Err(error) => {
-                    eprintln!("{} text: {error}", text_model.name)
-                }
-            }
-        }
-    }
-}
-
 /// A train the scenario has on the route.
 pub(super) struct Placed {
     /// Which of the other trains in its file it is. `None` for one made in the game.
@@ -434,9 +309,9 @@ struct Builder<'a> {
     library: &'a Arc<Library>,
     renderer: &'a mut Renderer,
     kit: lamps::Kit,
-    models: Vec<GpuModel>,
-    loaded: HashMap<std::path::PathBuf, Option<usize>>,
-    plain: HashMap<std::path::PathBuf, Option<usize>>,
+    garage: Garage,
+    /// The models go on the GPU at once, not when the camera comes near.
+    now: bool,
     couplers: Couplers,
     /// A car of each blueprint, facing forwards.
     known: HashMap<std::path::PathBuf, TrainCar>,
@@ -482,45 +357,22 @@ impl Builder<'_> {
                 text_geometry(library, bytes, seated)
             })
             .unwrap_or_default();
-        for child in text_models.iter_mut().filter(|child| child.plain) {
-            // Before the first update, which carries what the scripts showed and hid.
-            let index = match self.plain.get(&child.path) {
-                Some(&index) => index,
-                None => {
-                    let model = crate::loader::open_text_model(&child.path, &[], self.renderer);
-                    let index = model
-                        .inspect_err(|error| eprintln!("{}: {error}", child.name))
-                        .ok()
-                        .map(|model| {
-                            self.models.push(model);
-                            self.models.len() - 1
-                        });
-                    self.plain.insert(child.path.clone(), index);
-                    index
-                }
-            };
-            if let Some(index) = index {
-                child.pose = Some(self.models[index].rest_pose());
-                child.model = Some(index);
+        for child in &mut text_models {
+            if !child.plain {
+                child.model = Some(self.garage.open_still(&child.path));
+                continue;
             }
+            // Posed before the first update, which carries what the scripts showed and hid.
+            child.model = self.garage.open(&child.path, self.now, self.renderer);
+            let nodes = child.model.as_ref().and_then(|model| model.nodes());
+            child.pose = nodes.map(|nodes| nodes.rest_pose());
         }
-        let model = vehicle.model.as_ref().and_then(|path| {
-            if let Some(&index) = self.loaded.get(path) {
-                return index;
-            }
-            let index = open_model(path, &[], self.renderer)
-                .inspect_err(|error| eprintln!("{error}"))
-                .ok()
-                .map(|(model, _)| {
-                    self.models.push(model);
-                    self.models.len() - 1
-                });
-            self.loaded.insert(path.clone(), index);
-            index
-        });
+        let model = vehicle.model.as_ref();
+        let model = model.and_then(|path| self.garage.open(path, self.now, self.renderer));
         TrainCar {
             engine: vehicle.engine,
             model,
+            lettered: None,
             flipped: false,
             behind: 0.0,
             length: vehicle.length,
@@ -533,7 +385,6 @@ impl Builder<'_> {
             text_models,
             root_digits,
             root_text: None,
-            model_path: vehicle.model.clone(),
             gear: RunningGear::read(library, &vehicle.blueprint),
             frames: Vec::new(),
             slopes: Vec::new(),
