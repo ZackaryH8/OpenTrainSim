@@ -1,6 +1,7 @@
 //! The cab model and its parts, and text drawn on models.
 
 use super::*;
+use crate::popup::Popup;
 
 /// The inside of the driven vehicle's cab, if it has one.
 pub(super) fn load_cab(
@@ -99,4 +100,22 @@ pub(super) fn text_geometry(
         })
         .collect();
     (root_digits, text_models)
+}
+
+impl RouteView {
+    /// Tells the player why the cab they asked for is not shown.
+    pub(super) fn say_no_cab(&mut self) {
+        /// Seconds it stays.
+        const SHOWN: f64 = 6.0;
+        if self.train.as_ref().is_none_or(|own| own.drive.is_none()) {
+            return;
+        }
+        self.popups.push(Popup {
+            title: "No cab".to_owned(),
+            paragraphs: vec!["The vehicle you are driving has no cab to look from.".to_owned()],
+            left: Some(SHOWN),
+            alert: true,
+            ..Popup::default()
+        });
+    }
 }

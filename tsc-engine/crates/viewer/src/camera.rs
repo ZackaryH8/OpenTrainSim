@@ -291,6 +291,8 @@ pub struct Rig {
     /// Where the free camera is to go and what to look at, at the next `update`.
     jump: Option<DVec3>,
     turn_to: Option<DVec3>,
+    /// The cab was asked for, but the player's vehicle has none.
+    no_cab: bool,
 }
 
 impl Rig {
@@ -315,11 +317,17 @@ impl Rig {
             back: None,
             jump: None,
             turn_to: None,
+            no_cab: false,
         }
     }
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// Whether the cab was asked for since the last call, of a vehicle that has none.
+    pub fn take_no_cab(&mut self) -> bool {
+        std::mem::take(&mut self.no_cab)
     }
 
     /// Saves where the player looks from, or goes there again.
@@ -510,7 +518,11 @@ impl Rig {
             View::Trackside => self.trackside.start(),
             View::Coupling => self.coupling = Coupling::default(),
             View::Yard => self.yard = Yard::default(),
-            View::Cab | View::Free | View::Placed => return,
+            View::Cab => {
+                self.no_cab = true;
+                return;
+            }
+            View::Free | View::Placed => return,
         }
         if view == View::Cab {
             self.cab.vehicle = scene.driver;
@@ -684,6 +696,7 @@ pub(crate) mod test {
             rig.select(view);
             rig.update(0.0, Held::default(), Some(&scene(&train)));
             assert_eq!(rig.view(), View::Free, "{view:?}");
+            assert_eq!(rig.take_no_cab(), view == View::Cab, "{view:?}");
         }
         rig.select(View::Rear);
         rig.update(0.0, Held::default(), Some(&scene(&train)));

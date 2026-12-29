@@ -19,7 +19,6 @@
   coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game
 - Models: single-file `viewer/src/loader.rs` doesn't use pack keys
 - Lua VM: no stack traces or variable names in errors (coroutine limits: Q22)
-- Cab view: a driven car with no cab (Class 180 `MSL`) silently gets the outside camera; say so, or look from the nearest cab car
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
   not checked). `../tsc-spec/specs/cab-input.md` rule 3

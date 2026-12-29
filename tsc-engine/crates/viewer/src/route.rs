@@ -937,6 +937,9 @@ impl RouteView {
         };
         let camera = rig.update(seconds, held, Some(&scene));
         self.inside = rig.inside(driver);
+        if rig.take_no_cab() {
+            self.say_no_cab();
+        }
         camera
     }
 
