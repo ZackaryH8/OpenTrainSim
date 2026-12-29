@@ -24,6 +24,8 @@ pub struct TrackRules {
     pub ride_quality: f32,
     /// `DefaultSuperelevation`; none where not said.
     pub cant: Cant,
+    /// `TrackGauge` as written; [`Self::gauge`] is the one to build with.
+    pub track_gauge: f32,
 }
 
 /// Which trains a line is meant for (`eLineType`).
@@ -47,6 +49,18 @@ impl LineType {
 }
 
 impl TrackRules {
+    /// Metres between the rails' inner faces where the rules give nothing sensible.
+    const STANDARD_GAUGE: f32 = 1.435;
+
+    /// Metres between the rails' inner faces in junctions.
+    pub fn gauge(&self) -> f32 {
+        if (0.001..=10.0).contains(&self.track_gauge) {
+            self.track_gauge
+        } else {
+            Self::STANDARD_GAUGE
+        }
+    }
+
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
         read(bytes, |root| {
             Self::from_blueprint(root.expect("cBlueprintLoader")?.object("Blueprint")?)
@@ -76,6 +90,7 @@ impl TrackRules {
                 max: number("MaxCantAngleDegrees").to_radians(),
                 per_curvature: number("CurveToAnglePercent"),
             },
+            track_gauge: blueprint.find_f32("TrackGauge").unwrap_or(0.0),
             ride_quality: blueprint
                 .find("DefaultRideQuality")
                 .and_then(|value| value.find_f32("LineUnevenness"))
@@ -121,6 +136,7 @@ mod tests {
             <ManualJunctionEntity><iTrackRulesBlueprint-sPatternEntityDesc>
                 <TransitionTime d:type="sFloat32">2</TransitionTime>
             </iTrackRulesBlueprint-sPatternEntityDesc></ManualJunctionEntity>
+            <TrackGauge d:type="sFloat32">1</TrackGauge>
         </cTrackRulesBlueprint></Blueprint></cBlueprintLoader>"#;
         let text = text.replacen(
             "<cBlueprintLoader>",
@@ -143,7 +159,24 @@ mod tests {
                 automatic_seconds: 0.0,
                 line: LineType::Freight,
                 electrified: true,
+                track_gauge: 1.0,
             }
         );
+    }
+
+    #[test]
+    fn a_gauge_out_of_range_is_the_standard_one() {
+        let gauge = |track_gauge| {
+            let rules = TrackRules {
+                track_gauge,
+                ..TrackRules::default()
+            };
+            rules.gauge()
+        };
+        assert_eq!(gauge(1.0), 1.0);
+        // The stock loft rules say 100.
+        for wrong in [0.0, -1.0, 0.0005, 100.0, f32::NAN] {
+            assert_eq!(gauge(wrong), 1.435);
+        }
     }
 }

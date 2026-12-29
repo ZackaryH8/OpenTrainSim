@@ -82,14 +82,9 @@ pub struct Section {
     pub wire: WireKind,
 }
 
-/// Metres between the rails' inner faces.
-const STANDARD_GAUGE: f32 = 1.435;
-
 /// The parts of a junction, from the track section blueprint.
 pub struct JunctionKit {
     pub properties: JunctionProperties,
-    /// From the centre line to the middle of each rail.
-    pub half: f32,
     /// One rail, about its own middle.
     pub rail: Vec<Outline>,
     /// Ballast without sleepers.
@@ -105,7 +100,6 @@ pub struct JunctionKit {
 impl JunctionKit {
     /// `junction` is the cross-section for junctions.
     fn new(properties: JunctionProperties, junction: Vec<Outline>, folder: String) -> Option<Self> {
-        let width = properties.rail_width;
         let extent = |outline: &Outline, axis: usize| {
             let points = outline.segments.iter().flat_map(|s| s.points);
             points.fold([f32::MAX, f32::MIN], |[low, high], point| {
@@ -123,9 +117,6 @@ impl JunctionKit {
         let rail = named("Rail");
         let ballast = named("Ballast");
         let [foot, _] = extent(rail.first()?, 1);
-        // ASSUMPTION(Q105): the gauge is the standard one; the original reads it from the
-        // section's generic properties, and uses 1.435 m when that is not between 1 mm and 10 m.
-        let half = (STANDARD_GAUGE + width) / 2.0;
         let timber = Outline {
             name: "Timber".to_owned(),
             shader: "LoftTexDiff.fx".to_owned(),
@@ -137,7 +128,6 @@ impl JunctionKit {
         };
         Some(Self {
             properties,
-            half,
             rail,
             ballast,
             folder,

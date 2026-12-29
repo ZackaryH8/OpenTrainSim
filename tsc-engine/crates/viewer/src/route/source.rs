@@ -130,6 +130,7 @@ impl Source {
             let mut piece = Piece::new(ribbons.get(id)?, curves);
             piece.cant = graph.cant(*id);
             piece.overlap = junctions.overlaps.get(id);
+            piece.half = junctions.halves.get(id).copied().unwrap_or_default();
             Some(piece)
         });
         let others = roads
@@ -160,6 +161,7 @@ impl Source {
         }
         // Which line draws what depends on the order, so keep it the same every time.
         curves.sort_by_key(|&(id, _)| id);
+        let mut read = HashMap::new();
         let (ids, lines): (Vec<_>, Vec<_>) = curves
             .iter()
             .filter_map(|(id, curves)| {
@@ -172,11 +174,12 @@ impl Source {
                     section.junction.is_some().then_some(section)
                 })?;
                 let kit = kit.junction.as_ref()?;
+                let gauge = self.rules_of(ribbon, &mut read).unwrap_or_default().gauge();
                 let rules = &kit.properties;
                 let line = TrackLine {
                     curves,
                     heights: &ribbon.heights,
-                    half: kit.half,
+                    half: (gauge + rules.rail_width) / 2.0,
                     rail_width: rules.rail_width,
                     timbers: TimberRules {
                         pitch: rules.sleeper_pitch,
@@ -197,7 +200,6 @@ impl Source {
         let network = self.route.track().ok();
         let mut points: Vec<_> = graph.points().collect();
         points.sort_by_key(|&(_, (ribbon, end), _)| (ribbon, end == End::Finish));
-        let mut rules: HashMap<BlueprintId, Option<TrackRules>> = HashMap::new();
         let (switches, found): (Vec<_>, Vec<_>) = points
             .into_iter()
             .filter_map(|(junction, toe, exits)| {
@@ -216,24 +218,9 @@ impl Source {
                 let seconds = if own > 0.0 {
                     own
                 } else {
-                    let ribbon = ribbons.get(&toe.0).into_iter();
-                    let id = ribbon
-                        .flat_map(|ribbon| &ribbon.properties)
-                        .find_map(|property| match &property.kind {
-                            PropertyKind::TrackRule(id) => id.as_ref(),
-                            _ => None,
-                        });
-                    let read = id.and_then(|id| {
-                        *rules.entry(id.clone()).or_insert_with(|| {
-                            let bytes = self.loader.library().read_blueprint(
-                                &id.provider,
-                                &id.product,
-                                &id.path,
-                            )?;
-                            TrackRules::read(&bytes.ok()?).ok()
-                        })
-                    });
-                    read.map_or(0.0, |rules| {
+                    let ribbon = ribbons.get(&toe.0);
+                    let rules = ribbon.and_then(|ribbon| self.rules_of(ribbon, &mut read));
+                    rules.map_or(0.0, |rules| {
                         if manual {
                             rules.manual_seconds
                         } else {
@@ -387,6 +374,8 @@ impl Source {
                     .collect()
             })
             .unwrap_or_default();
+        let halves = ids.iter().copied().zip(lines.iter().map(|l| l.half));
+        let halves = halves.collect();
         let overlaps = ids
             .into_iter()
             .zip(world::overlaps(
@@ -401,8 +390,26 @@ impl Source {
             .collect();
         Junctions {
             overlaps,
+            halves,
             switches: found,
         }
+    }
+
+    /// The first track rules a ribbon names. `read` has those already read.
+    fn rules_of(
+        &self,
+        ribbon: &Ribbon,
+        read: &mut HashMap<BlueprintId, Option<TrackRules>>,
+    ) -> Option<TrackRules> {
+        let id = ribbon.properties.iter().find_map(|p| match &p.kind {
+            PropertyKind::TrackRule(id) => id.as_ref(),
+            _ => None,
+        })?;
+        *read.entry(id.clone()).or_insert_with(|| {
+            let library = self.loader.library();
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path)?;
+            TrackRules::read(&bytes.ok()?).ok()
+        })
     }
 
     /// Signals, signs, junction parts and so on are in the track network.

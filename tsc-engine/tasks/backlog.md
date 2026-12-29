@@ -17,7 +17,7 @@
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
   still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"). Generated
   coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game
-- Models: single-file `viewer/src/loader.rs` doesn't use pack keys; `cross_section::tests::details_follow_each_other` fails
+- Models: single-file `viewer/src/loader.rs` doesn't use pack keys
 - Lua VM: no stack traces or variable names in errors (coroutine limits: Q22)
 - Cab view: a driven car with no cab (Class 180 `MSL`) silently gets the outside camera; say so, or look from the nearest cab car
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
@@ -42,7 +42,6 @@
 - Vehicle lights (lights.md rule 2): `CastShadow` shadows missing. Head and tail lights not yet seen lit in the viewer
   (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
 - Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)
-- Junction rail gauge (formats/xsec.md, Q105): use the track rules' `TrackGauge`, 1.435 outside 0.001-10
 - Named shaders (formats/shaders.md, Q110): generated coordinates need scale 0.5 and offset 0.5 (`render/src/stages.rs`);
   unblended materials take the first pass's `AlphaOp`
 - Game menus: what is left is in `tasks/E43.md`. Viewer setup screen: Q112 (which blueprint a consist's

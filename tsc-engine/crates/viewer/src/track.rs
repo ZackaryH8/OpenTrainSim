@@ -42,6 +42,8 @@ const BLADES_SEEN: f32 = 400.0;
 pub struct Junctions {
     /// What differs from plain track, by ribbon.
     pub overlaps: HashMap<Guid, Overlap>,
+    /// From the centre line to the middle of each rail, by ribbon.
+    pub halves: HashMap<Guid, f32>,
     /// The points and exit of each exit of each switch, by the numbers [`world::Blade`] has.
     pub switches: Vec<(Points, Vec<(Guid, End)>)>,
 }
@@ -62,6 +64,8 @@ pub struct Piece<'a> {
     pub properties: &'a [Property],
     /// Where it runs into other track.
     pub overlap: Option<&'a Overlap>,
+    /// From its centre line to the middle of each rail in junctions; 0 where it has no `overlap`.
+    pub half: f32,
     /// How its curves are banked.
     pub cant: Cant,
 }
@@ -73,6 +77,7 @@ impl<'a> Piece<'a> {
             heights: &ribbon.heights,
             properties: &ribbon.properties,
             overlap: None,
+            half: 0.0,
             cant: Cant::default(),
         }
     }
@@ -235,7 +240,7 @@ impl Track<'_> {
             for outline in &kit.ballast {
                 self.sweep(outline, &kit.folder, piece, range, sunk);
             }
-            for (side, right) in [(0, -kit.half), (1, kit.half)] {
+            for (side, right) in [(0, -piece.half), (1, piece.half)] {
                 for part in without(range, &overlap.cuts[side]) {
                     for outline in &kit.rail {
                         let shift = Shift { right, ..sunk };
@@ -293,7 +298,11 @@ impl Track<'_> {
             (None, Some(&exit)) => Closes::For(exit),
             (None, None) => return,
         };
-        let right = if blade.side == 0 { -kit.half } else { kit.half };
+        let right = if blade.side == 0 {
+            -piece.half
+        } else {
+            piece.half
+        };
         let at = |at: f32| point_at(piece.curves, piece.heights, at);
         let (Some(tip), Some(heel)) = (at(blade.tip), at(blade.heel)) else {
             return;
@@ -376,7 +385,7 @@ impl Track<'_> {
         let rungs = timbers::rungs(
             timber.left,
             timber.right,
-            kit.half,
+            piece.half,
             rules.sleeper_overhang,
             u,
         );
