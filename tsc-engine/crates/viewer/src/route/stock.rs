@@ -423,7 +423,6 @@ impl Stock {
     /// Adds where its models stand to the lists of each, in the order of `Train::models`, but
     /// not the outside of the car the camera is `inside`, in its cab if the second is set. In the
     /// passenger view that car's children for the inside are drawn; the cab draws its own.
-    // ASSUMPTION(Q117): the passenger view draws the `InternalView` children.
     pub fn add_places<'a>(
         &'a self,
         inside: Option<(usize, bool)>,
@@ -440,7 +439,7 @@ impl Stock {
             let Some(parent) = car.place else { continue };
             for text in car.text_models.iter().filter(|text| match text.internal {
                 true => seated,
-                false => !hidden,
+                false => !hidden || text.all_views,
             }) {
                 let Some(model) = text.model else { continue };
                 let matrix = text.matrix;

@@ -95,6 +95,7 @@ pub(super) fn text_geometry(
                 model: None,
                 plain: !is_text,
                 internal,
+                all_views: child_blueprint.all_views,
                 pose: None,
             })
         })

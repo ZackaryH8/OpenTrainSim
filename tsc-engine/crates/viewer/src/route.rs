@@ -353,6 +353,8 @@ struct TextModel {
     plain: bool,
     /// Only seen from inside, such as the screens of a saloon.
     internal: bool,
+    /// Seen from inside and outside.
+    all_views: bool,
     /// Where its nodes are once scripts have shown and hidden them.
     pose: Option<NodePose>,
 }

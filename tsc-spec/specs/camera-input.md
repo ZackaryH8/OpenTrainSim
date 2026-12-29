@@ -61,6 +61,13 @@ The manager's current type (`CycleCamera` 0x18091C150, `vf13` 0x1809171E0): 0 ca
 `type == 5` (`cControlContainer::SetLocation` 0x180BAA680), so it is 1 exactly in the passenger view. Only the cab and the passenger
 view raise it: [OnCameraEnter](lua-api/OnCameraEnter.md).
 
+### What is drawn from inside
+The cab and passenger camera (one class) tells the vehicle it is in, and that engine's tender, that the camera is
+inside (location 1) on its first update, and outside (2) when it is left. The vehicle passes it to its children. A
+scenery child shows or hides itself by the `ViewType` of its render blueprint: inside hides `ExternalView` (0), outside
+hides `InternalView` (1), `AllViews` (2) is always there. So the passenger view shows a car's `InternalView` children
+just as the cab view does.
+
 ## Cab (`cCabCameraUpdate`, camType 4) and passenger (camType 5)
 Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `CarriageInteriorInterface`
 (`InteriorCamera`; the passenger one also has its own `InteriorGeometryID`).
@@ -232,6 +239,7 @@ Scripted and editor cameras; not used by the number keys.
 | Trackside | `Update` 0x180989BF0, `UpdateShot` 0x18098A0E0, `NewShot` 0x18098A460 | |
 | Coupling | `Update` 0x18098C160, `OnActivate` 0x18098C3B0, `OnKeyEvent` 0x18098E190, `PlaceCamera` 0x18098D4F0 | |
 | Yard | `Update` 0x18098FCB0, `PlaceCamera` 0x18098FF70 | |
+| Inside and outside | `cCabCameraUpdate::vf7` 0x180982CB0, `vf8` 0x180982F70, `cEntityContainer::SetLocation` 0x1806F6A00, `cSceneryRender::SetLocation` 0x1808E5770 (`AddToScene` 0x1808EB530, `RemoveFromScene` 0x1808EB6B0) | |
 | Head sway | `cCabCameraUpdate::PlaceCamera` 0x180984700 (uses the pose), 0x180986D70 (passes offset and coefficients), `cPhysicalCameraProvider::Update` 0x1809FBCC0, `cPhysicalConsist::CreateInteriorCamera` 0x180B647F0, `vf23` 0x180B64950 (pose), `PhysXCar::addCameraManequin` 0x180B7D950 | |
 | Free | `Update` 0x18097AB70, `ApplyMoveInput` 0x18097B690, `Accelerate` 0x18097BB10, `PlaceCamera` 0x18097BE80, `SmoothLook` 0x18097C580 | |
 

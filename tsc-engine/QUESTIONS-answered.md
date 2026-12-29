@@ -83,6 +83,7 @@ Kept because code cites the IDs.
 | Q123 | getNearPosition.md: which position does a signal's child give? | The signal's own. | Done, from IDA: the child's own, through the route's adjustment, its blueprint's matrix and its parent's, less the origin tile (getNearPosition.md). |
 | Q112 | which blueprint a consist is looked up by in the pack metadata? | The consist blueprint's own (`PreLoad`). An entry lists several IDs (menus.md). |
 | Q116 | how does the game know a vehicle has one cab (task-list.md rule 15)? | `NumberOfCabs`: either end only for `eDoubleCab`. The spec and engine had it backwards (task-list.md). |
+| Q117 | does the passenger view draw `InternalView` children? | Yes, and `AllViews` ones show inside and out (camera-input.md). |
 | Q121 | what does a function with optional arguments read when fewer are passed? | By kind, from the last argument; a wrong kind waits for the next read (lua-runtime.md). |
 | Q125 | where do the HUD button's clicks put the lights? | At 0, 1, 2 in turn, not spread over the range (controls.md). |
 | Q100 | does `eSpawnPointOffsetMiddle` put the middle of the train on the spawn point? | Yes. The train is also moved 5 m clear of a track end it would cross (consist.md). |

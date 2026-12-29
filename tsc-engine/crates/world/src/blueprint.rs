@@ -20,6 +20,8 @@ pub struct ObjectBlueprint {
     pub clock: Option<Clock>,
     /// The model is only seen from inside (`ViewType` `InternalView`).
     pub internal_view: bool,
+    /// The model is seen from inside and outside (`ViewType` `AllViews`).
+    pub all_views: bool,
     /// Set if the object is a point light, a spot light or a headlight.
     pub light: Option<LightSpec>,
     pub children: Vec<Child>,
@@ -201,6 +203,7 @@ impl ObjectBlueprint {
             let animation = animations.find(|name| !name.is_empty()).map(str::to_owned);
             let internal_view =
                 parts().any(|part| part.find_text("ViewType") == Some("InternalView"));
+            let all_views = parts().any(|part| part.find_text("ViewType") == Some("AllViews"));
             let named_animations = parts()
                 .flat_map(|part| part.objects("AnimSet"))
                 .filter_map(|animation| {
@@ -234,6 +237,7 @@ impl ObjectBlueprint {
                 named_animations,
                 clock,
                 internal_view,
+                all_views,
                 light,
                 children,
             })
