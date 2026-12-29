@@ -27,7 +27,14 @@ Draws attention to the control on the HUD for `duration`. Controls that are not 
 Immediate.
 
 ## Edge cases
-None found.
+The style is read and thrown away. Arguments are read by kind from the last one (see lua-runtime.md, "Argument order"),
+so `HighlightControl(name, 5)` reads 5 as the style and leaves the duration unset.
+
+## IDA references
+| Function | Address | What is there |
+|---|---|---|
+| `cWindowsManager::Lua_HighlightControl` | 0x180d88cf0 | the reads |
+| `cTutorialControlHighlighter::Add` | 0x180f39270 | keeps the name and duration |
 
 ## Evidence
 Confidence: doc

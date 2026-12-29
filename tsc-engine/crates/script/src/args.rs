@@ -7,7 +7,7 @@ use lua::Value;
 /// How many values the game reads for a function, and whether all of them must be there.
 fn arity(function: &str) -> Option<(usize, bool)> {
     let all = |count| Some((count, true));
-    // ASSUMPTION(Q121): with some left out, those given are the first ones.
+    // Numbers only: with some left out, those given are the first ones.
     let up_to = |count| Some((count, false));
     match function {
         "ActivateEntity"
@@ -84,20 +84,60 @@ fn arity(function: &str) -> Option<(usize, bool)> {
         | "GetCurvature"
         | "GetGradient"
         | "SetCurrentWeatherEventChain" => up_to(1),
-        "HighlightControl" | "GetNextRestrictiveSignal" | "GetNextSpeedLimit" | "ShowMessage" => {
-            up_to(3)
-        }
-        "SetEmitterColour" | "ShowAlertMessageExt" => up_to(4),
-        "PlayVideoMessage" => up_to(5),
-        "ShowInfoMessageExt" => up_to(6),
+        "GetNextRestrictiveSignal" | "GetNextSpeedLimit" => up_to(3),
+        "SetEmitterColour" => up_to(4),
         _ => None,
     }
+}
+
+/// What the game takes for one argument.
+#[derive(Clone, Copy)]
+enum Kind {
+    Text,
+    Number,
+}
+
+/// The arguments of the functions that have some of each kind and let some be left out.
+fn signature(function: &str) -> Option<&'static [Kind]> {
+    use Kind::{Number as N, Text as T};
+    Some(match function {
+        "HighlightControl" => &[T, N, N],
+        "ShowMessage" => &[T, T, N],
+        "ShowAlertMessageExt" => &[T, T, N, T],
+        "PlayVideoMessage" => &[T, N, N, N, T],
+        "ShowInfoMessageExt" => &[T, T, N, N, N, N],
+        _ => return None,
+    })
+}
+
+/// Reads from the top of the stack, the last argument first. A value of the wrong kind stays
+/// there for the next read, and the argument it was tried for is left as nil.
+fn read_typed(kinds: &[Kind], args: &[Value]) -> Vec<Value> {
+    let mut top = args.len();
+    let mut read = vec![Value::Nil; kinds.len()];
+    for (slot, kind) in read.iter_mut().zip(kinds).rev() {
+        let Some(value) = top.checked_sub(1).map(|at| &args[at]) else {
+            break;
+        };
+        let fits = match kind {
+            Kind::Text => matches!(value, Value::Str(_) | Value::Num(_)),
+            Kind::Number => !matches!(value, Value::Bool(_)) && value.to_num().is_some(),
+        };
+        if fits {
+            *slot = value.clone();
+            top -= 1;
+        }
+    }
+    read
 }
 
 /// The arguments of `function` as the game reads them: from the top of the stack, the last one
 /// first. So extra ones at the front are never read, and missing ones are the first ones, read
 /// as nil (spec: lua-runtime, "Argument order in native functions").
 pub fn aligned<'a>(function: &str, args: &'a [Value]) -> Cow<'a, [Value]> {
+    if let Some(kinds) = signature(function) {
+        return Cow::Owned(read_typed(kinds, args));
+    }
     let Some((count, required)) = arity(function) else {
         return Cow::Borrowed(args);
     };
@@ -164,6 +204,25 @@ mod tests {
             [Some(1.0), Some(0.0)]
         );
         assert_eq!(read("GetNextSpeedLimit", &[9.0, 1.0, 2.0, 3.0]).len(), 3);
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_kind_waits_for_the_next_read() {
+        let given = [Value::str("title"), Value::str("text"), n(8.0)];
+        // The time is taken for the pause flag, as the game takes it.
+        let info = aligned("ShowInfoMessageExt", &given);
+        assert_eq!(info[0].to_display(), "title");
+        assert_eq!(info[1].to_display(), "text");
+        assert_eq!(info[2].to_num(), None);
+        assert_eq!(info[5].to_num(), Some(8.0));
+        // Text takes a number too, so here it is the event.
+        let alert = aligned("ShowAlertMessageExt", &given);
+        assert_eq!(alert[3].to_num(), Some(8.0));
+        assert_eq!(alert[2].to_num(), None);
+        assert_eq!(alert[1].to_display(), "text");
+        let plain = aligned("ShowMessage", &given[..2]);
+        assert_eq!(plain[1].to_display(), "text");
+        assert_eq!(plain[2].to_num(), None);
     }
 
     #[test]

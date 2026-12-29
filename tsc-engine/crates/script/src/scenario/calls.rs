@@ -36,12 +36,12 @@ impl ScenarioState {
                         MessageKind::Info
                     },
                     title: text(a, 0).unwrap_or_default(),
-                    text: text(a, 1).unwrap_or_default(),
+                    text: text(a, 1).unwrap_or_else(|| format!("<Invalid arguments to {func}>")),
                     // `ShowMessage` takes no time: the original's box then keeps its own.
-                    seconds: if func == "ShowMessage" {
-                        20.0
-                    } else {
-                        num(a, 2).unwrap_or(0.0)
+                    seconds: match func {
+                        "ShowMessage" => 20.0,
+                        "ShowAlertMessageExt" => num(a, 2).unwrap_or(5.0),
+                        _ => num(a, 2).unwrap_or(10.0),
                     },
                     pause: func == "ShowInfoMessageExt"
                         && a.get(5).is_some_and(|v| {

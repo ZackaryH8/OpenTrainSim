@@ -46,6 +46,24 @@ and what happens when it fails.
 stack, the last argument first. So extra arguments are not ignored: they shift the others, and the ones read are the
 last ones passed. `Call` and `SysCall` remove only the function name before this.
 
+Each read takes the top value only if it is of the wanted kind: a text read takes a string or a number, a number read
+takes a number or a numeric string, neither takes a boolean or nil. A value of the wrong kind stays for the next read,
+and the parameter it was tried for keeps its default. So leaving optional arguments out does not leave the others in
+place where the kinds differ: `ShowInfoMessageExt(title, message, 10)` reads 10 as the pause flag. Functions whose
+arguments are all numbers (`GetNextSpeedLimit`, `GetNextRestrictiveSignal`, `SetEmitterColour`) count how many they
+got and take the given ones as the first ones.
+
+| Function | Parameters (text S, number N) | Defaults |
+|---|---|---|
+| `ShowInfoMessageExt` | S S N N N N | time 10 s, position 16, size 1, pause 0 |
+| `ShowAlertMessageExt` | S S N S | time 5 s |
+| `ShowMessage` | S S N | type 0 |
+| `HighlightControl` | S N N | |
+| `PlayVideoMessage` | S N N N S | |
+
+A message with no text read shows `<Invalid arguments to ...>` with the function's name. Readers:
+`cScriptState::PopString` 0x180D0D310, `PopFloat` 0x180D0D2A0, `PopInt` 0x180D0D230.
+
 - **No boolean results.** Native functions hand their results back through `cScriptState`'s pushes, which are
   `PushString`, `PushFloat`, `PushInt` and `PushNil` (vtable 0x1812AF9A8, slots `+48`..`+72`); there is no boolean push.
   A yes/no answer is the integer 1 or 0, so a script's `if Call(...) then` is always taken and `~= 0` is the test that
