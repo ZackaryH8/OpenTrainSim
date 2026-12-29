@@ -88,6 +88,8 @@ impl Compiler {
 
     /// Leave a block; returns its `break` jumps. Emits the upvalue close when something captured a local.
     pub(super) fn close_block(&mut self, emit_close: bool) -> Vec<usize> {
+        let nvars = self.fs().blocks.last().unwrap().nvars;
+        self.end_locals(nvars);
         let fs = self.fs();
         let b = fs.blocks.pop().unwrap();
         fs.vars.truncate(b.nvars);
@@ -98,13 +100,30 @@ impl Compiler {
         b.breaks
     }
 
+    /// Ends the scope of the locals declared from index `from` on, at the current pc.
+    pub(super) fn end_locals(&mut self, from: usize) {
+        let fs = self.fs();
+        let end = fs.code.len();
+        for v in &fs.vars[from..] {
+            fs.locvars[v.info].end = end;
+        }
+    }
+
     pub(super) fn declare(&mut self, name: &str, reg: usize) {
         let fs = self.fs();
         let block = fs.blocks.len() - 1;
+        let info = fs.locvars.len();
+        fs.locvars.push(LocVar {
+            name: name.to_string(),
+            reg,
+            start: fs.code.len(),
+            end: 0,
+        });
         fs.vars.push(LocalVar {
             name: name.to_string(),
             reg,
             block,
+            info,
         });
     }
 

@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use crate::value::{Proto, Value};
+use crate::value::{LocVar, Proto, Value};
 
 pub const SIGNATURE: &[u8] = b"\x1bLua";
 
@@ -120,16 +120,29 @@ fn function(r: &mut R, name: &str) -> Result<Rc<Proto>, String> {
     let num_params = r.byte()?;
     let is_vararg = r.byte()?;
     let max_stack = r.byte()?;
-    // line info, local variables and upvalue names are read only to skip past them
+    // line info is kept, local variables are read for the names in errors
     let n = r.int()?;
     let mut lines = Vec::with_capacity(n);
     for _ in 0..n {
         lines.push(r.int()? as i32);
     }
-    for _ in 0..r.int()? {
-        r.string()?;
-        r.int()?;
-        r.int()?;
+    let nloc = r.int()?;
+    let mut locvars: Vec<LocVar> = Vec::with_capacity(nloc);
+    for _ in 0..nloc {
+        let name = String::from_utf8_lossy(&r.string()?.unwrap_or_default()).into_owned();
+        let start = r.int()?;
+        let end = r.int()?;
+        // a local's register is the number of earlier locals still active when it starts
+        let reg = locvars
+            .iter()
+            .filter(|v| v.start <= start && start < v.end)
+            .count();
+        locvars.push(LocVar {
+            name,
+            reg,
+            start,
+            end,
+        });
     }
     for _ in 0..r.int()? {
         r.string()?;
@@ -165,5 +178,6 @@ fn function(r: &mut R, name: &str) -> Result<Rc<Proto>, String> {
         k,
         p,
         lines,
+        locvars,
     }))
 }

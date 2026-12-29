@@ -70,6 +70,16 @@ pub struct Proto {
     pub k: Vec<Value>,
     pub p: Vec<Rc<Proto>>,
     pub lines: Vec<i32>,
+    /// Local variable names (empty in stripped chunks), for error messages.
+    pub locvars: Vec<LocVar>,
+}
+
+/// A named local: it lives in register `reg` for the instructions `start..end`.
+pub struct LocVar {
+    pub name: String,
+    pub reg: usize,
+    pub start: usize,
+    pub end: usize,
 }
 
 pub struct Closure {

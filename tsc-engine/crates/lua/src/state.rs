@@ -1,7 +1,7 @@
 //! The interpreter: stack, call frames, metamethods and the bytecode loop.
 //!
 //! The bytecode loop `execute` is here. The children: `calls` holds the stack and frames, `meta` the
-//! metatables and operators, and `coroutines` the coroutines.
+//! metatables and operators, `coroutines` the coroutines, and `varname` the names in errors.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,6 +14,7 @@ mod calls;
 mod coroutines;
 mod meta;
 use meta::*;
+mod varname;
 
 const MAX_FRAMES: usize = 8000;
 const MAX_C_DEPTH: usize = 160;
@@ -363,7 +364,8 @@ impl Lua {
                             None => {
                                 save!();
                                 let t = reg!(b(i)).clone();
-                                self.index(&t, &key)?
+                                self.index(&t, &key)
+                                    .map_err(|e| self.name_failure(e, p, pc - 1, &t))?
                             }
                         };
                         reg!(a) = v;
@@ -384,7 +386,8 @@ impl Lua {
                         if !done {
                             save!();
                             let t = reg!(a).clone();
-                            self.set_index(&t, key, val)?;
+                            self.set_index(&t, key, val)
+                                .map_err(|e| self.name_failure(e, p, pc - 1, &t))?;
                         }
                     }
                     NEWTABLE => {
@@ -395,7 +398,9 @@ impl Lua {
                         let obj = reg!(b(i)).clone();
                         let key = rk!(c(i)).clone();
                         save!();
-                        let f = self.index(&obj, &key)?;
+                        let f = self
+                            .index(&obj, &key)
+                            .map_err(|e| self.name_failure(e, p, pc - 1, &obj))?;
                         reg!(a + 1) = obj;
                         reg!(a) = f;
                     }
@@ -521,7 +526,9 @@ impl Lua {
                             other => {
                                 let args: Vec<Value> =
                                     self.ex.stack[func + 1..func + 1 + nargs].to_vec();
-                                let rets = self.call(other, args)?;
+                                let rets = self
+                                    .call(other.clone(), args)
+                                    .map_err(|e| self.name_failure(e, p, pc - 1, &other))?;
                                 self.place_results(func, rets, nres)?;
                             }
                         }
