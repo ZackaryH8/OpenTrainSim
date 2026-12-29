@@ -229,4 +229,10 @@ impl Garage {
             }
         }
     }
+
+    /// How many of its models are on the GPU, and how many there are.
+    pub fn count(&self) -> (usize, usize) {
+        let here = |stored: &&Rc<Stored>| matches!(*stored.state.borrow(), State::Here(_));
+        (self.stored.iter().filter(here).count(), self.stored.len())
+    }
 }

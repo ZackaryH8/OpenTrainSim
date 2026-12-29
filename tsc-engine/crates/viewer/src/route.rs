@@ -664,6 +664,46 @@ impl RouteView {
         })
     }
 
+    /// How much of the route and its trains is loaded, in words.
+    pub fn loaded(&self) -> String {
+        let copies: usize = self.crowd.models.iter().map(|(_, of)| of.len()).sum();
+        let trains = self.train.as_ref();
+        let (here, models) = trains.map_or((0, 0), |train| train.garage.count());
+        format!(
+            "{} tiles, {} scenery models in {copies} places, {} trains with {} of {models} models",
+            self.scenery_tiles.len(),
+            self.crowd.models.len(),
+            trains.map_or(0, |train| 1 + train.others.len()),
+            here,
+        )
+    }
+
+    /// A number made from where every vehicle is, how its nodes are posed and the lettering its
+    /// scripts gave it. The same drive gives the same number unless the simulation has changed.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut hasher = DefaultHasher::new();
+        let Some(train) = &self.train else { return 0 };
+        let others = train.others.iter().enumerate();
+        let others = others.map(|(index, stock)| (Some(index), stock));
+        for (of, stock) in std::iter::once((None, &train.stock)).chain(others) {
+            for (index, car) in stock.cars.iter().enumerate() {
+                let speed = train.drive.as_ref().map(|drive| drive.speed_of(of));
+                let texts = train.drive.as_ref().map(|drive| drive.texts(of, index));
+                let mut texts: Vec<_> = texts.into_iter().flatten().collect();
+                texts.sort();
+                let children = car.text_models.iter().map(|child| &child.pose);
+                let children: Vec<_> = children.collect();
+                let state = format!(
+                    "{speed:?}{texts:?}{:?}{:?}{children:?}",
+                    car.place, car.pose
+                );
+                hasher.write(state.as_bytes());
+            }
+        }
+        hasher.finish()
+    }
+
     pub fn library(&self) -> &Library {
         &self.library
     }

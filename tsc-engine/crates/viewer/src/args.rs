@@ -62,6 +62,9 @@ usage: viewer [options]                    choose a route and train in the windo
                              the GPU is nearly full
   --textures PIXELS          the most pixels along a side of a texture. Without it, in the window, as on the
                              settings page
+  --measure SECONDS          drive for this long without a window, and print how much GPU memory and
+                             time that takes, and a fingerprint that tells whether trains moved alike
+  --fly METRES_PER_SECOND    with --measure: move the camera north from the train, to see tiles load
   --ui setup|pause|settings|controls|map|tasks
                              with --screenshot: the screen of the interface to show
 
@@ -132,6 +135,10 @@ pub struct Args {
     pub gpu_memory: Option<u64>,
     /// The most pixels along a side of a texture.
     pub textures: Option<u32>,
+    /// How long to measure without a window, seconds.
+    pub measure: Option<f64>,
+    /// How fast the camera leaves the train while measuring, metres per second.
+    pub fly: f64,
     /// The camera to start with.
     pub view: Option<View>,
     /// The HUD to start with.
@@ -241,7 +248,7 @@ pub const FOV: f32 = BASE_FOV;
 
 /// `None` if the user asked for help.
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
-    let mut gpu_memory = None;
+    let (mut measure, mut fly, mut gpu_memory) = (None, 0.0, None);
     let mut textures = None;
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
     let (mut poses, mut set, mut keys) = (Vec::new(), Vec::new(), Vec::new());
@@ -355,6 +362,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                     other => return Err(format!("--hud is full, minimal or off, not {other:?}")),
                 };
             }
+            "--measure" => measure = Some(parse_number("--measure", &value()?)?.max(0.0)),
             "--gpu-memory" => {
                 let megabytes: f64 = parse_number("--gpu-memory", &value()?)?;
                 gpu_memory = Some((megabytes.max(0.0) * f64::from(1 << 20)) as u64);
@@ -363,6 +371,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                 let pixels: f64 = parse_number("--textures", &value()?)?;
                 textures = Some(pixels.max(1.0) as u32);
             }
+            "--fly" => fly = parse_number("--fly", &value()?)?,
             "--screenshot" => screenshot = Some(value()?.into()),
             // Spelt as the game has it, and an angle it does not take is passed over as there.
             "-SetFOV" => set_fov = None,
@@ -415,6 +424,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         screenshot,
         gpu_memory,
         textures,
+        measure,
+        fly,
         view,
         hud,
         panel,

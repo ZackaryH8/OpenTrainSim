@@ -20,15 +20,21 @@ use crate::window::arrow;
 const SIZE: (u32, u32) = (1280, 720);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-pub fn run(args: &Args, output: &Path) -> Result<()> {
+/// What is drawn without a window, and what draws it.
+pub struct Opened {
+    pub device: wgpu::Device,
+    pub renderer: Renderer,
+    pub content: Content,
+    pub camera: Camera,
+    pub rig: Rig,
+}
+
+/// Opens the GPU without a window and loads what the command line names.
+pub fn open(args: &Args) -> Result<Opened> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (adapter, device, queue) = pollster::block_on(open_gpu(&instance, None))?;
-    let mut renderer = Renderer::new(
-        device.clone(),
-        queue.clone(),
-        FORMAT,
-        most_samples(&adapter, &device, FORMAT),
-    );
+    let samples = most_samples(&adapter, &device, FORMAT);
+    let mut renderer = Renderer::new(device.clone(), queue, FORMAT, samples);
     crate::route::load_named_shaders(&mut renderer, &world::install_dir());
     if let Some(level) = args.antialiasing {
         renderer.set_antialiasing(Antialiasing::of_level(level));
@@ -36,9 +42,45 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     if let Some(pixels) = args.textures {
         renderer.uploader().set_largest_texture(pixels);
     }
-    let (mut content, mut camera) = Content::load(args, &mut renderer)?;
+    let (content, mut camera) = Content::load(args, &mut renderer)?;
     camera.fov = base_fov(args.set_fov, SIZE);
-    let mut rig = start_rig(args, camera, camera.fov);
+    let rig = start_rig(args, camera, camera.fov);
+    Ok(Opened {
+        device,
+        renderer,
+        content,
+        camera,
+        rig,
+    })
+}
+
+/// A picture to draw to, which can be read afterwards.
+pub fn target(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("screenshot"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+pub fn run(args: &Args, output: &Path) -> Result<()> {
+    let Opened {
+        device,
+        mut renderer,
+        mut content,
+        mut camera,
+        mut rig,
+    } = open(args)?;
     // Clicks land where the seat chosen shows them.
     let seated = !args.clicks.is_empty();
     if seated {
@@ -71,22 +113,7 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         content.update(&mut renderer, &camera, true);
     }
 
-    let extent = wgpu::Extent3d {
-        width: SIZE.0,
-        height: SIZE.1,
-        depth_or_array_layers: 1,
-    };
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("screenshot"),
-        size: extent,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
+    let target = target(&device, SIZE);
     let view = target.create_view(&Default::default());
     content.draw(&mut renderer, &view, SIZE, &camera, args.time);
     // The window asks what to drive unless the command line said.
@@ -177,7 +204,7 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     }
     overlay.draw(&renderer, &view, SIZE);
 
-    let pixels = read_back(&device, &queue, &target, extent)?;
+    let pixels = read_back(&device, renderer.queue(), &target, target.size())?;
     let mut encoder = png::Encoder::new(BufWriter::new(File::create(output)?), SIZE.0, SIZE.1);
     encoder.set_color(png::ColorType::Rgb);
     let mut writer = encoder.write_header()?;

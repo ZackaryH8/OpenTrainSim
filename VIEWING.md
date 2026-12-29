@@ -84,6 +84,7 @@ one to start with. Its buttons and levers cannot be clicked yet; drive with the 
 | `--antialiasing LEVEL` | The game's levels: 0 off, 1 FXAA, 2 / 3 FXAA with 4x / 8x MSAA, 4 to 11 FXAA with SSAA (1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2). Without it, the settings page (2 at first). |
 | `--textures PIXELS` | The most pixels along a side of a texture. Without it, the settings page (full at first). At 512 the ground's pictures are halved too. |
 | `--gpu-memory MB` | Draw less when more than this much GPU memory is used. Without it, that happens when the GPU is nearly full. |
+| `--measure SECONDS` | Drive without a window and print GPU memory, frame times and a fingerprint of the trains. It stays the same unless the simulation has changed, so run it before and after a change that should only make things faster. With `--fly M/S` the camera leaves the train. |
 | `-SetFOV=DEGREES` | The game's own field of view switch, more than 0 and less than 180. The angle is for a 4:3 screen and grows on wider ones (75 gives 87.5 at 16:9), as in the game. Without it, the "Field of view" of the Settings page, which works the same way; its Default is 75 degrees across on every screen. |
 | `--hide NODE[,NODE...]` | Hide named nodes of a model, and everything attached to them. |
 | `--anim FILE.ban[@SECONDS]` | Pose a model as this animation is SECONDS in (default 0); repeat for several. |

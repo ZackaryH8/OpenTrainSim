@@ -23,6 +23,7 @@ mod lamps;
 mod lettering;
 mod loader;
 mod marshalling;
+mod measure;
 mod panel;
 mod place;
 mod placed_sound;
@@ -58,6 +59,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         Err(message) => return Err(format!("{message}\n\n{}", args::USAGE).into()),
     };
     use_chosen_game_dir();
+    if let Some(seconds) = args.measure {
+        return measure::run(&args, seconds);
+    }
     match &args.screenshot {
         Some(output) => screenshot::run(&args, output),
         None => window::run(&args).inspect_err(|error| report(&error.to_string())),
