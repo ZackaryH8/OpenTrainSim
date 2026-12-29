@@ -19,8 +19,8 @@ pub struct Seat {
     pub vehicle: usize,
     /// It faces the back of the train.
     pub turned: bool,
-    /// It has no cab at its other end.
-    pub one_cab: bool,
+    /// It has a cab at each end.
+    pub two_cabs: bool,
 }
 
 /// How far a job has got.
@@ -57,11 +57,11 @@ pub fn progress(
         }
         "AddToFront" => train.driver.is_some_and(|seat| {
             added(target, marshalled, train, seat, !seat.turned)
-                || seat.one_cab && added(target, marshalled, train, seat, seat.turned)
+                || seat.two_cabs && added(target, marshalled, train, seat, seat.turned)
         }),
         "AddToBack" => train.driver.is_some_and(|seat| {
             added(target, marshalled, train, seat, seat.turned)
-                || seat.one_cab && added(target, marshalled, train, seat, !seat.turned)
+                || seat.two_cabs && added(target, marshalled, train, seat, !seat.turned)
         }),
         "DropOffRailVehicle" => {
             let mut wanted = target.vehicles.iter();
@@ -155,7 +155,7 @@ mod tests {
             driver: Some(Seat {
                 vehicle,
                 turned,
-                one_cab: false,
+                two_cabs: false,
             }),
         }
     }
@@ -177,10 +177,10 @@ mod tests {
         let front = job("AddToFront", "a b", false);
         assert_eq!(check(&front, &[driven("a b L", 2, false)]), Done);
         assert_eq!(check(&front, &[driven("L a b", 0, false)]), NotYet);
-        // From an engine with one cab either side will do.
-        let mut one = driven("L a b", 0, false);
-        one.driver.as_mut().unwrap().one_cab = true;
-        assert_eq!(check(&front, &[one]), Done);
+        // From an engine with a cab at each end either side will do.
+        let mut two = driven("L a b", 0, false);
+        two.driver.as_mut().unwrap().two_cabs = true;
+        assert_eq!(check(&front, &[two]), Done);
     }
 
     #[test]

@@ -65,6 +65,9 @@ pub struct VehicleBlueprint {
     pub controls: Vec<Setting>,
     /// The parts of the cab the mouse can work, in blueprint order.
     pub cab_elements: Vec<CabElement>,
+    /// The vehicle has a cab at each end (`NumberOfCabs` of the `InteriorInterface` is
+    /// `eDoubleCab`).
+    pub double_cab: bool,
     /// The driver's cab camera file (`InteriorInterface`), for vehicles with a cab.
     pub cab_camera: Option<BlueprintId>,
     /// The model of the passenger view and its camera file (`CarriageInteriorInterface`).
@@ -300,6 +303,11 @@ impl VehicleBlueprint {
                     .and_then(|interior| interior.find_text("InteriorGeometryID"))
                     .unwrap_or_default()
                     .to_owned(),
+                double_cab: vehicle
+                    .find("ControlContainerComponent")
+                    .and_then(|container| container.find("InteriorInterface"))
+                    .and_then(|interior| interior.find_text("NumberOfCabs"))
+                    == Some("eDoubleCab"),
                 cab_camera: vehicle
                     .find("ControlContainerComponent")
                     .and_then(|container| container.find("InteriorInterface"))

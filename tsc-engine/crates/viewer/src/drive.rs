@@ -221,6 +221,8 @@ pub struct Drive {
     mapper: Option<InputMapper>,
     /// Where the driver sits, when the driven vehicle has a cab.
     cab: Option<CabCamera>,
+    /// The driven vehicle has a cab at each end.
+    two_cabs: bool,
     /// The file of the cab's inside, which is drawn instead of the outside when looking from
     /// the driver's seat.
     cab_model: Option<std::path::PathBuf>,
@@ -480,6 +482,7 @@ impl Drive {
             brake,
             mapper,
             cab,
+            two_cabs: blueprint.double_cab,
             cab_model,
             updates: Vec::new(),
             audio,
@@ -576,13 +579,9 @@ impl Drive {
         self.driver
     }
 
-    /// Whether the driven vehicle has a cab at one end only.
-    // ASSUMPTION(Q116): one with a second cab has a viewpoint that looks backwards.
-    pub fn has_one_cab(&self) -> bool {
-        self.cab.as_ref().is_none_or(|cab| {
-            let mut views = cab.viewpoints.iter();
-            !views.any(|view| view.direction[2] < -0.5)
-        })
+    /// Whether the driven vehicle has a cab at each end.
+    pub fn has_two_cabs(&self) -> bool {
+        self.two_cabs
     }
 
     /// Whether the driver's vehicle faces the rear of the train.

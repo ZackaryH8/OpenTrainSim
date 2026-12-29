@@ -350,7 +350,7 @@ impl Train {
             driver: Some(Seat {
                 vehicle: self.driver,
                 turned: drive.driver_turned(),
-                one_cab: drive.has_one_cab(),
+                two_cabs: drive.has_two_cabs(),
             }),
         };
         let others = (0..self.others.len()).map(|other| Rake {

@@ -83,7 +83,8 @@ loaded, but the key does not open it.
     - `Marshall`: it has exactly the listed vehicles. With `TrainOrder` each is at its place in the list, or all are the other way round.
     - `AddToFront`, `AddToBack`: it is the driver's. Counted from that end of the train towards the driver's vehicle, all listed are there;
       with `TrainOrder` in the order of the list or the other way round. Front and back are as the driver faces; if the driven vehicle
-      has only one cab, either end will do. In front, the vehicles of a `Marshall` target already done count as well.
+      has a cab at each end, either end will do. That is `NumberOfCabs` of its `InteriorInterface` being `eDoubleCab` (1);
+      `eSingleCab` (0) and `eNoCab` (2) take the side asked for. In front, the vehicles of a `Marshall` target already done count as well.
     - `DropOffRailVehicle`: every listed vehicle exists, in a consist that is not the driver's, at the place.
 16. **At the place**: at least half the listed vehicles (rounded down, never below one) have every bogie on the target's marker.
     State 2 is a train made up as asked but not at the place, or for a drop-off, all listed vehicles still in the driver's train.
@@ -114,6 +115,7 @@ Every frame while shown. The drive is not paused.
 | 15 | `cConsistOperations::IsConsistMarshalled`, `IsVehicleAtTargetIndex` | 0x1808C4770, 0x1808C3FB0 | |
 | 15 | `cConsistOperations::AreVehiclesInFrontOfDriver`, `AreVehiclesBehindDriver`, `IsInMarshalledTarget` | 0x1808C4F30, 0x1808C5100, 0x1808C52C0 | only the first asks the third |
 | 15 | `cConsistOperations::AreVehiclesDroppedOff`, `cConsist::ContainsRailVehicle` | 0x1808C49C0, 0x180C26A00 | |
+| 15 | `cConsistOperations::GetNumberOfCabs`, `cControlContainer::GetNumberOfCabs` | 0x1808C4D30, 0x180BAED40 | the blueprint's `NumberOfCabs` |
 | 16 | `cConsist::IsAtDestination` | 0x180C26120 | |
 | — | `cDriverInstructionTarget::getState`, `setState`, `getRailVehicleNumbers` | 0x1808A1CE0, 0x1808A1B20, 0x1808A1EF0 | |
 
