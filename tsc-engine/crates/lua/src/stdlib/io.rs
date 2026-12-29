@@ -157,9 +157,21 @@ fn write_values(l: &Lua, file: &mut LFile, a: &[Value]) -> LResult<Vec<Value>> {
     Ok(vec![Value::Bool(true)])
 }
 
-fn os_msg(e: &std::io::Error) -> String {
-    let s = e.to_string();
-    s.split(" (os error").next().unwrap_or(&s).to_string()
+/// The message and `errno` a script sees when a file cannot be opened. Standard Lua takes both from
+/// the C runtime, so they are the same on every system and in every language, unlike the operating
+/// system's own text and codes.
+fn c_error(e: &std::io::Error) -> (String, i32) {
+    use std::io::ErrorKind;
+    let (message, errno) = match e.kind() {
+        ErrorKind::NotFound => ("No such file or directory", 2),
+        ErrorKind::PermissionDenied => ("Permission denied", 13),
+        _ => {
+            let s = e.to_string();
+            let s = s.split(" (os error").next().unwrap_or(&s).to_string();
+            return (s, e.raw_os_error().unwrap_or(0));
+        }
+    };
+    (message.to_string(), errno)
 }
 
 fn open_file(l: &Lua, name: &str, mode: &str) -> std::io::Result<File> {
@@ -286,19 +298,22 @@ pub fn open(l: &mut Lua) {
         };
         Ok(match open_file(l, &name, &mode) {
             Ok(f) => vec![new_file(Kind::File(BufReader::new(f)), &m)],
-            Err(e) => vec![
-                Value::Nil,
-                Value::str(&format!("{name}: {}", os_msg(&e))),
-                Value::Num(e.raw_os_error().unwrap_or(0) as f32),
-            ],
+            Err(e) => {
+                let (message, errno) = c_error(&e);
+                vec![
+                    Value::Nil,
+                    Value::str(&format!("{name}: {message}")),
+                    Value::Num(errno as f32),
+                ]
+            }
         })
     });
     let m = meta.clone();
     let lines_fn = nf(move |l, a| {
         let name = string(l, &a, 0, "lines")?;
         let name = String::from_utf8_lossy(&name).into_owned();
-        let f =
-            open_file(l, &name, "r").map_err(|e| l.rt_error(format!("{name}: {}", os_msg(&e))))?;
+        let f = open_file(l, &name, "r")
+            .map_err(|e| l.rt_error(format!("{name}: {}", c_error(&e).0)))?;
         let u = match new_file(Kind::File(BufReader::new(f)), &m) {
             Value::Userdata(u) => u,
             _ => unreachable!(),
