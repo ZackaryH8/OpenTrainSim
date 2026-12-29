@@ -138,6 +138,23 @@ fn a_train_makes_its_calls_and_stays_at_the_last() {
 }
 
 #[test]
+fn a_last_call_passed_at_speed_is_come_to_at_that_speed() {
+    let mut world = World::new(line());
+    let mut last = call(4, 0.0, 700.0);
+    last.speed = 10.0;
+    world.add(1, 200.0, true, service(vec![last], 3));
+    let mut before = 0.0;
+    while world.dispatcher.state(1) != Some(State::Finished) {
+        before = world.front(0).1 as f32 + 1000.0 * (world.front(0).0 - 1) as f32;
+        world.run(1, &Player::default());
+        assert!(world.now < 600.0);
+    }
+    assert_eq!(world.front(0), (4, 700));
+    // Ten metres a second to the very end, not braked to a stop.
+    assert!(3700.0 - before <= 10.0 && 3700.0 - before > 4.0, "{before}");
+}
+
+#[test]
 fn a_train_follows_another_signal_to_signal() {
     let mut world = World::new(line());
     world.add(2, 200.0, true, service(vec![call(3, 0.0, 500.0)], 3));

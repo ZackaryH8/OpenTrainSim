@@ -266,7 +266,7 @@ fn slows(section: &Section, track: &Track) -> Vec<Slow> {
 }
 
 /// The far end of the marker that the last of `spans` lies on.
-// ASSUMPTION(Q118): the front of a train goes as far as its marker does.
+// An end of a marker is arrived at only going out of it (`sub_180DA4EB0`), so it is the far one.
 fn far_end(spans: &[Span], marker: &[Stretch]) -> f32 {
     let on = |span: &Span| {
         let stretches = marker.iter().filter(|part| part.0 == span.leg.ribbon);

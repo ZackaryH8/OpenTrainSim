@@ -83,3 +83,4 @@ Kept because code cites the IDs.
 | Q123 | getNearPosition.md: which position does a signal's child give? | The signal's own. | Done, from IDA: the child's own, through the route's adjustment, its blueprint's matrix and its parent's, less the origin tile (getNearPosition.md). |
 | Q112 | which blueprint a consist is looked up by in the pack metadata? | The consist blueprint's own (`PreLoad`). An entry lists several IDs (menus.md). |
 | Q116 | how does the game know a vehicle has one cab (task-list.md rule 15)? | `NumberOfCabs`: either end only for `eDoubleCab`. The spec and engine had it backwards (task-list.md). |
+| Q118 | at which end of a marker does an AI train stop, with which part of it, and what does one do whose last target is to be passed at speed? | The front, at the far end. It gets there at that speed, unbraked, and is moved no further (ai-traffic.md rules 5 and 21). |

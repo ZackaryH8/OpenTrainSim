@@ -22,6 +22,9 @@ Finding the way and setting the points is in [dispatcher.md](dispatcher.md), the
 4. A `Waypoint` target only steers the way: its place is handed over together with the next target that is not one. The train does
    not stop there, and nothing is timed there.
 5. A target's place is both ends of its marker, each with its direction. In a portal, that is where the train leaves the route.
+   An end's direction points out of the marker, and the way arrives at an end only going that way. So a train's **front stops
+   at the far end** of a track marker, whichever side it comes from. (A stopping point has its own direction. A transfer
+   point's place is moved along for the vehicle to be served.)
 6. The speed to arrive with is the target's `MinSpeed` (mph; 0 is a stop). Passenger, freight and coupling jobs are stops. A portal
    is entered at 17.9 m/s. The final destination takes over the last target's `MinSpeed`.
 
@@ -71,6 +74,8 @@ With m the mass of the train with its load, in tonnes:
 ### At the end
 20. Arriving at a stop, the target goes through its states from arrived to done at once, and its cargo is loaded with it. The train still stands for (8).
 21. A train that gets to a portal as its destination is taken off the map.
+    One whose final destination has a speed to arrive with (6) is not braked for it: it gets there at that speed, its way
+    is complete, and it is moved no further.
 
 ### What its engines show
 22. An engine that the player does not sit in gets three kinds of control every frame, for its sounds and gauges. With v its speed in m/s,
@@ -106,6 +111,8 @@ Followers move every frame. Ways and timetables are made in steps spread over fr
 | 3, 7 | `cDriver::CreatePathRequest` | 0x1808B48D0 |
 | 4 | `cDriver::CreatePathRequest::cTargetEnumerator::VisitTarget` | 0x1808BBEB0 |
 | 5 | `cDriverInstructionTarget::AddDestinationsToList`, its `PropertyVisitor::Visit` | 0x1808A2040, 0x1808A5FB0 |
+| 5 | track marker ends and their directions; position and direction along a range; the destination test (direction 1 = increasing position) | 0x1808A4010, 0x180DA4EB0, 0x181193F80 |
+| 21 | `cPathFollower::Update` (end of the way), `cDriver::OnPathsComplete`, `cDriver::vf58` | 0x18087C3C0, 0x1808B23D0, 0x1808B2410 |
 | 6 | `FillDriverState` of `cStopAtDestinations`, `cPickUpPassengers`, `cPickUpFuelOrFreight`, `cConsistOperations` | 0x1808CCDE0, 0x1808C9670, 0x1808C7930, 0x1808C1C10 |
 | 8 | `cPathOccupationScheduler::EnumeratePath` (the departure at 0x18119D8C4) | 0x18119D7B0 |
 | 9 | `cDriver::UpdatePathing` | 0x1808B5E80 |
@@ -125,7 +132,7 @@ Followers move every frame. Ways and timetables are made in steps spread over fr
 | Edge cases | the `cTargetEnumerator::VisitTarget` list; `cOccupancyEnumerator` constructor in `CreateOccupationStackEntry`, its `vf1` | 0x1808BBEB0; 0x18119FD80, 0x1811ADF10 |
 
 ## Open questions
-- Which end of a marker a train stops at, and whether its front or its middle goes there (engine Q118).
+- How far a transfer point's place is moved for a train (`cDriverInstructionTarget::AddDestinationsToList::PropertyVisitor::Visit`, 0x1808A5FB0): read in outline only.
 - Rescheduling: when a timetable that no longer holds, for example because of the player, is made again, and how much of it.
 - What the player's train keeps the others off (engine Q119).
 - How fast a train may go while it is still in its portal (engine Q122).

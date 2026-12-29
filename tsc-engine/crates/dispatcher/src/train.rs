@@ -197,8 +197,11 @@ impl Train {
             self.claimed - SHORT
         };
         let left = (end - self.at).max(0.0);
+        // A way whose last call is passed at speed is not braked for: the train comes to its
+        // end at that speed and is moved no further.
+        let free = self.claimed >= goal && self.passes_its_last_call();
         let faster = self.speed + self.service.performance.acceleration * seconds;
-        self.speed = faster.min(self.allowed(left));
+        self.speed = faster.min(self.allowed(left, free));
         let mut moved = self.speed * seconds;
         if left <= THERE || moved >= left {
             moved = left;
@@ -213,11 +216,24 @@ impl Train {
         moved
     }
 
-    /// The most it may do here, with `left` metres to where it has to stand.
-    fn allowed(&self, left: f32) -> f32 {
+    /// Whether this is the last part of its way and ends at a call it does not stand at.
+    fn passes_its_last_call(&self) -> bool {
+        let sections = self.course.as_ref().map_or(0, |c| c.sections.len());
+        let last = self.service.calls.last();
+        self.section + 1 == sections && last.is_some_and(|c| c.speed > 0.0 && !c.portal)
+    }
+
+    /// The most it may do here, with `left` metres to where it has to stand, or with `free`
+    /// to where its way runs out.
+    fn allowed(&self, left: f32, free: bool) -> f32 {
         let braking = self.service.performance.deceleration;
         let to = |speed: f32, at: f32| braking_from(speed, braking, at - self.at);
-        let mut allowed = braking_from(0.0, braking, left);
+        let stop = if free {
+            f32::INFINITY
+        } else {
+            braking_from(0.0, braking, left)
+        };
+        let mut allowed = stop.min(self.service.performance.top_speed);
         let Some(section) = self.section() else {
             return 0.0;
         };
@@ -254,6 +270,11 @@ impl Train {
             self.call += 1;
             if portal {
                 self.state = State::Gone;
+                return;
+            }
+            if self.call >= self.service.calls.len() {
+                self.speed = 0.0;
+                self.state = State::Finished;
                 return;
             }
         }

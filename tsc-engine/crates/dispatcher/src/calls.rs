@@ -154,9 +154,7 @@ pub fn calls(driver: &Driver, find: impl Fn(&str) -> Option<Place>) -> Vec<Call>
         let stands = !matches!(kind, None | Some(InstructionKind::StopAt));
         let speed = if portal {
             INTO_PORTAL
-        } else if stands || at + 1 == count {
-            // ASSUMPTION(Q118): a train whose last target is to be passed at speed stops there,
-            // as it has no way to go on by.
+        } else if stands {
             0.0
         } else {
             target.min_speed.max(0) as f32 * MPH
