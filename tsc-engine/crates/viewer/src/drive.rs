@@ -109,6 +109,42 @@ const EMERGENCY_NOTCHES: [&str; 9] = [
     "ContinuousService",
 ];
 
+/// When and in what a train is opened: what its scripts see from `Initialise`.
+#[derive(Debug, Clone, Copy)]
+pub struct Opening {
+    /// Seconds since midnight.
+    pub time_of_day: f64,
+    pub season: i32,
+    pub weather: environment::Conditions,
+}
+
+impl Default for Opening {
+    /// Noon in summer, dry.
+    fn default() -> Self {
+        Self {
+            time_of_day: 12.0 * 3600.0,
+            season: 1,
+            weather: environment::Conditions::default(),
+        }
+    }
+}
+
+/// Tells the scenario model the scripts read the time of day, the season and the weather.
+fn tell(scenario: &mut ScenarioState, now: Opening) {
+    scenario.time_of_day = now.time_of_day.rem_euclid(86_400.0);
+    scenario.season = now.season;
+    scenario.weather.precipitation_type = now.weather.precipitation_type;
+    scenario.weather.density = now.weather.precipitation_density;
+    scenario.weather.speed = now.weather.precipitation_speed;
+}
+
+/// A scenario model that says `at` from the start.
+fn scenario_at(at: Opening) -> Rc<RefCell<ScenarioState>> {
+    let mut scenario = ScenarioState::new();
+    tell(&mut scenario, at);
+    scenario.into_ref()
+}
+
 /// Writes a gauge in each of the units a cab may have a control for: `<name>PSI`, `<name>BAR`
 /// and `<name>INCHES` (IDA 0x180bef8d0).
 // ASSUMPTION(Q68): the three are conversions of the psi the brakes work in, vacuum too.
@@ -285,6 +321,18 @@ impl Drive {
         driver: usize,
         throttle: f32,
     ) -> Result<Self> {
+        Self::open_consist_at(library, vehicles, driver, throttle, Opening::default())
+    }
+
+    /// As `open_consist`, with the time, season and weather the scripts see from `Initialise`,
+    /// which runs as they load.
+    pub fn open_consist_at(
+        library: &Arc<Library>,
+        vehicles: &[Vehicle],
+        driver: usize,
+        throttle: f32,
+        opening: Opening,
+    ) -> Result<Self> {
         let driver = driver.min(vehicles.len().saturating_sub(1));
         let driven = vehicles.get(driver).ok_or("a train needs a vehicle")?;
         let mut opener = Opener::new(library.clone());
@@ -372,7 +420,7 @@ impl Drive {
         vehicle.state.has_key = true;
         let vehicle = vehicle.into_ref();
         let reader = library.clone();
-        let scenario = ScenarioState::new().into_ref();
+        let scenario = scenario_at(opening);
         let mut host = ScriptHost::new(scenario.clone(), move |path| {
             reader.read(&in_assets(path))?.ok()
         });
@@ -554,11 +602,14 @@ impl Drive {
             audio.set_surroundings(time, season, weather.weather_type as i32);
         }
         let mut scenario = self.scenario.borrow_mut();
-        scenario.time_of_day = time.rem_euclid(86400.0);
-        scenario.season = season;
-        scenario.weather.precipitation_type = weather.precipitation_type;
-        scenario.weather.density = weather.precipitation_density;
-        scenario.weather.speed = weather.precipitation_speed;
+        tell(
+            &mut scenario,
+            Opening {
+                time_of_day: time,
+                season,
+                weather: *weather,
+            },
+        );
         scenario.weather.chain_request.take()
     }
 
