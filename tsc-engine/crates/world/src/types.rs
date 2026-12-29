@@ -95,7 +95,11 @@ pub struct BlueprintId {
 impl BlueprintId {
     /// `None` if the field is absent or names nothing.
     pub(crate) fn find(view: View, field: &str) -> Option<Self> {
-        let id = view.find(field)?;
+        Self::read(view.find(field)?)
+    }
+
+    /// The ID `id` holds, `None` if it names nothing.
+    pub(crate) fn read(id: View) -> Option<Self> {
         let set = id.find("BlueprintSetID")?;
         let path = id
             .find_text("BlueprintID")

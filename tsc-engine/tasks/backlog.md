@@ -44,8 +44,7 @@
 - Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)
 - Named shaders (formats/shaders.md, Q110): generated coordinates need scale 0.5 and offset 0.5 (`render/src/stages.rs`);
   unblended materials take the first pass's `AlphaOp`
-- Game menus: what is left is in `tasks/E43.md`. Viewer setup screen: Q112 (which blueprint a consist's
-  metadata is looked up by)
+- Game menus: what is left is in `tasks/E43.md`
 - `ActivateEntity`: hides models and stops `Update`, but leaves the entity's lights, sounds and emitters as they were.
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
   one. Level crossings: no road traffic; a resumed save does not call `SetState` (Q89)

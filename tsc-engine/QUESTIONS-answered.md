@@ -81,3 +81,4 @@ Kept because code cites the IDs.
 | Q107 | route-map.md rule 11: when a target fails, do the instruction's later targets count as failed too, so that its row gets a cross? | Yes. | Done, from IDA: no. The later targets still have to be done, and the last one decides the instruction (scenarios.md, "Instructions"). |
 | Q122 | lua-runtime.md: how does `Call("name:function")` look for the child `name`: how deep, and which one if several have it? | At any depth, all of them. | Done, from IDA: at any depth, in exact letter case, and only the first that answers (Call.md). |
 | Q123 | getNearPosition.md: which position does a signal's child give? | The signal's own. | Done, from IDA: the child's own, through the route's adjustment, its blueprint's matrix and its parent's, less the origin tile (getNearPosition.md). |
+| Q112 | which blueprint a consist is looked up by in the pack metadata? | The consist blueprint's own (`PreLoad`). An entry lists several IDs (menus.md). |

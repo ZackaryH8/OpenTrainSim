@@ -139,27 +139,18 @@ fn describe(library: &Library, choices: &mut [Choice], described: &[GroupMetadat
         let found = library.find_blueprint(&id.provider, &id.product, &id.path)?;
         Some(found.to_string_lossy().to_lowercase())
     };
-    let by_vehicle: HashMap<String, &GroupMetadata> = described
+    let by_blueprint: HashMap<String, &GroupMetadata> = described
         .iter()
-        .filter_map(|entry| Some((file(&entry.vehicle)?, entry)))
+        .flat_map(|entry| entry.blueprints.iter().map(move |id| (id, entry)))
+        .filter_map(|(id, entry)| Some((file(id)?, entry)))
         .collect();
+    // The original looks a consist up by its own blueprint, so entries that name a vehicle
+    // describe no train here.
     let found: Vec<Option<&GroupMetadata>> = choices
         .iter()
         .map(|choice| {
-            // ASSUMPTION(Q112): the blueprint a consist is looked up by is its driven vehicle's.
-            let consist = read_consist(&choice.file).ok()?;
-            let entry = consist.entries.get(consist.driving_engine);
-            let direct = entry
-                .and_then(|entry| file(&entry.blueprint))
-                .and_then(|key| by_vehicle.get(&key));
-            direct.copied().or_else(|| {
-                // The driven vehicle may be inside a fragment.
-                let train = open(library, &choice.file).ok()?;
-                let driven = &train.vehicles[train.driver].blueprint;
-                by_vehicle
-                    .get(&driven.to_string_lossy().to_lowercase())
-                    .copied()
-            })
+            let key = choice.file.to_string_lossy().to_lowercase();
+            by_blueprint.get(&key).copied()
         })
         .collect();
     for (choice, entry) in choices.iter_mut().zip(&found) {

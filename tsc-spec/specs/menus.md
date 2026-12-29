@@ -139,7 +139,9 @@ group's consists (those with flag 8 at consist `+0x44`, a group name, and `+0x48
 - Type, from the consist's engine type: 0 gives 128 (steam), 2 gives 512 (electric), any other 256 (diesel).
 - Continent and Era come from the pack's metadata blueprints (`cMetadataBlueprint` files in `PreLoad`):
   the `BrowseFiltering` booleans of a `cBlueprintGroupMetaDataEntry`. The entry is found by the consist's
-  blueprint ID (provider, product, path), ignoring case.
+  blueprint ID (provider, product, path), ignoring case. That is the ID of the consist blueprint in `PreLoad`, not of a
+  vehicle. An entry's `BlueprintID` is a list, so one entry covers many consists (the AP Class 365's names 36); entries
+  that list only vehicles (AP Class 156, 170) describe no Quick Drive train.
 
 | Boolean | Bit | Boolean | Bit |
 |---|---|---|---|
@@ -325,7 +327,8 @@ DTL_IsEnabled, DTL_IsRegEnabled, DTL_IsLoggedIn, DTL_IsInitialised, DTL_Initiali
 | 12 | `kWin::ShowPostScenarioSubMenu` | 0x180E57100 | Debrief parameters. |
 | 12 | `kWin::ShowQuickDriveErrorSubMenu` | 0x180D7AAF0 | |
 | 12 | `kWin::ShowStoreSubMenu` | 0x180E56750 | |
-| Filter tags | `cQuickDriveLocoGroup` constructor | 0x180CE2A50 | Group `+0x18`. |
+| Filter tags | `cQuickDriveLocoGroupCollection::AddConsist` | 0x180CE2A50 | Looks the metadata up; group `+0x18`. |
+| Filter tags | `cRailVehicleDatabase::cGenerateDatabaseTask::AddBlueprintConsist`, `cMetadataDatabase::FindGroupMetadata` | 0x180BE3DE0, 0x180818DB0 | The consist record's ID at `+0x50`; the lookup. |
 | Filter tags | `cMetadataVisitor::getBrowseFilterTags`, `cMetadataDatabase::vf8` | 0x180819840, 0x180818DB0 | Booleans to bits; lookup by ID. |
 | Scenario lists | `eScenarioClasses` name table | 0x181621168 | Record class at `+0x40`, properties `+0x2B0`. |
 | Scenario lists | `ScaleformAPI::SearchScenarios`, `SearchTutorialScenarios` | 0x180E9E800, 0x180EB4960 | |

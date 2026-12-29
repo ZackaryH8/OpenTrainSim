@@ -22,8 +22,8 @@ const ERAS: u32 = 0x1C00;
 /// One entry of a metadata blueprint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupMetadata {
-    /// The vehicle the entry is about.
-    pub vehicle: BlueprintId,
+    /// The blueprints the entry is about: consists and vehicles.
+    pub blueprints: Vec<BlueprintId>,
     /// What the menu calls its group; empty to keep the train's own.
     pub group: String,
     /// Continent and era bits. An entry with no era has all three.
@@ -50,8 +50,12 @@ fn entry(entry: View) -> Option<GroupMetadata> {
     if filters & ERAS == 0 {
         filters |= ERAS;
     }
-    Some(GroupMetadata {
-        vehicle: BlueprintId::find(entry, "BlueprintID")?,
+    let blueprints: Vec<_> = entry
+        .objects("BlueprintID")
+        .filter_map(BlueprintId::read)
+        .collect();
+    (!blueprints.is_empty()).then(|| GroupMetadata {
+        blueprints,
         group: LocalisedText::read(entry, "GroupDisplayName")
             .any()
             .to_owned(),
@@ -78,6 +82,12 @@ mod tests {
 <Provider d:type="cDeltaString">A</Provider><Product d:type="cDeltaString">B</Product>
 </iBlueprintLibrary-cBlueprintSetID></BlueprintSetID>
 <BlueprintID d:type="cDeltaString">RailVehicles\x.xml</BlueprintID>
+</iBlueprintLibrary-cAbsoluteBlueprintID>
+<iBlueprintLibrary-cAbsoluteBlueprintID d:id="3">
+<BlueprintSetID><iBlueprintLibrary-cBlueprintSetID>
+<Provider d:type="cDeltaString">A</Provider><Product d:type="cDeltaString">B</Product>
+</iBlueprintLibrary-cBlueprintSetID></BlueprintSetID>
+<BlueprintID d:type="cDeltaString">PreLoad\y.xml</BlueprintID>
 </iBlueprintLibrary-cAbsoluteBlueprintID></BlueprintID>
 </cMetadataBlueprint-cBlueprintGroupMetaDataEntry>
 </MetaData></cMetadataBlueprint></Blueprint></cBlueprintLoader>"#
@@ -87,7 +97,8 @@ mod tests {
     fn filters(flags: &str) -> u32 {
         let found = read_group_metadata(blueprint(flags).as_bytes()).unwrap();
         assert_eq!(found[0].group, "Class 1");
-        assert_eq!(found[0].vehicle.product, "B");
+        assert_eq!(found[0].blueprints.len(), 2);
+        assert_eq!(found[0].blueprints[1].path, "PreLoad\\y.xml");
         found[0].filters
     }
 
