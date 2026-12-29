@@ -10,6 +10,12 @@ type Colour = [f32; 4];
 /// The full bar's width in layout units.
 const FULL: f32 = 860.0;
 
+/// The left edge of the power and brake levers in layout units.
+pub const POWER: f32 = 204.0;
+pub const BRAKE: f32 = 260.0;
+/// The top and the height of a lever's bar.
+pub const LEVER: [f32; 2] = [28.0, 44.0];
+
 const PANEL: Colour = [0.055, 0.063, 0.072, 0.88];
 const TRACK: Colour = [0.21, 0.23, 0.25, 1.0];
 const TEXT: Colour = [0.93, 0.94, 0.95, 1.0];
@@ -115,6 +121,29 @@ fn full_bar(size: (u32, u32), scale: f32) -> ([f32; 2], f32) {
     ([left, (height - 108.0 * scale).floor()], scale)
 }
 
+/// Where the bar is, as [`full_bar`], and how wide in layout units. `None` if it is off.
+pub fn bar(size: (u32, u32), scale: f32, mode: Mode) -> Option<([f32; 2], f32, f32)> {
+    const MINIMAL: f32 = 300.0;
+    match mode {
+        Mode::Off => None,
+        Mode::Full => {
+            let (at, scale) = full_bar(size, scale);
+            Some((at, scale, FULL))
+        }
+        Mode::Minimal => {
+            // A narrow window shrinks the bar rather than cutting it off.
+            let scale = scale.min(size.0 as f32 / (MINIMAL + 24.0));
+            let top = (size.1 as f32 - 108.0 * scale).floor();
+            Some(([12.0 * scale, top], scale, MINIMAL))
+        }
+    }
+}
+
+/// The button for a place of the reverser: forwards, neutral, backwards.
+pub fn direction(index: u8) -> [f32; 4] {
+    [322.0 + f32::from(index) * 30.0, 30.0, 27.0, 30.0]
+}
+
 /// The vehicle in front of which a click at `at` on the train of the full bar's track profile
 /// uncouples.
 pub fn cut_at(size: (u32, u32), scale: f32, situation: &Situation, at: [f32; 2]) -> Option<usize> {
@@ -178,16 +207,10 @@ pub fn draw(
     mode: Mode,
     situation: &Situation,
 ) {
-    let (width, height) = (size.0 as f32, size.1 as f32);
-    let full = mode == Mode::Full;
-    let wide = if full { FULL } else { 300.0 };
-    // A narrow window shrinks the bar rather than cutting it off.
-    let (at, scale) = if full {
-        full_bar(size, scale)
-    } else {
-        let scale = scale.min(width / (wide + 24.0));
-        ([12.0 * scale, (height - 108.0 * scale).floor()], scale)
+    let Some((at, scale, wide)) = bar(size, scale, mode) else {
+        return;
     };
+    let full = mode == Mode::Full;
     let mut pen = Pen { overlay, scale, at };
     pen.card([0.0, 0.0, wide, 96.0], PANEL);
 
@@ -224,8 +247,8 @@ pub fn draw(
         pen.card([left - 2.0, 4.0, wide + 4.0, 90.0], ACCENT);
         pen.card([left, 6.0, wide, 86.0], PANEL);
     }
-    lever(&mut pen, 204.0, "Power", reading.power);
-    lever(&mut pen, 260.0, "Brake", reading.brake);
+    lever(&mut pen, POWER, "Power", reading.power);
+    lever(&mut pen, BRAKE, "Brake", reading.brake);
 
     pen.text(322.0, 10.0, 12.0, DIM, "Reverser");
     let at = if reading.reverser > 0.0 {
@@ -235,10 +258,10 @@ pub fn draw(
     } else {
         1
     };
-    for (index, name) in ["F", "N", "R"].into_iter().enumerate() {
-        let x = 322.0 + index as f32 * 30.0;
+    for (index, name) in (0u8..).zip(["F", "N", "R"]) {
+        let button @ [x, ..] = direction(index);
         let chosen = index == at;
-        pen.card([x, 30.0, 27.0, 30.0], if chosen { ACCENT } else { TRACK });
+        pen.card(button, if chosen { ACCENT } else { TRACK });
         pen.middle(x + 13.5, 37.0, 15.0, if chosen { PANEL } else { DIM }, name);
     }
 
@@ -303,7 +326,7 @@ fn gradient(percent: f32) -> String {
 /// A lever as an upright bar, filled from zero towards where it stands.
 fn lever(pen: &mut Pen, x: f32, name: &str, lever: Option<Lever>) {
     pen.text(x, 10.0, 12.0, DIM, name);
-    let (top, tall) = (28.0, 44.0);
+    let [top, tall] = LEVER;
     pen.card([x + 8.0, top, 18.0, tall], TRACK);
     let Some(lever) = lever else {
         pen.middle(x + 17.0, 77.0, 13.0, DIM, "-");

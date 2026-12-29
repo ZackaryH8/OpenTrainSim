@@ -35,7 +35,7 @@ pub struct Lever {
 
 impl Lever {
     /// 0 at the minimum, 1 at the maximum.
-    fn fraction(self) -> f32 {
+    pub(crate) fn fraction(self) -> f32 {
         if self.max > self.min {
             ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
         } else {
@@ -240,6 +240,21 @@ const DIM: [f32; 4] = [0.7, 0.72, 0.76, 1.0];
 const DARK: [f32; 4] = [0.09, 0.11, 0.15, 1.0];
 const YELLOW: [f32; 4] = [0.95, 0.85, 0.15, 1.0];
 
+/// Where the HUD is in a window of `size` pixels: its left and top edge, and pixels per unit.
+/// `None` if it is off.
+pub fn place(size: (u32, u32), mode: Mode) -> Option<([f32; 2], f32)> {
+    let height = match mode {
+        Mode::Off => return None,
+        Mode::Minimal => 115.0,
+        Mode::Full => 199.0,
+    };
+    let scale = (size.1 as f32 / 1080.0)
+        .clamp(0.75, 2.0)
+        .min(size.0 as f32 / WIDTH);
+    let left = (size.0 as f32 - WIDTH * scale) / 2.0;
+    Some(([left, size.1 as f32 - height * scale], scale))
+}
+
 /// Draws in the HUD's units: 1024 across, from the top of the bar.
 struct Page<'a> {
     overlay: &'a mut Overlay,
@@ -332,19 +347,14 @@ impl Hud {
         view: Viewpoint,
         situation: &Situation,
     ) {
-        let height = match mode {
-            Mode::Off => return,
-            Mode::Minimal => 115.0,
-            Mode::Full => 199.0,
+        let Some(([left, top], scale)) = place(size, mode) else {
+            return;
         };
-        let scale = (size.1 as f32 / 1080.0)
-            .clamp(0.75, 2.0)
-            .min(size.0 as f32 / WIDTH);
         let mut page = Page {
             overlay,
             scale,
-            top: size.1 as f32 - height * scale,
-            left: (size.0 as f32 - WIDTH * scale) / 2.0,
+            top,
+            left,
         };
         if mode == Mode::Full {
             self.full(&mut page, view, situation);

@@ -323,3 +323,22 @@ fn a_target_beyond_the_range_ends_at_the_limit() {
     assert_eq!(set.value("A"), Some(1.0));
     assert!(!set.moving("A"));
 }
+
+#[test]
+fn a_lever_placed_is_there_at_once_and_is_told_of() {
+    let lever = Lever {
+        difficulty: Difficulty::StopGo,
+        speed: 0.1,
+        notches: Notches::None,
+        rest_in_notch: false,
+        auto_release: false,
+    };
+    let setting = Setting::new("Brake", 0.0, 1.0, 0.0).with_lever(lever);
+    let mut set = ControlSet::new(vec![setting]);
+    set.place("Brake", 0.7);
+    assert_eq!(set.value("Brake"), Some(0.7));
+    assert_eq!(set.propose(0.1), [("Brake".to_owned(), 0.7)]);
+    assert!(set.propose(0.1).is_empty());
+    set.place("Brake", 3.0);
+    assert_eq!(set.value("Brake"), Some(1.0));
+}

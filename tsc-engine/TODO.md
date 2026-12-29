@@ -8,7 +8,7 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 - **E47** Moving AI trains: they run, are heard and do coupling jobs; left are checks in the window. [notes](tasks/E47.md)
 - **E43** The game's own menus (`menu-ui/`): every screen. [notes](tasks/E43.md)
 - **E40** Sound: confirm by ear, then the unresearched parts. [notes](tasks/E40.md)
-- **E41** Driver's HUD: mouse clicks, next stop, per-traction layouts. [notes](tasks/E41.md)
+- **E41** Driver's HUD: try the mouse in the window, next stop, per-traction layouts. [notes](tasks/E41.md)
 - **E17** Scripts on vehicles, follow-ups: combined-lever brake side, mappers beyond Expert. [notes](tasks/E17.md)
 - **Try by hand** (needs the window): cab clicks, cameras, bogies on a curve, menu keys. [notes](tasks/by-hand.md)
 - **Backlog** Small leftovers from finished items. [notes](tasks/backlog.md)

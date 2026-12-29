@@ -182,6 +182,16 @@ impl ControlSet {
         }
     }
 
+    /// The player puts a control somewhere with the HUD's lever. It is there at once, and still
+    /// counts as moving there, so that the scripts hear of it (spec: controls.md, "The HUD").
+    pub fn place(&mut self, name: &str, value: f32) {
+        if let Some(c) = self.find_mut(name) {
+            c.value = c.setting.limit(value);
+            c.target = Some(c.value);
+            c.start = None;
+        }
+    }
+
     /// Puts every control where one of the game's own saves has it, by their order: the value, and
     /// where it is going if it is on its way.
     pub fn take_over(&mut self, saved: impl IntoIterator<Item = (f32, Option<f32>)>) {

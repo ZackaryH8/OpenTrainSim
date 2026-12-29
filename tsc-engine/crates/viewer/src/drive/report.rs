@@ -1,6 +1,7 @@
 //! What the driver and the debug views read from the train: status, readings and the log.
 
 use super::*;
+use crate::hud_mouse::HudLever;
 
 impl Drive {
     /// What the instruments show.
@@ -62,6 +63,8 @@ impl Drive {
                 max: controls.maximum(name)?,
             })
         };
+        let [power, reverser, brake] =
+            [HudLever::Power, HudLever::Reverser, HudLever::Brake].map(|of| self.hud_control(of));
         let scenario = self.scenario.borrow();
         let pointed_out = |name: Option<&str>| {
             let mut names = scenario.highlighted.keys();
@@ -70,10 +73,15 @@ impl Drive {
         Reading {
             speed: self.consist.speed(),
             acceleration: self.consist.acceleration(),
-            power: lever(self.power),
-            brake: lever(self.brake),
+            power: lever(power),
+            brake: lever(brake),
             reverser: levers.reverser,
-            pointed_out: [self.power, Some("Reverser"), self.brake].map(pointed_out),
+            pointed_out: [
+                [self.power, power],
+                [Some("Reverser"), reverser],
+                [self.brake, brake],
+            ]
+            .map(|names| names.into_iter().any(pointed_out)),
             pipe_bar: self.consist.pipe_bar(self.driver),
             cylinder_bar: self.consist.cylinder_bar(self.driver),
             rpm: controls.value("RPM"),

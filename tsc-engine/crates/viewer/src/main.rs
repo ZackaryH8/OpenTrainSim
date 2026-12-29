@@ -14,6 +14,7 @@ mod drive;
 mod fleet;
 mod frontend;
 mod hud;
+mod hud_mouse;
 mod lamps;
 mod loader;
 mod marshalling;

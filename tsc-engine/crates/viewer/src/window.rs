@@ -29,6 +29,7 @@ use crate::ui::settings::Settings;
 use crate::ui::{From, Request, Screen, Start, Ui};
 
 mod couplings;
+mod hud;
 mod lock;
 mod map;
 mod task_list;
@@ -86,6 +87,8 @@ struct View {
     rig: Rig,
     keys: HashSet<KeyCode>,
     looking: bool,
+    /// What the mouse holds of the HUD.
+    hud_held: Option<hud::Held>,
     /// Where the pointer is in the window, pixels from the top left.
     pointer: [f64; 2],
     /// What the pointer is over in the cab.
@@ -190,6 +193,10 @@ impl ApplicationHandler for App<'_> {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                // Wherever it comes up, also over the map or a menu.
+                if button == MouseButton::Left && state == ElementState::Released {
+                    view.release_hud();
+                }
                 if view.ui.screen == Screen::Closed && view.map_open() {
                     let pressed = state == ElementState::Pressed;
                     let message = pressed && view.click_message(button);
@@ -264,6 +271,7 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::Focused(false) => {
                 view.drop_keys();
                 view.looking = false;
+                view.release_hud();
                 view.release_cab();
             }
             WindowEvent::RedrawRequested => {
@@ -417,6 +425,7 @@ impl View {
             rig,
             keys: HashSet::new(),
             looking: false,
+            hud_held: None,
             title_wait: 0.0,
             last_frame: Instant::now(),
             time: args.time,
@@ -433,6 +442,7 @@ impl View {
     fn open_ui(&mut self, screen: Screen) {
         self.drop_keys();
         self.looking = false;
+        self.release_hud();
         self.release_cab();
         self.tooltip = None;
         self.cursors.show(&self.window, Shape::Arrow);
@@ -597,7 +607,7 @@ impl View {
         if button == MouseButton::Left {
             if !pressed {
                 self.release_cab();
-            } else if self.click_coupling() {
+            } else if (!self.looking && self.press_hud()) || self.click_coupling() {
                 return;
             } else if !self.looking && self.works_cab() {
                 let (at, aspect) = self.pointer_at();
@@ -629,6 +639,14 @@ impl View {
     /// The pointer has moved: drags what is held, or says what it is over.
     fn point(&mut self) {
         if self.looking {
+            return;
+        }
+        let cab_held = self
+            .content
+            .drive_mut()
+            .is_some_and(|drive| drive.cab_grabbed());
+        // The task list lies over the HUD.
+        if !cab_held && (self.hud_held.is_some() || !self.on_tasks()) && self.point_hud() {
             return;
         }
         if !self.works_cab() {

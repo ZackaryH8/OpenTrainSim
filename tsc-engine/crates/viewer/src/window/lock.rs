@@ -13,6 +13,7 @@ impl View {
             self.looking = false;
         }
         if locked {
+            self.release_hud();
             self.release_cab();
         }
         locked

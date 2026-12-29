@@ -45,6 +45,7 @@ mod doors;
 mod gauges;
 pub mod headlights;
 mod hearing;
+mod hud_input;
 mod input;
 mod report;
 mod saving;
