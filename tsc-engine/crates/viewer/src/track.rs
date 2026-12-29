@@ -12,7 +12,7 @@ use world::{
     Ribbon, TILE_SIZE, TrackGraph, WireKind, height_at, path_points, path_points_of, point_at,
 };
 
-use crate::points::{Blade, Closes, Points};
+use crate::points::{Blade, Closes, Points, Throw};
 use crate::scenery::{JunctionKit, Loader, Object, Section};
 use crate::timbers;
 use crate::wires::{self, Wire};
@@ -46,6 +46,8 @@ pub struct Junctions {
     pub halves: HashMap<Guid, f32>,
     /// The points and exit of each exit of each switch, by the numbers [`world::Blade`] has.
     pub switches: Vec<(Points, Vec<(Guid, End)>)>,
+    /// The points each lever's scenery object stands for.
+    pub levers: HashMap<Guid, (Points, Throw)>,
 }
 
 /// A blade still to be put on the GPU.

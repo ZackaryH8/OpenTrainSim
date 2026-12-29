@@ -1,6 +1,7 @@
 //! The ground, scenery and track of a tile, read from the library on a worker thread.
 
 use super::*;
+use crate::points::Throw;
 
 impl Source {
     /// The height of the ground.
@@ -56,7 +57,7 @@ impl Source {
     pub(super) fn scenery(
         &self,
         tile: Tile,
-    ) -> (Vec<Object>, Vec<Blade>, Vec<SceneSound>, Vec<lamps::Placed>) {
+    ) -> (Vec<Object>, Moved, Vec<SceneSound>, Vec<lamps::Placed>) {
         let placed = self.route.scenery(tile);
         let placed = placed
             .inspect_err(|error| eprintln!("{error}"))
@@ -81,8 +82,16 @@ impl Source {
             lights.extend(self.lamps.placed(entity));
         }
         let (track, blades) = self.track(tile);
+        let (graph, junctions) = self.junctions();
+        let levers = objects
+            .iter()
+            .filter_map(|object| {
+                let &(points, throw) = junctions.levers.get(&object.id)?;
+                Some(Lever::new(object.id, points, throw, graph))
+            })
+            .collect();
         objects.extend(track);
-        (objects, blades, sounds, lights)
+        (objects, (blades, levers), sounds, lights)
     }
 
     /// Has the scenery of a scenario stand on the route, in place of the last one's. Returns the
@@ -100,9 +109,9 @@ impl Source {
         old.into_keys().chain(added.keys().copied()).collect()
     }
 
-    /// The track, roads and lofts whose curves are in the tile.
-    pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>) {
-        let (ribbons, graph, motors) = self.ribbons.get_or_init(|| {
+    /// The track of the whole route, read once.
+    fn ribbons(&self) -> &(HashMap<Guid, Ribbon>, TrackGraph, Vec<Motor>) {
+        self.ribbons.get_or_init(|| {
             let network = self.route.track();
             let network = network
                 .inspect_err(|error| eprintln!("{error}"))
@@ -116,10 +125,21 @@ impl Source {
                 .collect();
             let ribbons = network.ribbons.into_iter().map(|r| (r.id, r)).collect();
             (ribbons, graph, motors)
-        });
-        let junctions = self
+        })
+    }
+
+    fn junctions(&self) -> (&TrackGraph, &Junctions) {
+        let (ribbons, graph, motors) = self.ribbons();
+        let found = self
             .junctions
             .get_or_init(|| self.find_junctions(ribbons, graph, motors));
+        (graph, found)
+    }
+
+    /// The track, roads and lofts whose curves are in the tile.
+    pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>) {
+        let (graph, junctions) = self.junctions();
+        let (ribbons, ..) = self.ribbons();
         let curves = self.route.track_curves(tile);
         let curves = curves
             .inspect_err(|error| eprintln!("{error}"))
@@ -200,6 +220,7 @@ impl Source {
         let network = self.route.track().ok();
         let mut points: Vec<_> = graph.points().collect();
         points.sort_by_key(|&(_, (ribbon, end), _)| (ribbon, end == End::Finish));
+        let mut levers = HashMap::new();
         let (switches, found): (Vec<_>, Vec<_>) = points
             .into_iter()
             .filter_map(|(junction, toe, exits)| {
@@ -233,6 +254,14 @@ impl Source {
                         .as_ref()
                         .and_then(|network| network.junctions.get(junction))
                         .is_some_and(|found| found.kind == "cTurnoutPattern");
+                let thrown = network.as_ref().and_then(|network| {
+                    let found = network.junctions.get(junction)?;
+                    Some((Throw::of(&found.kind)?, &found.entities))
+                });
+                if let Some((throw, entities)) = thrown {
+                    let points = Points { toe, seconds };
+                    levers.extend(entities.iter().map(|e| (e.id, (points, throw))));
+                }
                 (ways.len() > 1)
                     .then_some((Switch { exits, turnout }, (Points { toe, seconds }, ways)))
             })
@@ -392,6 +421,7 @@ impl Source {
             overlaps,
             halves,
             switches: found,
+            levers,
         }
     }
 

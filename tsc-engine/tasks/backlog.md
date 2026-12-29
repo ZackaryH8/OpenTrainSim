@@ -1,7 +1,7 @@
 # Backlog
 
-- Junctions: traverser / turntable / road pattern entry lists not decoded; scenario `JunctionSave` not applied (match node by
-  position); no Lua / dispatcher `setState` caller; no run over a real junction on route `00000001…`
+- Junctions: traverser / turntable / road pattern entry lists not decoded;
+  no run over a real junction on route `00000001…`
 - Junction rails 1:1: turnouts, crossings, 3-ways and slips lay the original's pieces and blades. Blades,
   3-ways and slips not compared with a picture from the running game (double slip 261 is just north of the Oxford start; see
   `tsc-spec/tools/drive/README.md`). Rails look blue in the

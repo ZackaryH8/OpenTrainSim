@@ -11,8 +11,8 @@ pub struct ObjectBlueprint {
     /// The model, relative to `Assets`, with `\` between folders and no ending. There may be a
     /// number in brackets before the file name that is not part of it.
     pub geometry: Option<String>,
-    /// The animation the object plays all the time (the first of its `AnimSet`), relative to
-    /// `Assets` with no ending.
+    /// The animation the object plays all the time (the first of a `cAnimSceneryRender`'s
+    /// `AnimSet`), relative to `Assets` with no ending.
     pub animation: Option<String>,
     /// The `AnimSet` entries that scripts move by name: (`AnimationID`, the animation's path).
     pub named_animations: Vec<(String, String)>,
@@ -191,18 +191,25 @@ impl ObjectBlueprint {
                 .find_map(|part| part.find_text("GeometryID"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned);
-            let mut animations = parts()
+            let animations = parts()
                 .flat_map(|part| part.objects("AnimSet"))
                 .filter_map(|auto| auto.find_text("AnimationName"));
             let clock = match object.class() {
-                "cAnalogClockBlueprint" => Some(Clock::Analog(
-                    animations.by_ref().map(str::to_owned).collect(),
-                )),
+                "cAnalogClockBlueprint" => {
+                    Some(Clock::Analog(animations.map(str::to_owned).collect()))
+                }
                 "cDigitalClockBlueprint" => Some(Clock::Digital),
                 _ => None,
             };
             // A clock's animations are set from the time, not played.
-            let animation = animations.find(|name| !name.is_empty()).map(str::to_owned);
+            // Only a `cAnimSceneryRender` plays by itself (IDA: `cAutoAnimation`). The others
+            // are moved by scripts, or by the points for a junction lever.
+            let animation = parts()
+                .filter(|part| part.class() == "cAnimSceneryRenderBlueprint")
+                .flat_map(|part| part.objects("AnimSet"))
+                .filter_map(|auto| auto.find_text("AnimationName"))
+                .find(|name| !name.is_empty() && clock.is_none())
+                .map(str::to_owned);
             let internal_view =
                 parts().any(|part| part.find_text("ViewType") == Some("InternalView"));
             let pickable = !parts().any(|part| part.find_text("Pickable") == Some("eFalse"));

@@ -1,6 +1,7 @@
 //! Reading a blueprint's parts, models, animations and textures, each once and kept.
 
 use super::*;
+use crate::points::LEVER_ANIMATION;
 use crate::wires;
 
 impl Loader {
@@ -64,6 +65,12 @@ impl Loader {
             .animation
             .as_deref()
             .and_then(|name| self.animation(name));
+        // The last of that name, where there are two (IDA: each replaces the one before).
+        let lever = blueprint
+            .named_animations
+            .iter()
+            .rfind(|(id, _)| id == LEVER_ANIMATION)
+            .and_then(|(_, name)| self.animation(name));
         let mut parts: Vec<_> = own
             .map(|(model, surfaces)| Part {
                 model,
@@ -71,6 +78,7 @@ impl Loader {
                 pickable: blueprint.pickable,
                 to_object: Mat4::IDENTITY,
                 animation,
+                lever,
                 clock,
                 text: own_text.clone(),
                 slots: Arc::default(),
@@ -91,6 +99,7 @@ impl Loader {
                 pickable: part.pickable,
                 to_object: to_parent * part.to_object,
                 animation: part.animation.clone(),
+                lever: part.lever.clone(),
                 clock: part.clock.clone(),
                 text: part.text.clone(),
                 slots: [slot].iter().chain(&*part.slots).copied().collect(),

@@ -43,6 +43,8 @@ pub struct Part {
     to_object: Mat4,
     /// What it plays all the time.
     animation: Option<Arc<Animation>>,
+    /// What the points move, if the object is a junction's lever.
+    lever: Option<Arc<Animation>>,
     /// Set if the model shows the time.
     clock: Option<Face>,
     /// Set if a script may write text on it: the model and the blueprint that names its characters.
@@ -197,7 +199,7 @@ pub struct Object {
     parts: Parts,
     place: Placement,
     /// Which placed object it is; null where the route does not say.
-    id: Guid,
+    pub id: Guid,
 }
 
 impl Object {
@@ -300,7 +302,9 @@ pub struct Crowd {
     second: Option<u32>,
     /// The copies that scripts may dress, by the object: their model, placement and part.
     known: HashMap<Guid, Vec<(usize, usize, Slots)>>,
-    /// Where the nodes of the copies that were dressed are, by model and placement.
+    /// The copies of junction levers, by the object: their model, placement and animation.
+    levers: HashMap<Guid, Vec<(usize, usize, Arc<Animation>)>>,
+    /// Where the nodes of the copies that were dressed or thrown are, by model and placement.
     dressed: HashMap<(usize, usize), NodePose>,
     /// The models that scripts write text on, by their index in `models`: each is one object's own.
     texted: HashMap<usize, TextModel>,

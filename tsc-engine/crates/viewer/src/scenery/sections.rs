@@ -100,6 +100,7 @@ impl Loader {
             clock: None,
             text: None,
             slots: Arc::default(),
+            lever: None,
             mount: None,
         };
         Some(Object {

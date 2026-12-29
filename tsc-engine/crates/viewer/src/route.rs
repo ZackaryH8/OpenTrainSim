@@ -39,7 +39,7 @@ use crate::hud;
 use crate::lamps;
 use crate::loader::{Result, Text, open_model};
 use crate::place;
-use crate::points::{Blade, Points};
+use crate::points::{Blade, Lever, Points};
 use crate::popup::{Next, Popups, Words};
 use crate::route_map::Chart;
 use crate::scenery::{Crowd, Loader, Object, SceneSound, without_copies};
@@ -86,6 +86,9 @@ use stock::Stock;
 
 type Tile = [i32; 2];
 
+/// What moves with the points in one tile.
+type Moved = (Vec<Blade>, Vec<Lever>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Job {
     Ground(Tile),
@@ -94,7 +97,7 @@ enum Job {
 
 enum Done {
     Ground(Option<GroundTileData>),
-    Scenery(Vec<Object>, Vec<Blade>, Vec<SceneSound>, Vec<lamps::Placed>),
+    Scenery(Vec<Object>, Moved, Vec<SceneSound>, Vec<lamps::Placed>),
 }
 
 /// The scenario started: what a train of it needs.
@@ -189,6 +192,8 @@ pub struct RouteView {
     lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
     /// The switch blades of the tiles in `scenery_tiles`.
     blades: HashMap<Tile, Vec<Blade>>,
+    /// The junction levers in those tiles.
+    levers: HashMap<Tile, Vec<Lever>>,
     /// All of `scenery_tiles`.
     crowd: Crowd,
     /// Seconds the route has run.
@@ -596,8 +601,8 @@ impl RouteView {
             Workers::new(move |job| match job {
                 Job::Ground(tile) => Done::Ground(source.ground(tile)),
                 Job::Scenery(tile) => {
-                    let (objects, blades, sounds, lamps) = source.scenery(tile);
-                    Done::Scenery(objects, blades, sounds, lamps)
+                    let (objects, moved, sounds, lamps) = source.scenery(tile);
+                    Done::Scenery(objects, moved, sounds, lamps)
                 }
             })
         };
@@ -609,6 +614,7 @@ impl RouteView {
             scenery_tiles: HashMap::new(),
             lamp_tiles: HashMap::new(),
             blades: HashMap::new(),
+            levers: HashMap::new(),
             crowd: Crowd::default(),
             clock: 0.0,
             workers,
@@ -886,6 +892,11 @@ impl RouteView {
             for blade in self.blades.values_mut().flatten() {
                 blade.advance(&train.graph, seconds as f32);
             }
+            for lever in self.levers.values_mut().flatten() {
+                if lever.advance(&train.graph, seconds as f32) {
+                    self.crowd.throw(lever.object, lever.ratio());
+                }
+            }
         }
         self.run_scenario(seconds);
         self.guide(seconds);
@@ -1038,7 +1049,7 @@ impl RouteView {
                     let uploaded = data.map(|data| self.ground.tile(renderer, tile, &data));
                     self.ground_tiles.insert(tile, uploaded);
                 }
-                Done::Scenery(objects, mut blades, sounds, lamps) => {
+                Done::Scenery(objects, (mut blades, mut levers), sounds, lamps) => {
                     self.lamp_tiles.insert(tile, lamps);
                     self.place_sounds(tile, &sounds);
                     for blade in &mut blades {
@@ -1048,7 +1059,11 @@ impl RouteView {
                             blade.snap(&train.graph);
                         }
                     }
+                    if let Some(train) = &self.train {
+                        levers.iter_mut().for_each(|lever| lever.snap(&train.graph));
+                    }
                     self.blades.insert(tile, blades);
+                    self.levers.insert(tile, levers);
                     self.scenery_tiles.insert(tile, objects);
                     scenery_changed = true;
                 }
@@ -1062,6 +1077,9 @@ impl RouteView {
                 self.clock as f32,
                 signals.as_ref().map_or(&none, |signals| signals.objects()),
             );
+            for lever in self.levers.values().flatten() {
+                self.crowd.throw(lever.object, lever.ratio());
+            }
             if let Some(signals) = signals {
                 signals.dress_all(&mut self.crowd, &self.source.loader);
             }
@@ -1083,6 +1101,7 @@ impl RouteView {
         self.scenery_tiles.retain(|&tile, _| near(tile, 2.0));
         self.lamp_tiles.retain(|&tile, _| near(tile, 2.0));
         self.blades.retain(|&tile, _| near(tile, 2.0));
+        self.levers.retain(|&tile, _| near(tile, 2.0));
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
             drive.keep_sound_tiles(|tile| near(tile, 2.0));
         }

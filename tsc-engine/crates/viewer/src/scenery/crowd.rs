@@ -19,6 +19,7 @@ impl Crowd {
         let mut clocks = Vec::new();
         let mut surfaces = Vec::new();
         let mut texted = HashMap::new();
+        let mut levers: HashMap<Guid, Vec<_>> = HashMap::new();
         for Object { parts, place, id } in objects {
             for part in parts.iter() {
                 let mut add = |models: &mut Vec<(Arc<GpuModel>, Vec<Placement>)>| {
@@ -56,6 +57,10 @@ impl Crowd {
                     let copy = (at, models[at].1.len(), part.slots.clone());
                     known.entry(*id).or_default().push(copy);
                 }
+                if let Some(animation) = &part.lever {
+                    let copy = (at, models[at].1.len(), animation.clone());
+                    levers.entry(*id).or_default().push(copy);
+                }
                 models[at].1.push(placement);
                 moving[at].push(part.animation.as_ref().map(|animation| Moving {
                     animation: animation.clone(),
@@ -71,10 +76,22 @@ impl Crowd {
             clocks,
             known,
             texted,
+            levers,
             ..Self::default()
         };
         crowd.advance(0.0);
         crowd
+    }
+
+    /// Puts the lever `object` this far through its animation, 0 to 1.
+    pub fn throw(&mut self, object: Guid, ratio: f32) {
+        for (at, placement, animation) in self.levers.get(&object).into_iter().flatten() {
+            let model = &self.models[*at].0;
+            let mut pose = model.rest_pose();
+            apply(model, &mut pose, animation, ratio * animation.duration);
+            model.solve(&mut pose);
+            self.dressed.insert((*at, *placement), pose);
+        }
     }
 
     /// The objects here that scripts may dress.
