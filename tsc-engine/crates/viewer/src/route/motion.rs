@@ -99,11 +99,23 @@ impl Train {
         self.graph.next_points(self.end(behind).0, reach).is_some()
     }
 
-    pub(super) fn throw_points(&mut self, behind: bool) -> Option<String> {
-        /// How far to look for points, metres.
-        const REACH: f32 = 2000.0;
+    /// The player's key for the points on that side. Outside free roam only those worked by
+    /// hand are looked for, and another driver may have them (`cScenarioManager` slot 59).
+    /// Points not worked by hand stay while a train is on them (`cTrackPattern::isLocked`).
+    pub(super) fn throw_points(&mut self, behind: bool, roams: bool) -> Option<String> {
         let (place, towards_front) = self.end(behind);
-        let (junction, before) = self.graph.next_points(place, REACH)?;
+        let take = |junction| roams || self.graph.is_manual(junction);
+        let (junction, before) = self.graph.next_points_where(place, f32::MAX, take)?;
+        if !roams && self.traffic.dispatcher.holds(junction) {
+            return Some("points locked by another train".to_owned());
+        }
+        if !self.graph.is_manual(junction) {
+            let stocks = std::iter::once(&self.stock).chain(&self.others);
+            let mut under = stocks.flat_map(|stock| stock.spans(self.rails()));
+            if under.any(|stretch| self.graph.is_on_points(junction, stretch)) {
+                return None;
+            }
+        }
         let state = self.graph.throw(junction)?;
         if let Some(signals) = &mut self.signals {
             signals.set_points(junction, state);

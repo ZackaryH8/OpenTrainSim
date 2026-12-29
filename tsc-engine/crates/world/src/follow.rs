@@ -1,6 +1,6 @@
 //! Moving along the track (spec: `track.md`, "Behaviour (follower)").
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{Cant, Curve, End, Guid, JunctionSave, Network, SavedState, point_at};
 
@@ -15,6 +15,8 @@ pub struct TrackGraph {
     states: Vec<u8>,
     /// Per junction, how many states it has. 0 for kinds that are not decoded.
     state_counts: Vec<u8>,
+    /// Per junction, whether its points are worked by hand (`Manual`).
+    manual: Vec<bool>,
     /// Per junction of a turnout or three-way, the ribbon each state leads to from the toe.
     branches: Vec<Vec<Guid>>,
     /// The ribbons trains are only routed one way over: whether that is towards the finish.
@@ -161,6 +163,7 @@ impl TrackGraph {
             branching,
             states,
             state_counts,
+            manual: network.junctions.iter().map(|j| j.manual).collect(),
             branches,
             cants: HashMap::new(),
         }
@@ -359,6 +362,18 @@ impl TrackGraph {
     /// The first points met going on from `from` within `distance` metres, from either side: the
     /// junction, and the ribbon reached just before them.
     pub fn next_points(&self, from: TrackFollower, distance: f32) -> Option<(usize, Guid)> {
+        self.next_points_where(from, distance, |_| true)
+    }
+
+    /// `next_points`, going on past the junctions `take` does not accept.
+    pub fn next_points_where(
+        &self,
+        from: TrackFollower,
+        distance: f32,
+        take: impl Fn(usize) -> bool,
+    ) -> Option<(usize, Guid)> {
+        // A loop with nothing to take on it must end.
+        let mut met = HashSet::new();
         let mut ribbon = from.ribbon;
         let mut end = if from.forward {
             End::Finish
@@ -369,9 +384,11 @@ impl TrackGraph {
             End::Finish => self.length(ribbon)? - from.at,
             End::Start => from.at,
         };
-        while gone <= distance {
+        while gone <= distance && met.insert((ribbon, end)) {
             // Facing them.
-            if let Some(Join::Points { junction, .. }) = self.joins.get(&(ribbon, end)) {
+            if let Some(Join::Points { junction, .. }) = self.joins.get(&(ribbon, end))
+                && take(*junction)
+            {
                 return Some((*junction, ribbon));
             }
             let (next, entered) = self.next(ribbon, end).or_else(|| {
@@ -383,6 +400,7 @@ impl TrackGraph {
             })?;
             if let Some(Join::Points { junction, exits }) = self.joins.get(&(next, entered))
                 && exits.contains(&(ribbon, end))
+                && take(*junction)
             {
                 return Some((*junction, ribbon));
             }
@@ -394,6 +412,28 @@ impl TrackGraph {
             gone += self.length(ribbon)?.max(0.01);
         }
         None
+    }
+
+    /// Whether the points of a junction are worked by hand.
+    pub fn is_manual(&self, junction: usize) -> bool {
+        self.manual.get(junction) == Some(&true)
+    }
+
+    /// Whether a stretch of track reaches into the points of a junction: to the end of a ribbon
+    /// that joins there.
+    pub fn is_on_points(&self, junction: usize, stretch: (Guid, f32, f32)) -> bool {
+        let (ribbon, from, to) = stretch;
+        let Some(length) = self.length(ribbon) else {
+            return false;
+        };
+        let touches = |end| {
+            let reaches = match end {
+                End::Start => from <= 0.0,
+                End::Finish => to >= length,
+            };
+            reaches && self.branching.get(&(ribbon, end)) == Some(&junction)
+        };
+        touches(End::Start) || touches(End::Finish)
     }
 
     /// Moves the points of a junction on to their next state. Returns it.
@@ -860,6 +900,14 @@ mod tests {
         assert_eq!(front, at(3, 5.0, true));
 
         assert!(!at(1, 1.0, true).stand_train(&graph, 0.0, 156.0));
+    }
+
+    #[test]
+    fn points_passed_over_are_walked_through() {
+        let graph = three_way("0");
+        let from = at(1, 1.0, true);
+        assert!(graph.next_points(from, f32::MAX).is_some());
+        assert_eq!(graph.next_points_where(from, f32::MAX, |_| false), None);
     }
 
     #[test]

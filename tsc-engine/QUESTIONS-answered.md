@@ -87,3 +87,4 @@ Kept because code cites the IDs.
 | Q125 | where do the HUD button's clicks put the lights? | At 0, 1, 2 in turn, not spread over the range (controls.md). |
 | Q100 | does `eSpawnPointOffsetMiddle` put the middle of the train on the spawn point? | Yes. The train is also moved 5 m clear of a track end it would cross (consist.md). |
 | Q118 | at which end of a marker does an AI train stop, with which part of it, and what does one do whose last target is to be passed at speed? | The front, at the far end. It gets there at that speed, unbraked, and is moved no further (ai-traffic.md rules 5 and 21). |
+| Q81 | does the game refuse G / Shift+G for some points? | In a scenario only hand-worked points are found, and those another driver holds are refused; points not worked by hand are locked while a train is on them; no distance limit (track.md "Player's keys"). |

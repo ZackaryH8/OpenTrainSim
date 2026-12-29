@@ -201,6 +201,20 @@ virtual call, slot 15). `oxfo_padd` rules give 1 for both. The `TransitionTime` 
 is 0 in every shipped route.
 
 **Player's keys.** `Drive Mode.xml` binds G to `SwitchJunctionAhead` and Shift+G to `SwitchJunctionBehind`.
+The walk starts at that end of the player's train and follows the points as they are set, with no distance limit.
+
+* In free roam (scenario class 0) the first points found are thrown. In any other class only hand-worked (`Manual`) points
+  count; the others are walked past.
+* In any other class than free roam, points another driver holds are refused with the message
+  `RS_TXT_JUNCTION_LOCKED_MSG_BY_TRAIN` and that driver's name.
+* A pattern's state does not change while it is locked (`cTrackPattern::isLocked`: a consist is on it). Hand-worked
+  turnouts and three-ways are never locked, even with a train on them.
+
+| Function | Address | What is there |
+|---|---|---|
+| (screen's key handler) `kWin::cScreenDrive::vf3_o328`; the walk | 0x180D930D0; 0x180D8BC00 | class test, which points |
+| `cScenarioManager` slot 59 | 0x180C9AE00 | refusal and message |
+| `cTrackPattern::isLocked`; `cTurnoutPattern::isLocked`, `c3WayPattern::isLocked` | 0x180B49720; 0x180AF6400, 0x180AFA940 | |
 
 **Three-way** (`c3WayPattern`): connections 0 = toe, 1, 2, 3 = the three exits. State 0, 1, 2 → exit 1, 2, 3 from the toe. Entering from exit n goes
 on to the toe (flag 0) or only if the state is n-1 (flag 1).

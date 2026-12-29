@@ -851,7 +851,8 @@ impl RouteView {
     /// Throws the next points ahead of the driven train, or behind it, as the driver sees it.
     /// Returns what to tell the player, if anything was done.
     pub fn throw_points(&mut self, behind: bool) -> Option<String> {
-        self.train.as_mut()?.throw_points(behind)
+        let roams = self.scenario.as_ref().is_none_or(|of| of.free_roam);
+        self.train.as_mut()?.throw_points(behind, roams)
     }
 
     /// The height of the ground.
