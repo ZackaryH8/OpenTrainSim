@@ -542,6 +542,7 @@ fn wheels_follow_distance() {
     let update = animator.step(
         0.1,
         std::f32::consts::PI as f64 * f64::from(radius),
+        false,
         LEVEL,
         &mut object,
     );
