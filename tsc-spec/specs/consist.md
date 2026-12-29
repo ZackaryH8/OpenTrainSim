@@ -36,7 +36,10 @@ network, because the engine has to choose between one follower per vehicle, per 
    from the spawn point (the property `cSpawnPointProperty`). The spawn component's `SpawnPointOffset` (`Network::eSpawnPointOffset`,
    table at 0x18167B548: `eSpawnPointOffsetBack` 0, `...Front` 1, `...Middle` 2) says which part of the train stands on the point. Back:
    the rear, so the train runs ahead of it the way the point faces (King's Lynn's terminus spawn is 6 m from the buffers, facing out). Front:
-   the front. Middle: assumed the middle (Q100); not read in `placeConsistAtSpawn`.
+   the front. Middle: half the length on each side. So the front is put 0 (Front), half (Middle) or all (Back) of the
+   train's length ahead of the point. Then, if the track ends ahead of that, the front is moved back to 5 m short of the
+   end; else if the track ends within the train behind it, it is moved forward until the rear is 5 m from that end. If
+   the train does not then fit, nothing is spawned.
 7. **Vehicle numbers** come from the `Name` fields in the vehicle's `NumberingList` CSV. The CSV container keeps a usage count per entry. A rail vehicle finds the smallest count, chooses randomly among entries tied at that count, assigns that entry's name as its RV number, then increments its count. This balances use across the list while randomizing which number is used next. An empty list has no number to assign.
 8. **Consist and fragment blueprints** (IDA, Q23). A blueprint entry is 32 bytes: three name strings (blueprint ID: provider, product, name) and a `Flipped` flag at +24. Adding a blueprint (`cConsist::AddFragmentOrConsistBlueprint`, 0x180c3acc0, from `cConsist::AddBlueprintInstance`, 0x180c3b840) works on a flip value `f = parent flip XOR the entry's own Flipped`. A vehicle gets `SetFlipped(f)`. A fragment or nested consist blueprint with `f` set is walked from its **last entry to its first**, each child getting parent flip 1; with `f` clear it is walked first to last with parent flip 0. So a flipped fragment is the same cars turned end for end: the order reverses and each car's own flag toggles. Nested fragments compose by XOR. A blueprint that already appears in the stack is refused (cycle check, `bpStack`).
 
@@ -338,7 +341,8 @@ Readers differ in which speed they take.
 | 3 | `cConsistFollower::Move` | 0x180B47240 | Slot 39. |
 | 4 | `cConsist::forceJunctionStates` | 0x180C31D60 | |
 | 5 | `cConsist::UpdateCollisionFollowers` | 0x180C2E780 | |
-| 6 | `cScenarioManager::placeConsistAtSpawn` | 0x180CA5A00 | |
+| 6 | `cScenarioManager::placeConsistAtSpawn` | 0x180CA5A00 | offset read at 0x180CA63E0; 0.5 at 0x18120F8A4, 5 m at 0x18120E390 |
+| 6 | `cConsist::AddToTrack` | 0x180C1D8C0 | takes the movement from the point to the front |
 | 7 | `cRailVehicle::vf7_o8` | 0x180C058D0 | Loads/caches the NumberingList CSV container, chooses a random least-used row, assigns its `Name`, and increments that row's use count. |
 
 | 11 | `cConsist::MoveAlongTrack` / `cRailVehicle::MoveFollowers` / `cBogey::MoveFollowers` | 0x180C1DB80 / 0x180C07BF0 / 0x180C4F860 | Same distance for all. |

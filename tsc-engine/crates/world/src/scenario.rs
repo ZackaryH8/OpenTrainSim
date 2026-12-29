@@ -349,7 +349,6 @@ impl SpawnPoint {
     pub fn front_ahead(&self, length: f32) -> f32 {
         match self.offset.strip_prefix("eSpawnPointOffset") {
             Some("Back") => length,
-            // ASSUMPTION(Q100): the middle of the train stands on the point.
             Some("Middle") => length / 2.0,
             _ => 0.0,
         }

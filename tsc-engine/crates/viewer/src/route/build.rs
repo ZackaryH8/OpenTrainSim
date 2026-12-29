@@ -208,7 +208,9 @@ impl Train {
                     forward: spawn.direction != Direction::Backwards,
                 };
                 // The offset names the part of the train that stands on the spawn point.
-                follower.advance(&graph, spawn.front_ahead(behind));
+                if !follower.stand_train(&graph, spawn.front_ahead(behind), behind) {
+                    return Err("the train does not fit on the track at the spawn point".into());
+                }
                 let trail = graph.way_behind(follower, spawn.ribbon, behind + 100.0);
                 (follower, trail)
             }

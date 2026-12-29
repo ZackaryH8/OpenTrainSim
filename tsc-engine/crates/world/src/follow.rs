@@ -536,11 +536,38 @@ impl TrackFollower {
         left.abs()
     }
 
+    /// Moves a follower on a spawn point to the front of a train `length` metres long that is
+    /// wanted `ahead` metres further on. Where the track ends within the train, it is moved along
+    /// so that end is `SPAWN_CLEARANCE` from the end of the track. False if it then does not
+    /// fit (`cScenarioManager::placeConsistAtSpawn`).
+    pub fn stand_train(&mut self, graph: &TrackGraph, ahead: f32, length: f32) -> bool {
+        let short = self.advance(graph, ahead);
+        let mut probe = *self;
+        if short > 0.0 {
+            // From the end of the track ahead.
+            self.advance(graph, -SPAWN_CLEARANCE);
+            return probe.advance(graph, -(length + SPAWN_CLEARANCE)) <= 0.0;
+        }
+        let behind = probe.advance(graph, -length);
+        if behind <= 0.0 {
+            return true;
+        }
+        // `probe` is at the end of the track behind, and may face the other way round a node.
+        let mut front = *self;
+        front.advance(graph, behind + SPAWN_CLEARANCE);
+        let fits = probe.advance(graph, length + SPAWN_CLEARANCE) <= 0.0;
+        *self = front;
+        fits
+    }
+
     /// The direction of travel reversed.
     pub fn turn_round(&mut self) {
         self.forward = !self.forward;
     }
 }
+
+/// Metres left between a train and the end of the track it was moved off (0x18120E390).
+const SPAWN_CLEARANCE: f32 = 5.0;
 
 #[cfg(test)]
 mod tests {
@@ -818,6 +845,21 @@ mod tests {
         let left = follower.advance(&graph(), 15.0);
         assert!((left - 5.0).abs() < 1e-5);
         assert_eq!(follower, at(1, 0.0, false));
+    }
+
+    #[test]
+    fn a_spawned_train_is_moved_off_the_end_of_the_track() {
+        // 160 m of track from the start of 1 to the finish of 3.
+        let graph = graph();
+        let mut front = at(1, 1.0, true);
+        assert!(front.stand_train(&graph, 0.0, 20.0));
+        assert_eq!(front, at(1, 25.0, true));
+
+        let mut front = at(1, 90.0, true);
+        assert!(front.stand_train(&graph, 200.0, 20.0));
+        assert_eq!(front, at(3, 5.0, true));
+
+        assert!(!at(1, 1.0, true).stand_train(&graph, 0.0, 156.0));
     }
 
     #[test]
