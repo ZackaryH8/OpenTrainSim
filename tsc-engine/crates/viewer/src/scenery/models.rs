@@ -159,7 +159,8 @@ impl Loader {
                     .texture(&texture)
                     .ok_or("does not fit the GPU")?)
             };
-            read()
+            self.uploader
+                .file_texture(&path, read)
                 .inspect_err(|error| eprintln!("{}: {error}", path.display()))
                 .ok()
         })

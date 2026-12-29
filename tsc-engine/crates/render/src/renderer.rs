@@ -227,6 +227,7 @@ impl Renderer {
                 flat_normal: texture::solid(&device, &queue, [128, 128, 255, 255]),
                 material_layout,
                 named_shaders: Arc::default(),
+                files: Arc::default(),
                 device,
                 queue,
             },

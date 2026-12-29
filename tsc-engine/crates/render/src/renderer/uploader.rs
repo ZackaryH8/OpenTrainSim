@@ -1,6 +1,8 @@
 //! Putting things on the GPU, also from other threads.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use assets::NamedShaders;
 use wgpu::util::DeviceExt;
@@ -19,6 +21,8 @@ pub struct Uploader {
     pub(crate) flat_normal: GpuTexture,
     /// The game's named shaders, which older blended materials are drawn by.
     pub(super) named_shaders: Arc<NamedShaders>,
+    /// The textures of files that something still uses, so that each is on the GPU once.
+    pub(super) files: Arc<Mutex<HashMap<PathBuf, Weak<wgpu::TextureView>>>>,
 }
 
 impl Uploader {
@@ -29,6 +33,23 @@ impl Uploader {
     /// `None` if the GPU cannot take it.
     pub fn texture(&self, texture: &assets::Texture) -> Option<GpuTexture> {
         texture::upload(&self.device, &self.queue, texture)
+    }
+
+    /// The texture of a file: the one already on the GPU if anything still uses it, or else what
+    /// `load` makes of the file.
+    pub fn file_texture<E>(
+        &self,
+        path: &Path,
+        load: impl FnOnce() -> Result<GpuTexture, E>,
+    ) -> Result<GpuTexture, E> {
+        let files = || self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(view) = files().get(path).and_then(Weak::upgrade) {
+            return Ok(GpuTexture(view));
+        }
+        // Not locked while loading, so other threads can go on.
+        let texture = load()?;
+        files().insert(path.to_owned(), Arc::downgrade(&texture.0));
+        Ok(texture)
     }
 
     pub(crate) fn named_shaders(&self) -> &NamedShaders {

@@ -3,9 +3,12 @@
 use std::error::Error;
 use std::path::Path;
 
-use assets::{Model, Texture};
+use assets::Model;
 use glam::{DVec3, Mat3};
-use render::{Batch, Camera, GpuModel, NodePose, Placement, REQUIRED_FEATURES, Renderer, Scene};
+use render::{
+    Batch, Camera, GpuModel, GpuTexture, NodePose, Placement, REQUIRED_FEATURES, Renderer, Scene,
+    Uploader,
+};
 
 use crate::animate::{Update, apply};
 use crate::args::{Args, FOV, default_camera};
@@ -235,8 +238,7 @@ pub fn open_model(
     let folder = path.parent().unwrap_or(Path::new(""));
     let uploader = renderer.uploader().clone();
     let mut gpu_model = GpuModel::new(&uploader, &model, |name| {
-        load_texture(folder, name)
-            .and_then(|texture| Ok(uploader.texture(&texture).ok_or("does not fit the GPU")?))
+        load_texture(&uploader, folder, name)
             .inspect_err(|error| eprintln!("texture {name}: {error}"))
             .ok()
     });
@@ -292,8 +294,7 @@ pub fn open_text_model(path: &Path, texts: &[Text], renderer: &mut Renderer) -> 
     let folder = path.parent().unwrap_or(Path::new(""));
     let uploader = renderer.uploader().clone();
     let gpu_model = GpuModel::new(&uploader, &model, |name| {
-        load_texture(folder, name)
-            .and_then(|texture| Ok(uploader.texture(&texture).ok_or("does not fit the GPU")?))
+        load_texture(&uploader, folder, name)
             .inspect_err(|error| eprintln!("texture {name}: {error}"))
             .ok()
     });
@@ -369,7 +370,7 @@ fn pack_key(path: &Path) -> Option<std::sync::Arc<[u8]>> {
     assets::Library::new(assets).pack_key(provider, product)
 }
 
-fn load_texture(folder: &Path, name: &str) -> Result<Texture> {
+fn load_texture(uploader: &Uploader, folder: &Path, name: &str) -> Result<GpuTexture> {
     // A bare file name has the empty path as its folder, which has no parent to follow `..` to.
     let folder = std::path::absolute(folder.join("."))?;
     let path = assets::resolve_texture(&folder, name)
@@ -387,7 +388,10 @@ fn load_texture(folder: &Path, name: &str) -> Result<Texture> {
                 .or_else(|| library.find_texture("", name))
         })
         .ok_or("not found")?;
-    Ok(assets::read_texture(&assets::read_file(&path)?)?)
+    uploader.file_texture(&path, || {
+        let texture = assets::read_texture(&assets::read_file(&path)?)?;
+        Ok(uploader.texture(&texture).ok_or("does not fit the GPU")?)
+    })
 }
 
 /// Starts what `--scenario`, `--consist` and `--spawn` ask for: the `--consist` train on a
