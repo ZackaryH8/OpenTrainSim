@@ -155,9 +155,43 @@ impl Lua {
     }
 
     /// Call any value with arguments and collect every result. Errors unwind the Lua stack.
-    pub fn call(&mut self, f: Value, mut args: Vec<Value>) -> LResult<Vec<Value>> {
+    pub fn call(&mut self, f: Value, args: Vec<Value>) -> LResult<Vec<Value>> {
+        if self.open_calls.running + 1 >= MAX_C_CALLS {
+            // Native code is calling, so the error has no place in a script.
+            return Err(Throw::msg(C_STACK_OVERFLOW));
+        }
+        self.call_counted(f, args)
+    }
+
+    /// As [`call`](Self::call), for calls the interpreter makes for the script, as of a metamethod.
+    pub(super) fn call_for_script(&mut self, f: Value, args: Vec<Value>) -> LResult<Vec<Value>> {
+        if self.open_calls.running + 1 >= MAX_C_CALLS {
+            return Err(self.rt_error(C_STACK_OVERFLOW));
+        }
+        self.call_counted(f, args)
+    }
+
+    fn call_counted(&mut self, f: Value, args: Vec<Value>) -> LResult<Vec<Value>> {
+        self.open_calls.running += 1;
+        let result = self.call_uncounted(f, args);
+        self.open_calls.running -= 1;
+        result
+    }
+
+    /// Goes on in the state of another script, which has `open` calls open. Returns those of the
+    /// state left, to go back to in the same way.
+    pub fn switch_state(&mut self, open: OpenCalls) -> OpenCalls {
+        std::mem::replace(&mut self.open_calls, open)
+    }
+
+    /// As [`call`](Self::call), for calls a script itself makes, which the game does not count.
+    pub(super) fn call_uncounted(&mut self, f: Value, args: Vec<Value>) -> LResult<Vec<Value>> {
+        stacker::maybe_grow(LEAST_STACK, MORE_STACK, || self.call_here(f, args))
+    }
+
+    fn call_here(&mut self, f: Value, mut args: Vec<Value>) -> LResult<Vec<Value>> {
         if self.c_depth >= MAX_C_DEPTH {
-            return Err(self.rt_error("C stack overflow"));
+            return Err(self.rt_error(C_STACK_OVERFLOW));
         }
         if self.c_depth == 0 {
             self.trace = None;
@@ -217,6 +251,12 @@ impl Lua {
             }
         }
         Err(self.rt_error("'__call' chain too long"))
+    }
+
+    /// The first result of [`call_for_script`](Self::call_for_script).
+    pub(super) fn call1_for_script(&mut self, f: Value, args: Vec<Value>) -> LResult<Value> {
+        let results = self.call_for_script(f, args)?;
+        Ok(results.into_iter().next().unwrap_or(Value::Nil))
     }
 
     pub fn call1(&mut self, f: Value, args: Vec<Value>) -> LResult<Value> {

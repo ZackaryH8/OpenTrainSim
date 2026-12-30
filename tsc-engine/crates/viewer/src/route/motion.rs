@@ -226,7 +226,7 @@ impl Train {
                 let pose = car.pose.get_or_insert_with(|| nodes.rest_pose());
                 animate::apply(nodes, pose, &update);
             }
-            for child in car.text_models.iter_mut().filter(|child| child.plain) {
+            for child in &mut car.text_models {
                 let Some(nodes) = child.model.as_ref().and_then(|model| model.nodes()) else {
                     continue;
                 };

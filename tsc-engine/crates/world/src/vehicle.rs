@@ -4,7 +4,7 @@
 //! couplings, bogies and cab cameras, `driver` the script and controls, `engine` the engine, and
 //! `brakes` the brake equipment.
 
-use controls::{Difficulty, Lever, Notches, Setting};
+use controls::{Difficulty, Lever, Link, Notches, Setting};
 
 use crate::animations::{self, VehicleAnimations};
 use crate::cab::{self, CabElement};
@@ -35,9 +35,9 @@ pub struct VehicleBlueprint {
     pub comfortable: f32,
     /// The model to draw, as named in blueprints (see `Library::find_model`). Empty if none.
     pub geometry: String,
-    /// `geometry` is drawn while the camera is inside the vehicle too (`ViewType` `AllViews`
-    /// or `InternalView`). It may then be all there is of the cab's walls.
-    pub seen_inside: bool,
+    /// From where `geometry` is drawn. Seen from inside, it may be all there is of the cab's
+    /// walls.
+    pub body_view: BodyView,
     /// Metres from the origin to the front and back ends of the vehicle; the distance
     /// between them is its length. The origin need not be midway.
     pub front_pivot: f32,
@@ -243,6 +243,38 @@ pub struct HeadOutCamera {
     pub right: [f32; 3],
 }
 
+/// From where a vehicle's own model is drawn (`ViewType`; spec: camera-input.md, "What is drawn
+/// from inside").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BodyView {
+    /// Only with the camera outside the vehicle; also without the field.
+    #[default]
+    External,
+    /// Only with the camera inside.
+    Internal,
+    All,
+}
+
+impl BodyView {
+    fn read(vehicle: View) -> Self {
+        let render = vehicle.find("RenderComponent");
+        match render.and_then(|render| render.find_text("ViewType")) {
+            Some("AllViews") => Self::All,
+            Some("InternalView") => Self::Internal,
+            _ => Self::External,
+        }
+    }
+
+    /// Whether the model is drawn with the camera inside the vehicle or outside it.
+    pub fn drawn(self, inside: bool) -> bool {
+        match self {
+            Self::External => !inside,
+            Self::Internal => inside,
+            Self::All => true,
+        }
+    }
+}
+
 impl VehicleBlueprint {
     /// Metres the origin lies behind the point midway between the two ends.
     pub fn origin_behind_middle(&self) -> f32 {
@@ -264,14 +296,7 @@ impl VehicleBlueprint {
                     .and_then(|render| render.find_text("GeometryID"))
                     .unwrap_or_default()
                     .to_owned(),
-                // ASSUMPTION(Q140): the vehicle's own model follows its `ViewType` as a child's
-                // does, and one without the field is hidden from inside.
-                seen_inside: matches!(
-                    vehicle
-                        .find("RenderComponent")
-                        .and_then(|render| render.find_text("ViewType")),
-                    Some("AllViews" | "InternalView")
-                ),
+                body_view: BodyView::read(vehicle),
                 front_pivot: body.find_f32("FrontPivotX").unwrap_or(0.0),
                 back_pivot: body.find_f32("BackPivotX").unwrap_or(0.0),
                 front_pivot_y: body.find_f32("FrontPivotY").unwrap_or(0.0),

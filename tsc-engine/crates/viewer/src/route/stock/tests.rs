@@ -244,11 +244,3 @@ fn a_child_stands_on_the_node_its_blueprint_names() {
     nodes.solve(&mut pose);
     assert_eq!(at(Some("seat"), Some(&pose)), 3.5);
 }
-
-#[test]
-fn a_body_seen_from_all_views_stays_around_the_camera() {
-    // Some cabs are only a desk, with the walls and floor in the vehicle's own model.
-    assert!(draws_body(true, true));
-    assert!(!draws_body(true, false));
-    assert!(draws_body(false, false));
-}

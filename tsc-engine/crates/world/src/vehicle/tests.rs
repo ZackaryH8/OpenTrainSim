@@ -427,8 +427,8 @@ fn reads_a_diesel_engine() {
 }
 
 #[test]
-fn reads_whether_the_model_is_seen_from_inside() {
-    let seen_inside = |view: &str| {
+fn reads_from_where_the_model_is_seen() {
+    let seen = |view: &str| {
         let xml = format!(
             r#"<cBlueprintLoader {HEADER}><Blueprint><cEngineBlueprint>
             <RailVehicleComponent><cEngineComponentBlueprint>
@@ -442,13 +442,15 @@ fn reads_whether_the_model_is_seen_from_inside() {
             </cEngineBlueprint></Blueprint></cBlueprintLoader>"#
         );
         let vehicle = VehicleBlueprint::read(xml.as_bytes()).unwrap();
-        vehicle.seen_inside
+        [true, false].map(|inside| vehicle.body_view.drawn(inside))
     };
-    assert!(seen_inside(
-        r#"<ViewType d:type="cDeltaString">AllViews</ViewType>"#
-    ));
-    assert!(!seen_inside(
-        r#"<ViewType d:type="cDeltaString">ExternalView</ViewType>"#
-    ));
-    assert!(!seen_inside(""));
+    for (view, drawn) in [
+        ("AllViews", [true, true]),
+        ("InternalView", [true, false]),
+        ("ExternalView", [false, true]),
+    ] {
+        let field = format!(r#"<ViewType d:type="cDeltaString">{view}</ViewType>"#);
+        assert_eq!(seen(&field), drawn, "{view}");
+    }
+    assert_eq!(seen(""), [false, true]);
 }

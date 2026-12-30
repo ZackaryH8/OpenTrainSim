@@ -82,7 +82,7 @@ pub fn read_setups(
                     .find(|(found, _)| found.id == entity.id)
                 {
                     Some((_, places)) => places.push(place),
-                    None => crossings.push((entity.clone(), vec![place])),
+                    None => crossings.push((Entity::clone(entity), vec![place])),
                 }
                 continue;
             }
@@ -94,7 +94,7 @@ pub fn read_setups(
             }
             let number = *numbers.entry(entity.id).or_insert_with(|| {
                 placed.push(Placed {
-                    entity: entity.clone(),
+                    entity: Entity::clone(entity),
                     data: SignalData::default(),
                     links: Vec::new(),
                 });

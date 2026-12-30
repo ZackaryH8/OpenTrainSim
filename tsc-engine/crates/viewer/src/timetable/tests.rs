@@ -41,6 +41,7 @@ fn instruction(kind: InstructionKind, event: &str, targets: Vec<Target>) -> Inst
         stops_train: false,
         arrive: 0,
         depart: 0,
+        unloads: false,
     }
 }
 
@@ -66,6 +67,9 @@ struct Run {
     /// The targets of a coupling job that are as asked.
     coupled: &'static [&'static str],
     condition: i32,
+    /// People are still getting off.
+    emptying: bool,
+    platform_time: Option<f64>,
     accuracy: Option<f32>,
     served: Vec<String>,
 }
@@ -80,6 +84,8 @@ impl Run {
             doors: Some(false),
             coupled: &[],
             condition: 1,
+            emptying: false,
+            platform_time: None,
             accuracy: None,
             served: Vec::new(),
         }
@@ -95,6 +101,8 @@ impl Run {
                 speed: self.speed,
                 now: self.now,
                 on: &|name| name == self.on,
+                emptying: self.emptying,
+                platform_time: self.platform_time,
                 doors_open: self.doors,
                 coupled: &|target, _| {
                     if self.coupled.contains(&target.entity.as_str()) {
@@ -255,10 +263,51 @@ fn passengers_load_once_a_door_opens() {
     assert!(run.drive("A", 0.0, 100).is_empty());
     assert_eq!(run.table.current().unwrap().2, Stage::Stopped);
     run.doors = Some(true);
-    // The game shuts the doors itself after 35 s.
-    assert!(run.drive("A", 0.0, 34).is_empty());
+    // The game shuts the doors itself after 30 s.
+    assert!(run.drive("A", 0.0, 29).is_empty());
     let done = Outcome::Event("done".into());
-    assert_eq!(run.drive("A", 0.0, 1), [Outcome::ShutDoors, done]);
+    let seated = Outcome::Seated(true);
+    assert_eq!(run.drive("A", 0.0, 1), [Outcome::ShutDoors, seated, done]);
+}
+
+#[test]
+fn loading_waits_until_everyone_is_off() {
+    let mut stop = instruction(InstructionKind::PickUpPassengers, "done", vec![target("A")]);
+    stop.unloads = true;
+    let mut run = Run::new(&[stop], Setting::default());
+    run.doors = Some(true);
+    run.emptying = true;
+    assert!(run.drive("A", 0.0, 100).is_empty());
+    assert_eq!(run.table.current().unwrap().2, Stage::Loading);
+    run.emptying = false;
+    assert!(run.drive("A", 0.0, 29).is_empty());
+    // The train is empty afterwards.
+    let done = Outcome::Event("done".into());
+    let seated = Outcome::Seated(false);
+    assert_eq!(run.drive("A", 0.0, 1), [Outcome::ShutDoors, seated, done]);
+}
+
+#[test]
+fn a_timetabled_stop_loads_until_shortly_before_it_leaves() {
+    let time = |timetabled, due, platform_time| {
+        let stop = Target {
+            timetabled,
+            due,
+            ..target("A")
+        };
+        let stop = instruction(InstructionKind::PickUpPassengers, "", vec![stop]);
+        let mut run = Run::new(&[stop], Setting::default());
+        run.doors = Some(true);
+        run.platform_time = platform_time;
+        let shuts = |_: &u32| run.drive("A", 0.0, 1).contains(&Outcome::ShutDoors);
+        (1..200).find(shuts)
+    };
+    // Loading begins in the first second.
+    assert_eq!(time(true, 101.0, None), Some(95));
+    assert_eq!(time(true, 20.0, None), Some(30));
+    // Without a time to keep to, the platform's own counts.
+    assert_eq!(time(false, 101.0, None), Some(30));
+    assert_eq!(time(false, 101.0, Some(50.0)), Some(50));
 }
 
 #[test]
@@ -325,7 +374,11 @@ fn a_condition_holds_a_stop_or_fails_it() {
         run.condition = 0;
         assert_eq!(run.drive("A", 0.0, 100), [Outcome::ShutDoors]);
         run.condition = result;
-        assert_eq!(run.drive("A", 0.0, 1), event(expected));
+        let mut wanted = event(expected);
+        if expected == "done" {
+            wanted.insert(0, Outcome::Seated(true));
+        }
+        assert_eq!(run.drive("A", 0.0, 1), wanted);
     }
 }
 

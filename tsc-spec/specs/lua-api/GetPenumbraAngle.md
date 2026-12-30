@@ -19,7 +19,8 @@ Subsystem: (tbd)
 | 1 | number | degrees | inner cone |
 
 ## Behaviour
-(tbd)
+*Static* (IDA, 0x1809c0800). Returns the spot light's angle in degrees: the blueprint's `Theta`
+(lights.md) until `SetPenumbraAngle` is called.
 
 ## Timing
 (tbd)
@@ -28,10 +29,10 @@ Subsystem: (tbd)
 (tbd)
 
 ## Evidence
-Confidence: doc
+Confidence: static
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Spot light child (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- Not traced live. A light placed in a scenery tile may have saved angles of its own (lights.md).

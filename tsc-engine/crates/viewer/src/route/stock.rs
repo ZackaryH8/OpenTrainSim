@@ -476,7 +476,7 @@ impl Stock {
             let seated = inside == Some((index, false));
             let Some(place) = car.place else { continue };
             let own = || car.lettered.clone().or_else(|| car.model.as_ref()?.model());
-            if let (true, Some(model)) = (draws_body(hidden, car.views.body_seen_inside), own()) {
+            if let (true, Some(model)) = (car.views.body.drawn(hidden), own()) {
                 drawn.add(model, place, car.pose.as_ref());
             }
             for child in car.text_models.iter().filter(|child| match child.internal {
@@ -499,11 +499,6 @@ impl Stock {
             }
         }
     }
-}
-
-/// Whether a car's own model is drawn, the camera being inside that car or not.
-fn draws_body(inside: bool, seen_inside: bool) -> bool {
-    !inside || seen_inside
 }
 
 /// How far a level frame has been rolled about its forward, positive leaning left.
