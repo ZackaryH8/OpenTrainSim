@@ -123,12 +123,13 @@ pub(super) fn read_track(
     let metric = route_metric(route);
     let links = signals.signals.iter_mut().flat_map(|s| &mut s.links);
     for link in links {
-        let limit = link
-            .place
-            .and_then(|place| limit_at(&properties, &rules, &place, false));
-        link.track_raw = limit;
+        let limit = link.place.and_then(|place| {
+            let limit = limit_at(&properties, &rules, &place, false)?;
+            Some((limit, metric_at(&properties, &rules, &place, metric)))
+        });
+        link.track_raw = limit.map(|(limit, _)| limit);
         link.track_speed =
-            limit.map(|limit| limit as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 });
+            limit.map(|(limit, metric)| limit as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 });
     }
     Ok((
         graph,

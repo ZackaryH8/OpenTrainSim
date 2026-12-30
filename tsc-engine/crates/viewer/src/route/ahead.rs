@@ -45,6 +45,23 @@ pub(super) fn limit_at(
     })
 }
 
+/// Whether the speeds at `place` are in km/h: what its track rules say (`SpeedUnitValue`),
+/// or `route`'s guess where the track has none.
+pub(super) fn metric_at(
+    properties: &Properties,
+    rules: &Rules,
+    place: &TrackFollower,
+    route: bool,
+) -> bool {
+    let properties = properties.get(&place.ribbon).into_iter().flatten();
+    let mut covering = properties.filter(|p| p.from <= place.at && place.at <= p.to);
+    let found = covering.find_map(|property| match &property.kind {
+        PropertyKind::TrackRule(Some(id)) => rules.get(id),
+        _ => None,
+    });
+    found.map_or(route, |rules| rules.metric)
+}
+
 /// Goes `reach` metres from `from` the way it faces, handing each stretch of ribbon gone
 /// over to `visit`: the ribbon, where on it from and to, and the metres gone before it.
 /// Ribbons `wanted` accepts are taken where the track branches, else the points are followed.
@@ -266,6 +283,36 @@ pub(crate) fn marker_kind(entity: &world::Entity) -> Option<hud::MarkerKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_track_rules_say_the_unit() {
+        let ribbon = Guid([1, 0]);
+        let id = BlueprintId::default();
+        let rule = Property {
+            from: 0.0,
+            to: 100.0,
+            kind: PropertyKind::TrackRule(Some(id.clone())),
+        };
+        let properties = Properties::from([(ribbon, vec![rule])]);
+        let rules = |metric| {
+            let rules = world::TrackRules {
+                metric,
+                ..Default::default()
+            };
+            Rules::from([(id.clone(), rules)])
+        };
+        let at = |at| TrackFollower {
+            ribbon,
+            at,
+            forward: true,
+        };
+        // Whatever the route's origin suggests.
+        assert!(metric_at(&properties, &rules(true), &at(50.0), false));
+        assert!(!metric_at(&properties, &rules(false), &at(50.0), true));
+        // Past the rules, or with their blueprint missing, the guess stays.
+        assert!(metric_at(&properties, &rules(false), &at(150.0), true));
+        assert!(!metric_at(&properties, &Rules::new(), &at(50.0), false));
+    }
 
     #[test]
     fn a_train_moves_through_a_platform_stretch() {

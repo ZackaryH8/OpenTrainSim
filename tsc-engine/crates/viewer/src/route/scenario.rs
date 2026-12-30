@@ -251,7 +251,7 @@ impl RouteView {
                         if metres <= 0.0 {
                             "Here".to_owned()
                         } else {
-                            dash::distance(metres, self.metric)
+                            dash::distance(metres, train.metric())
                         }
                     });
                 Popups::draw_next(

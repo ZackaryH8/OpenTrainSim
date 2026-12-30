@@ -3,6 +3,7 @@
 use script::Recorded;
 use world::{Cargo, InstructionKind};
 
+use super::running::filling;
 use super::*;
 use crate::task_list::{About, Action, Offer};
 use crate::timetable::Stage;
@@ -51,12 +52,18 @@ impl RouteView {
 
     /// The buttons beside the task list, from the top.
     pub fn offers(&mut self) -> Vec<Offer> {
-        // With nothing to do at this place, a train by an end can still be coupled to.
-        let coupling = self.can_couple().then_some(Offer {
-            action: Action::Couple,
-            enabled: true,
-        });
-        let mut offers = vec![self.task_offer().or(coupling).unwrap_or(Offer {
+        // With no job at this place, free roam offers to load, or to couple to a train by an end.
+        let roams = self.scenario.as_ref().is_none_or(|of| of.free_roam);
+        let roaming = || {
+            let coupling = || {
+                self.can_couple().then_some(Offer {
+                    action: Action::Couple,
+                    enabled: true,
+                })
+            };
+            roams.then(|| self.roaming_load().or_else(coupling))?
+        };
+        let mut offers = vec![self.task_offer().or_else(roaming).unwrap_or(Offer {
             action: Action::Nothing,
             enabled: false,
         })];
@@ -111,6 +118,32 @@ impl RouteView {
                 Action::Uncouple => target.operation != "Marshall" || stage == Stage::Stopped,
                 _ => false,
             },
+        })
+    }
+
+    /// The button for a transfer point a vehicle is at, while no job at this place has one. The
+    /// direction is the one the door key takes, which a job still ahead can decide.
+    fn roaming_load(&self) -> Option<Offer> {
+        let (train, task) = (self.train.as_ref()?, self.task.as_ref()?);
+        let drive = train.drive.as_ref()?;
+        let job = task.timetable.current();
+        let job = job.map(|(instruction, target, _)| (instruction.kind, target.picking_up));
+        let over = train.loaders_over(&task.loaders).into_iter();
+        let mut served = over.filter_map(|(vehicle, point)| {
+            let fills = filling(job, point.loads);
+            let works = drive.can_transfer(vehicle, &point, fills);
+            works.then_some((point, fills))
+        });
+        let (point, fills) = served.next()?;
+        let action = match point.cargo {
+            _ if !fills => Action::Unload,
+            Cargo::Coal | Cargo::Diesel | Cargo::Water => Action::Refuel,
+            _ => Action::LoadFreight,
+        };
+        Some(Offer {
+            action,
+            // Moving a vehicle that is loaded is an operational error.
+            enabled: drive.is_standing(),
         })
     }
 

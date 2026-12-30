@@ -41,6 +41,11 @@ impl Load {
         self.level = level.clamp(0.0, self.hold.capacity.max(0.0));
     }
 
+    /// Whether `point` can start to work on it.
+    fn takes(&self, point: &TransferPoint, filling: bool) -> bool {
+        self.rate.is_none() && point.serves(&self.hold, self.level, filling)
+    }
+
     fn is_fuel(&self) -> bool {
         !matches!(self.hold.cargo, Cargo::Container | Cargo::Bulk)
     }
@@ -138,6 +143,19 @@ impl Drive {
         (used, moved)
     }
 
+    /// Whether the train stands still enough to be loaded.
+    pub fn is_standing(&self) -> bool {
+        self.consist.speed().abs() < STANDING
+    }
+
+    /// Whether `transfer` would start anything.
+    pub fn can_transfer(&self, vehicle: usize, point: &TransferPoint, filling: bool) -> bool {
+        self.fleet.get(vehicle).is_some_and(|unit| {
+            let mut loads = unit.loads.iter();
+            loads.any(|load| load.takes(point, filling))
+        })
+    }
+
     /// Starts to fill the vehicle at the place `point` (or, not `filling`, to empty it). False if
     /// it has nothing for the point to do, or does it already.
     pub fn transfer(&mut self, vehicle: usize, point: &TransferPoint, filling: bool) -> bool {
@@ -145,8 +163,7 @@ impl Drive {
             return false;
         };
         let mut loads = unit.loads.iter_mut();
-        let load =
-            loads.find(|load| load.rate.is_none() && point.serves(&load.hold, load.level, filling));
+        let load = loads.find(|load| load.takes(point, filling));
         let Some(load) = load else { return false };
         let rate = match load.hold.cargo {
             Cargo::Container => load.hold.capacity / CRANE,
@@ -191,6 +208,21 @@ mod tests {
         // Nonsense in a file does no harm.
         let odd = loads(&[TANK], Some(&(true, vec![-4.0])));
         assert_eq!(weight(&odd), 0.0);
+    }
+
+    #[test]
+    fn a_point_takes_only_what_it_can_work_on() {
+        let point = TransferPoint {
+            cargo: Cargo::Bulk,
+            rate: 4.0,
+            loads: true,
+            unloads: true,
+        };
+        let mut load = loads(&[WAGON], None).remove(0);
+        assert!(load.takes(&point, true) && !load.takes(&point, false));
+        load.rate = Some(4.0);
+        assert!(!load.takes(&point, true));
+        assert!(!loads(&[TANK], None)[0].takes(&point, false));
     }
 
     #[test]

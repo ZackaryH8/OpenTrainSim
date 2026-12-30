@@ -242,8 +242,6 @@ pub struct RouteView {
     /// Where the player looked from in the saved game that goes on, for the camera to go there.
     saved_camera: Option<saves::Archive>,
     popups: Popups,
-    /// The route shows kilometres.
-    metric: bool,
     surroundings: Surroundings,
     library: Arc<Library>,
 }
@@ -567,7 +565,8 @@ fn route_metric(route: &Route) -> bool {
 }
 
 /// Whether a route at this latitude and longitude signs its speeds in miles per hour: Great
-/// Britain and the contiguous United States. ASSUMPTION(Q63): the files do not say.
+/// Britain and the contiguous United States. Only for track without rules, which else name the
+/// unit (see `metric_at`).
 fn uses_miles([latitude, longitude]: [f32; 2]) -> bool {
     let within = |south: f32, north: f32, west: f32, east: f32| {
         (south..north).contains(&latitude) && (west..east).contains(&longitude)
@@ -619,7 +618,6 @@ impl RouteView {
         let library = Arc::new(Library::new(root.join("Assets")));
         let route = Route::open(&folder)?;
         println!("{}", route.properties.name.any());
-        let metric = route_metric(&route);
         let style = ground_style(&library, route.properties.terrain.as_ref())?;
         let pictures = ground_pictures(&library, &style);
         let train = args
@@ -684,7 +682,6 @@ impl RouteView {
             task: None,
             saved_camera: None,
             popups: Popups::default(),
-            metric,
             surroundings,
             library,
         })
@@ -837,7 +834,7 @@ impl RouteView {
         let train = self.train.as_ref()?;
         Some(hud::Situation {
             clock: self.midnight_offset + self.clock,
-            metric: self.metric,
+            metric: train.metric(),
             reading: train.drive.as_ref()?.reading(),
             track: train.line(),
             uncoupling: self.uncoupling,

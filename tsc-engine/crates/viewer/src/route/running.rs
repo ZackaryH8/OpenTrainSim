@@ -155,20 +155,28 @@ impl RouteView {
         };
         let platforms = self.task.as_ref().map_or(&[][..], |task| &task.platforms);
         let beside = train.platforms_beside(platforms, &self.source, &self.library);
-        let wanted = self.task.as_ref().and_then(|task| {
+        let job = self.task.as_ref().and_then(|task| {
             let (instruction, target, _) = task.timetable.current()?;
-            let freight = instruction.kind == InstructionKind::PickUpFuelOrFreight;
-            freight.then_some(target.picking_up)
+            Some((instruction.kind, target.picking_up))
         });
         let loaders = self.task.as_ref().map_or(&[][..], |task| &task.loaders);
         let under = train.loaders_over(loaders);
         if let Some(drive) = &mut train.drive {
             drive.toggle_doors(&beside);
             for (vehicle, point) in under {
-                let filling = wanted.unwrap_or(point.loads);
+                let filling = filling(job, point.loads);
                 drive.transfer(vehicle, &point, filling);
             }
         }
+    }
+}
+
+/// Whether the door key fills (rather than empties) at a transfer point: as the current
+/// freight job says, or else whether the point loads. `job` is its kind and `PickingUp`.
+pub(super) fn filling(job: Option<(InstructionKind, bool)>, loads: bool) -> bool {
+    match job {
+        Some((InstructionKind::PickUpFuelOrFreight, picking_up)) => picking_up,
+        _ => loads,
     }
 }
 
@@ -265,7 +273,7 @@ impl Train {
             whistle_board: self.is_at_board(lead, boards),
             curvature,
             slope: self.stock.slope(self.rails()),
-            metric: self.metric,
+            metric: self.metric(),
         }
     }
 
@@ -352,5 +360,21 @@ impl Train {
             Some((index, loader.point))
         };
         vehicles.filter_map(over).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_freight_job_decides_the_direction_of_a_transfer() {
+        let unload = Some((InstructionKind::PickUpFuelOrFreight, false));
+        assert!(!filling(unload, true));
+        assert!(filling(
+            Some((InstructionKind::PickUpPassengers, false)),
+            true
+        ));
+        assert!(!filling(None, false));
     }
 }

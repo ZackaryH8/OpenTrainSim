@@ -49,9 +49,12 @@ pub(super) fn stopping_signals(setups: &[signalling::Setup]) -> SignalPlaces {
     places
 }
 
-/// The speeds of the further links of signals trains stop at, `metric` for a route in km/h.
-pub(super) fn signal_speeds(setups: &[signalling::Setup], metric: bool) -> SignalSpeeds {
-    let unit = if metric { 1.0 / 3.6 } else { 0.447_04 };
+/// The speeds of the further links of signals trains stop at, `metric` saying where they are
+/// in km/h.
+pub(super) fn signal_speeds(
+    setups: &[signalling::Setup],
+    metric: impl Fn(&TrackFollower) -> bool,
+) -> SignalSpeeds {
     let mut speeds = SignalSpeeds::new();
     for setup in setups.iter().filter(|setup| setup.stopping) {
         let Some(head) = setup.links.first().and_then(|link| link.place) else {
@@ -59,6 +62,7 @@ pub(super) fn signal_speeds(setups: &[signalling::Setup], metric: bool) -> Signa
         };
         let links = setup.links.iter().skip(1).filter_map(|link| {
             let place = link.place?;
+            let unit = if metric(&place) { 1.0 / 3.6 } else { 0.447_04 };
             Some(LinkSpeed {
                 ribbon: place.ribbon,
                 at: place.at,
@@ -378,7 +382,7 @@ mod tests {
             links: vec![link(10.0, 0), link(20.0, -9), link(30.0, 36)],
             ..Setup::default()
         };
-        let speeds = signal_speeds(&[setup], true);
+        let speeds = signal_speeds(&[setup], |_| true);
         let [signal] = &speeds[&Guid([7, 0])][..] else {
             panic!("{speeds:?}");
         };

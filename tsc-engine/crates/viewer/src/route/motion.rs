@@ -13,7 +13,9 @@ impl Train {
         }
         self.guide.by_hand = motors.iter().map(|&(by_hand, _)| by_hand).collect();
         self.traffic.signals = traffic::stopping_signals(&setups.signals);
-        self.traffic.speeds = traffic::signal_speeds(&setups.signals, self.metric);
+        self.traffic.speeds = traffic::signal_speeds(&setups.signals, |place| {
+            metric_at(&self.properties, &self.rules, place, self.metric)
+        });
         let motors = motors.into_iter().map(|(_, seconds)| seconds).collect();
         let (length, speed) = self.size_and_speed();
         let stock = &self.stock;
@@ -27,12 +29,19 @@ impl Train {
             library,
             self.drive.as_ref().map(|drive| drive.scenario() as _),
             &trains,
-            self.metric,
+            self.metric(),
         ));
+    }
+
+    /// The unit of the track the front of the train is on: km/h rather than mph.
+    pub(super) fn metric(&self) -> bool {
+        let place = &self.stock.follower;
+        metric_at(&self.properties, &self.rules, place, self.metric)
     }
 
     pub(super) fn run_signals(&mut self, seconds: f64) {
         let (length, speed) = self.size_and_speed();
+        let metric = self.metric();
         let stretch = self
             .line
             .as_ref()
@@ -40,6 +49,7 @@ impl Train {
         if let Some(signals) = &mut self.signals {
             let stock = &self.stock;
             let train = signals::train_at(stock.follower, length, &stock.trail, speed, stock.class);
+            signals.set_metric(metric);
             signals.frame(seconds, &train, self.drive.as_mut(), stretch);
             if let Some(drive) = &mut self.drive {
                 signals.crossing_looks(|object, look| drive.tell_object(object, look));
