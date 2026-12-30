@@ -27,6 +27,16 @@ The DXT3/DXT5 split is inferred from the names.
 2. `Name` is the original path and need not match the file's present location.
 3. Sizes seen: 16 to 1024 (files over 1.5 MB were not sampled).
 
+## Season variants
+A texture `name.TgPcDx` may have files beside it for a season: `name_sp`, `name_su`, `name_au`,
+`name_wi`. In that season the variant is shown in place of `name`; without one, `name` is. Models,
+lofts and blueprints keep naming `name`, so buildings, trees, roads and track all change this way.
+In one installation about 31,000 textures had a `_wi` sibling, 4,400 `_au`, 3,700 `_sp`, 170 `_su`.
+
+The four endings, and `_ni` for night (not covered here), are strings in `GameManagerVC64.dll`
+near `cTextureLibrary::setSeason`. That the engine applies them to every texture and falls back to
+the plain name is inferred from the installed files; the code that does it was not read.
+
 ## Other extensions
 - `.TgXb` (fonts only) and `.TgP` (one file) have the same structure. They
   sit beside `.TgPcDx` files of the same name (and usually the same size) but are not

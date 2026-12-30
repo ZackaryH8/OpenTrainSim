@@ -5,6 +5,11 @@ use crate::points::LEVER_ANIMATION;
 use crate::wires;
 
 impl Loader {
+    /// The season of the textures loaded from now on, as [`Uploader::season`] numbers them.
+    pub fn set_season(&self, season: i32) {
+        self.uploader.set_season(season);
+    }
+
     pub(super) fn parts(&self, id: &BlueprintId, depth: usize) -> Parts {
         // Letter case varies between objects of the same kind.
         let key = BlueprintId {
@@ -162,6 +167,7 @@ impl Loader {
             return None;
         };
         self.textures.get(path.clone(), || {
+            let path = self.library.seasonal_texture(path, self.uploader.season());
             let read = || -> Result<_> {
                 let texture = assets::read_texture(&assets::read_file(&path)?)?;
                 Ok(self

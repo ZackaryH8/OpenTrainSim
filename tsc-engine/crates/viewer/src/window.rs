@@ -324,8 +324,18 @@ impl View {
 
     /// Loads the route if it is not the one shown, and puts the train on it.
     fn start(&mut self, start: &Start) -> Result<()> {
-        let same = self.content.route_mut().is_some()
-            && std::path::absolute(&self.args.path)? == start.route;
+        // What a route has loaded has the textures of its season, so for another season, or for
+        // a saved drive, whose season is in the save, it is opened anew.
+        let season = match start.from {
+            From::Saved => None,
+            _ => match start.season {
+                Some(season) => Some(season.to_owned()),
+                None => Some(world::Scenario::open(&start.scenario)?.properties.season),
+            },
+        };
+        let same = self.content.route_mut().is_some_and(|route| {
+            season.is_some_and(|season| route.season() == crate::surroundings::season_of(&season))
+        }) && std::path::absolute(&self.args.path)? == start.route;
         if !same {
             let mut args = self.args.clone();
             args.path.clone_from(&start.route);

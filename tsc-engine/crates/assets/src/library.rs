@@ -294,6 +294,23 @@ impl Library {
         self.find(&format!("{folder}/{up}/{file}.TgPcDx"))
     }
 
+    /// The texture to show for `file` in `season` (0 spring, 1 summer, 2 autumn, 3 winter): the one
+    /// beside it whose name ends in `_sp`, `_su`, `_au` or `_wi`, else `file` itself. `file` is as
+    /// [`find_texture`](Self::find_texture) gives it.
+    pub fn seasonal_texture(&self, file: PathBuf, season: i32) -> PathBuf {
+        let variant = || {
+            let suffix = usize::try_from(season)
+                .ok()
+                .and_then(|season| ["_sp", "_su", "_au", "_wi"].get(season))?;
+            let inside = file.strip_prefix(&self.root).ok()?;
+            let mut name = inside.file_stem()?.to_os_string();
+            name.push(suffix);
+            name.push(".TgPcDx");
+            self.find(inside.with_file_name(name).to_str()?)
+        };
+        variant().unwrap_or(file)
+    }
+
     fn folder(&self, path: &Path) -> Arc<Folder> {
         // A panic elsewhere cannot leave the map half changed.
         let lock = || self.folders.lock().unwrap_or_else(PoisonError::into_inner);
@@ -346,6 +363,34 @@ pub(crate) fn split_texture(name: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textures_have_variants_for_the_seasons() {
+        let assets = std::env::temp_dir().join(format!("season-{}", std::process::id()));
+        let folder = assets.join("RSC/Line/textures");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in [
+            "Roof.TgPcDx",
+            "roof_WI.TgPcDx",
+            "Wall.TgPcDx",
+            "Snow_wi.TgPcDx",
+        ] {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        let library = Library::new(&assets);
+        let shown = |name: &str, season: i32| {
+            let file = library.find_texture(r"RSC\Line\textures", name).unwrap();
+            std::fs::read_to_string(library.seasonal_texture(file, season)).unwrap()
+        };
+        assert_eq!(shown("Roof", 3), "roof_WI.TgPcDx");
+        // No variant for this season, or none at all.
+        assert_eq!(shown("Roof", 1), "Roof.TgPcDx");
+        assert_eq!(shown("Wall", 3), "Wall.TgPcDx");
+        assert_eq!(shown("Wall", -1), "Wall.TgPcDx");
+        // A name that has the suffix already.
+        assert_eq!(shown("Snow_wi", 3), "Snow_wi.TgPcDx");
+        std::fs::remove_dir_all(&assets).unwrap();
+    }
 
     #[test]
     #[ignore = "needs the game (RAILWORKS_DIR)"]

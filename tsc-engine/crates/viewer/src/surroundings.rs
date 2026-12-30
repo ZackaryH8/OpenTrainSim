@@ -21,6 +21,16 @@ const CORE: &str = "Kuju/RailSimulatorCore";
 /// Spring, summer, autumn and winter.
 const SUMMER: usize = 1;
 
+/// The number of a scenario's `SEASON_...`: 0 spring, 1 summer, 2 autumn, 3 winter.
+pub fn season_of(name: &str) -> i32 {
+    match name {
+        "SEASON_SPRING" => 0,
+        "SEASON_AUTUMN" => 2,
+        "SEASON_WINTER" => 3,
+        _ => SUMMER as i32,
+    }
+}
+
 pub struct Surroundings {
     skies: [Option<BlueprintId>; 4],
     route_weather: Option<BlueprintId>,
@@ -87,12 +97,7 @@ impl Surroundings {
 
     /// Takes the season and weather of a scenario, which starts now.
     pub fn start_scenario(&mut self, library: &Library, scenario: &ScenarioProperties) {
-        self.season = match scenario.season.as_str() {
-            "SEASON_SPRING" => 0,
-            "SEASON_AUTUMN" => 2,
-            "SEASON_WINTER" => 3,
-            _ => SUMMER,
-        };
+        self.season = season_of(&scenario.season) as usize;
         self.load(
             library,
             scenario.weather.as_ref(),

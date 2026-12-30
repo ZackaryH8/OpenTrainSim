@@ -196,6 +196,7 @@ impl Kit {
             eprintln!("flare texture {name}: not found");
             return None;
         };
+        let path = self.library.seasonal_texture(path, self.uploader.season());
         let read = || -> crate::loader::Result<_> {
             let texture = assets::read_texture(&assets::read_file(&path)?)?;
             Ok(self
