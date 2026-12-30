@@ -335,6 +335,33 @@ fn a_lever_moves_when_the_script_applies_each_step() {
     assert!(r.host.global(id, "gChanges").to_num().unwrap() > 30.0);
 }
 
+/// A vehicle's script can put a lever somewhere in its first `Update` and find it exactly there in
+/// the second: the run-in to the default starts after that (controls.md, "Timing").
+#[test]
+fn what_the_first_update_puts_a_lever_at_is_there_in_the_second() {
+    let mut r = rig(&[]);
+    let src = "function Initialise() held = 0 Call('BeginUpdate') end \
+               function Update(dt) \
+                 if Call('GetControlValue', 'Reverser', 0) * -1 == 0.9 then held = held + 1 end \
+                 Call('SetControlValue', 'Reverser', 0, -0.9) end";
+    let id = r
+        .host
+        .load(
+            "e.lua",
+            src.as_bytes(),
+            ScriptKind::Engine,
+            Some(obj(&vehicle())),
+        )
+        .unwrap();
+    r.host.frame(1.0 / 60.0);
+    assert_eq!(r.host.global(id, "held").to_num(), Some(0.0));
+    r.host.frame(1.0 / 60.0);
+    assert_eq!(r.host.global(id, "held").to_num(), Some(1.0));
+    // From then on the lever is on its way to its default.
+    r.host.frame(1.0 / 60.0);
+    assert_eq!(r.host.global(id, "held").to_num(), Some(1.0));
+}
+
 #[test]
 fn a_script_that_ignores_the_report_leaves_the_lever_where_it_was() {
     let mut r = rig(&[]);

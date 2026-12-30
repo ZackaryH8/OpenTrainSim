@@ -101,7 +101,7 @@ pub use types::{
     Position, SavedLight, TILE_SIZE,
 };
 pub use vehicle::{
-    AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
+    AirBrakeBlueprint, AirSystemBlueprint, Axle, BodyView, Bogie, BogieBlueprint, BrakeBlueprints,
     BrakeControlBlueprint, CabCamera, Compatibility, CouplingBlueprint, CouplingConnection,
     CouplingEnd, CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint,
     FuelUse, HeadOutCamera, Joint, PowerUnit, Sway, Traction, VehicleBlueprint, VehicleCard,

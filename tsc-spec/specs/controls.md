@@ -118,6 +118,12 @@ Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlSto
 ## Timing
 - Lever movement happens once per frame, after the scripts' `Update`.
 - (IDA, Q14) A control object is created with value 0 and target 0 (`cChildControl` constructor, 0x180b8bf30). The first container update (`cControlContainer::UpdateControls`, 0x180ba9f70) sets the target to the default and raises the movement flag; the following frames move it by `s·dt` through `Advance`, and each step goes through `NotifyValueChange`, so scripts see the run-in. There is no jump to the default except when `s` = 0.
+- (*static*) That container update takes no `dt` and is not the per-frame step. A second copy of it (0x180bb3b00) is registered
+  in `cControlContainer::vf22_o40` (0x180bab6f0) for event 14 of the cab model, which also only sends the controls off. The steps
+  come from the driver manager: once a frame `cDriverManager::vf4_o8` (0x180898540) goes through every driver's train
+  (0x1808ac0c0) and calls `AdvanceControls` (0x180bab940) with `dt` on each vehicle.
+- (*captured*) After a fresh start a vehicle's script runs `Update` exactly twice before its first report, in all complete
+  captures (Class 166, 365, 375, 156, 43, 47). So what it sets in the first is still exactly there in the second.
 - In a new scenario each control that has a lever, button or gauge in the cab starts at 0 and moves to its
   default as in rule 4 (Class 166: `ThrottleAndBrake` to 0.25, `SimpleChangeDirection` to 1, both as in
   its data). A control with `s = 1` and default 1 takes 1 s.

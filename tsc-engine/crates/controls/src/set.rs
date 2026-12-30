@@ -19,6 +19,8 @@ struct Control {
     /// Where the first update sends it, until that has run: its default, unless the drive has
     /// put it somewhere else to start with.
     start: Option<f32>,
+    /// The first update has just sent it off; it takes its first step in the next one.
+    sent_off: bool,
     /// A link that drives it has taken it from the player (`DisableInput`).
     taken: bool,
 }
@@ -28,6 +30,9 @@ impl Control {
     /// movement is over once it gets past where it is sent. The values are not limited: a control
     /// sent out of its range never arrives, and is told of every frame (spec: controls.md, rule 17).
     fn steps(&mut self, seconds: f64) -> Vec<f32> {
+        if std::mem::take(&mut self.sent_off) {
+            return Vec::new();
+        }
         let seconds = seconds.clamp(0.0, MAX_STEP) as f32;
         let mut value = self.value;
         let mut steps = Vec::new();
@@ -70,9 +75,9 @@ pub struct ControlSet {
 
 impl ControlSet {
     /// Every control starts at 0 (within its range) with no target. The first
-    /// [`update`](Self::update) or [`propose`](Self::propose) sends each one with a lever to its
-    /// default, or to where [`set_value`](Self::set_value) has put it before then, whatever the
-    /// scripts have done with it. A control without a lever stays at 0 until something sets it
+    /// [`update`](Self::update) or [`propose`](Self::propose) sends each one with a lever off to
+    /// its default, or to where [`set_value`](Self::set_value) has put it before then, whatever the
+    /// scripts have done with it; the ones after that move it. A control without a lever stays at 0 until something sets it
     /// (`cControlContainer::UpdateControls`; spec: controls.md, rule 3a).
     pub fn new(settings: Vec<Setting>) -> Self {
         let mut index = HashMap::new();
@@ -93,6 +98,7 @@ impl ControlSet {
                 taken: false,
                 setting,
                 target: None,
+                sent_off: false,
             })
             .collect();
         let mut set = Self {
@@ -363,13 +369,16 @@ impl ControlSet {
     }
 
     /// The first update: every control with a lever heads for where it starts, even if it is
-    /// there already, so that the scripts hear of it.
+    /// there already, so that the scripts hear of it. Nothing moves yet: the steps come in the
+    /// frames after it, so what a script set in its first `Update` is still there in its second
+    /// (spec: controls.md, "Timing").
     fn start_new(&mut self) {
         for c in &mut self.controls {
             if let Some(start) = c.start.take()
                 && !c.setting.levers.is_empty()
             {
                 c.target = Some(start);
+                c.sent_off = true;
             }
         }
     }
