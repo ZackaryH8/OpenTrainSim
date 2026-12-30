@@ -10,6 +10,9 @@ struct Queue<K> {
     /// The most wanted is last.
     waiting: Vec<K>,
     busy: HashSet<K>,
+    /// Threads at work, and how many may be.
+    working: usize,
+    most: usize,
     closed: bool,
 }
 
@@ -17,6 +20,7 @@ struct Queue<K> {
 pub struct Workers<K, V> {
     queue: Arc<(Mutex<Queue<K>>, Condvar)>,
     results: Receiver<(K, V)>,
+    threads: usize,
 }
 
 impl<K: Copy + Eq + Hash + Send + 'static, V: Send + 'static> Workers<K, V> {
@@ -32,6 +36,8 @@ impl<K: Copy + Eq + Hash + Send + 'static, V: Send + 'static> Workers<K, V> {
             Mutex::new(Queue {
                 waiting: Vec::new(),
                 busy: HashSet::new(),
+                working: 0,
+                most: threads,
                 closed: false,
             }),
             Condvar::new(),
@@ -42,7 +48,28 @@ impl<K: Copy + Eq + Hash + Send + 'static, V: Send + 'static> Workers<K, V> {
             let (queue, sender, job) = (queue.clone(), sender.clone(), job.clone());
             thread::spawn(move || work(&queue, &sender, &*job));
         }
-        Self { queue, results }
+        Self {
+            queue,
+            results,
+            threads,
+        }
+    }
+
+    /// Has some of the threads rest, so that they do not hold up the drawing, or all of them work.
+    pub fn hurry(&self, all: bool) {
+        /// One in this many works while there is no hurry.
+        const SHARE: usize = 6;
+        let most = if all {
+            self.threads
+        } else {
+            self.threads.div_ceil(SHARE)
+        };
+        let (queue, changed) = &*self.queue;
+        let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+        if queue.most != most {
+            queue.most = most;
+            changed.notify_all();
+        }
     }
 
     /// Replaces what is waiting. `keys` has the most wanted first. Work that has begun goes on.
@@ -100,7 +127,10 @@ fn work<K: Copy + Eq + Hash, V>(
                 if queue.closed {
                     return;
                 }
-                if let Some(key) = queue.waiting.pop() {
+                if queue.working < queue.most
+                    && let Some(key) = queue.waiting.pop()
+                {
+                    queue.working += 1;
                     // Stays busy until the result is taken, so that it is not done twice.
                     queue.busy.insert(key);
                     break key;
@@ -108,7 +138,13 @@ fn work<K: Copy + Eq + Hash, V>(
                 queue = changed.wait(queue).unwrap_or_else(PoisonError::into_inner);
             }
         };
-        if results.send((key, job(key))).is_err() {
+        let done = job(key);
+        {
+            let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.working -= 1;
+        }
+        changed.notify_one();
+        if results.send((key, done)).is_err() {
             return;
         }
     }
@@ -127,5 +163,23 @@ mod tests {
         done.sort_unstable();
         assert_eq!(done, (0..100).map(|key| (key, key * 2)).collect::<Vec<_>>());
         assert_eq!(workers.take(), None);
+    }
+
+    #[test]
+    fn without_hurry_only_some_work() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let counts = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+        let seen = counts.clone();
+        let workers = Workers::with_threads(6, move |key: u32| {
+            let now = seen.0.fetch_add(1, Ordering::SeqCst) + 1;
+            seen.1.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(std::time::Duration::from_millis(1));
+            seen.0.fetch_sub(1, Ordering::SeqCst);
+            key
+        });
+        workers.hurry(false);
+        workers.want(0..50);
+        assert_eq!(std::iter::from_fn(|| workers.wait()).count(), 50);
+        assert!(counts.1.load(Ordering::SeqCst) <= 2);
     }
 }

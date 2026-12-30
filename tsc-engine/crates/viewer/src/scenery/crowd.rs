@@ -69,6 +69,11 @@ impl Crowd {
                 }));
             }
         }
+        for row in &mut moving {
+            if row.iter().all(Option::is_none) {
+                *row = Vec::new();
+            }
+        }
         let mut crowd = Self {
             models,
             surfaces,
@@ -90,7 +95,8 @@ impl Crowd {
             let mut pose = model.nodes().rest_pose();
             apply(model, &mut pose, animation, ratio * animation.duration);
             model.nodes().solve(&mut pose);
-            self.dressed.insert((*at, *placement), pose);
+            let dressed = self.dressed.entry(*at).or_default();
+            dressed.insert(*placement, pose);
         }
     }
 
@@ -163,7 +169,8 @@ impl Crowd {
                 }
             }
             model.nodes().solve(&mut pose);
-            self.dressed.insert((*at, *placement), pose);
+            let dressed = self.dressed.entry(*at).or_default();
+            dressed.insert(*placement, pose);
         }
     }
 
@@ -234,20 +241,26 @@ impl Crowd {
         }
     }
 
-    /// Where the nodes of each placement of each model are, in the order of `models`.
+    /// Where the nodes of each placement of each model are, in the order of `models`. Nothing for a
+    /// model whose copies are all as it has them.
     pub fn poses(&self) -> Vec<Vec<Option<&NodePose>>> {
-        self.moving
+        self.models
             .iter()
+            .zip(&self.moving)
             .enumerate()
-            .map(|(at, row)| {
-                let hands = self.hands.get(&at);
-                row.iter()
-                    .enumerate()
-                    .map(|(placement, moving)| {
-                        let dressed = self.dressed.get(&(at, placement));
-                        dressed.or(moving.as_ref().map(|moving| &moving.pose))
+            .map(|(at, ((_, placements), moving))| {
+                let (hands, dressed) = (self.hands.get(&at), self.dressed.get(&at));
+                // Most scenery stands still.
+                if moving.is_empty() && hands.is_none() && dressed.is_none() {
+                    return Vec::new();
+                }
+                (0..placements.len())
+                    .map(|placement| {
+                        let dressed = dressed.and_then(|copies| copies.get(&placement));
+                        let moving = moving.get(placement).and_then(Option::as_ref);
+                        let moving = moving.map(|moving| &moving.pose);
+                        dressed.or(moving).or(hands)
                     })
-                    .map(|pose| pose.or(hands))
                     .collect()
             })
             .collect()

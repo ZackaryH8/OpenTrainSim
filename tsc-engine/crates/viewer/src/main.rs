@@ -3,6 +3,7 @@
 mod animate;
 mod args;
 mod audio;
+mod backstage;
 mod budget;
 mod cab_input;
 mod camera;

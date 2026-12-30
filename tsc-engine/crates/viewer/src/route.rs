@@ -29,6 +29,7 @@ use world::{
 use crate::animate;
 use crate::args::Args;
 use crate::audio::Under;
+use crate::backstage::{Backstage, Cast};
 use crate::budget::Budget;
 use crate::camera::{self, Rig};
 use crate::career::Career;
@@ -75,6 +76,7 @@ mod saving;
 mod scenario;
 mod shunting;
 mod signs;
+mod sorting;
 mod source;
 mod stock;
 mod task_list;
@@ -86,6 +88,7 @@ use loading::*;
 pub use shunting::CouplingPick;
 use shunting::Shunting;
 use signs::*;
+use sorting::take_out;
 use source::*;
 use stock::Stock;
 
@@ -192,15 +195,18 @@ enum Stand<'a> {
 pub struct RouteView {
     ground: Ground,
     ground_tiles: HashMap<Tile, Option<GroundTile>>,
-    scenery_tiles: HashMap<Tile, Vec<Object>>,
+    scenery_tiles: HashMap<Tile, Arc<Vec<Object>>>,
     /// The lights of the tiles in `scenery_tiles`.
     lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
     /// The switch blades of the tiles in `scenery_tiles`.
     blades: HashMap<Tile, Vec<Blade>>,
     /// The junction levers in those tiles.
     levers: HashMap<Tile, Vec<Lever>>,
-    /// All of `scenery_tiles`.
+    /// All of `scenery_tiles`, except those that `backstage` is still sorting in.
     crowd: Crowd,
+    backstage: Backstage,
+    /// The tiles have changed since a crowd was last ordered.
+    crowd_is_old: bool,
     /// Seconds the route has run.
     clock: f64,
     workers: Workers<Job, Done>,
@@ -594,7 +600,8 @@ struct Trackside {
 type Cache<T> = Mutex<HashMap<Tile, Option<Arc<T>>>>;
 
 impl RouteView {
-    /// Tiles handed to the GPU in one frame at most, so that frames stay short.
+    /// Tiles handed to the GPU in one frame at most, so that frames stay short. Without hurry it
+    /// is one.
     const UPLOADS: usize = 2;
 
     pub fn open(args: &Args, renderer: &mut Renderer) -> Result<Self> {
@@ -647,6 +654,8 @@ impl RouteView {
             blades: HashMap::new(),
             levers: HashMap::new(),
             crowd: Crowd::default(),
+            backstage: Backstage::new(),
+            crowd_is_old: false,
             clock: 0.0,
             workers,
             source,
@@ -1118,13 +1127,15 @@ impl RouteView {
             train.load_models(renderer, camera.position, distance, (wait, tight));
         }
         let here = tile_at(camera.position);
-        let mut scenery_changed = false;
         if self.chosen_at != Some(here) {
             self.choose(here);
-            scenery_changed = true;
+            self.crowd_is_old = true;
         }
+        let hurry = wait || self.is_late(here);
+        self.workers.hurry(hurry);
+        let most = if hurry { Self::UPLOADS } else { 1 };
         let mut uploads = 0;
-        while wait || uploads < Self::UPLOADS {
+        while wait || uploads < most {
             let done = if wait {
                 self.workers.wait()
             } else {
@@ -1162,31 +1173,12 @@ impl RouteView {
                     }
                     self.blades.insert(tile, blades);
                     self.levers.insert(tile, levers);
-                    self.scenery_tiles.insert(tile, objects);
-                    scenery_changed = true;
+                    self.scenery_tiles.insert(tile, Arc::new(objects));
+                    self.crowd_is_old = true;
                 }
             }
         }
-        if scenery_changed {
-            let none = HashMap::new();
-            let signals = self.train.as_mut().and_then(|train| train.signals.as_mut());
-            self.crowd = Crowd::new(
-                self.scenery_tiles.values().flatten(),
-                self.clock as f32,
-                signals.as_ref().map_or(&none, |signals| signals.objects()),
-            );
-            for lever in self.levers.values().flatten() {
-                self.crowd.throw(lever.object, lever.ratio());
-            }
-            if let Some(signals) = signals {
-                signals.dress_all(&mut self.crowd, &self.source.loader);
-            }
-            self.crowd
-                .set_time(self.midnight_offset + self.clock, &self.source.loader);
-            for (model, _) in &self.crowd.models {
-                renderer.prepare(model);
-            }
-        }
+        self.sort_scenery(renderer, wait);
     }
 
     /// Asks for the tiles around one, and drops those far away.
@@ -1196,16 +1188,22 @@ impl RouteView {
         let reach = self.seen_distance() / f64::from(TILE_SIZE);
         let near = |tile: Tile, spare: f64| is_within(tile, here, reach + spare);
         let kept = if self.budget.level().tight { 1.0 } else { 2.0 };
-        self.ground_tiles.retain(|&tile, _| near(tile, kept));
-        self.scenery_tiles.retain(|&tile, _| near(tile, kept));
-        self.broken.retain(|&tile| near(tile, kept));
-        self.lamp_tiles.retain(|&tile, _| near(tile, kept));
-        self.blades.retain(|&tile, _| near(tile, kept));
-        self.levers.retain(|&tile, _| near(tile, kept));
+        let keep = |tile: Tile| near(tile, kept);
+        let gone = (
+            take_out(&mut self.ground_tiles, keep),
+            take_out(&mut self.scenery_tiles, keep),
+            take_out(&mut self.lamp_tiles, keep),
+            take_out(&mut self.blades, keep),
+        );
+        self.backstage.drop(gone);
+        self.levers.retain(|&tile, _| keep(tile));
+        self.broken.retain(|&tile| keep(tile));
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
-            drive.keep_sound_tiles(|tile| near(tile, kept));
+            drive.keep_sound_tiles(keep);
         }
-        self.source.forget(|tile| near(tile, kept + 1.0));
+        let source = self.source.clone();
+        let forget = move || source.forget(|tile| is_within(tile, here, reach + kept + 1.0));
+        self.backstage.run(forget);
 
         let steps = reach.ceil() as i32 + 1;
         let mut wanted: Vec<Job> = (-steps..=steps)

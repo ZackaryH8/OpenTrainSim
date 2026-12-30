@@ -68,8 +68,8 @@ impl Source {
         let mut objects = Vec::new();
         let mut sounds = Vec::new();
         let mut lights = Vec::new();
-        let added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
-        let added = added.get(&tile).cloned().unwrap_or_default();
+        // Not locked any longer than this, so that other threads can load their tiles.
+        let added = lock(&self.added).get(&tile).cloned().unwrap_or_default();
         for entity in placed.iter().chain(&added).chain(trackside) {
             let object = self.loader.object(entity);
             objects.extend(match (object, texts.get(&entity.id)) {

@@ -133,6 +133,8 @@ Agreed: 2026-12-24, for speed. The picture is meant to stay the same; only the w
   whose range reaches it. A pixel, also of the ground, only works those out. A lamp left out would have added nothing.
 - **Near to far.** Solid models are drawn from the nearest to the farthest and the ground after them, so that what is
   hidden costs little. Where the ground and a model are at exactly the same depth, the model shows.
+- **Scenery is sorted behind the scenes.** While driving, new tiles are read by a sixth of the threads, or by all of them
+  if one that can be seen is missing. They show a few frames after they are read, a kilometre before they are needed.
 - **Parts out of view** are left out one by one, not only whole models.
 
 ## AI trains take their track as they go

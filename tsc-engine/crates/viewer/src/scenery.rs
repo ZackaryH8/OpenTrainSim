@@ -326,7 +326,8 @@ pub struct Crowd {
     pub models: Vec<(Arc<GpuModel>, Vec<Placement>)>,
     /// The surfaces of each model, in the same order.
     surfaces: Vec<Option<Arc<PickMesh>>>,
-    /// For each placement of each model: what moves it, if anything.
+    /// For each placement of each model: what moves it, if anything. Empty for a model none of whose
+    /// copies move.
     moving: Vec<Vec<Option<Moving>>>,
     /// The models that show the time, by their index in `models`.
     clocks: Vec<(usize, Face)>,
@@ -338,8 +339,8 @@ pub struct Crowd {
     known: HashMap<Guid, Vec<(usize, usize, Slots)>>,
     /// The copies of junction levers, by the object: their model, placement and animation.
     levers: HashMap<Guid, Vec<(usize, usize, Arc<Animation>)>>,
-    /// Where the nodes of the copies that were dressed or thrown are, by model and placement.
-    dressed: HashMap<(usize, usize), NodePose>,
+    /// Where the nodes of the copies that were dressed or thrown are, by model and then placement.
+    dressed: HashMap<usize, HashMap<usize, NodePose>>,
     /// The models that scripts write text on, by their index in `models`: each is one object's own.
     texted: HashMap<usize, TextModel>,
 }

@@ -34,7 +34,7 @@ pub struct OnMap {
 pub struct Signals {
     sim: Signalling,
     /// The signals by the ids of their objects.
-    numbers: HashMap<Guid, usize>,
+    numbers: Arc<HashMap<Guid, usize>>,
     /// Per junction, the seconds its points take.
     motors: Vec<f32>,
     logged: usize,
@@ -79,7 +79,7 @@ impl Signals {
         // They are loaded after the signals.
         let mine = ids.iter().copied().enumerate();
         let crossing_ids = mine.skip(sim.len() - crossings).collect();
-        let numbers = ids.into_iter().zip(0..).collect();
+        let numbers = Arc::new(ids.into_iter().zip(0..).collect());
         let mut signals = Self {
             crossings: crossing_ids,
             sim,
@@ -236,7 +236,7 @@ impl Signals {
     }
 
     /// The signals by the ids of their objects, for the scenery to know which to keep.
-    pub fn objects(&self) -> &HashMap<Guid, usize> {
+    pub fn objects(&self) -> &Arc<HashMap<Guid, usize>> {
         &self.numbers
     }
 
