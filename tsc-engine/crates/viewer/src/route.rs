@@ -347,6 +347,8 @@ struct Views {
     /// The inside of the vehicle, drawn for the passenger view.
     interior: Option<std::path::PathBuf>,
     head_out: Option<HeadOutCamera>,
+    /// The vehicle's own model is drawn from inside it too (`ViewType` `AllViews`).
+    body_seen_inside: bool,
 }
 
 struct CabPart {

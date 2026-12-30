@@ -31,6 +31,7 @@ pub(super) fn read_views(library: &Library, path: &Path) -> Views {
             })
             .map(|camera| camera.shifted(blueprint.collision_centre_x)),
         interior,
+        body_seen_inside: blueprint.seen_inside,
         head_out: file(&blueprint.head_out_camera)
             .and_then(|bytes| HeadOutCamera::read(&bytes).ok()),
     }

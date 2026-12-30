@@ -467,8 +467,8 @@ impl Stock {
         }
     }
 
-    /// Adds its models that are on the GPU to what is drawn, but not the outside of the car the
-    /// camera is `inside`, in its cab if the second is set. In the passenger view that car's
+    /// Adds its models that are on the GPU to what is drawn. Of the car the camera is `inside`, in
+    /// its cab if the second is set, a model only made for the outside is left out. In the passenger view that car's
     /// children for the inside are drawn; the cab draws its own.
     pub fn add_places<'a>(&'a self, inside: Option<(usize, bool)>, drawn: &mut Drawn<'a>) {
         for (index, car) in self.cars.iter().enumerate() {
@@ -476,7 +476,7 @@ impl Stock {
             let seated = inside == Some((index, false));
             let Some(place) = car.place else { continue };
             let own = || car.lettered.clone().or_else(|| car.model.as_ref()?.model());
-            if let (false, Some(model)) = (hidden, own()) {
+            if let (true, Some(model)) = (draws_body(hidden, car.views.body_seen_inside), own()) {
                 drawn.add(model, place, car.pose.as_ref());
             }
             for child in car.text_models.iter().filter(|child| match child.internal {
@@ -499,6 +499,11 @@ impl Stock {
             }
         }
     }
+}
+
+/// Whether a car's own model is drawn, the camera being inside that car or not.
+fn draws_body(inside: bool, seen_inside: bool) -> bool {
+    !inside || seen_inside
 }
 
 /// How far a level frame has been rolled about its forward, positive leaning left.

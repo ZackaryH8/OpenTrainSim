@@ -35,6 +35,9 @@ pub struct VehicleBlueprint {
     pub comfortable: f32,
     /// The model to draw, as named in blueprints (see `Library::find_model`). Empty if none.
     pub geometry: String,
+    /// `geometry` is drawn while the camera is inside the vehicle too (`ViewType` `AllViews`
+    /// or `InternalView`). It may then be all there is of the cab's walls.
+    pub seen_inside: bool,
     /// Metres from the origin to the front and back ends of the vehicle; the distance
     /// between them is its length. The origin need not be midway.
     pub front_pivot: f32,
@@ -261,6 +264,14 @@ impl VehicleBlueprint {
                     .and_then(|render| render.find_text("GeometryID"))
                     .unwrap_or_default()
                     .to_owned(),
+                // ASSUMPTION(Q140): the vehicle's own model follows its `ViewType` as a child's
+                // does, and one without the field is hidden from inside.
+                seen_inside: matches!(
+                    vehicle
+                        .find("RenderComponent")
+                        .and_then(|render| render.find_text("ViewType")),
+                    Some("AllViews" | "InternalView")
+                ),
                 front_pivot: body.find_f32("FrontPivotX").unwrap_or(0.0),
                 back_pivot: body.find_f32("BackPivotX").unwrap_or(0.0),
                 front_pivot_y: body.find_f32("FrontPivotY").unwrap_or(0.0),

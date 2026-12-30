@@ -425,3 +425,30 @@ fn reads_a_diesel_engine() {
         }
     );
 }
+
+#[test]
+fn reads_whether_the_model_is_seen_from_inside() {
+    let seen_inside = |view: &str| {
+        let xml = format!(
+            r#"<cBlueprintLoader {HEADER}><Blueprint><cEngineBlueprint>
+            <RailVehicleComponent><cEngineComponentBlueprint>
+              <Mass d:type="sFloat32">1</Mass>
+              <DragCoefficient d:type="sFloat32">1</DragCoefficient>
+              <RollingFrictionCoefficient d:type="sFloat32">1</RollingFrictionCoefficient>
+            </cEngineComponentBlueprint></RailVehicleComponent>
+            <RenderComponent><cAnimObjectRenderBlueprint>
+              {view}
+            </cAnimObjectRenderBlueprint></RenderComponent>
+            </cEngineBlueprint></Blueprint></cBlueprintLoader>"#
+        );
+        let vehicle = VehicleBlueprint::read(xml.as_bytes()).unwrap();
+        vehicle.seen_inside
+    };
+    assert!(seen_inside(
+        r#"<ViewType d:type="cDeltaString">AllViews</ViewType>"#
+    ));
+    assert!(!seen_inside(
+        r#"<ViewType d:type="cDeltaString">ExternalView</ViewType>"#
+    ));
+    assert!(!seen_inside(""));
+}
