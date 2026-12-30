@@ -3,6 +3,22 @@
 //! Lights named `Fwd_…` and `Bwd_…` are lit by the driver's `Headlights` control. `Fwd` and `Bwd`
 //! are the way of travel, so `Fwd_Taillight` stands at the back of its vehicle.
 
+/// The channel and state of a node of a vehicle's own model that is a lamp of one of these: the
+/// glow on the glass. Its name holds `_fwdhead`, `_fwdtail`, `_revhead` or `_revtail`, and two
+/// characters after that are the state (`_fwdhead01` is 1); one is not read
+/// (`cRailVehicle::InitNodeLightsAndNumberText` 0x180C0C2F0).
+pub fn node(name: &str) -> Option<(usize, u8)> {
+    const SUFFIXES: [&str; 4] = ["_fwdhead", "_fwdtail", "_revhead", "_revtail"];
+    SUFFIXES.iter().enumerate().find_map(|(channel, suffix)| {
+        let rest = &name[name.find(suffix)? + suffix.len()..];
+        let digits = rest.get(..2).unwrap_or_default().chars();
+        let state = digits
+            .map_while(|c| c.to_digit(10))
+            .fold(0, |state, digit| state * 10 + digit);
+        Some((channel, state as u8))
+    })
+}
+
 /// The state each of `Fwd_Headlight`, `Fwd_Taillight`, `Bwd_Headlight` and `Bwd_Taillight` is
 /// asked for on one vehicle; `None` is off.
 pub type Channels = [Option<u8>; 4];
@@ -185,6 +201,16 @@ mod tests {
         assert_eq!(named("fwd_headlight1"), Some((0, 0)));
         assert_eq!(named("fwd_headlight2a"), Some((0, 2)));
         assert_eq!(named("cablight"), None);
+    }
+
+    #[test]
+    fn lamp_nodes_are_told_by_their_names() {
+        assert_eq!(node("light_fwdhead"), Some((0, 0)));
+        assert_eq!(node("lights_fwdhead00"), Some((0, 0)));
+        assert_eq!(node("lights_fwdhead01"), Some((0, 1)));
+        assert_eq!(node("lights_revtail1"), Some((3, 0)));
+        assert_eq!(node("lights_revhead2a"), Some((2, 2)));
+        assert_eq!(node("fwd_headlight"), None);
     }
 
     #[test]

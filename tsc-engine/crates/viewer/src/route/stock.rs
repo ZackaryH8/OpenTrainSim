@@ -8,6 +8,7 @@ use crate::drive::{Join, headlights};
 pub(super) use suspension::{Held, Ride};
 
 mod drawn;
+mod lights;
 pub(super) use drawn::Drawn;
 use drawn::to_vehicle;
 
@@ -352,6 +353,7 @@ impl Stock {
     /// Works out where every car stands, knocked about by uneven track, and turns the bogies
     /// of their models. A car that cannot be placed stays where it was.
     pub fn place_cars(&mut self, rails: Rails, rough: Unevenness) {
+        self.darken_new_cars();
         let stands: Vec<_> = self
             .cars
             .iter()

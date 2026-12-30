@@ -213,6 +213,11 @@ impl Train {
 
     /// Puts what the animations and controls changed on the models of the cars and the cab.
     pub(super) fn move_nodes(&mut self) {
+        // Before the scripts' own changes, which hold over a change of channel in the same frame.
+        self.stock.light_nodes(self.drive.as_ref(), None);
+        for (index, other) in self.others.iter_mut().enumerate() {
+            other.light_nodes(self.drive.as_ref(), Some(index));
+        }
         let Some(drive) = &mut self.drive else { return };
         for (train, vehicle, update) in drive.take_updates() {
             let stock = match train {

@@ -60,6 +60,7 @@ impl Train {
                     origin: 0.0,
                     closed: [0.0; 2],
                     pose: None,
+                    channels: None,
                     ends: [None, None],
                     text_models,
                     root_digits,
@@ -383,6 +384,7 @@ impl Builder<'_> {
             origin: 0.0,
             closed: [0.0; 2],
             pose: None,
+            channels: None,
             ends: self
                 .couplers
                 .ends(library, &vehicle.blueprint, self.renderer),

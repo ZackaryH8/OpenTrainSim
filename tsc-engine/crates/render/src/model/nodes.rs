@@ -158,6 +158,11 @@ impl Nodes {
         found
     }
 
+    /// The names of the nodes, as the model file has them.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|node| node.name.as_str())
+    }
+
     /// Shows or hides every node of `pose`.
     pub fn show_all(&self, pose: &mut NodePose, visible: bool) {
         pose.visible.fill(visible);

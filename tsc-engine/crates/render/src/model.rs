@@ -222,7 +222,8 @@ fn style<'a>(material: &Material, named: &'a NamedShaders) -> Option<Style<'a>> 
         "prelitperpaxisviewspaceoffset" => {
             (key.look, key.shape) = (Look::Unlit, Shape::AroundAxis);
         }
-        // The glow of a lamp. Whether it shows is up to the night-only node it sits in.
+        // The glow of a lamp. Whether it shows is up to the node it sits in: a night-only one, or
+        // a vehicle's lamp node, which the viewer switches.
         "prelitviewspaceoffset" => (key.look, key.shape) = (Look::Unlit, Shape::FacingCamera),
         // The rest of the `.fx` shaders here blend whatever the material says.
         "trainglass" => {

@@ -107,6 +107,8 @@ pub struct VehicleObject {
     locked: HashSet<String>,
     /// Node visibility set by `ActivateNode` (absent = never set).
     pub nodes: HashMap<String, bool>,
+    /// Those `ActivateNode` has set again since the renderer last looked, changed or not.
+    pub nodes_written: HashSet<String>,
     /// `SetText` per child model and texture set (0 = primary, 1 = secondary).
     pub texts: HashMap<(String, i32), String>,
     /// The animations of the vehicle's model, which scripts move (`AddTime`, `SetTime`, `Reset`
@@ -155,6 +157,7 @@ impl VehicleObject {
             state: VehicleState::default(),
             locked: HashSet::new(),
             nodes: HashMap::new(),
+            nodes_written: HashSet::new(),
             texts: HashMap::new(),
             clips: animation::Clips::default(),
             parts: HashMap::new(),

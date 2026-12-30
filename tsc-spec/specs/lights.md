@@ -56,6 +56,12 @@ and stand at the front end (z ≈ +10 m of a 20 m car).
      1 is driving forwards and 2 backwards, state 0.
    - A channel change only switches on and off: `DayNightCycle` stays, and such a light otherwise follows the night flag.
 
+   - **Lamp nodes** of the vehicle's own model follow the same four channels: every node whose name contains
+     `_fwdhead`, `_fwdtail`, `_revhead` or `_revtail` (case matters; the glow on a lamp's glass). Its state is the number
+     in the **two characters** after that, read up to the first non-digit (`_fwdhead01` is state 1), and 0 if fewer than
+     two follow. When a channel changes, each of its nodes is shown if its state equals the new value and hidden
+     otherwise (only its own mesh); with every channel at -1 all are hidden.
+
    Colour, range and angles are those of
    the blueprint until a script sets them (`SetColour`, `SetRange`, `SetUmbraAngle` = `Phi` = outer, `SetPenumbraAngle` =
    `Theta` = inner). `Phi` and `Theta` are **half-angles in degrees**: the cone's cosines are `cos(Phi°)` and `cos(Theta°)`.
@@ -130,6 +136,7 @@ Only with shadow mapping on and the light nearer than the distance of graphics o
 | Light manager (culling, no limit) | `cLightManager::vf39` 0x18095DC30 (rig pass), `vf40` 0x18095CDF0 |
 | Glare and ghosts | `cHeadLightFlareComponent::vf1_o40` 0x1809C76F0 (draw), `vf8` 0x1809C71D0 (textures, query, colour from the light's +112), `SetQuadSize` 0x1809C8600, `IssueOcclusionQuery` 0x1809C8510; material state `cHcEffectMaterialDx::ApplyState` 0x180775C80 (blend mode at +24, 1 = additive); ghosts through `GraphicsState_DrawScreenQuad` 0x180759A90 |
 | Vehicle light cache | `cRailVehicle::RefreshLightsAndAttachMatrix_o8` 0x180C070E0 (component slot 16, flag arg). With the flag set it clears and refills the vehicle's cached light list (vector at +848, 24-byte entries) by enumerating the model's children named `Fwd_Headlight` (type 0), `Fwd_Taillight` (1), `Bwd_Headlight` (2), `Bwd_Taillight` (3), resets the entity's light state to -1 on all four channels, then pushes a has-lights bool back to the entity. Always (flag or not) it then recomputes the attach matrix (+464, with +460 the start node): the product of the node transforms from the blueprint's named node (blueprint +488) along the skeleton chain, then rigidly inverted. Helpers: `Matrix44_MulInPlace` 0x1807894D0, `Matrix44_InvertRigid` 0x180962210, `cRailVehicle::GetBlueprintDeref` 0x180C16170 |
+| Lamp nodes | `cRailVehicle::InitNodeLightsAndNumberText`, name parser (not named yet), `SetLightChannel` | 0x180C0C2F0, 0x180C13B20, 0x180C13DE0 |
 | Named light states | `cConsist::SetLightState`, `cConsist::vf123`, `cRailVehicle::SetLightChannel` | 0x180C39FF0, 0x180C27880, 0x180C13DE0 |
 | `Headlights` control to states | `cEngineSimController::UpdateHeadlights`, name parser `cRailVehicle::getLights::Enumerator::Visit` | 0x180C41230, 0x180C14040 |
 | Script setters | `cPointLightComponent::Lua_Activate`, `cSpotLightComponent::Lua_Activate` / `Lua_SetRange` / `Lua_SetUmbraAngle` / `Lua_SetPenumbraAngle` (offsets +100 range, +104 umbra, +108 penumbra) |

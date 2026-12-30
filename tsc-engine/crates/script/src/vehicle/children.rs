@@ -235,7 +235,11 @@ impl VehicleObject {
         };
         Some(match func {
             "ActivateNode" => {
-                nodes.insert(text(a, 0)?, flag(a, 1));
+                let node = text(a, 0)?;
+                if child.is_none() {
+                    self.nodes_written.insert(node.clone());
+                }
+                nodes.insert(node, flag(a, 1));
                 vec![]
             }
             "SetText" => {

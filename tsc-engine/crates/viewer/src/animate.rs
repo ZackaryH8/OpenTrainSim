@@ -1,6 +1,7 @@
 //! What moves on a vehicle's model: its animations, and the nodes controls show and hide
 //! (spec: `animation.md`).
 
+use crate::drive::headlights;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -255,7 +256,9 @@ impl Animator {
             }
         }
         for (node, shown) in &object.nodes {
-            if self.nodes.get(node) != Some(shown) {
+            // The light channels set lamp nodes too, so a call repeating itself counts there.
+            let again = object.nodes_written.remove(node) && headlights::node(node).is_some();
+            if again || self.nodes.get(node) != Some(shown) {
                 self.nodes.insert(node.clone(), *shown);
                 update.shown.push((node.clone(), *shown));
             }

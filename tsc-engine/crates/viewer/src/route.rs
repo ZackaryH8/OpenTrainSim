@@ -315,6 +315,8 @@ struct TrainCar {
     closed: [f32; 2],
     /// Where its nodes are once animations have moved them. `None` until they do.
     pose: Option<NodePose>,
+    /// The light channels its lamp nodes were last set from. `None` until they are.
+    channels: Option<crate::drive::headlights::Channels>,
     /// Its couplers.
     ends: coupler::Ends,
     /// Per-car procedural text surfaces attached to the vehicle blueprint.
