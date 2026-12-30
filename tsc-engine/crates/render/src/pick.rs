@@ -219,6 +219,7 @@ mod tests {
             custom: [0.0; 6],
             scroll: [0.0; 2],
             frames: None,
+            animated: false,
         }
     }
 

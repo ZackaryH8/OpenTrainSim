@@ -106,6 +106,8 @@ pub struct Material {
     pub scroll: [f32; 2],
     /// Replaces the first texture with a series of them.
     pub frames: Option<TextureFrames>,
+    /// Of the older class for materials that change, even if this one does not.
+    pub animated: bool,
 }
 
 /// Textures shown one after another, again and again.
@@ -555,6 +557,7 @@ fn read_material(element: &Element) -> Result<Material, Error> {
         custom: std::array::from_fn(|i| number(&format!("CUSTOMPARAM{i}")).unwrap_or(0.0)),
         scroll: read_scroll(element),
         frames: read_frames(element),
+        animated: &*element.name == "cHcAnimatedMaterial",
     })
 }
 

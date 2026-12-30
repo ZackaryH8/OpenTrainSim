@@ -183,6 +183,7 @@ mod tests {
             custom: [0.0; 6],
             scroll: [0.0; 2],
             frames: None,
+            animated: false,
         };
         let digits = [("4", "four"), ("a", "letter")];
         let digits = digits.map(|(name, drawn)| (name.to_owned(), drawn.to_owned()));
