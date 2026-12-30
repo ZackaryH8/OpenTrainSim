@@ -1,5 +1,7 @@
 //! All the controls of one vehicle, and how a lever moves towards where it is sent.
 
+use std::collections::HashMap;
+
 use saves::Archive;
 
 use crate::{Difficulty, Setting};
@@ -52,6 +54,8 @@ const THROTTLE_NOTCH: &str = "Throttle";
 #[derive(Debug, Clone)]
 pub struct ControlSet {
     controls: Vec<Control>,
+    /// Where each is in `controls`, by name; the first, if two have the same.
+    index: HashMap<String, usize>,
     /// What the player may use.
     level: Difficulty,
 }
@@ -63,6 +67,10 @@ impl ControlSet {
     /// scripts have done with it. A control without a lever stays at 0 until something sets it
     /// (`cControlContainer::UpdateControls`; spec: controls.md, rule 3a).
     pub fn new(settings: Vec<Setting>) -> Self {
+        let mut index = HashMap::new();
+        for (at, setting) in settings.iter().enumerate() {
+            index.entry(setting.name.clone()).or_insert(at);
+        }
         let controls = settings
             .into_iter()
             .map(|setting| Control {
@@ -74,6 +82,7 @@ impl ControlSet {
             .collect();
         Self {
             controls,
+            index,
             level: Difficulty::Expert,
         }
     }
@@ -84,11 +93,11 @@ impl ControlSet {
     }
 
     fn find(&self, name: &str) -> Option<&Control> {
-        self.controls.iter().find(|c| c.setting.name == name)
+        self.controls.get(*self.index.get(name)?)
     }
 
     fn find_mut(&mut self, name: &str) -> Option<&mut Control> {
-        self.controls.iter_mut().find(|c| c.setting.name == name)
+        self.controls.get_mut(*self.index.get(name)?)
     }
 
     pub fn exists(&self, name: &str) -> bool {
