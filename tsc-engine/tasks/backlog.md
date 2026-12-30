@@ -51,3 +51,5 @@
   card of its own that is really full. If wgpu cannot even make its copy buffers, it loses the GPU, and the drive with it
 - Start of a scenario: some 1200 signal scripts call `ActivateNode` 230 000 times a frame for the first ten frames
   (160 ms each on the laptop). The calls are the scripts' own; only a faster Lua call path would help
+- Road junctions (`2_lane_tar_t.xml` and the like, a few hundred on `00000001…`) are models, not outlines, and are not
+  drawn: gaps where roads meet. Models along sections (track.md) not yet compared with the running game

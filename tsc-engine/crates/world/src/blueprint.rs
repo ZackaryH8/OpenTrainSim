@@ -308,6 +308,53 @@ pub struct SectionBlueprint {
     pub wire: WireKind,
     /// A platform (`cPlatformSectionBlueprint`): the doors open towards it.
     pub platform: bool,
+    /// The models that stand along it.
+    pub standing: StandingModels,
+}
+
+/// The models a section puts along its ribbon, such as the arches of a viaduct or the posts of a
+/// fence (spec: `track.md`, "Models along a section").
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandingModels {
+    /// `StartGeometryBPID`, `MiddleGeometryBPID` and `EndGeometryBPID`.
+    pub start: Option<BlueprintId>,
+    pub middle: Option<BlueprintId>,
+    pub end: Option<BlueprintId>,
+    /// Whether the one at the start faces back (`RotateEndGeometry`).
+    pub start_faces_back: bool,
+    /// Metres from one to the next (`PopulationFrequency`). 0 for only one at each end.
+    pub spacing: f32,
+    /// Whether it also has a start and an end where another section goes on
+    /// (`CapIfSectionTypeChange`).
+    pub ends_at_change: bool,
+}
+
+impl Default for StandingModels {
+    fn default() -> Self {
+        Self {
+            start: None,
+            middle: None,
+            end: None,
+            // As in the original, for the older blueprints that do not say.
+            start_faces_back: true,
+            spacing: 0.0,
+            ends_at_change: false,
+        }
+    }
+}
+
+impl StandingModels {
+    fn read(render: View) -> Self {
+        let model = |field| BlueprintId::find(render, field).filter(|id| !id.path.is_empty());
+        Self {
+            start: model("StartGeometryBPID"),
+            middle: model("MiddleGeometryBPID"),
+            end: model("EndGeometryBPID"),
+            start_faces_back: render.find_text("RotateEndGeometry") != Some("eFalse"),
+            spacing: render.find_f32("PopulationFrequency").unwrap_or(0.0),
+            ends_at_change: render.find_text("CapIfSectionTypeChange") == Some("eTrue"),
+        }
+    }
 }
 
 /// How a track section's junctions are built.
@@ -389,6 +436,7 @@ impl SectionBlueprint {
                     Some("eCatenary") => WireKind::Contact,
                     _ => WireKind::Hanging,
                 },
+                standing: StandingModels::read(render),
             })
         })
     }
@@ -589,6 +637,37 @@ mod tests {
         assert_eq!(flare.lens.len(), 1);
         assert_eq!(flare.lens[0].picture, 2);
         assert_eq!(flare.lens[0].offset, 0.25);
+    }
+
+    #[test]
+    fn a_viaduct_names_the_models_along_it() {
+        let id = |field: &str, path: &str| {
+            format!(
+                r#"<{field}><iBlueprintLibrary-cAbsoluteBlueprintID>
+                    <BlueprintSetID><iBlueprintLibrary-cBlueprintSetID>
+                        <Provider d:type="cDeltaString">P</Provider>
+                        <Product d:type="cDeltaString">Q</Product>
+                    </iBlueprintLibrary-cBlueprintSetID></BlueprintSetID>
+                    <BlueprintID d:type="cDeltaString">{path}</BlueprintID>
+                </iBlueprintLibrary-cAbsoluteBlueprintID></{field}>"#
+            )
+        };
+        let xml = format!(
+            r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+            <cLoftSectionBlueprint><Render><cSectionRenderBlueprint>
+                <CrossSectionID d:type="cDeltaString">P\Q\invisible</CrossSectionID>
+                {}{}
+                <PopulationFrequency d:type="sFloat32">23.97</PopulationFrequency>
+            </cSectionRenderBlueprint></Render></cLoftSectionBlueprint>
+            </Blueprint></cBlueprintLoader>"#,
+            id("StartGeometryBPID", ""),
+            id("MiddleGeometryBPID", "Arch.xml"),
+        );
+        let standing = SectionBlueprint::read(xml.as_bytes()).unwrap().standing;
+        assert_eq!(standing.start, None);
+        assert_eq!(standing.middle.unwrap().path, "Arch.xml");
+        assert_eq!(standing.spacing, 23.97);
+        assert!(standing.start_faces_back && !standing.ends_at_change);
     }
 
     #[test]

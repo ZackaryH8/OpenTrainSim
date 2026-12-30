@@ -418,6 +418,39 @@ pub fn path_points_of(
     points
 }
 
+/// The points every `spacing` metres from `from`, and one at `to` if none falls there. Only the two
+/// ends if `spacing` is not above 0.
+pub fn spaced_points(
+    curves: &[Curve],
+    heights: &[HeightPoint],
+    [from, to]: [f32; 2],
+    spacing: f32,
+) -> Vec<PathPoint> {
+    /// What the original takes for the same place.
+    const CLOSE: f32 = 0.001;
+    /// More than this in one section is a mistake in the route; the original gives up too.
+    const MOST: f32 = 10_000.0;
+    let total: f32 = curves.iter().map(|curve| curve.length).sum();
+    let (from, to) = (from.max(0.0), to.min(total));
+    let long = to - from;
+    let spacing = if spacing > CLOSE { spacing } else { long };
+    // A comparison with NaN is false, which leaves damaged curves out.
+    if !(long > CLOSE && long / spacing < MOST) {
+        return Vec::new();
+    }
+    let steps = ((long + 1e-4) / spacing).floor();
+    let mut places: Vec<f32> = (0..=steps as u32)
+        .map(|step| (from + step as f32 * spacing).min(to))
+        .collect();
+    if long - steps * spacing > CLOSE {
+        places.push(to);
+    }
+    let points = places.into_iter();
+    points
+        .filter_map(|at| point_at(curves, heights, at))
+        .collect()
+}
+
 /// The point `at` metres along a ribbon, clamped to its curves. `None` if it has no curves.
 pub fn point_at(curves: &[Curve], heights: &[HeightPoint], at: f32) -> Option<PathPoint> {
     let total: f32 = curves.iter().map(|curve| curve.length).sum();
@@ -644,6 +677,23 @@ mod tests {
         assert_near([second.position[0]], [1024.0 + 10.0 + 2.0], 1e-6);
         assert_eq!(point_at(&curves, &[], 99.0).unwrap().at, 15.0);
         assert!(point_at(&[], &[], 1.0).is_none());
+    }
+
+    #[test]
+    fn spaced_points_go_on_over_curves_and_finish_at_the_end() {
+        let curves = [
+            curve([0.0, 1.0], 10.0, CurveShape::Straight),
+            curve([0.0, 1.0], 15.0, CurveShape::Straight),
+        ];
+        let places = |span, spacing| {
+            let points = spaced_points(&curves, &[], span, spacing);
+            points.iter().map(|point| point.at).collect::<Vec<_>>()
+        };
+        assert_eq!(places([0.0, 25.0], 8.0), [0.0, 8.0, 16.0, 24.0, 25.0]);
+        assert_eq!(places([5.0, 25.0], 10.0), [5.0, 15.0, 25.0]);
+        assert_eq!(places([0.0, 25.0], 0.0), [0.0, 25.0]);
+        assert_eq!(places([0.0, 25.0], 0.002), Vec::<f32>::new());
+        assert_eq!(places([9.0, 9.0], 1.0), Vec::<f32>::new());
     }
 
     /// The sign agrees with the way the drawn line turns, for every kind of easement.

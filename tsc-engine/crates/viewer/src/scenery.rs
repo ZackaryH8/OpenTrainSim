@@ -15,7 +15,7 @@ use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Uploader};
 use signalling::{Look, PlacedSound};
 use world::{
     BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, SectionBlueprint,
-    SoundPlace, WireKind,
+    SoundPlace, StandingModels, WireKind,
 };
 
 use crate::lettering::{Lettered, Text};
@@ -85,6 +85,16 @@ pub struct Section {
     pub junction: Option<JunctionKit>,
     /// What its wires are, if it is one.
     pub wire: WireKind,
+    pub standing: Standing,
+}
+
+/// The models that stand along a section, each empty if it has none there.
+pub struct Standing {
+    pub start: Parts,
+    pub middle: Parts,
+    pub end: Parts,
+    /// How they are placed.
+    pub rules: StandingModels,
 }
 
 /// The parts of a junction, from the track section blueprint.
@@ -147,7 +157,7 @@ impl JunctionKit {
 type Solid = (Arc<GpuModel>, Arc<PickMesh>);
 
 /// What to draw for a blueprint.
-type Parts = Arc<Vec<Part>>;
+pub type Parts = Arc<Vec<Part>>;
 
 /// The parts as this one object has them: its own model scaled, and each child moved within the
 /// child's own frame.
@@ -289,8 +299,16 @@ impl Loader {
             face.as_ref()
                 .is_some_and(|face| face.model.model().is_whole())
         });
-        self.blueprints
-            .retain(|parts| parts.iter().all(|part| part.model.is_whole()));
+        let all_whole = |parts: &Parts| parts.iter().all(|part| part.model.is_whole());
+        self.blueprints.retain(all_whole);
+        self.sections.retain(|section| {
+            section.as_ref().is_none_or(|section| {
+                let Standing {
+                    start, middle, end, ..
+                } = &section.standing;
+                [start, middle, end].into_iter().all(all_whole)
+            })
+        });
         self.models
             .retain(|model| model.as_ref().is_some_and(|(model, _)| model.is_whole()));
         self.textures.retain(Option::is_some);

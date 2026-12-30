@@ -144,8 +144,17 @@ impl Source {
         let curves = curves
             .inspect_err(|error| eprintln!("{error}"))
             .unwrap_or_default();
-        let roads = self.route.roads(tile).unwrap_or_default();
-        let lofts = self.route.lofts(tile).unwrap_or_default();
+        let [roads, lofts] = [
+            (Layer::Roads, self.route.roads(tile)),
+            (Layer::Lofts, self.route.lofts(tile)),
+        ]
+        .map(|(layer, network)| {
+            let network = network
+                .inspect_err(|error| eprintln!("{error}"))
+                .unwrap_or_default();
+            let open = self.open_ends(layer, tile, &network);
+            (network, open)
+        });
         let track = curves.iter().filter_map(|(id, curves)| {
             let mut piece = Piece::new(ribbons.get(id)?, curves);
             piece.cant = graph.cant(*id);
@@ -153,11 +162,13 @@ impl Source {
             piece.half = junctions.halves.get(id).copied().unwrap_or_default();
             Some(piece)
         });
-        let others = roads
-            .ribbons
-            .iter()
-            .chain(&lofts.ribbons)
-            .map(|ribbon| Piece::new(ribbon, &ribbon.curves));
+        let others = [&roads, &lofts].into_iter().flat_map(|(network, open)| {
+            let ribbons = network.ribbons.iter().zip(open);
+            ribbons.map(|(ribbon, &open)| Piece {
+                open,
+                ..Piece::new(ribbon, &ribbon.curves)
+            })
+        });
         track::tile_objects(&self.loader, tile, junctions, graph, track.chain(others))
     }
 

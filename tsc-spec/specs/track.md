@@ -282,6 +282,26 @@ Evidence: static analysis in IDA (2026-12-21); nothing traced.
 5. Curvature is that of the curve under the follower (0 on straights), negated when the follower runs
    against the ribbon: positive is to the right of the way it faces.
 
+## Models along a section
+Confirmed in IDA; seen in the engine on Hanwell viaduct (route `00000001…`), not compared with the running game.
+Viaducts, bridge ends and fence posts are models placed along a ribbon, named in the section's
+`cSectionRenderBlueprint`. Only the ribbon's own (`BlueprintID`) section has them, not the secondary or
+electrification one. The outline is swept as well; for many viaducts it is empty or `invisible`.
+
+1. Points are taken every `PopulationFrequency` metres from the start of the property, and one more at its end if
+   none falls within 0.001 m of it. With 0 or less there are only the two ends.
+2. `MiddleGeometryBPID` goes on every point but the first and last, `StartGeometryBPID` on the first, `EndGeometryBPID`
+   on the last. Only the `GeometryID` of the blueprint's first render component is drawn, not its children.
+3. X is the right of the direction of travel, Y is straight up, Z is ahead with the slope as its Y (a shear, not a turn).
+   Slope = height difference / `PopulationFrequency`: points 0 to 1 for the start, 1 to 2 for all middle ones, and
+   n-3 to n-2 for the end (n points; 0 with fewer than 3).
+4. `RotateEndGeometry` turns the **start** model to face back. It is true when the blueprint leaves it out
+   (constructor), as the Kuju ones do. The start's slope is negated either way.
+5. The start model shows if the ribbon's start is at a node with one connection, and the end model likewise. An end
+   without a node (common on older routes) shows none. Between two sections of a ribbon with different blueprints,
+   each shows its model there if its own `CapIfSectionTypeChange` is true.
+6. `LoftScaleFactor` multiplies the X of the swept outline only: not its height, the models or the wires.
+
 ## Wires in lofts (`cCurveCatenary`)
 
 Seen from above a wire is a straight. What it does in height depends on the section blueprint's
@@ -342,6 +362,13 @@ height at that distance, which is where the hanging (messenger) wire is held up.
 | banking | `Network::cTrackRibbon::vf76`, `vf77`, `vf78`, `vf79` | 0x180A94740, 0x180AFCF70, 0x180AFD000, 0x180AFD040 | superelevated; cant at a distance; max; curve-to-angle |
 | banking | `cNetworkRibbon_ApplyCant`, `cNetworkRibbon_SamplePoints` | 0x180B1B210, 0x180B1AD40 | drawn points |
 | banking | `cNetworkBuilder::LoftRibbonSection` | 0x1809D5B90 | which sections ask for cant |
+| models | `cNetworkBuilder::LoftRibbonSection` | 0x1809D5B90 | samples the points (list 0x1817B2A08) |
+| models | `Network::cNetworkGeometry::vf9` | 0x180A11580 | loads the three models, start and end matrices |
+| models | `cNetworkGeometry::BuildMiddleInstances`, `DrawMiddleModels` | 0x180A16750, 0x180A16310 | middle matrices |
+| models | `cNetworkGeometry::Render`, `DrawStartModel` | 0x180A135C0, 0x180A15D50 | which ends show |
+| models | `cSectionRenderBlueprint::ctor` | 0x180657320 | defaults |
+| models | `cCurveStraight::getNumPointsFixed`, `tesselateFixed` | 0x180703110, 0x1807043C0 | spacing |
+| width | `RSLofter::cLofter::doLoft` | 0x180A30260 | fourth argument scales X |
 
 ## Engine notes
 - Rules 1-5 are in `tsc-engine` (`script/src/track.rs`, `viewer/src/route/ahead.rs`), reading the line every 10 m the train moves.

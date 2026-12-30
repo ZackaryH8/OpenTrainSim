@@ -50,7 +50,8 @@ pub use animations::{
 pub use banking::Cant;
 pub use blueprint::{
     Child, Clock, FlareSpec, JunctionProperties, LensGhost, LightShape, LightSpec, ObjectBlueprint,
-    SectionBlueprint, SoundBlueprint, SoundPlace, TrackSoundBlueprint, read_sound_blueprint,
+    SectionBlueprint, SoundBlueprint, SoundPlace, StandingModels, TrackSoundBlueprint,
+    read_sound_blueprint,
 };
 pub use cab::{CabElement, Movement};
 pub use cargo::{Cargo, Hold, TransferPoint};
@@ -73,7 +74,7 @@ pub use network::{
 };
 pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
-    point_at, signed_curvature_at, stretch,
+    point_at, signed_curvature_at, spaced_points, stretch,
 };
 pub use platform::{PLATFORM_REACH, crossings, platform_beside};
 pub use projection::MapProjection;

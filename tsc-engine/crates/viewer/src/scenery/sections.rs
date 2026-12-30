@@ -57,7 +57,33 @@ impl Loader {
             folder: folder.to_owned(),
             junction,
             wire: blueprint.wire,
+            standing: self.standing(blueprint.standing),
         }))
+    }
+
+    fn standing(&self, rules: StandingModels) -> Standing {
+        // The original takes the model of the blueprint itself, without its children.
+        let own = |id: &Option<BlueprintId>| {
+            let parts = id.as_ref().map(|id| self.parts(id, Self::DEPTH));
+            let parts = parts.iter().flat_map(|parts| parts.iter());
+            let own = parts.filter(|part| part.mount.is_none()).cloned();
+            Arc::new(own.collect())
+        };
+        Standing {
+            start: own(&rules.start),
+            middle: own(&rules.middle),
+            end: own(&rules.end),
+            rules,
+        }
+    }
+
+    /// One of a section's models, put at `place`. `None` if the section has none there.
+    pub fn stand(parts: &Parts, place: Placement) -> Option<Object> {
+        (!parts.is_empty()).then(|| Object {
+            parts: parts.clone(),
+            place,
+            id: Guid::default(),
+        })
     }
 
     /// The cross-section a track section's junctions are built from, with its file: the

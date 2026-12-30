@@ -70,6 +70,8 @@ pub struct Piece<'a> {
     pub half: f32,
     /// How its curves are banked.
     pub cant: Cant,
+    /// Whether its start and its finish are at a node where nothing else goes on.
+    pub open: [bool; 2],
 }
 
 impl<'a> Piece<'a> {
@@ -81,6 +83,7 @@ impl<'a> Piece<'a> {
             overlap: None,
             half: 0.0,
             cant: Cant::default(),
+            open: [false; 2],
         }
     }
 }
@@ -105,18 +108,22 @@ pub fn tile_objects<'a>(
         blades: Vec::new(),
         wire: WireKind::Hanging,
         cant: Cant::default(),
+        scale: 1.0,
     };
+    let mut standing = Vec::new();
     for piece in pieces {
+        standing.extend(standing::along(loader, &piece));
         for property in piece.properties {
             let PropertyKind::Section {
                 blueprint,
                 secondary,
                 electrification,
-                ..
+                scale,
             } = &property.kind
             else {
                 continue;
             };
+            track.scale = *scale;
             if let Some(section) = blueprint.as_ref().and_then(|id| loader.section(id)) {
                 track.wire = section.wire;
                 // The running rails and what lies under them are banked; wires, third rails
@@ -163,14 +170,11 @@ pub fn tile_objects<'a>(
         })
         .collect();
     let cells = std::mem::take(&mut track.cells);
-    let fixed = cells
-        .into_iter()
-        .filter_map(|(cell, mesh)| {
-            let (model, folders) = mesh.finish()?;
-            loader.mesh(&model, track.origin(cell), &folders)
-        })
-        .collect();
-    (fixed, blades)
+    let swept = cells.into_iter().filter_map(|(cell, mesh)| {
+        let (model, folders) = mesh.finish()?;
+        loader.mesh(&model, track.origin(cell), &folders)
+    });
+    (swept.chain(standing).collect(), blades)
 }
 
 /// Where an outline is put relative to the line it is swept along: to the right and up.
@@ -198,6 +202,8 @@ struct Track<'a> {
     wire: WireKind,
     /// How what is being swept is banked.
     cant: Cant,
+    /// How many times as wide as its outline what is being swept is (`LoftScaleFactor`).
+    scale: f32,
 }
 
 impl Track<'_> {
@@ -415,7 +421,14 @@ impl Track<'_> {
         span: [f32; 2],
         shift: Shift,
     ) {
-        let across = |_, x| x + shift.right;
+        let hangs = |curve: &Curve| matches!(curve.shape, CurveShape::Catenary { .. });
+        // The original does not widen wires.
+        let scale = if piece.curves.iter().all(hangs) {
+            1.0
+        } else {
+            self.scale
+        };
+        let across = |_, x| x * scale + shift.right;
         self.strip(outline, folder, piece, span, across, shift.up);
     }
 
@@ -768,5 +781,6 @@ fn material(outline: &Outline) -> Material {
     }
 }
 
+mod standing;
 #[cfg(test)]
 mod tests;
