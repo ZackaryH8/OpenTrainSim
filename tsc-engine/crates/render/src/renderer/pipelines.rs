@@ -121,7 +121,7 @@ impl ModelPipelines {
         // Which samples of a pixel a cut-out surface fills goes by its alpha.
         let soft = key.cut_out && key.blend == AlphaBlend::None && samples > 1;
         let instance_attributes = wgpu::vertex_attr_array![
-            6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Uint32x2
+            6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Uint32
         ];
         let (corners, [tangent, second_uv, more_uv]) = layouts(&key);
         self.device

@@ -36,7 +36,8 @@ struct Lamp {
 @group(0) @binding(1) var texture_sampler: sampler;
 @group(0) @binding(2) var surroundings_map: texture_cube<f32>;
 
-// Numbers of lamps, in pieces for the things they can reach. It begins with every lit lamp.
+// For each part of the view where the numbers of the lamps that can reach it begin, times 512, plus
+// how many there are; then those numbers. See `clusters.rs`.
 @group(0) @binding(3) var<storage, read> lamp_list: array<u32>;
 
 // Set for surfaces that are added to the picture.
@@ -44,6 +45,22 @@ override FOG_TO_BLACK: bool = false;
 
 fn sunlight(normal: vec3f) -> f32 {
     return saturate(dot(normal, frame.sun_direction));
+}
+
+// The parts of the view, as in `clusters.rs`.
+const ACROSS = 24u;
+const DOWN = 14u;
+const SLICES = 16u;
+
+// Where in `lamp_list` the lamps that can reach a place begin, and how many there are.
+fn lamps_near(position: vec3f) -> vec2u {
+    let clip = frame.view_projection * vec4f(position, 1.0);
+    let depth = max(clip.w, 1e-3);
+    let at = (clip.xy / depth * 0.5 + 0.5) * vec2f(f32(ACROSS), f32(DOWN));
+    let cell = vec2u(clamp(at, vec2f(0.0), vec2f(f32(ACROSS) - 1.0, f32(DOWN) - 1.0)));
+    let slice = u32(clamp(floor(log2(depth / 2.0) * 1.875) + 1.0, 0.0, f32(SLICES) - 1.0));
+    let entry = lamp_list[(slice * DOWN + cell.y) * ACROSS + cell.x];
+    return vec2u(entry >> 9u, entry & 511u);
 }
 
 // What one lamp does to a surface: its attenuation and cone factor. `squared` is the

@@ -44,9 +44,9 @@ pub struct Cone {
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 #[repr(C)]
 pub(crate) struct GpuLamp {
-    position_range: [f32; 4],
-    colour_inner: [f32; 4],
-    direction_outer: [f32; 4],
+    pub(crate) position_range: [f32; 4],
+    pub(crate) colour_inner: [f32; 4],
+    pub(crate) direction_outer: [f32; 4],
 }
 
 impl GpuLamp {

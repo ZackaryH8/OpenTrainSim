@@ -126,8 +126,8 @@ Agreed: 2026-12-24, for speed. The picture is meant to stay the same; only the w
 
 - **One forward pass.** The original with TSX on fills a G-buffer and then adds each light's volume to it. We light
   each surface as it is drawn, which is what lets MSAA smooth the whole scene.
-- **Lamps by part.** Each copy of each part of a model gets a list of the lamps whose range reaches it, and only those
-  are worked out. A lamp left out would have added nothing. The ground still looks at every lit lamp.
+- **Lamps by place.** The view is cut into a grid, by height, width and depth, and each cell gets a list of the lamps
+  whose range reaches it. A pixel, also of the ground, only works those out. A lamp left out would have added nothing.
 - **Near to far.** Solid models are drawn from the nearest to the farthest and the ground after them, so that what is
   hidden costs little. Where the ground and a model are at exactly the same depth, the model shows.
 - **Parts out of view** are left out one by one, not only whole models.

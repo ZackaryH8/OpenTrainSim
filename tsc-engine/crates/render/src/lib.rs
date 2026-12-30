@@ -5,6 +5,7 @@
 //! Colours are lit as they are stored, without converting from sRGB, as the original does.
 
 mod camera;
+mod clusters;
 mod ground;
 mod lamp;
 mod levels;

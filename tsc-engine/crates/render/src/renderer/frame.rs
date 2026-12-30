@@ -20,7 +20,7 @@ pub(super) fn plan<'a>(
     lamps: &[GpuLamp],
 ) -> Plan<'a> {
     let (mut calls, mut instances) = (Vec::new(), Vec::new());
-    let mut lamp_list: Vec<u32> = (0..lamps.len() as u32).collect();
+    let lamp_list = clusters::lamp_list(view, lamps);
     /// A copy of a model: how near it comes to the camera, where it is and its nodes.
     type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
     let mut near: Vec<(&GpuModel, Vec<Copy<'a>>)> = batches
@@ -42,7 +42,7 @@ pub(super) fn plan<'a>(
     }
     near.sort_by(|a, b| a.1[0].0.total_cmp(&b.1[0].0));
     // A draw in one copy, if it shows.
-    let mut instance = |model: &GpuModel, draw: &GpuDraw, (_, place, pose): &Copy| {
+    let instance = |model: &GpuModel, draw: &GpuDraw, (_, place, pose): &Copy| {
         if !model.shows(draw, place, *pose, night) {
             return None;
         }
@@ -51,22 +51,16 @@ pub(super) fn plan<'a>(
         if !view.sees(centre, radius) {
             return None;
         }
-        let first = lamp_list.len() as u32;
-        lamp_list.extend(
-            (0..)
-                .zip(lamps)
-                .filter(|(_, lamp)| lamp.reaches(centre, radius))
-                .map(|(number, _)| number),
-        );
+        let lamplit = lamps.iter().any(|lamp| lamp.reaches(centre, radius));
         Some(Instance {
             matrix,
-            lamps: [first, lamp_list.len() as u32 - first],
-            _padding: [0; 2],
+            lamplit: lamplit.into(),
+            _padding: [0; 3],
         })
     };
 
     // Copies of a model share a draw call, except where they have to be sorted.
-    let mut shared = |stage: Stage, calls: &mut Vec<Call<'a>>, instances: &mut Vec<Instance>| {
+    let shared = |stage: Stage, calls: &mut Vec<Call<'a>>, instances: &mut Vec<Instance>| {
         for &(model, ref places) in &near {
             for draw in model.draws.iter().filter(|draw| draw.stage == stage) {
                 let first = instances.len() as u32;

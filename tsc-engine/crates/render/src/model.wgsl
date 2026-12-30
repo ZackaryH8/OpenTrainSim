@@ -45,8 +45,8 @@ struct VertexIn {
     @location(7) axis_y: vec4f,
     @location(8) axis_z: vec4f,
     @location(9) origin: vec4f,
-    // Where in `lamp_list` its lamps begin, and how many there are.
-    @location(10) lamps: vec2u,
+    // 1 if any lamp reaches it, otherwise 0.
+    @location(10) lamplit: u32,
     @location(11) uv2: vec2f,
     @location(12) uv3: vec2f,
 }
@@ -60,7 +60,7 @@ struct VertexOut {
     @location(3) uv0: vec2f,
     @location(4) uv1: vec2f,
     @location(5) colour: vec4f,
-    @location(6) @interpolate(flat) lamps: vec2u,
+    @location(6) @interpolate(flat) lamplit: u32,
     // For wires, in metres: the place across the wire, its radius and the size of a pixel there.
     @location(7) wire: vec3f,
     @location(8) uv2: vec2f,
@@ -80,7 +80,7 @@ fn place(in: VertexIn, position: vec3f, normal: vec3f) -> VertexOut {
     out.uv2 = in.uv2;
     out.uv3 = in.uv3;
     out.colour = in.colour;
-    out.lamps = in.lamps;
+    out.lamplit = in.lamplit;
     out.wire = vec3f(0.0);
     return out;
 }
@@ -142,6 +142,14 @@ fn vertex_wire(in: VertexIn) -> VertexOut {
     return out;
 }
 
+// The lamps to look at: see `lamps_near`.
+fn own_lamps(in: VertexOut) -> vec2u {
+    if in.lamplit == 0u {
+        return vec2u(0u);
+    }
+    return lamps_near(in.position);
+}
+
 // How much of a pixel shows of a cut-out surface, set by `diffuse_texel`.
 var<private> shown: f32 = 1.0;
 
@@ -197,7 +205,7 @@ fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
 @fragment
 fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, in.lamps);
+    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(texel.a));
 }
 
@@ -205,14 +213,14 @@ fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
 fn fragment_light_mapped(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let openness = textureSample(second_map, texture_sampler, in.uv1).r;
-    let colour = diffuse(texel.rgb, normalize(in.normal), openness, in.position, in.lamps);
+    let colour = diffuse(texel.rgb, normalize(in.normal), openness, in.position, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(texel.a));
 }
 
 @fragment
 fn fragment_wire(in: VertexOut) -> @location(0) vec4f {
     let texel = textureSample(first_map, texture_sampler, in.uv0);
-    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, in.lamps);
+    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
     // In pixels: how much of this one lies between the wire's edges.
     let pixel = max(in.wire.z, 1e-6);
     let at = in.wire.x / pixel;
@@ -236,7 +244,7 @@ fn fragment_unlit_decal(in: VertexOut) -> @location(0) vec4f {
 @fragment
 fn fragment_glossy(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    let colour = glossy(texel, normalize(in.normal), in.position, in.lamps);
+    let colour = glossy(texel, normalize(in.normal), in.position, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(1.0));
 }
 
@@ -252,7 +260,7 @@ fn fragment_bumped(in: VertexOut) -> @location(0) vec4f {
     if dot(across, across) > 1e-12 {
         normal = normalize(bump.x * normalize(along) + bump.y * normalize(across) + bump.z * up);
     }
-    let colour = glossy(texel, normal, in.position, in.lamps);
+    let colour = glossy(texel, normal, in.position, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(1.0));
 }
 
@@ -263,7 +271,7 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     let view = normalize(in.position);
     let light = frame.ambient
         + (sunlight(normal) + highlight(view, normal)) * frame.sun_colour
-        + lamplight(in.position, normal, in.lamps);
+        + lamplight(in.position, normal, own_lamps(in));
     // Seen at a shallow angle, glass reflects more and lets less through.
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
     let colour = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
@@ -379,7 +387,7 @@ fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     // The vertex colour, lit by the fixed-function lights if the shader has them.
     var vertex_colour = in.colour;
     if material.stage_lit != 0u {
-        let lit = diffuse(in.colour.rgb, normalize(in.normal), 1.0, in.position, in.lamps);
+        let lit = diffuse(in.colour.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
         vertex_colour = vec4f(saturate(lit), in.colour.a);
     }
     var current = vertex_colour;

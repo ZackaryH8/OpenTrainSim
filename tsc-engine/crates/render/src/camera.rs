@@ -19,7 +19,7 @@ pub struct Camera {
 }
 
 impl Camera {
-    const NEAR: f32 = 0.1;
+    pub(crate) const NEAR: f32 = 0.1;
 
     pub fn forward(&self) -> Vec3 {
         let (yaw_sin, yaw_cos) = self.yaw.sin_cos();

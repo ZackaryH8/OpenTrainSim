@@ -175,7 +175,10 @@ fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
     }
     // Beyond the widest level there is only the distant terrain.
     colour += levels.distant * left;
-    let every_lamp = vec2u(0u, frame.lamp_count);
-    let lit = diffuse(colour, normalize(in.normal), 1.0, in.position, every_lamp);
+    var lamps = vec2u(0u);
+    if frame.lamp_count > 0u {
+        lamps = lamps_near(in.position);
+    }
+    let lit = diffuse(colour, normalize(in.normal), 1.0, in.position, lamps);
     return vec4f(fogged(lit, in.position), 1.0);
 }

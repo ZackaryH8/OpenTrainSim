@@ -12,6 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 
 use crate::camera::{Camera, View};
+use crate::clusters;
 use crate::ground::{Ground, GroundTile};
 use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
@@ -102,9 +103,9 @@ pub(crate) struct Target<'a> {
 struct Instance {
     /// From its node to the space around the camera.
     matrix: Mat4,
-    /// Where in the lamp list its lamps begin, and how many there are.
-    lamps: [u32; 2],
-    _padding: [u32; 2],
+    /// 1 if any lamp reaches it, otherwise 0.
+    lamplit: u32,
+    _padding: [u32; 3],
 }
 
 /// One draw call.
