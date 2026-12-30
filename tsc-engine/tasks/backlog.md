@@ -38,7 +38,7 @@
 - Route map (`../tsc-spec/specs/route-map.md`): not drawn, because the engine has none yet: dispatcher
   search paths and reversing points. No joystick axes or pad shortcuts. Arial and Verdana are the built-in Liberation Sans. Momentum after a drag
   is worked out in 60ths of a second, so it is the same at any frame rate; the original moves the map its speed each frame
-  (spec 14), so it goes further at a low frame rate. Not yet compared with the running game
+  (spec 14), so it goes further at a low frame rate
 - Vehicle lights (lights.md rule 2): `CastShadow` shadows missing. Head and tail lights not yet seen lit in the viewer
   (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
 - Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)
