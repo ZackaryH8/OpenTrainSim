@@ -198,14 +198,14 @@ impl TrainSound {
         });
     }
 
-    /// Brings it up to date after `seconds`, as heard from the camera. `cab` is the vehicle whose
-    /// cab or carriage the camera is in, and `vehicles` are front to back, each with its right,
-    /// up and forward in the world.
+    /// Brings it up to date after `seconds`, as heard from the camera. `inside` is the vehicle
+    /// whose cab (`true`) or passenger view (`false`) the camera is in, and `vehicles` are front
+    /// to back, each with its right, up and forward in the world.
     pub(super) fn update(
         &mut self,
         desk: &mut Desk,
         camera: &render::Camera,
-        cab: Option<usize>,
+        inside: Option<(usize, bool)>,
         seconds: f32,
         vehicles: &[(&VehicleObject, Mat3)],
     ) {
@@ -336,9 +336,18 @@ impl TrainSound {
             let tile = |metres: f64| (metres / 1024.0).floor();
             let near = (tile(position.x) - tile(camera.position.x)).abs() <= 3.0
                 && (tile(position.z) - tile(camera.position.z)).abs() <= 3.0;
-            let in_this_cab = cab == Some(index);
+            // The camera's place in this vehicle, if it is in it at all.
+            let seat = inside
+                .filter(|&(vehicle, _)| vehicle == index)
+                .map(|(_, is_cab)| {
+                    if is_cab {
+                        SoundPlace::Cab
+                    } else {
+                        SoundPlace::Passenger
+                    }
+                });
             for component in &mut car.components {
-                if !(car.switched_on && component.hears(in_this_cab)) {
+                if !(car.switched_on && component.hears(seat)) {
                     if let Some(proxy) = component.proxy.take() {
                         desk.stop(proxy, index, &component.name);
                     }
@@ -359,7 +368,7 @@ impl TrainSound {
                 desk.system.set_enabled(proxy, near);
                 // IDA `cSoundComponent::update` 0x180d1cae0: a Cab or Passenger sound of the
                 // vehicle the camera is in is heard at the camera.
-                let at_camera = in_this_cab
+                let at_camera = seat.is_some()
                     && matches!(component.place, SoundPlace::Cab | SoundPlace::Passenger);
                 let position = if at_camera {
                     Vec3::ZERO

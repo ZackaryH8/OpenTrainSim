@@ -24,13 +24,50 @@ pub(super) struct Component {
 }
 
 impl Component {
-    /// Whether the camera lets it run.
-    pub fn hears(&self, in_this_cab: bool) -> bool {
-        match self.place {
-            SoundPlace::Cab => in_this_cab,
-            // There is no passenger view yet.
-            SoundPlace::Passenger => false,
-            SoundPlace::Ambient | SoundPlace::RailVehicle => true,
+    /// Whether the camera lets it run, given the place the camera is in this vehicle.
+    pub fn hears(&self, camera: Option<SoundPlace>) -> bool {
+        audible_from(self.place, camera)
+    }
+}
+
+/// Whether a sound component of this place runs while the camera is at `camera` in its vehicle:
+/// `Cab` only in the cab, `Passenger` only in the passenger view, the rest always (spec:
+/// `sound-train.md`, "`cameraOk`").
+pub fn audible_from(place: SoundPlace, camera: Option<SoundPlace>) -> bool {
+    match place {
+        SoundPlace::Cab | SoundPlace::Passenger => camera == Some(place),
+        SoundPlace::Ambient | SoundPlace::RailVehicle => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use world::SoundPlace;
+
+    use super::audible_from;
+
+    #[test]
+    fn a_cab_sound_runs_only_in_the_cab() {
+        assert!(audible_from(SoundPlace::Cab, Some(SoundPlace::Cab)));
+        assert!(!audible_from(SoundPlace::Cab, Some(SoundPlace::Passenger)));
+        assert!(!audible_from(SoundPlace::Cab, None));
+    }
+
+    #[test]
+    fn a_passenger_sound_runs_only_in_the_passenger_view() {
+        assert!(audible_from(
+            SoundPlace::Passenger,
+            Some(SoundPlace::Passenger)
+        ));
+        assert!(!audible_from(SoundPlace::Passenger, Some(SoundPlace::Cab)));
+        assert!(!audible_from(SoundPlace::Passenger, None));
+    }
+
+    #[test]
+    fn the_others_always_run() {
+        for place in [SoundPlace::Ambient, SoundPlace::RailVehicle] {
+            assert!(audible_from(place, None));
+            assert!(audible_from(place, Some(SoundPlace::Passenger)));
         }
     }
 }
