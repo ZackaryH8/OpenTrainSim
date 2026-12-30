@@ -17,6 +17,15 @@ pub struct Child {
     pub depth: usize,
     /// From the vehicle's origin, along its own axes.
     pub place: [f32; 3],
+    /// What the blueprint gives a light, which its getters answer until a script sets it.
+    pub light: Option<LightDefaults>,
+}
+
+/// A light's colour and range as its blueprint gives them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightDefaults {
+    pub colour: [f32; 3],
+    pub range: f32,
 }
 
 /// Which functions a child has.
@@ -192,7 +201,15 @@ impl VehicleObject {
         let name = self.reached(target, Some(kind)).into_iter().next()?;
         match kind {
             ChildKind::Emitter => self.emitters.entry(name).or_default().call(func, a),
-            ChildKind::Light => self.lights.entry(name).or_default().call(func, a),
+            ChildKind::Light => {
+                let defaults = self.children.as_ref().and_then(|children| {
+                    let light = children
+                        .iter()
+                        .find(|child| child.kind == ChildKind::Light && child.name == name);
+                    light.and_then(|child| child.light)
+                });
+                self.lights.entry(name).or_default().call(func, a, defaults)
+            }
             ChildKind::Sound => {
                 self.sound_parameters
                     .insert((name, text(a, 0)?), num(a, 1)?);
@@ -284,16 +301,28 @@ impl Emitter {
 }
 
 impl Light {
-    fn call(&mut self, func: &str, a: &[Value]) -> Option<Vec<Value>> {
+    /// `defaults` is what the blueprint gives, if the vehicle knows its children.
+    fn call(
+        &mut self,
+        func: &str,
+        a: &[Value],
+        defaults: Option<LightDefaults>,
+    ) -> Option<Vec<Value>> {
         match func {
             "Activate" => {
                 self.active = Some(flag(a, 0));
                 self.written = true;
             }
             "SetColour" => self.colour = Some([num(a, 0)?, num(a, 1)?, num(a, 2)?]),
-            "GetColour" => return Some(self.colour.unwrap_or([1.0; 3]).map(n).into()),
+            "GetColour" => {
+                let colour = self.colour.or(defaults.map(|d| d.colour));
+                return Some(colour.unwrap_or([1.0; 3]).map(n).into());
+            }
             "SetRange" => self.range = Some(num(a, 0)?),
-            "GetRange" => return Some(vec![n(self.range.unwrap_or(10.0))]),
+            "GetRange" => {
+                let range = self.range.or(defaults.map(|d| d.range));
+                return Some(vec![n(range.unwrap_or(10.0))]);
+            }
             "SetUmbraAngle" => self.umbra = Some(num(a, 0)?),
             "GetUmbraAngle" => return Some(vec![n(self.umbra.unwrap_or(0.0))]),
             "SetPenumbraAngle" => self.penumbra = Some(num(a, 0)?),

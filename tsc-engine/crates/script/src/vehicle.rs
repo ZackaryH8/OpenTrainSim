@@ -16,7 +16,7 @@ use crate::object::{Callback, Event, Object};
 use crate::track::{NextLimit, SignalsNear, TrackProfile};
 
 mod children;
-pub use children::{Child, ChildKind, Emitter, Light, ModelPart};
+pub use children::{Child, ChildKind, Emitter, Light, LightDefaults, ModelPart};
 
 /// What the simulation tells a vehicle's scripts. Set it every frame.
 #[derive(Clone, Debug, Default)]
