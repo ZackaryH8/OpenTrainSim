@@ -762,6 +762,10 @@ impl RouteView {
         }
     }
 
+    pub fn set_levels(&mut self, levels: [u32; 2]) {
+        self.surroundings.set_levels(levels);
+    }
+
     /// The volume of everything and of ambient sounds, 0 to 1.
     pub fn set_volumes(&mut self, volumes: [f32; 2]) {
         self.volumes = volumes;

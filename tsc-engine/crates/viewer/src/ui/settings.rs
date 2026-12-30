@@ -41,6 +41,10 @@ pub struct Settings {
     pub volume: u32,
     /// The game's `SoundAmbientVolume`: of the sounds of places, per cent.
     pub ambient_volume: u32,
+    /// The game's `AmbientLevel`, 0 to 20: how strongly the route is lit.
+    pub brightness: u32,
+    /// The game's `ContrastLevel`, 0 to 20.
+    pub contrast: u32,
     /// The game's folder, if the player chose it; empty to look for it.
     pub game: String,
     /// Folder name of the route picked last.
@@ -68,6 +72,8 @@ impl Default for Settings {
             couple_any_type: false,
             volume: 100,
             ambient_volume: 50,
+            brightness: 10,
+            contrast: 10,
             game: String::new(),
             route: String::new(),
             train: String::new(),
@@ -78,6 +84,10 @@ impl Default for Settings {
 
 fn percent(value: &str, otherwise: u32) -> u32 {
     value.parse().map_or(otherwise, |value: u32| value.min(100))
+}
+
+fn level(value: &str, otherwise: u32) -> u32 {
+    value.parse().map_or(otherwise, |value: u32| value.min(20))
 }
 
 /// `None` where there is no home folder.
@@ -142,6 +152,8 @@ impl Settings {
                 "ambient_volume" => {
                     settings.ambient_volume = percent(value, settings.ambient_volume);
                 }
+                "brightness" => settings.brightness = level(value, settings.brightness),
+                "contrast" => settings.contrast = level(value, settings.contrast),
                 "game" => settings.game = value.to_owned(),
                 "route" => settings.route = value.to_owned(),
                 "train" => settings.train = value.to_owned(),
@@ -164,7 +176,7 @@ impl Settings {
             .map_or("default".to_owned(), |degrees| degrees.to_string());
         format!(
             "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\ntextures={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
-             exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\nvolume={}\nambient_volume={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
+             exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\nvolume={}\nambient_volume={}\nbrightness={}\ncontrast={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
             self.classic_hud,
             self.distance,
             self.antialiasing,
@@ -177,6 +189,8 @@ impl Settings {
             self.couple_any_type,
             self.volume,
             self.ambient_volume,
+            self.brightness,
+            self.contrast,
             self.game,
             self.route,
             self.train,
@@ -252,6 +266,8 @@ mod tests {
             couple_any_type: true,
             volume: 30,
             ambient_volume: 0,
+            brightness: 4,
+            contrast: 17,
             game: r"D:\Steam Games\RailWorks".to_owned(),
             route: "a-b".to_owned(),
             train: "/x/y=z.bin".to_owned(),
