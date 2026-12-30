@@ -19,12 +19,16 @@ per tile and layer, so it can be streamed.
 | `Terrain/<tile>.bin` | `cHeightFieldTile` | heights |
 | `MixMap/<tile>.bin` | `cMixMap` | ground texture blend |
 | `Scenery/<tile>.bin` | `cDynamicEntity` list | placed objects |
-| `Scenery/GlobalScenery.bin` | `cDynamicEntity` list | placed objects marked `Global` (large stations, landmarks); a few are in their tile's file as well, with the same id |
+| `Scenery/GlobalScenery.bin` | `cDynamicEntity` list | placed objects marked `Global` (large stations, landmarks); an id can also be in the tile's file, sometimes for a different object elsewhere on the tile |
 | `ProceduralScenery/<tile>.bin` | `cProceduralSceneryTile` | painted scenery; some hold lofts |
 | `Networks/Tracks.bin` | `Network::cTrackNetwork` | whole track network: ribbons, nodes, linked items |
 | `Networks/Track Tiles/<tile>.bin` | curve containers | track geometry for the tile |
 | `Networks/Roads.bin`, `Networks/Lofts.bin` | network | network id only |
 | `Networks/Road Tiles/`, `Networks/Loft Tiles/` | ribbon containers | roads and lofts, geometry included |
+
+*Static* (IDA): the game loads `GlobalScenery.bin` once when it opens the route (`cDatabase::vf13` 0x1807fe370), and
+`cRecordSet::insertRecord` (0x180829550) takes every record without looking at its id, so both objects of a shared id are
+made.
 
 Tiled files use root `cRecordSet` → `Record` → a list of the objects above.
 Any of them may instead live in the route's [.ap](ap.md) archive.

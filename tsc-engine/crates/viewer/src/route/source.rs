@@ -499,11 +499,15 @@ impl Source {
     }
 }
 
-/// Those of the route's `global` objects that are not in the file of their tile as well.
+/// Those of the route's `global` objects that are not in the file of their tile as well. An id
+/// alone does not tell: routes have different buildings that share one, and the game makes both.
 fn not_among<'a>(placed: &[Entity], global: &'a [Entity]) -> impl Iterator<Item = &'a Entity> {
-    global
-        .iter()
-        .filter(|one| one.id.is_null() || placed.iter().all(|other| other.id != one.id))
+    global.iter().filter(|one| {
+        one.id.is_null()
+            || placed
+                .iter()
+                .all(|other| other.id != one.id || other.placement != one.placement)
+    })
 }
 
 /// The objects by the tile they stand on, without those that stand nowhere.
@@ -646,5 +650,15 @@ mod tests {
             .collect();
         // Null ids are all different objects.
         assert_eq!(ids, [1, 0]);
+
+        // The same id somewhere else on the tile is another object.
+        let mut elsewhere = object(2, here);
+        if let Some(placement) = &mut elsewhere.placement {
+            placement.position.offset = [100.0, 2.0];
+        }
+        let ids: Vec<_> = not_among(&[elsewhere], &global[&[-28, 75]])
+            .map(|one| one.id.0[0])
+            .collect();
+        assert_eq!(ids, [1, 2, 0]);
     }
 }
