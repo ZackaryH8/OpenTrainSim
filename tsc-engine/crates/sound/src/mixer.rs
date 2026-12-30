@@ -15,6 +15,39 @@ enum Part {
     Done,
 }
 
+/// Seconds a loop takes to fade in and a sound that is cut to fade out: a wave that begins or ends
+/// in its middle clicks.
+const FADE: f32 = 0.005;
+/// Seconds the limiter takes to let go of all it holds back.
+const RELEASE: f32 = 2.0;
+
+/// Turns the mix down while it is louder than the output can play, which would otherwise cut the
+/// tops off its waves and rasp.
+pub(crate) struct Limiter {
+    gain: f32,
+}
+
+impl Default for Limiter {
+    fn default() -> Self {
+        Self { gain: 1.0 }
+    }
+}
+
+impl Limiter {
+    /// `out` is interleaved stereo. Both ears are turned down alike.
+    pub(crate) fn process(&mut self, out: &mut [f32], out_rate: f32) {
+        for frame in out.as_chunks_mut::<2>().0 {
+            let peak = frame[0].abs().max(frame[1].abs());
+            self.gain = (self.gain + 1.0 / (RELEASE * out_rate)).min(1.0);
+            if peak * self.gain > 1.0 {
+                self.gain = 1.0 / peak;
+            }
+            frame[0] *= self.gain;
+            frame[1] *= self.gain;
+        }
+    }
+}
+
 /// How loud each channel of a sample is in each ear: `[channel][left, right]`. A mono sample
 /// uses only the first row.
 pub(crate) type Gains = [[f32; 2]; 2];
@@ -31,6 +64,10 @@ pub(crate) struct Voice {
     looping: bool,
     /// A stop was asked for: the body ends its pass instead of repeating.
     stopping: bool,
+    /// How far a loop has faded in, 0 to 1.
+    rise: f32,
+    /// Set once it is cut: how much of it is left, 1 to 0.
+    fade: Option<f32>,
     last_gain: Option<Gains>,
     smoother: Smoother,
 }
@@ -62,22 +99,35 @@ impl Voice {
             pos,
             looping: looped,
             stopping: false,
+            rise: if looped { 0.0 } else { 1.0 },
+            fade: None,
             last_gain: None,
             smoother: Smoother::default(),
         }
     }
 
+    /// Whether it has ended or been cut. What was cut may still be [`fading`](Self::fading).
     pub(crate) fn finished(&self) -> bool {
-        self.part == Part::Done
+        self.part == Part::Done || self.fade.is_some()
+    }
+
+    /// Whether it was cut and is not silent yet.
+    pub(crate) fn fading(&self) -> bool {
+        self.part != Part::Done && self.fade.is_some()
     }
 
     pub(crate) fn stereo(&self) -> bool {
         self.sample.channels >= 2
     }
 
-    /// Ends the sound at once.
+    /// Ends the sound at once, but for a fade too short to hear.
     pub(crate) fn cut(&mut self) {
-        self.part = Part::Done;
+        if self.last_gain.is_none() {
+            // Not heard yet.
+            self.part = Part::Done;
+        } else if self.fade.is_none() {
+            self.fade = Some(1.0);
+        }
     }
 
     /// Lets a looping sound finish its pass of the body and play its outro. Without an outro
@@ -167,6 +217,16 @@ impl Voice {
             if self.part == Part::Done {
                 break;
             }
+            self.rise = (self.rise + 1.0 / (FADE * out_rate)).min(1.0);
+            let mut left = self.rise;
+            if let Some(fade) = &mut self.fade {
+                *fade -= 1.0 / (FADE * out_rate);
+                if *fade <= 0.0 {
+                    self.part = Part::Done;
+                    break;
+                }
+                left *= *fade;
+            }
             let t = (n + 1) as f32 / frames as f32;
             let r = self.range();
             let i = self.pos as usize;
@@ -191,7 +251,7 @@ impl Voice {
                     self.smoother.process(ch, s, filter, out_rate)
                 };
                 for ear in 0..2 {
-                    let g = from[ch][ear] + (gain[ch][ear] - from[ch][ear]) * t;
+                    let g = left * (from[ch][ear] + (gain[ch][ear] - from[ch][ear]) * t);
                     heard += s * g;
                     out[n * 2 + ear] += filtered * g;
                 }
@@ -250,6 +310,53 @@ mod tests {
         );
         v.stop_loop();
         assert!(v.finished());
+    }
+
+    #[test]
+    fn a_loop_starts_and_is_cut_without_a_click() {
+        let level = Arc::new(Sample {
+            rate: 48_000,
+            channels: 1,
+            data: vec![16384; 1000],
+            loop_points: None,
+        });
+        let mut v = Voice::new(level, true);
+        let gain = [[1.0; 2]; 2];
+        let mut out = vec![0.0; 1000];
+        v.mix(&mut out, gain, 1.0, 48_000.0);
+        // It starts as softly.
+        assert!(out[0] < 0.01, "{}", out[0]);
+        assert_eq!(out[998], 0.5);
+        v.cut();
+        assert!(v.finished() && v.fading());
+        let mut last = out[998];
+        let mut out = vec![0.0; 1000];
+        v.mix(&mut out, gain, 1.0, 48_000.0);
+        for frame in out.chunks(2) {
+            assert!((frame[0] - last).abs() < 0.01, "{last} to {}", frame[0]);
+            last = frame[0];
+        }
+        assert_eq!(last, 0.0);
+        assert!(!v.fading());
+    }
+
+    #[test]
+    fn a_loud_mix_is_turned_down_and_a_quiet_one_left_alone() {
+        let wave = |level: f32| -> Vec<f32> {
+            let at = |n: usize| (n as f32 * 0.05).sin() * level;
+            (0..48_000).flat_map(|n| [at(n), at(n) * 0.5]).collect()
+        };
+        let mut quiet = wave(0.9);
+        Limiter::default().process(&mut quiet, 48_000.0);
+        assert_eq!(quiet, wave(0.9));
+
+        let mut loud = wave(1.6);
+        Limiter::default().process(&mut loud, 48_000.0);
+        assert!(loud.iter().all(|x| x.abs() <= 1.0001));
+        // Once it holds the level, the wave keeps its shape instead of losing its tops.
+        for (got, was) in loud.iter().zip(wave(1.6)).skip(1000) {
+            assert!((got - was / 1.6).abs() < 0.01, "{got} for {was}");
+        }
     }
 
     #[test]
