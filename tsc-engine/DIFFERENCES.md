@@ -159,3 +159,10 @@ Agreed: 2026-12-28. Status: implemented in `viewer::window`.
 - **Original:** a stop picked in the task list stays marked after the list is closed, until it is done or the list is
   opened again. See rule 9 of `../tsc-spec/specs/task-list.md`.
 - **Engine:** closing the list, by F1 or its button, also goes back to the current stop.
+
+## Signals have settled before a drive begins
+
+- **Original:** not looked up.
+- **Engine:** the signals' scripts run for a second while the route loads, so lamps are lit from the first frame instead of
+  fading in. Nearly all of a route's signals fade at once at the start, which took over 150 ms a frame. No train moves
+  meanwhile.

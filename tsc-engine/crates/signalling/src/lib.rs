@@ -415,6 +415,15 @@ impl Signalling {
         }
     }
 
+    /// Lets the signals be for a while before anyone sees them: nearly all have lamps to fade in at
+    /// first, which takes far longer than a frame. No train moves meanwhile.
+    pub fn settle(&mut self) {
+        const SECONDS: f64 = 1.0;
+        for _ in 0..(SECONDS / MAX_DT).ceil() as usize {
+            self.frame(MAX_DT);
+        }
+    }
+
     /// A train is there that was not, such as one of the parts of a train just uncoupled
     /// (message 10, `cConsist::vf89`).
     pub fn occupy(&mut self, number: usize, train: &Train) {

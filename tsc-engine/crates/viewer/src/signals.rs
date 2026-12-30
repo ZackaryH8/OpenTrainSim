@@ -69,6 +69,7 @@ impl Signals {
         });
         sim.load(setups.signals);
         sim.start(trains);
+        sim.settle();
         let crossings = sim.crossing_count();
         println!(
             "{} signals, {crossings} level crossings",
@@ -97,6 +98,7 @@ impl Signals {
     /// A saved game goes on: the controlled signals are told their mode.
     pub fn resume(&mut self) {
         self.sim.resume();
+        self.sim.settle();
         self.collect();
     }
 
