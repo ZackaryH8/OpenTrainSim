@@ -38,7 +38,7 @@ Nested nodes through `Child`:
 | `cHcSGNodeLODSelector` | distance detail, see below |
 | `cHcSGNodeMaterial` | applies a material (reference) to its children |
 | `cHcSGNodeZSorter` | sorts children by `SortPoint` (transparency) |
-| `cHcSGNodeBlendTransforms` | transform list for skinned meshes |
+| `cHcSGNodeBlendTransforms` | transform list for skinned meshes, see below |
 | `cHcGeometryNode`, `cHcGeometryNodeSameState` | draws primitive sets with one transform |
 
 **LOD selector** (IDA). With n distances in its controller:
@@ -46,6 +46,11 @@ Nested nodes through `Child`:
    camera's distance from `Point`. Past the last limit none is.
 2. Children after the first n are always drawn. Attached parts (doors, bogie detail) sit there,
    usually with a selector of their own, so they do not depend on the parent's range.
+
+**Skinned meshes.** Each entry of `TransformID` is a node (`blendBone_…`, a child of its bone) whose matrix to the
+model takes the vertices from the mesh's own space to the model. That space can have another unit: many drivers are
+in centimetres, with a scale of about 0.01 in these matrices only. At rest all matrices in a list are the same (all 613
+skinned models of one install; 349 of them are not the identity).
 
 `PrimaryTransformID` is left out when it is 0 (IDA). `TransformID` can be −1 for none.
 

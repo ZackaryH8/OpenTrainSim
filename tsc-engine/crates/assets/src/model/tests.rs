@@ -16,6 +16,8 @@ struct Parts {
     material_class: &'static str,
     lod: Vec<f32>,
     parents: Vec<i32>,
+    /// The matrix of each node, or none for the identity everywhere.
+    matrices: Vec<[f32; 16]>,
     graph: Vec<Node>,
     /// Scrambles the blobs with this pack key before reading, and reads with `read_with`.
     scramble: Option<&'static [u8]>,
@@ -30,6 +32,7 @@ impl Default for Parts {
             material_class: "cHcEffectMaterialDx",
             lod: vec![],
             parents: vec![-1, 0],
+            matrices: vec![],
             graph: vec![drawn(strip(2, 0), Some(1))],
             scramble: None,
             read_with: None,
@@ -95,7 +98,12 @@ impl Parts {
                     "Material",
                     vec![element_with_id(self.material_class, MATERIAL, material)],
                 ),
-                element("SourceLToPTransform", vec![floats("", &identity); total]),
+                element(
+                    "SourceLToPTransform",
+                    (0..total)
+                        .map(|node| floats("", self.matrices.get(node).unwrap_or(&identity)))
+                        .collect(),
+                ),
                 element(
                     "TransformDependency",
                     self.parents
@@ -439,4 +447,67 @@ fn plain_models_are_read_plain_even_with_a_key() {
     .read()
     .unwrap();
     assert_eq!(model, Parts::default().read().unwrap());
+}
+
+/// Scales by `size` and then moves by `shift` along X.
+fn scaled(size: f32, shift: f32) -> [f32; 16] {
+    let mut matrix = [0.0; 16];
+    (matrix[0], matrix[5], matrix[10]) = (size, size, size);
+    (matrix[12], matrix[15]) = (shift, 1.0);
+    matrix
+}
+
+/// A mesh that hangs on `bones`.
+fn skinned(bones: &[i32]) -> Node {
+    let ids = bones.iter().map(|&bone| number("", bone)).collect();
+    element(
+        "cHcSGNodeBlendTransforms",
+        vec![
+            element("TransformID", ids),
+            element("Child", vec![drawn(strip(2, 0), None)]),
+        ],
+    )
+}
+
+#[test]
+fn a_skinned_mesh_in_centimetres_gets_the_scale_of_its_bones() {
+    // Two bones of a mesh in centimetres, each with the node that takes the mesh to it.
+    let read = |graph| {
+        let parts = Parts {
+            parents: vec![-1, 0, -1, 2],
+            matrices: vec![
+                scaled(1.0, 2.0),
+                scaled(0.01, -2.0),
+                scaled(2.0, 6.0),
+                scaled(0.005, -3.0),
+            ],
+            graph,
+            ..Parts::default()
+        };
+        parts.read().unwrap()
+    };
+    let model = read(vec![skinned(&[1, 3]), skinned(&[3])]);
+    // One transform for both meshes, which is no bone's own, so that no bone carries them along.
+    assert_eq!(model.transforms.len(), 5);
+    assert!(model.draws.iter().all(|draw| draw.transform == Some(4)));
+    let added = &model.transforms[4];
+    assert_eq!(added.parent, None);
+    let expected = scaled(0.01, 0.0);
+    let mut near = added.local.iter().zip(expected);
+    assert!(near.all(|(a, b)| (a - b).abs() < 1e-6), "{added:?}");
+}
+
+#[test]
+fn a_skinned_mesh_in_metres_needs_no_transform() {
+    for bones in [&[0, 1][..], &[], &[-1, 99]] {
+        let parts = Parts {
+            graph: vec![skinned(bones)],
+            ..Parts::default()
+        };
+        let model = parts.read().unwrap();
+        assert_eq!(
+            (model.transforms.len(), model.draws[0].transform),
+            (2, None)
+        );
+    }
 }
