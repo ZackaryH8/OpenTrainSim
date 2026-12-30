@@ -255,7 +255,7 @@ impl Lua {
                     } else {
                         (l, Some(i))
                     };
-                    let what = describe_bad(index.and_then(&operand_name), bad);
+                    let what = describe_bad(index.and_then(operand_name), bad);
                     return Err(self.rt_error(format!("attempt to concatenate {what}")));
                 }
                 self.call1(h, vec![l.clone(), acc])?
