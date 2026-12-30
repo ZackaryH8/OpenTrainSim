@@ -67,6 +67,8 @@ pub struct Link {
     pub maximum: f32,
     pub output_at_min: f32,
     pub output_at_max: f32,
+    /// The player can no longer use the driven control (`DisableInput`).
+    pub disable_input: bool,
 }
 
 impl Link {
@@ -101,6 +103,9 @@ pub struct Setting {
     pub apply_to_consist: bool,
     /// The controls this one drives (spec rule 12).
     pub links: Vec<Link>,
+    /// How many of `links`, from the first, are of its first multi-reference lever: those lend
+    /// it the notches of the control they drive (spec rule 9a).
+    pub lending: usize,
 }
 
 impl Setting {
@@ -115,6 +120,7 @@ impl Setting {
             identifiers: Vec::new(),
             apply_to_consist: false,
             links: Vec::new(),
+            lending: 0,
         }
     }
 
@@ -161,6 +167,14 @@ impl Setting {
             .find(|lever| lever.difficulty.usable_at(level))
     }
 
+    /// The lever whose notches the control settles in, whatever its difficulty: the first with
+    /// even notches, else the first with listed ones.
+    pub(crate) fn notched(&self) -> Option<&Lever> {
+        let first = |wanted: fn(&Notches) -> bool| self.levers.iter().find(|l| wanted(&l.notches));
+        first(|notches| matches!(notches, Notches::Even(_)))
+            .or_else(|| first(|notches| matches!(notches, Notches::Listed(_))))
+    }
+
     /// Limits a value to the range (rule 1). A broken range (min above max) gives the minimum.
     pub fn limit(&self, value: f32) -> f32 {
         if self.minimum >= self.maximum {
@@ -186,14 +200,18 @@ impl Setting {
             }
             Notches::Even(_) => None,
             Notches::Listed(list) => {
-                // The first of equals wins: only a strictly closer notch replaces it.
-                let mut best: Option<f32> = None;
-                for &notch in list {
-                    if best.is_none_or(|b| (value - notch).abs() < (value - b).abs()) {
-                        best = Some(notch);
+                // Of the first two neighbours in the list that the value lies between, the nearer
+                // one, the earlier in a tie; without such a pair, the last.
+                let between = |pair: &&[f32]| {
+                    (value >= pair[0] && pair[1] > value) || (pair[0] >= value && value > pair[1])
+                };
+                match list.windows(2).find(between) {
+                    Some(pair) if (value - pair[1]).abs() < (value - pair[0]).abs() => {
+                        Some(pair[1])
                     }
+                    Some(pair) => Some(pair[0]),
+                    None => list.last().copied(),
                 }
-                best
             }
         }
     }

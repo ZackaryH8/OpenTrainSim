@@ -24,6 +24,7 @@ mod junction;
 mod map_blueprint;
 mod metadata;
 mod network;
+mod passengers;
 mod path;
 mod platform;
 mod projection;
@@ -70,6 +71,10 @@ pub use metadata::{GroupMetadata, read_group_metadata};
 pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
+};
+pub use passengers::{
+    CollisionBox, DensityBand, Doorway, Gate, PlatformCharacter, PlatformCharacters,
+    PlatformDescriptor, PlatformPeople, PointRow, Solid,
 };
 pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,

@@ -1,7 +1,7 @@
 //! What a scenery or track object is made of, read from its blueprint (spec: `formats/bin-blueprint.md`).
 
 use crate::view::{View, read};
-use crate::{BlueprintId, Error, WireKind};
+use crate::{BlueprintId, Error, PlatformPeople, WireKind};
 
 /// What an object is made of, from its blueprint (spec: `bin-blueprint.md`).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -207,6 +207,9 @@ impl ObjectBlueprint {
             let marker = object.class() == "cLevelCrossingBlueprint";
             let geometry = parts()
                 .filter(|_| !marker)
+                // The model of an editor render part is what only the editor shows, such as the
+                // camera icon where a scenario places a cinematic camera.
+                .filter(|part| part.class() != "cEditorSceneryRenderBlueprint")
                 .find_map(|part| part.find_text("GeometryID"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned);
@@ -333,6 +336,8 @@ pub struct SectionBlueprint {
     pub wire: WireKind,
     /// A platform (`cPlatformSectionBlueprint`): the doors open towards it.
     pub platform: bool,
+    /// Its people, if it is a platform with any.
+    pub people: Option<PlatformPeople>,
     /// The models that stand along it.
     pub standing: StandingModels,
 }
@@ -433,9 +438,11 @@ impl SectionBlueprint {
             let object = root.expect("cBlueprintLoader")?.object("Blueprint")?;
             let default_rumble = BlueprintId::find(object, "DefaultBedRumbleSound");
             let platform = object.class() == "cPlatformSectionBlueprint";
+            let people = PlatformPeople::read(object).filter(|_| platform);
             let Some(render) = object.find("Render") else {
                 return Ok(Self {
                     platform,
+                    people,
                     default_rumble,
                     tunnel: object.flag("isTunnel"),
                     ..Self::default()
@@ -443,6 +450,7 @@ impl SectionBlueprint {
             };
             Ok(Self {
                 platform,
+                people,
                 cross_section: render
                     .find_text("CrossSectionID")
                     .filter(|name| !name.is_empty())
@@ -616,6 +624,17 @@ mod tests {
         assert_eq!(blueprint.children[0].matrix[13], 13.0);
         assert_eq!(blueprint.children[0].parent_node.as_deref(), Some("seat"));
         assert!(!blueprint.is_editor_only());
+    }
+
+    #[test]
+    fn an_editor_render_model_is_not_drawn() {
+        let xml = r#"<cBlueprintLoader><Blueprint><cCinematicCameraBlueprint>
+            <RenderComponent><cEditorSceneryRenderBlueprint>
+            <GeometryID>P\Q\[00]icon_camera</GeometryID>
+            </cEditorSceneryRenderBlueprint></RenderComponent>
+            </cCinematicCameraBlueprint></Blueprint></cBlueprintLoader>"#;
+        let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(blueprint.geometry, None);
     }
 
     #[test]

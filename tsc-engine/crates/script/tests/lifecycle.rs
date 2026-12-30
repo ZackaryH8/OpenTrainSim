@@ -363,6 +363,7 @@ fn a_linked_lever_keeps_up_with_the_one_that_drives_it() {
             maximum: 1.0,
             output_at_min: 0.0,
             output_at_max: 10.0,
+            disable_input: false,
         });
         // Far too slow to follow by its own lever.
         let driven = Setting::new("Driven", 0.0, 10.0, 0.0).with_lever(lever(0.1));
@@ -892,8 +893,7 @@ fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
     lamp.light = Some(LightDefaults {
         colour: [0.5, 0.25, 0.0],
         range: 40.0,
-        umbra: 45.0,
-        penumbra: 30.0,
+        cone: Some([45.0, 30.0]),
     });
     v.borrow_mut().children = Some([lamp].into());
     assert_eq!(
@@ -907,6 +907,18 @@ fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
     assert_eq!(ask(&v, "Lamp", "GetUmbraAngle", &[]), Some(vec![20.0]));
     ask(&v, "Lamp", "SetRange", &[5.0]);
     assert_eq!(ask(&v, "Lamp", "GetRange", &[]), Some(vec![5.0]));
+    // A point light has no angles, and the call goes on to the next light of the name.
+    let mut point = child("Lamps", ChildKind::Light, 0, [0.0; 3]);
+    point.light = Some(LightDefaults {
+        colour: [1.0; 3],
+        range: 10.0,
+        cone: None,
+    });
+    let w = vehicle();
+    w.borrow_mut().children = Some([point].into());
+    assert_eq!(ask(&w, "Lamps", "GetUmbraAngle", &[]), None);
+    assert_eq!(ask(&w, "Lamps", "SetPenumbraAngle", &[5.0]), None);
+    assert_eq!(ask(&w, "Lamps", "GetRange", &[]), Some(vec![10.0]));
     // Setting the range leaves the colour to the blueprint, and the state stays unset.
     assert_eq!(
         ask(&v, "Lamp", "GetColour", &[]),
@@ -924,6 +936,7 @@ fn an_emitter_gives_its_blueprint_rate_until_a_script_sets_one() {
     smoke.emitter_rate = Some(12.5);
     v.borrow_mut().children = Some([smoke].into());
     assert_eq!(ask(&v, "Smoke", "GetEmitterRate", &[]), Some(vec![12.5]));
+    assert!(v.borrow().emitters["Smoke"].active);
     // The tint is white whatever the blueprint's particle colours are.
     assert_eq!(
         ask(&v, "Smoke", "GetEmitterColour", &[]),

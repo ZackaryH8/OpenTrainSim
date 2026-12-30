@@ -58,6 +58,10 @@ skinned models of one install; 349 of them are not the identity).
 *Static* (IDA): `cHcGeometryNodeSameStateSkinned::Draw` (0x18076d7b0) sets each palette entry to the listed node's current
 matrix, with no inverse bind matrix, and blends in the fixed-function pipeline.
 
+The skin shaders do the same (shipped source, `dev/Shaders/SkinDiffuse.fx`): a palette of 32 matrices, and position and
+normal are the sums of up to four of them times `BLENDWEIGHT`. `BLENDINDICES` are places in the `TransformID` list, stored
+as four floats; unused slots have weight 0.
+
 `PrimaryTransformID` is left out when it is 0 (IDA). `TransformID` can be −1 for none.
 
 A **primitive set** gives type (triangle list or strip), primitive count, first

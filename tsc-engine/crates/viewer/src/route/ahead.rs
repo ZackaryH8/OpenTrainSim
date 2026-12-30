@@ -293,13 +293,14 @@ mod tests {
             placement: None,
             child_matrices: vec![],
             saved_light: None,
+            volume: None,
         };
         let platform = Property {
             from: 400.0,
             to: 600.0,
             kind: PropertyKind::Item {
                 class: "TrackMarker".into(),
-                entity,
+                entity: Box::new(entity),
                 link: None,
                 label: Some("Platform 1".into()),
                 title: Default::default(),
