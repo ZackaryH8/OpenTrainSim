@@ -10,7 +10,8 @@ use std::thread::{self, JoinHandle};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{Key, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::WindowId;
 
 use super::*;
@@ -208,6 +209,7 @@ impl View {
                 let PhysicalKey::Code(key) = event.physical_key else {
                     return Ok(false);
                 };
+                let key = layout_key(key, &event.key_without_modifiers());
                 if event.state == ElementState::Pressed {
                     if key == KeyCode::KeyQ && self.held().ctrl {
                         return Ok(true);
@@ -350,5 +352,49 @@ impl View {
             _ => {}
         }
         Ok(false)
+    }
+}
+
+/// The key as the keyboard's layout names it. Key maps name letters as printed on the key, so a
+/// letter goes by what it types (Z on a German keyboard is where a US one has Y). Everything else,
+/// and a layout without Latin letters, goes by where the key is.
+fn layout_key(physical: KeyCode, typed: &Key) -> KeyCode {
+    use KeyCode::*;
+    const LETTERS: [KeyCode; 26] = [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO,
+        KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    ];
+    let Key::Character(text) = typed else {
+        return physical;
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => {
+            LETTERS[usize::from(c.to_ascii_lowercase() as u8 - b'a')]
+        }
+        _ => physical,
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    fn typed(physical: KeyCode, text: &str) -> KeyCode {
+        layout_key(physical, &Key::Character(text.into()))
+    }
+
+    #[test]
+    fn a_letter_key_is_the_letter_it_types() {
+        assert_eq!(typed(KeyCode::KeyY, "z"), KeyCode::KeyZ);
+        assert_eq!(typed(KeyCode::KeyZ, "y"), KeyCode::KeyY);
+        assert_eq!(typed(KeyCode::Semicolon, "m"), KeyCode::KeyM);
+    }
+
+    #[test]
+    fn other_keys_go_by_their_place() {
+        assert_eq!(typed(KeyCode::Semicolon, "\u{f6}"), KeyCode::Semicolon);
+        assert_eq!(typed(KeyCode::Digit1, "1"), KeyCode::Digit1);
+        assert_eq!(typed(KeyCode::KeyA, "\u{444}"), KeyCode::KeyA);
     }
 }
