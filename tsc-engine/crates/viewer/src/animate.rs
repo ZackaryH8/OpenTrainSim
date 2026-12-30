@@ -82,8 +82,8 @@ pub struct Animator {
     cab: Vec<CabClip>,
     visibility: Vec<Visibility>,
     nodes: HashMap<String, bool>,
-    /// As `nodes`, for each child with its own model, by (child, node).
-    part_nodes: HashMap<(String, String), bool>,
+    /// As `nodes`, for each child with its own model, by child and then node.
+    part_nodes: HashMap<String, HashMap<String, bool>>,
     /// Whether the vehicle is drawn as switched off, and which children are.
     off: bool,
     parts_off: HashSet<String>,
@@ -266,14 +266,12 @@ impl Animator {
             update.off = Some(self.off);
         }
         for (name, part) in &mut object.parts {
-            let mut changed = PartUpdate {
-                name: name.clone(),
-                ..PartUpdate::default()
-            };
+            let mut changed = PartUpdate::default();
             for (node, shown) in &part.nodes {
-                let key = (name.clone(), node.clone());
-                if self.part_nodes.get(&key) != Some(shown) {
-                    self.part_nodes.insert(key, *shown);
+                let known = self.part_nodes.get(name).and_then(|nodes| nodes.get(node));
+                if known != Some(shown) {
+                    let known = self.part_nodes.entry(name.clone()).or_default();
+                    known.insert(node.clone(), *shown);
                     changed.shown.push((node.clone(), *shown));
                 }
             }
@@ -290,6 +288,7 @@ impl Animator {
             part.clips.advance(seconds);
             changed.poses.extend(part.clips.apply());
             if !changed.poses.is_empty() || !changed.shown.is_empty() || changed.off.is_some() {
+                changed.name.clone_from(name);
                 update.parts.push(changed);
             }
         }
