@@ -259,6 +259,31 @@ check!(
     "1\t2\t3"
 );
 check!(
+    coroutine_yield_in_pcall,
+    "local co = coroutine.create(function() print(pcall(coroutine.yield, 1)) return 'done' end) print(coroutine.resume(co)) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary\ntrue\tdone\nfalse\tcannot resume dead coroutine"
+);
+check!(
+    coroutine_yield_in_pcall_function,
+    "local co = coroutine.create(function() print(pcall(function() coroutine.yield(1) end)) return 'done' end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary\ntrue\tdone"
+);
+check!(
+    coroutine_yield_in_metamethod,
+    "local co = coroutine.create(function() local t = setmetatable({}, {__index = function(t, k) return coroutine.yield(k) end}) return t.x end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary"
+);
+check!(
+    coroutine_yield_in_sort,
+    "local co = coroutine.create(function() local t = {3, 1, 2} table.sort(t, function(a, b) coroutine.yield() return a < b end) end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary"
+);
+check!(
+    coroutine_yield_in_native_metamethod,
+    "local co = coroutine.create(function() local t = setmetatable({}, {__index = coroutine.yield}) return t.x end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary"
+);
+check!(
     coroutine_error,
     "local co = coroutine.create(function() error('bad') end) print(coroutine.resume(co))",
     "false\ttest:1: bad"

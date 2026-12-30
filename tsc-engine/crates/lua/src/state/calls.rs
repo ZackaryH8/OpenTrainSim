@@ -170,7 +170,11 @@ impl Lua {
                     self.c_depth += 1;
                     let r = (n.f)(self, args);
                     self.c_depth -= 1;
-                    return r;
+                    // A yield through a C call is an error, as in Lua 5.0.
+                    return match r {
+                        Err(Throw::Yield(_)) => Err(Throw::msg(YIELD_ACROSS_C)),
+                        r => r,
+                    };
                 }
                 Value::Func(cl) => {
                     let cl = cl.clone();
@@ -194,9 +198,7 @@ impl Lua {
                             self.ex.frames.truncate(depth);
                             self.close_upvals(top);
                             Err(match e {
-                                Throw::Yield(_) => {
-                                    Throw::msg("attempt to yield across a call boundary")
-                                }
+                                Throw::Yield(_) => Throw::msg(YIELD_ACROSS_C),
                                 e => e,
                             })
                         }

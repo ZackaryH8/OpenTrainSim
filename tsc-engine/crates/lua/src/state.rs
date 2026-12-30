@@ -431,7 +431,10 @@ impl Lua {
                             None => {
                                 save!();
                                 let (x, y) = (rk!(b(i)).clone(), rk!(c(i)).clone());
-                                self.arith_slow(o, &x, &y)?
+                                let regs = [b(i), c(i)].map(varname::register);
+                                self.arith_slow(o, &x, &y, |side| {
+                                    varname::operand(p, pc - 1, regs[side])
+                                })?
                             }
                         };
                         reg!(a) = v;
@@ -447,9 +450,15 @@ impl Lua {
                                     None => {
                                         let h = self.metamethod(&x, &self.names.unm);
                                         if h.is_nil() {
+                                            let name = varname::operand(p, pc - 1, Some(b(i)));
+                                            let what = match name {
+                                                Some(name) => {
+                                                    format!("{name} (a {} value)", x.type_name())
+                                                }
+                                                None => format!("a {} value", x.type_name()),
+                                            };
                                             return Err(self.rt_error(format!(
-                                                "attempt to perform arithmetic on a {} value",
-                                                x.type_name()
+                                                "attempt to perform arithmetic on {what}"
                                             )));
                                         }
                                         self.call1(h, vec![x.clone(), x])?
@@ -466,7 +475,8 @@ impl Lua {
                     CONCAT => {
                         save!();
                         let vals: Vec<Value> = self.ex.stack[base + b(i)..=base + c(i)].to_vec();
-                        let v = self.concat(&vals)?;
+                        let v =
+                            self.concat(&vals, &|k| varname::operand(p, pc - 1, Some(b(i) + k)))?;
                         reg!(a) = v;
                     }
                     JMP => pc = (pc as i64 + i64::from(sbx(i))) as usize,

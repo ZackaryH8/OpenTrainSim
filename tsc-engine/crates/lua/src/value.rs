@@ -20,6 +20,9 @@ pub enum Throw {
     Yield(Vec<Value>),
 }
 
+/// Lua 5.0's error for a yield inside a metamethod, `pcall` or other C call (ldo.c `lua_yield`).
+pub const YIELD_ACROSS_C: &str = "attempt to yield across metamethod/C-call boundary";
+
 impl Throw {
     pub fn msg(s: impl AsRef<str>) -> Throw {
         Throw::Error(Value::str(s.as_ref()))
