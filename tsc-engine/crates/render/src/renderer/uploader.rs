@@ -138,7 +138,7 @@ impl Uploader {
     /// Sends off what waits to be copied to the GPU if it is a lot. Until then there is a second
     /// copy of it all, and the next frame has to wait for everything at once.
     fn send(&self, bytes: usize) {
-        const MOST: u64 = 64 << 20;
+        const MOST: u64 = 8 << 20;
         let bytes = bytes as u64;
         if self.room.waiting.fetch_add(bytes, Ordering::Relaxed) + bytes < MOST {
             return;
