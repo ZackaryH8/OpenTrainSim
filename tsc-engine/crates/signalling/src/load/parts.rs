@@ -226,6 +226,7 @@ mod tests {
             }),
             child_matrices: vec![moved],
             saved_light: None,
+            planting: None,
         };
         let mut spot = Spot {
             mount: Some((0, mount)),

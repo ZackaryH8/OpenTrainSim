@@ -12,6 +12,75 @@ pub(super) struct Plan<'a> {
     pub lamp_list: Vec<u32>,
 }
 
+/// A copy of a model: how near it comes to the camera, where it is and its nodes.
+type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
+
+/// From how many placements on they are placed by several threads.
+const SHARED_FROM: usize = 40_000;
+
+/// The copies of each batch that can be seen. A planted area has hundreds of thousands of
+/// placements, so many of them are looked at side by side.
+fn places<'a>(view: &View, batches: &[Batch<'a>]) -> Vec<(&'a GpuModel, Vec<Copy<'a>>)> {
+    let place = |batch: &Batch<'a>, from: usize, to: usize| -> Vec<Copy<'a>> {
+        let copies = batch.placements[from..to].iter().zip(from..);
+        let copies = copies.filter_map(|(placement, index)| {
+            let pose = batch.poses.get(index).copied().flatten();
+            let (distance, place) = batch.model.place(placement, view)?;
+            Some((distance, place, pose))
+        });
+        copies.collect()
+    };
+    let total: usize = batches.iter().map(|batch| batch.placements.len()).sum();
+    let threads = if total < SHARED_FROM {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |count| count.get().min(8))
+    };
+    if threads == 1 {
+        let all = |batch: &Batch<'a>| (batch.model, place(batch, 0, batch.placements.len()));
+        return batches.iter().map(all).collect();
+    }
+    // Pieces of at most this many, each thread taking every `threads`th, so that they have
+    // about as much to do.
+    let size = total.div_ceil(threads * 8);
+    let pieces: Vec<(usize, usize, usize)> = batches
+        .iter()
+        .enumerate()
+        .flat_map(|(number, batch)| {
+            let end = batch.placements.len();
+            (0..end)
+                .step_by(size)
+                .map(move |from| (number, from, end.min(from + size)))
+        })
+        .collect();
+    let mut placed: Vec<Vec<Copy<'a>>> = pieces.iter().map(|_| Vec::new()).collect();
+    std::thread::scope(|scope| {
+        let (pieces, place) = (&pieces, &place);
+        let workers: Vec<_> = (0..threads)
+            .map(|first| {
+                scope.spawn(move || {
+                    let mine = pieces.iter().enumerate().skip(first).step_by(threads);
+                    mine.map(|(at, &(number, from, to))| (at, place(&batches[number], from, to)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for worker in workers {
+            match worker.join() {
+                Ok(found) => found
+                    .into_iter()
+                    .for_each(|(at, copies)| placed[at] = copies),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    let mut near: Vec<_> = batches.iter().map(|b| (b.model, Vec::new())).collect();
+    for (&(number, ..), copies) in pieces.iter().zip(placed) {
+        near[number].1.extend(copies);
+    }
+    near
+}
+
 /// Decides what to draw. `lamps` are the ones that are lit.
 pub(super) fn plan<'a>(
     view: &View,
@@ -21,20 +90,7 @@ pub(super) fn plan<'a>(
 ) -> Plan<'a> {
     let (mut calls, mut instances) = (Vec::new(), Vec::new());
     let lamp_list = clusters::lamp_list(view, lamps);
-    /// A copy of a model: how near it comes to the camera, where it is and its nodes.
-    type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
-    let mut near: Vec<(&GpuModel, Vec<Copy<'a>>)> = batches
-        .iter()
-        .map(|batch| {
-            let copies = batch.placements.iter().enumerate();
-            let copies = copies.filter_map(|(index, placement)| {
-                let pose = batch.poses.get(index).copied().flatten();
-                let (distance, place) = batch.model.place(placement, view)?;
-                Some((distance, place, pose))
-            });
-            (batch.model, copies.collect())
-        })
-        .collect();
+    let mut near = places(view, batches);
     near.retain(|(_, places)| !places.is_empty());
     // What is near hides what is behind it, so that is not worked out in vain.
     for (_, places) in &mut near {

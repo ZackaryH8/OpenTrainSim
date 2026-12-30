@@ -172,6 +172,16 @@ impl<'a> View<'a> {
             .collect()
     }
 
+    /// The whole numbers from 0 up in a list of plain values.
+    pub fn index_list(self, field: &str) -> Vec<usize> {
+        lookup::list(self.element, field)
+            .into_iter()
+            .flat_map(lookup::values)
+            .filter_map(lookup::integer)
+            .filter_map(|value| value.try_into().ok())
+            .collect()
+    }
+
     /// The unsigned numbers in a list of plain values.
     pub fn u64_list(self, field: &str) -> Vec<u64> {
         lookup::list(self.element, field)

@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::Error;
+use crate::Planting;
 use crate::view::View;
 
 /// The side of a tile in metres.
@@ -197,6 +198,8 @@ pub struct Entity {
     pub child_matrices: Vec<[f32; 16]>,
     /// What the route saved for the object's own light, which replaces its blueprint's.
     pub saved_light: Option<SavedLight>,
+    /// What grows on the area it outlines, if it is an asset block.
+    pub planting: Option<Box<Planting>>,
 }
 
 /// The adjustments of an object's children, or nothing if none of them does anything.
@@ -236,6 +239,7 @@ impl Entity {
                 .transpose()?,
             child_matrices: child_matrices(view),
             saved_light: SavedLight::find(view),
+            planting: Planting::find(view).map(Box::new),
         })
     }
 }

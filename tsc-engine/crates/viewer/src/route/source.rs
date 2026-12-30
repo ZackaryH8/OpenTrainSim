@@ -3,6 +3,8 @@
 use super::*;
 use crate::points::Throw;
 
+mod planting;
+
 impl Source {
     /// The height of the ground.
     pub(super) fn height(&self, position: DVec3) -> Option<f64> {
@@ -88,6 +90,7 @@ impl Source {
                 }
                 (object, _) => object,
             });
+            self.plant(entity, &mut objects);
             sounds.extend(self.loader.sounds(entity));
             lights.extend(self.lamps.placed(entity));
         }
@@ -630,6 +633,7 @@ mod tests {
             }),
             child_matrices: Vec::new(),
             saved_light: None,
+            planting: None,
         }
     }
 

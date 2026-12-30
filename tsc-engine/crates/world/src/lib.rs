@@ -25,6 +25,7 @@ mod map_blueprint;
 mod metadata;
 mod network;
 mod path;
+mod planting;
 mod platform;
 mod projection;
 mod route;
@@ -76,6 +77,7 @@ pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
     point_at, signed_curvature_at, spaced_points, stretch,
 };
+pub use planting::{Plant, Planting};
 pub use platform::{PLATFORM_REACH, crossings, platform_beside};
 pub use projection::MapProjection;
 pub use route::{Layer, Route, RouteProperties};

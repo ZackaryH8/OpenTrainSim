@@ -14,8 +14,8 @@ use glam::{Mat3, Mat4, Vec3};
 use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Uploader};
 use signalling::{Look, PlacedSound};
 use world::{
-    BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, SectionBlueprint,
-    SoundPlace, StandingModels, WireKind,
+    BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, Planting,
+    SectionBlueprint, SoundPlace, StandingModels, WireKind,
 };
 
 use crate::lettering::{Lettered, Text};
@@ -289,6 +289,25 @@ impl Loader {
             place,
             id: entity.id,
         })
+    }
+
+    /// What to draw for each asset of a planted area.
+    pub fn planted_kinds(&self, planting: &Planting) -> [Option<Parts>; 2] {
+        let assets = planting.assets.iter();
+        let mut kinds = assets.map(|id| id.as_ref().map(|id| self.parts(id, Self::DEPTH)));
+        std::array::from_fn(|_| kinds.next().flatten().filter(|parts| !parts.is_empty()))
+    }
+
+    /// One plant of such a kind. It has no id of its own.
+    pub fn planted(&self, parts: &Parts, position: glam::DVec3, axes: [[f32; 3]; 3]) -> Object {
+        Object {
+            parts: parts.clone(),
+            place: Placement {
+                position,
+                axes: Mat3::from_cols_array_2d(&axes),
+            },
+            id: Guid::default(),
+        }
     }
 
     /// Drops what lacks something the GPU had no room for, so that it is loaded anew.
