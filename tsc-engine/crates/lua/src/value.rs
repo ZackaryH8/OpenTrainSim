@@ -55,7 +55,11 @@ pub struct Userdata {
 }
 
 pub enum Upval {
-    Open(usize),
+    /// A local still on the stack of `owner` (None: the main thread), at slot `idx` of it.
+    Open {
+        owner: Option<Rc<crate::state::Coroutine>>,
+        idx: usize,
+    },
     Closed(Value),
 }
 

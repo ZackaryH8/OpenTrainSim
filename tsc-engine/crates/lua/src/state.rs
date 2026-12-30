@@ -86,6 +86,9 @@ pub struct Lua {
     names: Names,
     c_depth: usize,
     current: Option<Rc<Coroutine>>,
+    /// The threads that resumed the running one, outermost (main thread) first, each with its
+    /// stack. The running thread's own stack is `ex`.
+    parents: Vec<(Option<Rc<Coroutine>>, Exec)>,
     /// Where `print` writes. Hosts can redirect it.
     pub out: Box<dyn FnMut(&str)>,
     pub rng: u64,
@@ -95,6 +98,15 @@ pub struct Lua {
     /// Where `io.open` and `io.lines` look for a file they are to read. None, or no answer:
     /// the name as given. Writing always uses the name as given.
     pub find_file: Option<FileFinder>,
+}
+
+/// Whether two thread references name the same thread (None is the main thread).
+pub fn same_thread(a: &Option<Rc<Coroutine>>, b: &Option<Rc<Coroutine>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
 }
 
 pub fn chunk_name_id(src: &str) -> String {
@@ -152,6 +164,7 @@ impl Lua {
             names,
             c_depth: 0,
             current: None,
+            parents: vec![],
             out: Box::new(|s| println!("{s}")),
             rng: 0x2545F4914F6CDD1D,
             next_fn: Value::Nil,
@@ -310,7 +323,7 @@ impl Lua {
                     }
                     GETUPVAL => {
                         let v = match &*cl.upvals[b(i)].borrow() {
-                            Upval::Open(idx) => self.ex.stack[*idx].clone(),
+                            Upval::Open { owner, idx } => self.upval_get(owner, *idx),
                             Upval::Closed(v) => v.clone(),
                         };
                         reg!(a) = v;
@@ -319,7 +332,7 @@ impl Lua {
                         let v = reg!(a).clone();
                         let mut u = cl.upvals[b(i)].borrow_mut();
                         match &mut *u {
-                            Upval::Open(idx) => self.ex.stack[*idx] = v,
+                            Upval::Open { owner, idx } => self.upval_set(owner, *idx, v),
                             Upval::Closed(c) => *c = v,
                         }
                     }

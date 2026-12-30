@@ -36,7 +36,8 @@ impl Lua {
         if let Some(p) = &prev {
             p.st.borrow_mut().status = CoStatus::Normal;
         }
-        std::mem::swap(&mut self.ex, &mut co.st.borrow_mut().exec);
+        let caller = std::mem::replace(&mut self.ex, std::mem::take(&mut co.st.borrow_mut().exec));
+        self.parents.push((prev.clone(), caller));
         self.current = Some(co.clone());
         co.st.borrow_mut().status = CoStatus::Running;
         self.c_depth += 1;
@@ -72,21 +73,24 @@ impl Lua {
         self.c_depth -= 1;
         let out = match result {
             Ok(v) => {
+                self.close_upvals(0);
                 co.st.borrow_mut().status = CoStatus::Dead;
                 Ok(v)
             }
             Err(Throw::Yield(v)) => {
-                // closures made inside keep their own copy of what they captured
-                self.close_upvals(0);
                 co.st.borrow_mut().status = CoStatus::Suspended;
                 Ok(v)
             }
             Err(Throw::Error(e)) => {
+                // a dead coroutine's locals live on in the closures that captured them
+                self.close_upvals(0);
                 co.st.borrow_mut().status = CoStatus::Dead;
                 Err(e)
             }
         };
-        std::mem::swap(&mut self.ex, &mut co.st.borrow_mut().exec);
+        let (_, caller) = self.parents.pop().expect("resume without a caller");
+        let finished = std::mem::replace(&mut self.ex, caller);
+        co.st.borrow_mut().exec = finished;
         self.current = prev;
         if let Some(p) = &self.current {
             p.st.borrow_mut().status = CoStatus::Running;
