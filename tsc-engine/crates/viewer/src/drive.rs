@@ -268,7 +268,7 @@ impl Drive {
             None => Some(&self.channels),
             Some(other) => {
                 let lit = self.others.get(other).and_then(|other| other.lit.as_ref());
-                lit.map(|(_, channels)| channels)
+                lit.map(|lit| &lit.channels)
             }
         };
         let channels = channels.and_then(|channels| channels.get(car));
@@ -629,6 +629,10 @@ impl Drive {
         self.tell_scripts(slope);
         self.host.frame(seconds);
         self.show_log();
+        for other in self.others.iter_mut().filter(|other| other.settling > 0) {
+            other.settling -= 1;
+            other.tell_speeds();
+        }
         // The host moves the levers of every vehicle that has a script of any kind. The engine
         // reads `Regulator` or `CombinedThrottleBrake` and nothing else: a lever that only a
         // script turns into power (`ThrottleAndBrake`) gives none without one.
@@ -640,6 +644,7 @@ impl Drive {
         }
         self.update_aws(seconds);
         self.update_headlights();
+        self.hold_headlights();
         self.work_brake_controls();
         let (fuel, moved) = self.work_stores(seconds as f32);
         self.conduct.fuel += fuel;
@@ -858,8 +863,52 @@ impl Drive {
         self.line = Some((profile, places));
     }
 
+    /// Takes the named lights of trains the computer drives back from their scripts, except those
+    /// a script has just set.
+    fn hold_headlights(&mut self) {
+        let held = |other: &&Other| other.lit.as_ref().is_some_and(|lit| lit.held);
+        for unit in self.others.iter().filter(held).flat_map(|it| &it.fleet) {
+            for (name, light) in &mut unit.object.borrow_mut().lights {
+                if !light.written && headlights::named(&name.to_lowercase()).is_some() {
+                    light.active = None;
+                }
+                light.written = false;
+            }
+        }
+    }
+
+    /// Shows and hides the lamp nodes of every vehicle's model, also of trains whose scripts are
+    /// not loaded, and notes what that changed.
+    fn show_lamp_nodes(&mut self) {
+        let mut step = |train, fleet: &mut [Unit], lamps: Option<&[_]>, held| {
+            for (index, unit) in fleet.iter_mut().enumerate() {
+                let channels = lamps.and_then(|cars| cars.get(index)).copied();
+                let nodes = &mut unit.object.borrow_mut().nodes;
+                let last = unit.lamps.as_ref();
+                let channels = channels.unwrap_or_default();
+                let Some(lamps) = headlights::LampNodes::follow(last, channels, held, nodes) else {
+                    continue;
+                };
+                unit.lamps = Some(lamps.clone());
+                let update = Update {
+                    lamps: Some(lamps),
+                    ..Update::default()
+                };
+                self.updates.push((train, index, update));
+            }
+        };
+        step(None, &mut self.fleet, Some(&self.channels), false);
+        for (other, train) in self.others.iter_mut().enumerate() {
+            let lit = train.lit.as_ref();
+            let held = lit.is_some_and(|lit| lit.held);
+            let channels = lit.map(|lit| &lit.channels[..]);
+            step(Some(other), &mut train.fleet, channels, held);
+        }
+    }
+
     /// Moves every vehicle's animations on, and notes what that changed.
     fn animate(&mut self, seconds: f32, moved: f64) {
+        self.show_lamp_nodes();
         let mut step = |train, fleet: &mut [Unit], moved| {
             for (index, unit) in fleet.iter_mut().enumerate() {
                 let object = &mut unit.object.borrow_mut();

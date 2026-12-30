@@ -158,6 +158,15 @@ impl Nodes {
         found
     }
 
+    /// Shows or hides the nodes that `shown` has an answer for, by their names.
+    pub fn show_matching(&self, pose: &mut NodePose, shown: impl Fn(&str) -> Option<bool>) {
+        for (node, visible) in self.0.iter().zip(&mut pose.visible) {
+            if let Some(shown) = shown(&node.name) {
+                *visible = shown;
+            }
+        }
+    }
+
     /// Shows or hides every node of `pose`.
     pub fn show_all(&self, pose: &mut NodePose, visible: bool) {
         pose.visible.fill(visible);

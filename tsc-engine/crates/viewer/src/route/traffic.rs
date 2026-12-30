@@ -217,7 +217,10 @@ impl Train {
             let driven = matches!(state, Some(State::Running | State::Standing { .. }));
             let front = self.traffic.dispatcher.front_leads(number);
             if let Some(drive) = &mut self.drive {
-                drive.light_ends(index, driven.then_some(front));
+                match state {
+                    Some(State::Finished | State::Lost { .. }) => drive.leave_lights(index),
+                    _ => drive.light_ends(index, driven.then_some(front)),
+                }
                 drive.set_manned(index, state.is_some());
             }
             if driven && !front {

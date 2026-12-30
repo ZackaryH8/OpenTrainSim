@@ -10,6 +10,8 @@ pub struct Unit {
     /// Faces the back of the train.
     pub(super) flipped: bool,
     pub(super) animator: Animator,
+    /// How the lamp nodes of its model were last set.
+    pub(super) lamps: Option<headlights::LampNodes>,
     /// Its right, up and forward in the world.
     pub(super) axes: Mat3,
     pub(super) path: PathBuf,
@@ -141,6 +143,7 @@ impl Opener {
             object,
             flipped: vehicle.flipped,
             animator,
+            lamps: None,
             axes: Mat3::IDENTITY,
             path: vehicle.blueprint.clone(),
             rpm: opened.dials.units.iter().map(|u| u.idle_rpm).collect(),
