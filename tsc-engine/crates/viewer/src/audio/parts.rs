@@ -40,38 +40,6 @@ pub fn audible_from(place: SoundPlace, camera: Option<SoundPlace>) -> bool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use world::SoundPlace;
-
-    use super::audible_from;
-
-    #[test]
-    fn a_cab_sound_runs_only_in_the_cab() {
-        assert!(audible_from(SoundPlace::Cab, Some(SoundPlace::Cab)));
-        assert!(!audible_from(SoundPlace::Cab, Some(SoundPlace::Passenger)));
-        assert!(!audible_from(SoundPlace::Cab, None));
-    }
-
-    #[test]
-    fn a_passenger_sound_runs_only_in_the_passenger_view() {
-        assert!(audible_from(
-            SoundPlace::Passenger,
-            Some(SoundPlace::Passenger)
-        ));
-        assert!(!audible_from(SoundPlace::Passenger, Some(SoundPlace::Cab)));
-        assert!(!audible_from(SoundPlace::Passenger, None));
-    }
-
-    #[test]
-    fn the_others_always_run() {
-        for place in [SoundPlace::Ambient, SoundPlace::RailVehicle] {
-            assert!(audible_from(place, None));
-            assert!(audible_from(place, Some(SoundPlace::Passenger)));
-        }
-    }
-}
-
 /// What has been read of the vehicles' sounds so far.
 #[derive(Default)]
 pub(super) struct Controls {
@@ -160,4 +128,36 @@ fn load_proxy(library: &Library, name: &str) -> Result<ProxyControl, String> {
         })
         .ok_or("no control file")?;
     ProxyControl::read(&bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use world::SoundPlace;
+
+    use super::audible_from;
+
+    #[test]
+    fn a_cab_sound_runs_only_in_the_cab() {
+        assert!(audible_from(SoundPlace::Cab, Some(SoundPlace::Cab)));
+        assert!(!audible_from(SoundPlace::Cab, Some(SoundPlace::Passenger)));
+        assert!(!audible_from(SoundPlace::Cab, None));
+    }
+
+    #[test]
+    fn a_passenger_sound_runs_only_in_the_passenger_view() {
+        assert!(audible_from(
+            SoundPlace::Passenger,
+            Some(SoundPlace::Passenger)
+        ));
+        assert!(!audible_from(SoundPlace::Passenger, Some(SoundPlace::Cab)));
+        assert!(!audible_from(SoundPlace::Passenger, None));
+    }
+
+    #[test]
+    fn the_others_always_run() {
+        for place in [SoundPlace::Ambient, SoundPlace::RailVehicle] {
+            assert!(audible_from(place, None));
+            assert!(audible_from(place, Some(SoundPlace::Passenger)));
+        }
+    }
 }
