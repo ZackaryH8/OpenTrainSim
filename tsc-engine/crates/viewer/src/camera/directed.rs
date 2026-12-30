@@ -71,16 +71,20 @@ pub(super) struct Return {
     pub view: View,
     /// Seconds until then; `None` when the path of the placed camera ends.
     pub left: Option<f32>,
+    /// For a placed camera to go back to: what it gives way to in turn.
+    placed: Option<(View, Option<f32>)>,
 }
 
 impl Rig {
     /// Uses `view` for so many seconds, or with 0 until something else is chosen.
     pub fn show(&mut self, view: View, seconds: f32) {
         let from = self.view;
+        let placed = self.back.filter(|_| from == View::Placed);
         self.select(view);
         self.back = (seconds > 0.0).then_some(Return {
             view: from,
             left: Some(seconds),
+            placed: placed.map(|back| (back.view, back.left)),
         });
     }
 
@@ -102,6 +106,7 @@ impl Rig {
         self.back = Some(Return {
             view: from,
             left: (seconds > 0.0).then_some(seconds),
+            placed: None,
         });
     }
 
@@ -110,14 +115,25 @@ impl Rig {
         let Some(Return {
             view,
             left: Some(left),
+            placed,
         }) = &mut self.back
         else {
             return;
         };
         *left -= seconds;
         if *left <= 0.0 {
-            let view = *view;
-            self.select(view);
+            let (view, placed) = (*view, *placed);
+            if view == View::Placed {
+                // ASSUMPTION(Q132): a placed camera goes on where it was left.
+                self.view = view;
+                self.back = placed.map(|(view, left)| Return {
+                    view,
+                    left,
+                    placed: None,
+                });
+            } else {
+                self.select(view);
+            }
         }
     }
 
@@ -234,6 +250,25 @@ mod tests {
         assert_eq!(run(&mut rig, 5.0), View::Coupling);
         rig.show(View::Yard, 0.0);
         assert_eq!(run(&mut rig, 500.0), View::Yard);
+    }
+
+    #[test]
+    fn a_placed_camera_comes_back_after_a_view_shown_for_a_while() {
+        let train = [vehicle(0.0, Mat3::IDENTITY)];
+        let mut rig = start();
+        let run = |rig: &mut Rig, seconds| {
+            rig.update(seconds, Held::default(), Some(&scene(&train)));
+            rig.view()
+        };
+        rig.select(View::Rear);
+        run(&mut rig, 0.0);
+        rig.show_path(vec![stop(50.0, Vec3::Z, 0.4, 4.0)], 0.0);
+        run(&mut rig, 1.0);
+        rig.show(View::Yard, 2.0);
+        assert_eq!(run(&mut rig, 1.0), View::Yard);
+        assert_eq!(run(&mut rig, 1.5), View::Placed);
+        // It still gives way to what was there before it.
+        assert_eq!(run(&mut rig, 5.0), View::Rear);
     }
 
     #[test]

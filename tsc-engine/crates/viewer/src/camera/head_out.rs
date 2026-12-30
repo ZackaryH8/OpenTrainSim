@@ -27,6 +27,15 @@ impl HeadOut {
         };
     }
 
+    /// Crosses from the primary side to the other one. False if it is on the other one already.
+    pub fn other_side(&mut self, camera: &HeadOutCamera) -> bool {
+        let primary = self.left == camera.primary_left;
+        if primary {
+            (self.left, self.yaw) = (!self.left, 0.0);
+        }
+        primary
+    }
+
     pub fn pressed(&mut self, arrow: Arrow) {
         match arrow {
             Arrow::Left if !self.left => (self.left, self.yaw) = (true, 0.0),

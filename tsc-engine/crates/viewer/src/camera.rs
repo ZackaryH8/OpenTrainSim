@@ -1,6 +1,7 @@
 //! The game's player cameras (tsc-spec/specs/camera-input.md). Input is queued on the `Rig`
 //! and acted on at the next `update`, which knows where the train is.
 
+mod cycle;
 mod directed;
 mod external;
 mod free;
@@ -162,6 +163,7 @@ pub enum Arrow {
 #[derive(Debug, Clone, Copy)]
 enum Input {
     Select(View),
+    Cycle,
     Press { arrow: Arrow, ctrl: bool },
     Release(Arrow),
 }
@@ -432,6 +434,7 @@ impl Rig {
         for input in std::mem::take(&mut self.queue) {
             match input {
                 Input::Select(view) => self.switch(view, scene),
+                Input::Cycle => self.next_camera(scene),
                 Input::Press { arrow, ctrl } => self.pressed(arrow, ctrl, scene),
                 Input::Release(arrow) => self.released(arrow),
             }
