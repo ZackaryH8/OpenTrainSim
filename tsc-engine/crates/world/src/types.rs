@@ -357,9 +357,13 @@ impl LocalisedText {
             .map(|(_, text)| text.as_str())
     }
 
-    /// The English text, or else any.
+    /// The English text, or else the first there is in the game's order (0x1806edb50).
     pub fn any(&self) -> &str {
-        self.in_language("English")
+        const ORDER: [&str; 8] = [
+            "English", "German", "Spanish", "Polish", "Russian", "French", "Italian", "Dutch",
+        ];
+        (ORDER.iter())
+            .find_map(|language| self.in_language(language))
             .or(self.texts.first().map(|(_, text)| text.as_str()))
             .unwrap_or_default()
     }

@@ -10,4 +10,4 @@ mod setting;
 
 pub use brake_lever::{BRAKE_STATES, BrakeLever, EMERGENCY, brake_state, read_brake_lever};
 pub use set::{ControlSet, MAX_STEP};
-pub use setting::{Difficulty, Lever, Link, Notches, Setting};
+pub use setting::{Difficulty, Lever, Link, Notch, Notches, Setting};

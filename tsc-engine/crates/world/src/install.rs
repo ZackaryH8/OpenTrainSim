@@ -29,6 +29,42 @@ pub fn install_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("RailWorks"))
 }
 
+/// The language Steam runs the game in, as blueprints name it: `German`, or a code such as `ja`
+/// for one they have no field for. `English` for a language the game does not know (the table in
+/// 0x1805d64e0) and if Steam's manifest does not say.
+pub fn game_language() -> &'static str {
+    static FOUND: OnceLock<&'static str> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        // The game is in `steamapps/common/RailWorks`.
+        let manifest = install_dir().join("../../appmanifest_24010.acf");
+        std::fs::read_to_string(manifest)
+            .ok()
+            .and_then(|text| language_of(&text))
+            .unwrap_or("English")
+    })
+}
+
+fn language_of(manifest: &str) -> Option<&'static str> {
+    let line = manifest
+        .lines()
+        .find(|line| line.trim_start().starts_with("\"language\""))?;
+    Some(
+        match line.split('"').nth(3)?.to_ascii_lowercase().as_str() {
+            "german" => "German",
+            "spanish" => "Spanish",
+            "russian" => "Russian",
+            "polish" => "Polish",
+            "french" => "French",
+            "italian" => "Italian",
+            "dutch" => "Dutch",
+            "japanese" => "ja",
+            "schinese" | "chinese" => "zh",
+            "arabic" => "ar",
+            _ => "English",
+        },
+    )
+}
+
 /// Whether `folder` holds the game's content.
 pub fn is_game_dir(folder: &Path) -> bool {
     folder.join("Content/Routes").is_dir() && folder.join("Assets").is_dir()
@@ -128,6 +164,15 @@ fn libraries(list: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_manifest_names_the_language() {
+        let manifest = "\t\"UserConfig\"\n\t{\n\t\t\"language\"\t\t\"german\"\n\t}\n";
+        assert_eq!(language_of(manifest), Some("German"));
+        assert_eq!(language_of("\"language\" \"danish\""), Some("English"));
+        assert_eq!(language_of("\"language\" \"schinese\""), Some("zh"));
+        assert_eq!(language_of("\"name\" \"x\""), None);
+    }
 
     #[test]
     fn reads_steams_libraries() {

@@ -58,6 +58,17 @@ pub struct Lever {
     pub auto_release: bool,
 }
 
+/// A notch as the HUD names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notch {
+    /// In the game's language; empty for none.
+    pub name: String,
+    /// Where it is, in the control's units.
+    pub value: f32,
+    /// Red, green, blue and alpha behind the name; all 0 for none.
+    pub colour: [f32; 4],
+}
+
 /// Another control that follows one (`ControlReference` of a `cInteriorMultiRefLever`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
@@ -99,6 +110,9 @@ pub struct Setting {
     /// starts) in file order. Empty if the control has none. The engine reads a control's state
     /// as the notch it is in (spec: controls, "Notch state").
     pub identifiers: Vec<(String, f32)>,
+    /// What the HUD calls the notches, in file order. Empty if it shows a
+    /// percentage (spec: dlg.md, "Lever readouts").
+    pub shown: Vec<Notch>,
     /// `ApplyToConsist`: the driven vehicle's value goes to the other vehicles of the train.
     pub apply_to_consist: bool,
     /// The controls this one drives (spec rule 12).
@@ -118,6 +132,7 @@ impl Setting {
             default,
             levers: Vec::new(),
             identifiers: Vec::new(),
+            shown: Vec::new(),
             apply_to_consist: false,
             links: Vec::new(),
             lending: 0,
@@ -141,6 +156,23 @@ impl Setting {
             }
         }
         Some(found)
+    }
+
+    /// What the HUD writes on the lever at `value` (`GetCurrentNotch`, the branch with a
+    /// name): of the first two neighbouring notches, in file order, that `value` lies between,
+    /// the nearer one, the first in a tie; the last notch if there are none. Not the same rule
+    /// as [`current_notch`](Self::current_notch). `None` without a name to show.
+    pub(crate) fn shown_notch(&self, value: f32) -> Option<&Notch> {
+        let mut found = self.shown.last()?;
+        for pair in self.shown.windows(2) {
+            let (first, second) = (pair[0].value, pair[1].value);
+            if (value >= first && second > value) || (first >= value && value > second) {
+                let nearer = (value - second).abs() < (value - first).abs();
+                found = &pair[usize::from(nearer)];
+                break;
+            }
+        }
+        Some(found).filter(|notch| !notch.name.is_empty())
     }
 
     /// The value that puts the control `within` (0 to 1) the way through the notch called
@@ -274,5 +306,38 @@ pub(crate) mod tests {
         assert!(Intermediate.usable_at(Expert) && !Intermediate.usable_at(StopGoOnly));
         assert!(Expert.usable_at(Expert) && !Expert.usable_at(Intermediate));
         assert!(StopGo.usable_at(StopGoOnly) && StopGo.usable_at(Intermediate));
+    }
+
+    #[test]
+    fn the_hud_takes_the_nearer_of_the_notches_around_the_value() {
+        let mut setting = Setting::new("VirtualThrottle", 0.0, 1.0, 0.0);
+        assert_eq!(setting.shown_notch(0.5), None);
+        // Out of order, as some blueprints have it.
+        setting.shown = [
+            ("Off", 0.0),
+            ("90 kN", 0.3),
+            ("130 kN", 0.2),
+            ("", 0.6),
+            ("Max", 1.0),
+        ]
+        .map(|(name, value)| Notch {
+            name: name.to_owned(),
+            value,
+            colour: [0.0; 4],
+        })
+        .to_vec();
+        for (value, name) in [
+            (0.0, Some("Off")),
+            (0.15, Some("Off")),
+            (0.16, Some("90 kN")),
+            (0.3, Some("90 kN")),
+            (0.62, None),
+            (0.9, Some("Max")),
+            (1.0, Some("Max")),
+            (-0.5, Some("Max")),
+        ] {
+            let found = setting.shown_notch(value).map(|notch| notch.name.as_str());
+            assert_eq!(found, name, "{value}");
+        }
     }
 }

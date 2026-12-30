@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use saves::Archive;
 
-use crate::{Difficulty, Setting};
+use crate::{Difficulty, Notch, Setting};
 
 /// The longest time one frame moves levers for, seconds (spec: "A slow frame moves levers by
 /// at most `s/15`").
@@ -331,6 +331,13 @@ impl ControlSet {
             .filter(|link| own.value >= link.minimum && link.maximum >= own.value)
             .find_map(|link| self.setting(&link.control))
             .unwrap_or(&own.setting)
+    }
+
+    /// What the HUD writes on the lever `name` (`GetCurrentNotch`): the notch its value is in, of
+    /// those of the control it drives there if it drives one. `None` without a name to show.
+    pub fn shown_notch(&self, name: &str) -> Option<&Notch> {
+        let at = *self.index.get(name)?;
+        self.notches_of(at).shown_notch(self.controls[at].value)
     }
 
     /// The player lets go (rules 9 to 11, `cEngineSimController::StopControl` 0x180c40da0).

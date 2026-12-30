@@ -191,7 +191,7 @@ fn a_value_below_the_first_notch_reads_as_the_last() {
 
 use super::*;
 use crate::setting::tests::class_166;
-use crate::{Lever, Link, Notches};
+use crate::{Lever, Link, Notch, Notches};
 
 fn lever(speed: f32, notches: Notches, rest: bool, auto: bool) -> Lever {
     Lever {
@@ -412,18 +412,29 @@ fn a_control_sent_out_of_its_range_never_arrives() {
 fn a_linked_lever_settles_in_the_notches_of_what_it_drives() {
     let mut lever_setting = linked("L", "R");
     lever_setting.lending = 1;
-    let driven = Setting::new("R", 0.0, 10.0, 0.0).with_lever(lever(
+    let mut driven = Setting::new("R", 0.0, 10.0, 0.0).with_lever(lever(
         1.0,
         Notches::Listed(vec![0.0, 0.6, 1.0]),
         true,
         false,
     ));
+    driven.shown = [("Off", 0.0), ("Low", 0.6), ("High", 1.0)]
+        .map(|(name, value)| Notch {
+            name: name.to_owned(),
+            value,
+            colour: [0.0; 4],
+        })
+        .to_vec();
     let mut set = ControlSet::new(vec![lever_setting, driven]);
     run(&mut set, 0.1);
     // Within the link's range the lever's own value is held against the other's notches.
     set.set_value("L", 0.7);
     set.release("L");
     assert_eq!(set.target("L"), Some(0.6));
+    // Its readout is a name of the other's too, and none outside the range.
+    assert_eq!(set.shown_notch("L").map(|n| n.name.as_str()), Some("Low"));
+    set.set_value("L", 0.3);
+    assert_eq!(set.shown_notch("L"), None);
     // Outside it the lever has none, and stays.
     set.set_value("L", 0.3);
     set.release("L");
