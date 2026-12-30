@@ -44,7 +44,10 @@ pub(super) fn load(library: &Library, sky: &SkyBlueprint, renderer: &mut Rendere
     };
     let model = assets::read_file(&path)
         .map_err(Box::<dyn std::error::Error>::from)
-        .and_then(|bytes| Ok(assets::read_model(&bytes)?));
+        .and_then(|bytes| {
+            let key = library.model_key(&sky.dome);
+            Ok(assets::read_model_with_key(&bytes, key.as_deref())?)
+        });
     match model {
         Ok(model) => renderer.set_sky_model(
             &model,

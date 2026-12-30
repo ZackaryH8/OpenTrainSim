@@ -19,6 +19,7 @@ per tile and layer, so it can be streamed.
 | `Terrain/<tile>.bin` | `cHeightFieldTile` | heights |
 | `MixMap/<tile>.bin` | `cMixMap` | ground texture blend |
 | `Scenery/<tile>.bin` | `cDynamicEntity` list | placed objects |
+| `Scenery/GlobalScenery.bin` | `cDynamicEntity` list | placed objects marked `Global` (large stations, landmarks); a few are in their tile's file as well, with the same id |
 | `ProceduralScenery/<tile>.bin` | `cProceduralSceneryTile` | painted scenery; some hold lofts |
 | `Networks/Tracks.bin` | `Network::cTrackNetwork` | whole track network: ribbons, nodes, linked items |
 | `Networks/Track Tiles/<tile>.bin` | curve containers | track geometry for the tile |

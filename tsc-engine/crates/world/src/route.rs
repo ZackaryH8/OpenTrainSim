@@ -140,6 +140,12 @@ impl Route {
             .unwrap_or_default())
     }
 
+    /// The objects the route keeps apart from its tiles, such as large stations and landmarks.
+    pub fn global_scenery(&self) -> Result<Vec<Entity>, Error> {
+        let folder = self.folder.join(Layer::Scenery.folder());
+        Ok(load(&folder, "GlobalScenery", read_scenery)?.unwrap_or_default())
+    }
+
     /// The whole track network, without its curves.
     pub fn track(&self) -> Result<Network, Error> {
         Ok(load(&self.folder.join("Networks"), "Tracks", read_network)?.unwrap_or_default())
@@ -258,6 +264,7 @@ fn parse_tile_name(name: &str) -> Option<[i32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{entity, records};
 
     #[test]
     fn tile_names_round_trip() {
@@ -274,6 +281,25 @@ mod tests {
         ] {
             assert_eq!(parse_tile_name(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn global_scenery_is_apart_from_the_tiles() {
+        let folder = std::env::temp_dir().join(format!("ots-global-{}", std::process::id()));
+        let scenery = folder.join("Scenery");
+        std::fs::create_dir_all(&scenery).unwrap();
+        let route = Route {
+            folder: folder.clone(),
+            properties: RouteProperties::default(),
+        };
+        let without = route.global_scenery();
+        std::fs::write(scenery.join("GlobalScenery.xml"), records(&entity(""))).unwrap();
+        let with = route.global_scenery();
+        let tiles = route.tiles(Layer::Scenery);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(without.unwrap(), []);
+        assert_eq!(with.unwrap()[0].name, "Thing");
+        assert_eq!(tiles.unwrap(), Vec::<[i32; 2]>::new());
     }
 
     #[test]
