@@ -3,7 +3,8 @@
 //! The vertices of a skinned mesh can be in other units than the model: centimetres in many of the
 //! drivers. Its `cHcSGNodeBlendTransforms` node lists a transform for each bone, and each takes
 //! the vertices to the model. At rest all bones of a mesh have the same matrix (all 613 skinned
-//! models of a large install), so the mesh can be drawn whole with that one.
+//! models of a large install), so a mesh that nothing has posed can be taken whole with that one: for
+//! its bounds, and for pointing at it.
 
 use super::Transform;
 
@@ -41,8 +42,8 @@ impl Skins {
 
     /// The transform for a mesh that hangs on `bones`, or `None` if it needs none. It is a new one
     /// that no animation knows: a bone's own would carry the whole mesh along with the bone.
-    pub fn at_rest(&mut self, mut bones: impl Iterator<Item = i64>) -> Option<usize> {
-        let bone = bones.find_map(|bone| self.to_model.get(usize::try_from(bone).ok()?))?;
+    pub fn at_rest(&mut self, bones: &[Option<usize>]) -> Option<usize> {
+        let bone = bones.iter().find_map(|bone| self.to_model.get((*bone)?))?;
         if is_same(bone, &IDENTITY) {
             return None;
         }

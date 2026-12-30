@@ -92,6 +92,7 @@ impl RouteView {
         let (Some(scenario), Some(train)) = (&self.scenario, &mut self.train) else {
             return;
         };
+        train.guide.tasked = self.task.is_some() && !scenario.free_roam;
         train.guide.lines = line_uses(&train.graph, &train.properties, &train.rules);
         let mut dispatcher = Dispatcher::new(Track {
             lines: train.guide.lines.clone(),
@@ -216,7 +217,10 @@ impl Train {
             let driven = matches!(state, Some(State::Running | State::Standing { .. }));
             let front = self.traffic.dispatcher.front_leads(number);
             if let Some(drive) = &mut self.drive {
-                drive.light_ends(index, driven.then_some(front));
+                match state {
+                    Some(State::Finished | State::Lost { .. }) => drive.leave_lights(index),
+                    _ => drive.light_ends(index, driven.then_some(front)),
+                }
                 drive.set_manned(index, state.is_some());
             }
             if driven && !front {
@@ -294,6 +298,8 @@ impl Train {
             under: self.stock.spans(rails),
             ahead,
             way: way.to_vec(),
+            journey: self.journey(),
+            undecided: self.guide.is_undecided(),
             vehicles: self
                 .drive
                 .as_ref()

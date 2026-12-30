@@ -523,6 +523,7 @@ impl Signalling {
             return;
         }
         self.moving.retain(|&(_, moving)| moving != junction);
+        self.shared.data.borrow_mut().links.moving.insert(junction);
         self.junction_changed(junction, "1");
         self.moving
             .push((self.time + f64::from(seconds.max(0.0)), junction));
@@ -584,7 +585,7 @@ impl Signalling {
         for start in [rear, back_from_front] {
             let told: Vec<(LinkId, bool)> = {
                 let data = self.shared.data.borrow();
-                let mut walk = data.links.walk(start, f32::INFINITY);
+                let mut walk = data.links.walk(start, f32::INFINITY).heeding_points();
                 let mut told = Vec::new();
                 while let Some(found) = walk.next(&data.links, &data.graph) {
                     if found.same_way != same_way {
@@ -675,6 +676,7 @@ impl Signalling {
             .collect();
         self.moving.retain(|&(at, _)| at > time);
         for junction in arrived {
+            self.shared.data.borrow_mut().links.moving.remove(&junction);
             self.junction_changed(junction, "0");
         }
         let dt = seconds.clamp(0.0, MAX_DT) as f32;

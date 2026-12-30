@@ -116,7 +116,7 @@ pub(crate) struct Section {
 }
 
 impl Section {
-    fn end(&self) -> f32 {
+    pub fn end(&self) -> f32 {
         self.spans.last().map_or(0.0, Span::end)
     }
 

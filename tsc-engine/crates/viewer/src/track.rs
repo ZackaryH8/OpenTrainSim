@@ -708,6 +708,7 @@ impl Mesh {
             materials: Vec::new(),
             transforms: Vec::new(),
             vertex_buffers: vec![assets::VertexBuffer {
+                skin: Vec::new(),
                 vertices: Vec::new(),
             }],
             indices: Vec::new(),
@@ -742,6 +743,7 @@ impl Mesh {
             model.draws.push(assets::Draw {
                 material: model.materials.len(),
                 transform: None,
+                bones: Vec::new(),
                 vertex_buffer: 0,
                 base_vertex: base,
                 first_index: model.indices.len() as u32,
@@ -760,7 +762,10 @@ impl Mesh {
 }
 
 fn material(outline: &Outline) -> Material {
-    let see_through = outline.shader.to_lowercase().contains("trans");
+    let shader = outline.shader.to_lowercase();
+    let see_through = shader.contains("trans");
+    // Wires painted on a panel, with the sky between them. It has the shader's own alpha test.
+    let painted_wires = shader.strip_suffix(".fx").unwrap_or(&shader) == "loftpostdpptexdiffspec";
     Material {
         name: outline.name.clone(),
         shader: outline.shader.clone(),
@@ -770,7 +775,11 @@ fn material(outline: &Outline) -> Material {
         } else {
             AlphaBlend::None
         },
-        alpha_test: see_through.then_some(8),
+        alpha_test: if painted_wires {
+            Some(127)
+        } else {
+            see_through.then_some(8)
+        },
         two_sided: outline.two_sided,
         depth_write: true,
         visible: true,

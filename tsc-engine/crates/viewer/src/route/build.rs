@@ -64,6 +64,7 @@ impl Train {
                     text_models,
                     root_digits,
                     root_text: None,
+                    seated: Seated::default(),
                     gear: RunningGear::default(),
                     frames: Vec::new(),
                     slopes: Vec::new(),
@@ -360,8 +361,6 @@ impl Builder<'_> {
         for child in &mut text_models {
             if !child.plain {
                 self.garage.expect(&child.path, &child.digits);
-                child.model = Some(self.garage.open_still(&child.path));
-                continue;
             }
             // Posed before the first update, which carries what the scripts showed and hid.
             child.model = self.garage.open(&child.path, self.now, self.renderer);
@@ -389,6 +388,7 @@ impl Builder<'_> {
             text_models,
             root_digits,
             root_text: None,
+            seated: Seated::default(),
             gear: RunningGear::read(library, &vehicle.blueprint),
             frames: Vec::new(),
             slopes: Vec::new(),

@@ -10,6 +10,7 @@ use crate::{Link, Output, Part, Place, Restrictive, Setup, Signalling, Train};
 
 mod deliver;
 mod pass;
+mod points;
 
 /// Keeps what it hears, passes message 20 on, answers a 21 with a 22.
 const SCRIPT: &str = r#"

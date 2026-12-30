@@ -48,6 +48,17 @@ pub struct Transform {
 #[derive(Debug, Clone, PartialEq)]
 pub struct VertexBuffer {
     pub vertices: Vec<Vertex>,
+    /// What moves each vertex, in the same order. Empty unless the mesh is skinned.
+    pub skin: Vec<Influence>,
+}
+
+/// The bones that move a vertex of a skinned mesh, and how much of each.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Influence {
+    /// Places in [`Draw::bones`].
+    pub bones: [u8; 4],
+    /// 0 for those not used; together 1.
+    pub weights: [f32; 4],
 }
 
 /// How many texture coordinate sets a [`Vertex`] keeps: as many as the named shaders use. (The
@@ -109,7 +120,11 @@ pub struct TextureFrames {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draw {
     pub material: usize,
+    /// For a skinned mesh, the one that puts it where it is at rest.
     pub transform: Option<usize>,
+    /// The transforms that move the vertices of a skinned mesh, each from the mesh's own space to
+    /// the model, as [`Influence`] numbers them; `None` leaves them as they are. Empty for others.
+    pub bones: Vec<Option<usize>>,
     pub vertex_buffer: usize,
     /// Added to every index.
     pub base_vertex: u32,
@@ -322,6 +337,8 @@ enum Part {
     Uv(usize),
     Tangent,
     Colour,
+    Weights,
+    Bones,
     Skip,
 }
 
@@ -345,9 +362,14 @@ fn read_vertices(
     if total.checked_mul(stride) != Some(data.len()) || stride == 0 {
         return Err(Error::Inconsistent("vertex data does not match its size"));
     }
+    let skinned = [Part::Weights, Part::Bones]
+        .iter()
+        .all(|wanted| layout.iter().any(|(part, _)| part == wanted));
+    let mut skin = Vec::new();
     let vertices = data
         .chunks_exact(stride)
         .map(|mut bytes| {
+            let mut influence = Influence::default();
             let mut vertex = Vertex {
                 position: [0.0; 3],
                 normal: [0.0; 3],
@@ -368,13 +390,21 @@ fn read_vertices(
                             vertex.colour = [red, green, blue, alpha];
                         }
                     }
+                    Part::Weights => influence.weights = read_floats(value),
+                    // Written as floats, but always whole numbers.
+                    Part::Bones => {
+                        influence.bones = read_floats(value).map(|bone: f32| bone.round() as u8);
+                    }
                     Part::Skip => {}
                 }
+            }
+            if skinned {
+                skin.push(influence);
             }
             vertex
         })
         .collect();
-    Ok(VertexBuffer { vertices })
+    Ok(VertexBuffer { vertices, skin })
 }
 
 /// Floats missing from `bytes` are 0.
@@ -409,8 +439,8 @@ fn declared_layout(vertex_type: &Element) -> Result<Vec<(Part, usize)>, Error> {
                 }
                 ("D3DDECLUSAGE_TANGENT", 0, _) => Part::Tangent,
                 ("D3DDECLUSAGE_COLOR", 0, 4) => Part::Colour,
-                // Blend weights and indices: a skinned mesh is drawn in its rest pose, where all
-                // its bones agree (see `skin`).
+                ("D3DDECLUSAGE_BLENDWEIGHT", 0, 16) => Part::Weights,
+                ("D3DDECLUSAGE_BLENDINDICES", 0, 16) => Part::Bones,
                 _ => Part::Skip,
             };
             Ok((part, size))
@@ -565,8 +595,8 @@ fn read_frames(material: &Element) -> Option<TextureFrames> {
 #[derive(Clone, Default)]
 struct Scope {
     material: Option<(usize, Option<usize>)>,
-    /// Set below a node that lists bones: what takes the mesh to the model at rest.
-    skin: Option<Option<usize>>,
+    /// Set below a node that lists bones: what takes the mesh to the model at rest, and the bones.
+    skin: Option<(Option<usize>, Vec<Option<usize>>)>,
     lod: Vec<LodRange>,
     sort: Option<SortPoint>,
 }
@@ -610,7 +640,11 @@ impl<'a> Walker<'a> {
             }
             "cHcSGNodeBlendTransforms" => {
                 let bones = list(node, "TransformID").into_iter().flat_map(values);
-                scope.skin = Some(self.skins.at_rest(bones.filter_map(integer)));
+                let bones: Vec<Option<usize>> = bones
+                    .map(|bone| usize::try_from(integer(bone)?).ok())
+                    .map(|bone| bone.filter(|&bone| bone < self.transform_count))
+                    .collect();
+                scope.skin = Some((self.skins.at_rest(&bones), bones));
             }
             "cHcGeometryNode" | "cHcGeometryNodeSameState" => self.geometry(node, &scope)?,
             // Bounding spheres only cull. Unknown nodes may still have visible children.
@@ -660,9 +694,9 @@ impl<'a> Walker<'a> {
         let (material, buffer) = scope
             .material
             .ok_or(Error::Inconsistent("geometry has no material"))?;
-        let transform = match scope.skin {
-            Some(at_rest) => at_rest,
-            None => self.transform(node, "PrimaryTransformID")?,
+        let (transform, bones) = match &scope.skin {
+            Some((at_rest, bones)) => (*at_rest, bones.as_slice()),
+            None => (self.transform(node, "PrimaryTransformID")?, [].as_slice()),
         };
         for set in list(node, "PrimitiveSetByDesc")
             .into_iter()
@@ -675,9 +709,12 @@ impl<'a> Walker<'a> {
             if index_count == 0 {
                 continue;
             }
+            // Without weights nothing says which bone moves what.
+            let skinned = !self.vertex_buffers[vertex_buffer].skin.is_empty();
             self.draws.push(Draw {
                 material,
                 transform,
+                bones: if skinned { bones.to_vec() } else { Vec::new() },
                 vertex_buffer,
                 base_vertex,
                 first_index,
