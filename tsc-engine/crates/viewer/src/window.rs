@@ -311,11 +311,13 @@ impl View {
         let exit_on_spad = self.ui.settings.exit_on_spad;
         let volumes = self.ui.settings.volumes();
         let coupling = self.ui.settings.coupling();
+        let levels = [self.ui.settings.brightness, self.ui.settings.contrast];
         if let Some(route) = self.content.route_mut() {
             route.set_distance(self.args.distance);
             route.set_exit_on_spad(exit_on_spad);
             route.set_coupling(coupling);
             route.set_volumes(volumes);
+            route.set_levels(levels);
         }
         self.dirty = true;
     }
@@ -344,6 +346,7 @@ impl View {
         route.set_exit_on_spad(self.ui.settings.exit_on_spad);
         route.set_coupling(self.ui.settings.coupling());
         route.set_volumes(self.ui.settings.volumes());
+        route.set_levels([self.ui.settings.brightness, self.ui.settings.contrast]);
         // They show the drive before.
         self.map = None;
         self.tasks = None;

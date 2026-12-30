@@ -237,6 +237,27 @@ mod tests {
     }
 
     #[test]
+    fn the_levels_scale_the_sun_and_ambient_but_not_the_moon() {
+        let sky = summer();
+        let default = light(&sky, 12.0 * HOUR, 0.0, Levels::default());
+        let low = Levels {
+            ambient: 5.0,
+            contrast: 0.0,
+        };
+        let lit = light(&sky, 12.0 * HOUR, 0.0, low);
+        assert!(close(lit.ambient, default.ambient.map(|part| part * 0.5)));
+        assert!(close(
+            lit.main.colour,
+            default.main.colour.map(|part| part * 0.5)
+        ));
+        let night = light(&sky, 0.0, 0.0, Levels::default());
+        assert!(close(
+            light(&sky, 0.0, 0.0, low).main.colour,
+            night.main.colour
+        ));
+    }
+
+    #[test]
     fn the_moon_takes_over_at_night() {
         let lit = light(&summer(), 0.0, 0.0, Levels::default());
         assert!(close(lit.main.towards, position(&summer().moon, 0.0)));
