@@ -14,6 +14,7 @@ mod calls;
 mod coroutines;
 mod meta;
 use meta::*;
+mod traceback;
 mod varname;
 
 const MAX_FRAMES: usize = 8000;
@@ -98,6 +99,8 @@ pub struct Lua {
     /// Where `io.open` and `io.lines` look for a file they are to read. None, or no answer:
     /// the name as given. Writing always uses the name as given.
     pub find_file: Option<FileFinder>,
+    /// The frames of the last uncaught error, innermost first: (prototype, saved pc).
+    trace: Option<traceback::Trace>,
 }
 
 /// Whether two thread references name the same thread (None is the main thread).
@@ -170,6 +173,7 @@ impl Lua {
             next_fn: Value::Nil,
             read_file: None,
             find_file: None,
+            trace: None,
         }
     }
 
