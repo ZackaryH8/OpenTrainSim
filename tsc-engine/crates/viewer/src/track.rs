@@ -750,6 +750,7 @@ impl Mesh {
                 index_count: part.indices.len() as u32,
                 lod: vec![lod],
                 sort: None,
+                collidable: true,
             });
             model.indices.extend(&part.indices);
             for name in &part.material.textures {

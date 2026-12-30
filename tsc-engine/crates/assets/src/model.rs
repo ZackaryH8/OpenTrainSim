@@ -136,6 +136,8 @@ pub struct Draw {
     pub lod: Vec<LodRange>,
     /// Set if the draw has to be sorted from back to front.
     pub sort: Option<SortPoint>,
+    /// Whether rays hit it, such as that of the mouse in a cab.
+    pub collidable: bool,
 }
 
 /// Visible while `nearer_than >= distance > further_than`, measured from `point`.
@@ -602,6 +604,8 @@ struct Scope {
     skin: Option<(Option<usize>, Vec<Option<usize>>)>,
     lod: Vec<LodRange>,
     sort: Option<SortPoint>,
+    /// Below a material that rays pass through.
+    passable: bool,
 }
 
 struct Walker<'a> {
@@ -634,6 +638,7 @@ impl<'a> Walker<'a> {
                         .get(&material.id)
                         .ok_or(Error::Inconsistent("material not in the material list"))?,
                 );
+                scope.passable |= is_passable(material);
             }
             "cHcSGNodeZSorter" => {
                 scope.sort = Some(SortPoint {
@@ -701,6 +706,8 @@ impl<'a> Walker<'a> {
             Some((at_rest, bones)) => (*at_rest, bones.as_slice()),
             None => (self.transform(node, "PrimaryTransformID")?, [].as_slice()),
         };
+        let named = self.ids.object(node, "NamedObject");
+        let collidable = !scope.passable && !named.is_some_and(is_passable);
         for set in list(node, "PrimitiveSetByDesc")
             .into_iter()
             .flat_map(elements)
@@ -724,6 +731,7 @@ impl<'a> Walker<'a> {
                 index_count,
                 lod: scope.lod.clone(),
                 sort: scope.sort,
+                collidable,
             });
         }
         Ok(())
@@ -797,6 +805,11 @@ impl<'a> Walker<'a> {
                 .ok_or(Error::Inconsistent("transform index out of range")),
         }
     }
+}
+
+/// Whether a material or named object lets rays through.
+fn is_passable(of: &Element) -> bool {
+    boolean(of, "Collidable") == Some(false)
 }
 
 fn point(node: &Element, name: &'static str) -> Result<[f32; 3], Error> {

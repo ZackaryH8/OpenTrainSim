@@ -372,7 +372,9 @@ struct CabPart {
     blank: Lettered,
     /// The model with `texts` on it.
     model: Arc<GpuModel>,
-    mesh: PickMesh,
+    /// For pointing at it. The game only ever tests the cab's own model; a part right on the vehicle
+    /// can be pointed at here so that packs can add controls (tasks/E48.md), others not.
+    mesh: Option<PickMesh>,
     pose: NodePose,
 }
 
@@ -1098,7 +1100,10 @@ impl RouteView {
                 let shown = part.model.nodes().shows_node(node, pose);
                 shown.then(|| part.matrix * part.model.nodes().node_matrix(node, pose))
             };
-            let (distance, node) = part.mesh.nearest(origin, direction, REACH, place)?;
+            let (distance, node) = part
+                .mesh
+                .as_ref()?
+                .nearest(origin, direction, REACH, place)?;
             node.is_some_and(|node| drive.cab_takes(node))
                 .then_some((distance, node))
         });

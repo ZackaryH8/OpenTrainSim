@@ -55,7 +55,7 @@ mod unit;
 mod vehicle;
 use brakes::*;
 use cargo::*;
-pub(crate) use children::cab_children;
+pub(crate) use children::{CabChild, cab_children};
 use children::{Children, children_of};
 pub use conduct::Around;
 use conduct::{Cause, Conduct};

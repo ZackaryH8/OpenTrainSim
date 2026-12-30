@@ -560,6 +560,7 @@ mod tests {
                 index_count: indices.len() as u32,
                 lod: Vec::new(),
                 sort: None,
+                collidable: true,
             }],
             indices,
             min: [0.0; 3],

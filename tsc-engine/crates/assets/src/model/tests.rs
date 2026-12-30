@@ -552,3 +552,45 @@ fn a_skinned_vertex_keeps_its_bones_and_weights() {
     let read = read_vertices(&buffer, &plain, &data[..12]).unwrap();
     assert!(read.skin.is_empty());
 }
+
+/// `Collidable` is stored for a material or for the named object of a geometry node.
+#[test]
+fn a_material_or_named_object_lets_rays_through() {
+    let of_material = |stored: Vec<Node>| {
+        let parts = Parts {
+            material: stored,
+            ..Default::default()
+        };
+        parts.read().unwrap().draws[0].collidable
+    };
+    assert!(of_material(vec![]));
+    assert!(of_material(vec![flag("Collidable", true)]));
+    assert!(!of_material(vec![flag("Collidable", false)]));
+    // The name does not matter.
+    assert!(of_material(vec![text("Name", "NONCOLLIDABLE")]));
+
+    let named = |collidable| {
+        let object = element(
+            "cHcNamedGeometryObject",
+            vec![flag("Collidable", collidable)],
+        );
+        let geometry = vec![
+            element("PrimitiveSetByDesc", vec![strip(2, 0)]),
+            element("NamedObject", vec![object]),
+        ];
+        let node = element(
+            "cHcSGNodeMaterial",
+            vec![
+                element("Child", vec![element("cHcGeometryNode", geometry)]),
+                reference("Material", MATERIAL),
+            ],
+        );
+        let parts = Parts {
+            graph: vec![node],
+            ..Default::default()
+        };
+        parts.read().unwrap().draws[0].collidable
+    };
+    assert!(named(true));
+    assert!(!named(false));
+}

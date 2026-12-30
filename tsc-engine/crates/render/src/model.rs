@@ -1133,6 +1133,7 @@ mod tests {
                 point: [0.0; 3],
                 transform: None,
             }),
+            collidable: true,
         };
         let draws = [draw(0, false), draw(0, true), draw(1, false)];
         assert_eq!(under_sorter(3, &draws), [true, false, false]);

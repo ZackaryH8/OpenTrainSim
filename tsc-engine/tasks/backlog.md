@@ -17,9 +17,11 @@
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
   still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"); animated ones and
   those under a Z sorter keep the named shader. Not compared with the running game
-- Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
-  `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
-  not checked). `../tsc-spec/specs/cab-input.md` rule 3
+- Cab mouse pick: doesn't read a `cHcSGCollisionNode` collision mesh, which replaces the drawn one. `CollisionRoot` holds
+  no node in any of the 153861 readable installed models, loose or in `.ap` (6 unreadable), so what a filled one looks
+  like is unknown. Clicks also reach models added right on the vehicle, which the game never tests (made for `tasks/E48.md`).
+  `../tsc-spec/specs/cab-input.md` rule 3
+- Passenger view: children of children that are only seen from inside are not drawn (`text_geometry`); the cab has them
 - Environment (`environment.md`): no rain or snow drawing, lightning or location events. The
   cloud layers' turn is not saved. Only the Deferred
   Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried
