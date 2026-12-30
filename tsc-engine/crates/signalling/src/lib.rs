@@ -714,21 +714,29 @@ impl Signalling {
     pub fn route_speeds(&self, from: TrackFollower, reach: f32) -> Vec<(f32, Option<i32>)> {
         let found = self.links_ahead(from, reach);
         let found = found.into_iter().filter(|found| found.same_way);
+        // The links of one signal come one after the other, and share the answer.
+        let mut ways = HashMap::new();
         found
             .filter_map(|found| {
                 let LinkId { signal, link } = found.id;
-                let set = calls::connected_link(&self.shared, signal, 0)?;
-                let data = self.shared.data.borrow();
-                let speed = data.signals[signal]
-                    .setup
-                    .links
-                    .get(set)?
-                    .record
-                    .speed_limit;
-                (set > 0 && speed > 0 && (link == 0 || link == set))
-                    .then_some((found.distance, (link == 0).then_some(speed)))
+                let way = ways.entry(signal).or_insert_with(|| self.way_set(signal));
+                let (set, speed) = (*way)?;
+                (link == 0 || link == set).then_some((found.distance, (link == 0).then_some(speed)))
             })
             .collect()
+    }
+
+    /// The link that ends the way set from a signal's head, and the speed of that way. `None` if
+    /// it has no speed.
+    fn way_set(&self, signal: usize) -> Option<(usize, i32)> {
+        let data = self.shared.data.borrow();
+        let links = &data.signals[signal].setup.links;
+        let speed = |link: &Link| Some(link.record.speed_limit).filter(|&speed| speed > 0);
+        // Following the track can take very long where it leads to no other link of the signal,
+        // and few signals have a speed at all.
+        links.iter().skip(1).find_map(speed)?;
+        let set = calls::connected_link(&self.shared, signal, 0).filter(|&set| set > 0)?;
+        Some((set, speed(links.get(set)?)?))
     }
 
     /// What the script of the signal answers to `GetSignalState`: 0 clear, 1 warning, 2 stop.
@@ -748,6 +756,12 @@ impl Signalling {
             .iter()
             .map(|signal| signal.setup.guid)
             .collect()
+    }
+
+    /// The object id of one signal.
+    pub fn id(&self, signal: usize) -> Option<Guid> {
+        let data = self.shared.data.borrow();
+        Some(data.signals.get(signal)?.setup.guid)
     }
 
     /// Where positions given to scripts are measured from.

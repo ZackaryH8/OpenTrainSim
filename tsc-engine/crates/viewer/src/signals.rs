@@ -257,9 +257,8 @@ impl Signals {
         if self.changed.is_empty() {
             return;
         }
-        let objects = self.sim.ids();
         for number in std::mem::take(&mut self.changed) {
-            let Some(&object) = objects.get(number) else {
+            let Some(object) = self.sim.id(number) else {
                 continue;
             };
             self.sim
