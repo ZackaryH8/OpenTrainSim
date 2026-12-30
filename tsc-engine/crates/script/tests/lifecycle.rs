@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use controls::{ControlSet, Difficulty, Lever, Notches, Setting};
+use controls::{ControlSet, Difficulty, Lever, Link, Notches, Setting};
 use script::{
     Child, ChildKind, LightDefaults, Object, ObjectRef, ScenarioState, ScriptHost, ScriptKind,
     TrackProfile, Value, VehicleObject,
@@ -349,6 +349,43 @@ fn a_script_that_ignores_the_report_leaves_the_lever_where_it_was() {
         r.host.frame(1.0 / 60.0);
     }
     assert_eq!(v.borrow().controls.value("Regulator"), Some(0.0));
+}
+
+#[test]
+fn a_linked_lever_keeps_up_with_the_one_that_drives_it() {
+    let applies = "seen = -1 function OnControlValueChange(n, i, v) \
+                   if n == 'Driven' then seen = v end Call('SetControlValue', n, i, v) end";
+    for src in [applies, "x = 1"] {
+        let mut driver = Setting::new("Driver", 0.0, 1.0, 0.0).with_lever(lever(1.0));
+        driver.links.push(Link {
+            control: "Driven".into(),
+            minimum: 0.0,
+            maximum: 1.0,
+            output_at_min: 0.0,
+            output_at_max: 10.0,
+        });
+        // Far too slow to follow by its own lever.
+        let driven = Setting::new("Driven", 0.0, 10.0, 0.0).with_lever(lever(0.1));
+        let v = VehicleObject::new(ControlSet::new(vec![driver, driven])).into_ref();
+        let mut r = rig(&[]);
+        let id = r
+            .host
+            .load("e.lua", src.as_bytes(), ScriptKind::Engine, Some(obj(&v)))
+            .unwrap();
+        r.host.frame(1.0 / 60.0);
+        v.borrow_mut().controls.set_target("Driver", 1.0);
+        for _ in 0..30 {
+            r.host.frame(1.0 / 60.0);
+            let v = v.borrow();
+            let from = v.controls.value("Driver").unwrap();
+            let to = v.controls.value("Driven").unwrap();
+            assert!((to - 10.0 * from).abs() < 1e-4, "{src}: {from} {to}");
+            if src != "x = 1" {
+                assert_eq!(r.host.global(id, "seen").to_num(), Some(to), "{src}");
+            }
+        }
+        assert!(v.borrow().controls.value("Driver").unwrap() > 0.4);
+    }
 }
 
 #[test]
@@ -788,6 +825,7 @@ fn child(name: &str, kind: ChildKind, depth: usize, place: [f32; 3]) -> Child {
         depth,
         place,
         light: None,
+        emitter_rate: None,
     }
 }
 
@@ -854,6 +892,8 @@ fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
     lamp.light = Some(LightDefaults {
         colour: [0.5, 0.25, 0.0],
         range: 40.0,
+        umbra: 45.0,
+        penumbra: 30.0,
     });
     v.borrow_mut().children = Some([lamp].into());
     assert_eq!(
@@ -861,6 +901,10 @@ fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
         Some(vec![0.5, 0.25, 0.0])
     );
     assert_eq!(ask(&v, "Lamp", "GetRange", &[]), Some(vec![40.0]));
+    assert_eq!(ask(&v, "Lamp", "GetUmbraAngle", &[]), Some(vec![45.0]));
+    assert_eq!(ask(&v, "Lamp", "GetPenumbraAngle", &[]), Some(vec![30.0]));
+    ask(&v, "Lamp", "SetUmbraAngle", &[20.0]);
+    assert_eq!(ask(&v, "Lamp", "GetUmbraAngle", &[]), Some(vec![20.0]));
     ask(&v, "Lamp", "SetRange", &[5.0]);
     assert_eq!(ask(&v, "Lamp", "GetRange", &[]), Some(vec![5.0]));
     // Setting the range leaves the colour to the blueprint, and the state stays unset.
@@ -871,6 +915,22 @@ fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
     let v = v.borrow();
     assert_eq!(v.lights["Lamp"].colour, None);
     assert_eq!(v.lights["Lamp"].range, Some(5.0));
+}
+
+#[test]
+fn an_emitter_gives_its_blueprint_rate_until_a_script_sets_one() {
+    let v = vehicle();
+    let mut smoke = child("Smoke", ChildKind::Emitter, 0, [0.0; 3]);
+    smoke.emitter_rate = Some(12.5);
+    v.borrow_mut().children = Some([smoke].into());
+    assert_eq!(ask(&v, "Smoke", "GetEmitterRate", &[]), Some(vec![12.5]));
+    // The tint is white whatever the blueprint's particle colours are.
+    assert_eq!(
+        ask(&v, "Smoke", "GetEmitterColour", &[]),
+        Some(vec![1.0; 4])
+    );
+    ask(&v, "Smoke", "SetEmitterRate", &[0.0]);
+    assert_eq!(ask(&v, "Smoke", "GetEmitterRate", &[]), Some(vec![0.0]));
 }
 
 #[test]

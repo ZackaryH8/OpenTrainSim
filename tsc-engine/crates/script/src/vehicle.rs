@@ -442,12 +442,9 @@ impl Object for VehicleObject {
         r.map(Ok)
     }
 
-    fn frame(&mut self, dt: f64) -> Vec<Callback> {
-        self.controls
-            .propose(dt)
-            .into_iter()
-            .map(|(name, value)| changed(&name, value))
-            .collect()
+    fn frame(&mut self, dt: f64, at: usize) -> Option<Vec<Callback>> {
+        let steps = self.controls.propose_one(at, dt)?.into_iter();
+        Some(steps.map(|(name, value)| changed(&name, value)).collect())
     }
 
     fn restored(&self) -> Vec<(Callback, bool)> {

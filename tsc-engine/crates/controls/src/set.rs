@@ -175,11 +175,11 @@ impl ControlSet {
     /// Puts a control somewhere: limited to the range, and ends any movement. Does nothing for
     /// an unknown control.
     pub fn set_value(&mut self, name: &str, value: f32) {
-        if let Some(c) = self.find_mut(name) {
+        self.write(name, |c| {
             c.value = c.setting.limit(value);
             c.target = None;
             c.start = c.start.and(Some(c.value));
-        }
+        });
     }
 
     /// Before the first update: the control starts at its default after all, not where
@@ -194,11 +194,11 @@ impl ControlSet {
     /// The player puts a control somewhere with the HUD's lever. It is there at once, and still
     /// counts as moving there, so that the scripts hear of it (spec: controls.md, "The HUD").
     pub fn place(&mut self, name: &str, value: f32) {
-        if let Some(c) = self.find_mut(name) {
+        self.write(name, |c| {
             c.value = c.setting.limit(value);
             c.target = Some(c.value);
             c.start = None;
-        }
+        });
     }
 
     /// Puts every control where one of the game's own saves has it, by their order: the value, and
@@ -209,6 +209,39 @@ impl ControlSet {
             c.target = target;
             c.start = None;
         }
+    }
+
+    /// Sends the value of the control at `at` on to the controls it drives, as every setting of
+    /// a value does (spec rule 12): each gets the output as its value (within its range) and as
+    /// its target, so it counts as moving there, and drives its own links in turn. `path` keeps
+    /// links that go round in a circle from going on for ever.
+    fn drive_links(&mut self, at: usize, path: &mut Vec<usize>) {
+        path.push(at);
+        for link in 0..self.controls[at].setting.links.len() {
+            let from = &self.controls[at];
+            let link = &from.setting.links[link];
+            let out = link.output(from.value);
+            let Some(&to) = self.index.get(&link.control) else {
+                continue;
+            };
+            if path.contains(&to) {
+                continue;
+            }
+            let driven = &mut self.controls[to];
+            driven.value = driven.setting.limit(out);
+            driven.target = Some(out);
+            self.drive_links(to, path);
+        }
+        path.pop();
+    }
+
+    /// Changes the control called `name`, then moves what it drives.
+    fn write(&mut self, name: &str, change: impl FnOnce(&mut Control)) {
+        let Some(&at) = self.index.get(name) else {
+            return;
+        };
+        change(&mut self.controls[at]);
+        self.drive_links(at, &mut Vec::new());
     }
 
     /// `SetControlTargetValue`: starts a movement (rule 17). The target is not limited, but
@@ -292,9 +325,10 @@ impl ControlSet {
     /// Moves every moving lever for `seconds` (rule 4). The step is capped at [`MAX_STEP`].
     pub fn update(&mut self, seconds: f64) {
         self.start_new();
-        for c in &mut self.controls {
-            if let Some(&value) = c.steps(seconds).last() {
-                c.value = value;
+        for at in 0..self.controls.len() {
+            if let Some(&value) = self.controls[at].steps(seconds).last() {
+                self.controls[at].value = value;
+                self.drive_links(at, &mut Vec::new());
             }
         }
     }
@@ -304,25 +338,28 @@ impl ControlSet {
     /// (spec rules 6 and 7). The movement ends when the value reaches its goal, whoever applies it.
     /// Each lever a control has moves it on; one without never gets anywhere.
     pub fn propose(&mut self, seconds: f64) -> Vec<(String, f32)> {
-        self.start_new();
-        let mut out = Vec::new();
-        for c in &mut self.controls {
-            let steps = c.steps(seconds);
-            out.extend(
-                steps
-                    .into_iter()
-                    .map(|value| (c.setting.name.clone(), value)),
-            );
+        (0..)
+            .map_while(|at| self.propose_one(at, seconds))
+            .flatten()
+            .collect()
+    }
+
+    /// [`propose`](Self::propose) for the control at `at` alone, counting from 0; `None` past the
+    /// last. A step is to be applied before the next control is asked for, as it may drive one
+    /// that comes later (spec rule 12).
+    pub fn propose_one(&mut self, at: usize, seconds: f64) -> Option<Vec<(String, f32)>> {
+        if at == 0 {
+            self.start_new();
         }
-        out
+        let c = self.controls.get_mut(at)?;
+        let steps = c.steps(seconds).into_iter();
+        Some(steps.map(|value| (c.setting.name.clone(), value)).collect())
     }
 
     /// Puts `value` on a control without ending a movement in progress (the game does this when
     /// no script handles a lever step).
     pub fn apply(&mut self, name: &str, value: f32) {
-        if let Some(c) = self.find_mut(name) {
-            c.value = c.setting.limit(value);
-        }
+        self.write(name, |c| c.value = c.setting.limit(value));
     }
 
     /// The controls of a saved game in order: the name, the value, and whether the scripts hear

@@ -191,7 +191,7 @@ fn a_value_below_the_first_notch_reads_as_the_last() {
 
 use super::*;
 use crate::setting::tests::class_166;
-use crate::{Lever, Notches};
+use crate::{Lever, Link, Notches};
 
 fn lever(speed: f32, notches: Notches, rest: bool, auto: bool) -> Lever {
     Lever {
@@ -341,4 +341,58 @@ fn a_lever_placed_is_there_at_once_and_is_told_of() {
     assert!(set.propose(0.1).is_empty());
     set.place("Brake", 3.0);
     assert_eq!(set.value("Brake"), Some(1.0));
+}
+
+/// A lever that drives another over the upper half of its range.
+fn linked(name: &str, to: &str) -> Setting {
+    let mut setting = plain(name, 0.0);
+    setting.links.push(Link {
+        control: to.to_owned(),
+        minimum: 0.5,
+        maximum: 1.0,
+        output_at_min: 0.0,
+        output_at_max: 10.0,
+    });
+    setting
+}
+
+#[test]
+fn a_linked_control_follows_every_setting_of_its_lever() {
+    let driven = Setting::new("R", 0.0, 8.0, 0.0);
+    let mut set = ControlSet::new(vec![linked("L", "R"), driven]);
+    // The lever's run-in to its default is over.
+    run(&mut set, 0.1);
+    for (at, value, target) in [(0.2, 0.0, 0.0), (0.75, 5.0, 5.0), (1.0, 8.0, 10.0)] {
+        set.apply("L", at);
+        assert_eq!(set.value("R"), Some(value), "{at}");
+        assert_eq!(set.target("R"), Some(target), "{at}");
+        assert!(set.moving("R"), "{at}");
+    }
+    // A script's own setting of the driven control holds until the lever is set again.
+    set.set_value("R", 2.0);
+    set.update(0.01);
+    assert_eq!(set.value("R"), Some(2.0));
+    set.set_value("L", 0.75);
+    assert_eq!(set.value("R"), Some(5.0));
+}
+
+#[test]
+fn a_moving_lever_takes_its_links_with_it_and_the_scripts_hear_of_both() {
+    let mut set = ControlSet::new(vec![linked("L", "R"), plain("R", 0.0)]);
+    run(&mut set, 0.1);
+    set.set_target("L", 1.0);
+    run(&mut set, 2.0);
+    assert_eq!(set.value("R"), Some(1.0));
+    set.apply("L", 0.55);
+    let told = set.propose(0.01);
+    assert!(told.iter().any(|(name, _)| name == "R"), "{told:?}");
+}
+
+#[test]
+fn links_go_on_and_a_circle_of_them_ends() {
+    let mut set = ControlSet::new(vec![linked("A", "B"), linked("B", "C"), linked("C", "A")]);
+    set.apply("A", 1.0);
+    assert_eq!(set.value("B"), Some(1.0));
+    assert_eq!(set.value("C"), Some(1.0));
+    assert_eq!(set.value("A"), Some(1.0));
 }

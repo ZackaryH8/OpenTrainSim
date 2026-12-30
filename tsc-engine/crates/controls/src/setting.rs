@@ -58,6 +58,32 @@ pub struct Lever {
     pub auto_release: bool,
 }
 
+/// Another control that follows one (`ControlReference` of a `cInteriorMultiRefLever`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    /// The control that is driven (`ReferenceName`).
+    pub control: String,
+    pub minimum: f32,
+    pub maximum: f32,
+    pub output_at_min: f32,
+    pub output_at_max: f32,
+}
+
+impl Link {
+    /// What the driven control gets when the driving one is at `value`: linear between the two
+    /// outputs inside the range, the nearer one outside it (spec rule 12).
+    pub fn output(&self, value: f32) -> f32 {
+        if value > self.maximum {
+            self.output_at_max
+        } else if value <= self.minimum {
+            self.output_at_min
+        } else {
+            let ratio = (value - self.minimum) / (self.maximum - self.minimum);
+            self.output_at_min + (self.output_at_max - self.output_at_min) * ratio
+        }
+    }
+}
+
 /// One control of a vehicle, as the blueprint describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setting {
@@ -73,6 +99,8 @@ pub struct Setting {
     pub identifiers: Vec<(String, f32)>,
     /// `ApplyToConsist`: the driven vehicle's value goes to the other vehicles of the train.
     pub apply_to_consist: bool,
+    /// The controls this one drives (spec rule 12).
+    pub links: Vec<Link>,
 }
 
 impl Setting {
@@ -86,6 +114,7 @@ impl Setting {
             levers: Vec::new(),
             identifiers: Vec::new(),
             apply_to_consist: false,
+            links: Vec::new(),
         }
     }
 

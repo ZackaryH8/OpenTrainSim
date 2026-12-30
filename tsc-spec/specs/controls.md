@@ -22,6 +22,7 @@ Settings of each control, from the vehicle blueprint:
 | Rests in a notch | yes/no | | `RestInNotchedPosition` |
 | Springs back | yes/no | buttons only | `AutoRelease` |
 | Difficulty | StopGo, StopGoOnly, Intermediate, Expert | | `DifficultyType` |
+| Links to other controls | list | | `ControlReference` entries of a `cInteriorMultiRefLever`: `ReferenceName`, `MinimumValue`, `MaximumValue`, `OutputAtMin`, `OutputAtMax` |
 
 ## Outputs
 | Output | Units | Range | Consumer |
@@ -71,9 +72,19 @@ Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlSto
    step runs once for each such element, so a control without one keeps its value and its raised flag, and its script is never told. After that, each update copies the value into the target of every idle control (one with no movement and no active link) before stepping it. `SetControlValue` leaves the target alone until that update.
 
 ### Linked levers
-12. A lever can drive other controls. Each link has a source range and an output range. Inside the
-    source range the output is linear; outside it, the output stays at the nearer end. The result is
-    both the value and the target of the driven control (*static*).
+12. A lever can drive other controls. The links are stored in the vehicle blueprint, in the
+    driving control's `cInteriorMultiRefLever` element (see Inputs). `ReferenceName` names the
+    driven control; `MinimumValue`..`MaximumValue` is the source range, `OutputAtMin`..`OutputAtMax`
+    the output range. Inside the source range the output is linear; outside it, it stays at the
+    nearer end (*static*, `cChildControl::SetValueClamped`, 0x180bb20e0).
+    - The links act each time a value is set on the driving control (by a lever step, a drag or a
+      script), whether or not it changed, and at no other time. The difficulty level plays no part.
+    - The driven control's own limiting setter is called with the output, so it drives its own
+      links in turn. Then the unlimited output is stored as its target and its movement flag is
+      raised: if it has a lever element of its own, the next step reports it to its script.
+    - Links that lead round in a circle are not guarded against in the original; the engine stops
+      at a control it has already passed.
+    - Whether the "active link" of rule 3a means these links is not known.
 
 ### Difficulty and locking
 13. The player can use a control only at these difficulty levels (*static*):

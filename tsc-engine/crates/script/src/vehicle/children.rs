@@ -19,13 +19,19 @@ pub struct Child {
     pub place: [f32; 3],
     /// What the blueprint gives a light, which its getters answer until a script sets it.
     pub light: Option<LightDefaults>,
+    /// The emission rate an emitter's blueprint gives it, which `GetEmitterRate` answers until
+    /// a script sets one.
+    pub emitter_rate: Option<f32>,
 }
 
-/// A light's colour and range as its blueprint gives them.
+/// A light's colour, range and cone as its blueprint gives them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightDefaults {
     pub colour: [f32; 3],
     pub range: f32,
+    /// A spot light's `Phi` and `Theta` in degrees; 0 for a point light.
+    pub umbra: f32,
+    pub penumbra: f32,
 }
 
 /// Which functions a child has.
@@ -200,7 +206,18 @@ impl VehicleObject {
         };
         let name = self.reached(target, Some(kind)).into_iter().next()?;
         match kind {
-            ChildKind::Emitter => self.emitters.entry(name).or_default().call(func, a),
+            ChildKind::Emitter => {
+                let children = self.children.as_deref();
+                let rate = children.into_iter().flatten().find_map(|child| {
+                    (child.kind == ChildKind::Emitter && child.name == name)
+                        .then_some(child.emitter_rate)
+                });
+                let emitter = self.emitters.entry(name).or_insert_with(|| Emitter {
+                    rate: rate.flatten().unwrap_or(0.0),
+                    ..Emitter::default()
+                });
+                emitter.call(func, a)
+            }
             ChildKind::Light => {
                 let defaults = self.children.as_ref().and_then(|children| {
                     let light = children
@@ -323,9 +340,15 @@ impl Light {
                 return Some(vec![n(range.unwrap_or(10.0))]);
             }
             "SetUmbraAngle" => self.umbra = Some(num(a, 0)?),
-            "GetUmbraAngle" => return Some(vec![n(self.umbra.unwrap_or(0.0))]),
+            "GetUmbraAngle" => {
+                let umbra = self.umbra.or(defaults.map(|d| d.umbra));
+                return Some(vec![n(umbra.unwrap_or(0.0))]);
+            }
             "SetPenumbraAngle" => self.penumbra = Some(num(a, 0)?),
-            "GetPenumbraAngle" => return Some(vec![n(self.penumbra.unwrap_or(0.0))]),
+            "GetPenumbraAngle" => {
+                let penumbra = self.penumbra.or(defaults.map(|d| d.penumbra));
+                return Some(vec![n(penumbra.unwrap_or(0.0))]);
+            }
             _ => return None,
         }
         Some(vec![])
