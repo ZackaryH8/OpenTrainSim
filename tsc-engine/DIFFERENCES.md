@@ -44,6 +44,8 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
   game shows them with SilverLining off (`environment.md` rule 10 and "The sky dome"): the substitute legacy
   weather for the archetype and the hour at load gives the cloud layers and the dome colours' darkening. The
   lights, wind, precipitation and fog stay those described above.
+- **Rain fog (2026-12-30, not yet agreed):** rain brings the library's own fog (`silverlining.md`, "Fog"). Its colour, and that of the
+  20 km haze, is the horizon colour of the sky we show instead of the sky blueprint's fog colour, which glowed against the dark dome (Q115).
 
 ## D03 Own front end and HUD
 

@@ -150,7 +150,8 @@ impl LightSpec {
             shape,
             radius: light.find_f32("Radius").unwrap_or(10.0),
             colour,
-            day_night: light.flag("DayNightCycle"),
+            // On in the game's own constructor, and older files do not have the field.
+            day_night: light.find_flag("DayNightCycle").unwrap_or(true),
             projected_texture: text(light, "ProjectedTexture"),
             anim_texture: text(light, "AnimTexture"),
             flare,
@@ -646,6 +647,24 @@ mod tests {
         assert_eq!(flare.lens.len(), 1);
         assert_eq!(flare.lens[0].picture, 2);
         assert_eq!(flare.lens[0].offset, 0.25);
+    }
+
+    #[test]
+    fn a_light_that_does_not_say_is_off_by_day() {
+        let day_night = |field: &str| {
+            let xml = format!(
+                r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+                <cPointLightBlueprint><LightComponent><cPointLightComponentBlueprint>{field}
+                </cPointLightComponentBlueprint></LightComponent></cPointLightBlueprint>
+                </Blueprint></cBlueprintLoader>"#
+            );
+            let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+            blueprint.light.unwrap().day_night
+        };
+        assert!(day_night(""));
+        assert!(!day_night(
+            r#"<DayNightCycle d:type="bool">0</DayNightCycle>"#
+        ));
     }
 
     #[test]

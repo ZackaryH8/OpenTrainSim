@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 use saves::Archive;
 use world::{
     CLEAR, EventChain, Fog, LoopMode, STORM, SilverLiningType, SilverLiningWeather,
-    WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType,
+    WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType, rain_rate,
 };
 
 use crate::{DAY, mix, mix3};
@@ -35,6 +35,20 @@ pub struct Conditions {
 
 /// Where a SilverLining weather's fog ends without an override, metres: hardly any haze.
 const SILVER_LINING_FOG_END: f32 = 20_000.0;
+
+/// The heaviest rain the library knows, mm an hour (`rain-max-intensity`).
+const HEAVIEST_RAIN: f32 = 30.0;
+
+/// Where the fog of rain of `rate` mm an hour ends, metres, without an override (spec:
+/// silverlining, Fog). The library makes it from how far one can see in such rain.
+fn rain_fog_end(rate: f32) -> f32 {
+    let rate = rate.min(HEAVIEST_RAIN);
+    if rate <= 0.0 {
+        return SILVER_LINING_FOG_END;
+    }
+    let visibility = 11_600.0 * rate.powf(-0.63);
+    (visibility * 1.3 / 3.91).clamp(1.0, SILVER_LINING_FOG_END)
+}
 
 /// A chain a script has started.
 #[derive(Debug, Default)]
@@ -198,12 +212,19 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
         },
         fog_takes_ambient: weather.fog_override.is_some(),
     };
+    // The library scales a layer's rate by how far it has faded in.
+    // ASSUMPTION(Q115): while two types that rain change over, the heavier one counts. Snow makes
+    // fog in the original too; ours does not yet.
+    let rain = (rain_rate(&from.layers) * (1.0 - weight)).max(rain_rate(&to.layers) * weight);
     let (from, to) = (of(from), of(to));
     let mut blended = blend(from, to, weight);
     // The new type's precipitation is the target from the moment it starts; the amount only
     // ramps towards it (in `WeatherController::update`), so it does not follow the blend.
     blended.precipitation_density = to.precipitation_density;
     blended.precipitation_type = to.precipitation_type;
+    if weather.fog_override.is_none() {
+        blended.fog.end = rain_fog_end(rain);
+    }
     blended
 }
 

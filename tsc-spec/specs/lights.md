@@ -21,6 +21,10 @@ editor-only render component (the marker model, never drawn in a scene) and a `L
 | `cPointLightComponentBlueprint` | `Radius` m; `Colour` (`cHcColour`: `Red`, `Green`, `Blue`, `Alpha` unused); `CastShadow`; `DayNightCycle`; `AnimTexture`; `ProjectedTexture` |
 | `cSpotLightComponentBlueprint` | as above, and `Phi`, `Theta` (degrees: outer and inner cone) |
 
+Values for missing fields (constructors, point `0x180673040`, spot `0x180673680`): `DayNightCycle` **true**, `CastShadow` false,
+`Radius` 10. Older files lack `DayNightCycle`, among them `Kuju/RailSimulatorCore/Lights/PointLight`, which route builders
+use for street lamps (Köln - Koblenz saves 111 of them in one tile, 35 m): they are lit at night only.
+
 A `cHeadLightBlueprint` is a spot light with a `HeadLightFlareComponent` (`cHeadLightFlareComponentBlueprint`):
 `FlareTextureID` (the glow), `FlareSizeX/Y` m, `FlareStartSizeX/Y` m, `FadeStartDistance`, `FadeEndDistance` m,
 `LensFlareTextureID` with `NumFlareTextures` pictures side by side, `LensFlareIntensity`, `ExtrusionOffset` m and a list

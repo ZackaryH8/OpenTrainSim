@@ -75,7 +75,7 @@ Enum tables (CONFIRMED, game data):
 | `cSilverLiningWeather::Update` | `0x180a2ae00` | CONFIRMED. Runs the transitions; while a blend is active moves its elapsed by the frame step and sets wind = start + (target − start) × elapsed/length (all four values linearly; target from the type's file entry, or +0x88.. when none), pushes it to the library as a wind volume; resets the library's clock when 120 s from the game's; calls the library's per-frame update; then the precipitation ramp below. |
 | `GetPrecipitationDensity`, `GetPrecipitationType`, `GetPrecipitationSpeed`, `GetColourDarkening` | `0x180a2b940`, `…960`, `…950`, `…970` | CONFIRMED: +0x44, +0x3C, constant 1, constant 0.5. |
 | `GetSunColour`, `GetMoonColour`, `GetAmbientColour` | `0x180a2c700`, `0x180a2c830`, `0x180a2c5a0` | CONFIRMED: library colour (r, g, b), alpha 1; (1,1,1,1) when there is no library object. |
-| `SilverLining::Atmosphere::GetSunColor` | `0x18106e9e0` | CONFIRMED: reads the sky's cached sun colour (doubles at sky +0x608, scaled by sky +0xD20, through the library's colour-space object, then clamped), then, if the conditions' visibility value is above the atmosphere's threshold (+0x20), attenuates it through `0x18106f570` (cloud effect; unread). The ambient colour is the sky's cached value at +0x5E8, same clamp. |
+| `SilverLining::Atmosphere::GetSunColor` | `0x18106e9e0` | CONFIRMED: reads the sky's cached sun colour (doubles at sky +0x608, scaled by sky +0xD20, through the library's colour-space object, then clamped), then, if the conditions' visibility value is above the atmosphere's threshold (+0x20), blends it through `0x18106f570` towards the light in space (by the camera's height above the atmosphere; no effect of clouds). Clouds act earlier: see "Overcast". The ambient colour is the sky's cached value at +0x5E8, same clamp. |
 | `SilverLining::Sky::UpdateEphemeris` | `0x1810900d0` | CONFIRMED: when time or place changed, recomputes Julian centuries, sun and moon positions (`ComputeSunPosition` `0x18108f7f0`, `ComputeMoonPosition` `0x18108ea20`: low-precision series, moon distance 384400 km), and the sky's cube faces. |
 
 Precipitation selection (`SetWeatherType`, CONFIRMED): over the new type's layers in order, each layer with a precipitation type other than none has
@@ -122,7 +122,26 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
   2. else, when the library reports fog of its own (`0x18106d320`, values from `0x18106d340`): end = 1 / its density, limited to 1–20000 m, and its colour.
   3. else 20000 m and a colour from the library (`0x18106d5e0`, taken to be the horizon's).
   With 20000 m the fog is 5% at 1 km and 10% at 2 km, so ordinary weather shows no visible haze; that agrees with the user's view of the game. `SL_Foggy` (override, 500 m) is foggy.
-  When the library reports fog is not known (`apply-fog-from-cloud-precipitation = yes` in `SilverLining.config` suggests rain and snow).
+  The library reports fog of its own when a layer lets something fall over the camera (CONFIRMED in code; `apply-fog-from-cloud-precipitation` and
+  `enable-precipitation-visibility-effects` are both `yes`). The layer hands on its rate × its fade (`0x1810764c0`; an infinite layer has no edge fade), at most
+  `…-max-intensity` = 30 mm/h. Density = 3.91 / visibility in metres / 1.3, set as the renderer's fog in the sky draw (`0x18106b0d0`) and kept as the reported state:
+  - Rain (`0x1810c5e50`): visibility = 11600 m · R^−0.63 · `rain-visibility-multiplier` (1). 15 mm/h (`SL_Raining`): 2106 m, fog end 700 m. 30 (`SL_Stormy`): 1361 m, 453 m.
+    Sleet (`0x1810cc2c0`): the same formula.
+  - Snow (`0x1810c8dd0`): visibility = 1.3 · k · 100 v / (R / 36000) · 0.01 m, dry k = 0.017 and v = 1 m/s, wet k = 0.072 and v = 2 m/s.
+    5 mm/h of dry snow (`SL_Snowing`): 159 m, fog end 53 m. Not in the engine yet (Q115).
+  - Colour: the library's haze colour (`0x1810a6410`); where that comes from is not read.
+
+## Overcast
+CONFIRMED in code unless marked; not compared with a capture.
+- A stratus layer whose density is above `stratus-overcast-threshold` (0.5), seen from below its top, makes the sky overcast (`0x1810b0cd0`):
+  blend B = clamp01((top − camera height) / thickness) · fade · density; ambient transmission Ta = density · 0.2; direct Td = density · 0.1
+  (`stratus-light-transmission-ambient`, `-direct`). That is `SL_Overcast`, `SL_Raining`, `SL_Stormy` and `SL_Snowing`; `SL_Cloudy` has no stratus.
+- The luminances are scaled **before** tone mapping (`0x181093870`): direct · ((1 − B) + B · Td), scattered · ((1 − B) + B · Ta).
+- The tone mapper then adapts to the scattered light that is left (`0x181092c90`, `0x1810bf360`, divided by `brightness` 0.7), so the ambient
+  colour stays the same. The sun ends up half as strong against it, and is cut to at most 1 by its largest channel (`0x1810925a0`).
+- SUPPORTED: an evaluation of the library's sun model (SPECTRL2, `0x1810d1570`) outside the game gives a clear sun 5 to 8 times that limit with the sun
+  5° to 63° high, and 2.8 to 4 times under full overcast: both are cut to 1. So rain does **not** darken the colours the library gives by day, and dimming our
+  lights by 0.1 or 0.2 would be wrong. The library's own overcast sky is bright, unlike the dark dome of the stand-in weather.
 
 ## Unknowns
 - The atmosphere colour model (sun, moon, ambient) — location known, equations not read. The engine keeps the stand-in of DIFFERENCES D02.
@@ -134,7 +153,7 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
 2. Wind blends linearly over `TransitionTime` minutes (done in the engine's `silver_lining`).
 3. Darkening 0.5, precipitation speed 1.
 4. Parse every layer field (done); expose layers for a future renderer.
-5. Fog from the rules above, not from the sky blueprint (done, except the library's own fog).
+5. Fog from the rules above, not from the sky blueprint (done, except the library's fog of snow and sleet).
 
 ## Verification
 | Case | Expected (source) | State |

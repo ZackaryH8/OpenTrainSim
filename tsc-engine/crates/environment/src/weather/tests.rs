@@ -117,6 +117,15 @@ fn silver_lining_has_its_own_fog() {
 }
 
 #[test]
+fn rain_shortens_the_view() {
+    // The library's 2.1 km of sight in 15 mm an hour, 1.36 km in 30.
+    assert!((rain_fog_end(15.0) - 700.3).abs() < 1.0);
+    assert!((rain_fog_end(30.0) - 452.5).abs() < 1.0);
+    assert_eq!(rain_fog_end(90.0), rain_fog_end(30.0));
+    assert_eq!(rain_fog_end(0.0), 20_000.0);
+}
+
+#[test]
 fn silver_lining_changes_after_its_time() {
     let kind = |name: &str, density| SilverLiningType {
         name: name.to_owned(),

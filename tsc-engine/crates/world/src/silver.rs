@@ -112,6 +112,14 @@ pub fn precipitation_target(layers: &[CloudLayer]) -> (i32, f32) {
     (kind, strength)
 }
 
+/// The rain the library makes its fog from, mm an hour. A later layer's replaces an earlier one's.
+pub fn rain_rate(layers: &[CloudLayer]) -> f32 {
+    layers
+        .iter()
+        .rfind(|layer| layer.precipitation == Some(PRECIPITATION_RAIN))
+        .map_or(0.0, |layer| layer.precipitation_rate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +168,17 @@ mod tests {
             layer(layers[0].precipitation, 30.0),
         ];
         assert_eq!(precipitation_target(&layers), (PRECIPITATION_SNOW, 1.0));
+    }
+
+    #[test]
+    fn only_rain_makes_the_rain_rate() {
+        let layers = [
+            layer(Some(PRECIPITATION_RAIN), 6.0),
+            layer(Some(PRECIPITATION_RAIN), 15.0),
+            layer(Some(PRECIPITATION_SNOW), 45.0),
+        ];
+        assert_eq!(rain_rate(&layers), 15.0);
+        assert_eq!(rain_rate(&layers[2..]), 0.0);
     }
 
     #[test]

@@ -86,7 +86,7 @@ pub use scenario::{
     read_junction_saves, read_network_changes,
 };
 pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
-pub use silver::{CloudLayer, CloudType, precipitation_target};
+pub use silver::{CloudLayer, CloudType, precipitation_target, rain_rate};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours, SkySprite};
 pub use tile::{GroundLayer, GroundMix, Terrain, read_ground_mix, read_scenery, read_terrain};
 pub use track_rules::{LineType, TrackRules};
