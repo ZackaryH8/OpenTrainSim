@@ -15,7 +15,7 @@ mod table;
 mod undump;
 mod value;
 
-pub use state::{CoStatus, Coroutine, FileFinder, FileReader, Lua};
+pub use state::{Chunks, CoStatus, Coroutine, FileFinder, FileReader, Lua};
 pub use stdlib::{arg_error, new_table};
 pub use table::{InvalidKey, Table};
 pub use value::{LResult, Native, NativeFn, Proto, Throw, Userdata, Value};

@@ -74,6 +74,8 @@ pub struct ScriptHost {
     events: Vec<(ScriptId, Event)>,
     next_address: usize,
     train: Rc<RefCell<Train>>,
+    /// The vehicles of one kind have the same scripts.
+    chunks: lua::Chunks,
 }
 
 fn owner_key(o: &ObjectRef) -> *const u8 {
@@ -97,6 +99,7 @@ impl ScriptHost {
             events: Vec::new(),
             next_address: 0x1000,
             train: Rc::default(),
+            chunks: lua::Chunks::default(),
         }
     }
 
@@ -168,6 +171,7 @@ impl ScriptHost {
             train: Rc::downgrade(&self.train),
         });
         let mut lua = Lua::new();
+        lua.chunks = self.chunks.clone();
         install(&mut lua, &ctx, &self.reader, self.next_address);
         if let Some(finder) = self.finder.clone() {
             lua.find_file = Some(Box::new(move |p| finder(p)));

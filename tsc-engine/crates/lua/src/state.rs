@@ -4,6 +4,7 @@
 //! metatables and operators, `coroutines` the coroutines, and `varname` the names in errors.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::opcode::*;
@@ -79,6 +80,14 @@ pub type FileFinder = Box<dyn Fn(&str) -> Option<std::path::PathBuf>>;
 /// How a state reads a script file by name.
 pub type FileReader = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
+/// A file as it was read, and what it was compiled to.
+type Compiled = (Vec<u8>, Rc<Proto>);
+
+/// Compiled files by the name they were loaded under, with what each was compiled from. States that
+/// share it hold one copy of a file that many of them load.
+#[derive(Clone, Default)]
+pub struct Chunks(Rc<RefCell<HashMap<String, Compiled>>>);
+
 pub struct Lua {
     pub globals: TableRef,
     pub string_meta: Option<TableRef>,
@@ -90,6 +99,8 @@ pub struct Lua {
     pub out: Box<dyn FnMut(&str)>,
     pub rng: u64,
     next_fn: Value,
+    /// What this state has compiled. Give several states the same one to share it.
+    pub chunks: Chunks,
     /// How `loadfile`, `dofile` and `require` find files. None: they fail.
     pub read_file: Option<FileReader>,
     /// Where `io.open` and `io.lines` look for a file they are to read. None, or no answer:
@@ -116,6 +127,13 @@ pub fn chunk_name_id(src: &str) -> String {
             format!("[string \"{f}\"]")
         }
     }
+}
+
+fn main_function(proto: Rc<Proto>) -> Value {
+    Value::Func(Rc::new(Closure {
+        proto,
+        upvals: vec![],
+    }))
 }
 
 impl Lua {
@@ -155,6 +173,7 @@ impl Lua {
             out: Box::new(|s| println!("{s}")),
             rng: 0x2545F4914F6CDD1D,
             next_fn: Value::Nil,
+            chunks: Chunks::default(),
             read_file: None,
             find_file: None,
         }
@@ -198,6 +217,14 @@ impl Lua {
 
     /// Compile (source) or undump (precompiled) a chunk into a function value.
     pub fn load(&mut self, bytes: &[u8], chunk_name: &str) -> Result<Value, String> {
+        // Only files, which many scripts share. Text made up by a script is mostly run once.
+        let is_file = chunk_name.starts_with('@');
+        if is_file
+            && let Some((from, proto)) = self.chunks.0.borrow().get(chunk_name)
+            && from == bytes
+        {
+            return Ok(main_function(proto.clone()));
+        }
         let proto = if crate::undump::is_compiled(bytes) {
             crate::undump::undump(bytes, chunk_name)?
         } else {
@@ -208,10 +235,14 @@ impl Lua {
                 .unwrap_or(&src);
             crate::compiler::compile(src, chunk_name)?
         };
-        Ok(Value::Func(Rc::new(Closure {
-            proto,
-            upvals: vec![],
-        })))
+        if is_file {
+            let made = (bytes.to_vec(), proto.clone());
+            self.chunks
+                .0
+                .borrow_mut()
+                .insert(chunk_name.to_owned(), made);
+        }
+        Ok(main_function(proto))
     }
 
     // ----- errors ---------------------------------------------------------------------
