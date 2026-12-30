@@ -79,16 +79,22 @@ Evidence: static analysis of `GameManagerVC64.dll` (HUD update 0x180eff7d0, widg
    `cInteriorIrregularNotchedLever` (any difficulty) has `RestInNotchedPosition` and `DisplayNotchName` true.
 3. The notch: of the first two neighbouring entries, in file order, that the value lies between (either way round),
    the nearer one, the first in a tie. The last entry if there is no such pair. The lists are not always sorted.
-4. Its name: for `cExtendedNotchData` the `LocalisedNotchName` (by `Key`, else the game's language, which Steam's
-   `appmanifest_24010.acf` names, else any
-   language), never the `Identifier`; for plain `cNotchData` the `Identifier`.
+4. Its name: for `cExtendedNotchData` the `LocalisedNotchName` (by `Key` in the `.lan` files, else the game's language, else
+   English, else the first there is of German, Spanish, Polish, Russian, French, Italian, Dutch and the others: 0x1806ed4e0,
+   0x1806edb50), never the `Identifier`; for plain `cNotchData` the `Identifier`.
+   The language is Steam's, by a table (0x1805d64e0): german, spanish, russian, polish, french, italian, dutch, japanese
+   `ja`, schinese and chinese `zh`, arabic `ar`; any other is English. Those without a field of their own are looked up in
+   `Other` by the code. Steam's `appmanifest_24010.acf` has the name.
 5. With no name, or an empty one, the widget writes its own template (`%d%%`): 100 × the value, and for
-   `ThrottleAndBrake` and `SimpleThrottle` the range mapped to -100 … 100.
+   `ThrottleAndBrake` and `SimpleThrottle` the range mapped to -100 … 100; `GearLever` the value itself. The number is cut
+   off, not rounded. The reverser reads in percent too.
 6. A named `cExtendedNotchData` notch also sets the colour of the readout's own sprite (transparent in the dialog) to
    its `Colour`, alpha 1 being solid: a patch behind the text, which stays white. Without a name, and for plain notches,
-   there is none. The channel order in the renderer is not traced; we take red, green and blue as written
-   (`Emergency` is (1, 0, 0)).
-7. A `cInteriorMultiRefLever` takes the notches of the control it refers to whose range holds the value.
+   there is none. Red, green and blue are as written (packed at 0x180f0174a, read back by the
+   fill at 0x1807593d0): `Emergency` is (1, 0, 0), red.
+7. A `cInteriorMultiRefLever` takes the notches of the control it refers to whose range holds the value (controls.md, rule 9a).
+8. While `EmergencyBrake` is not 0, the `TrainBrakeControl` lever and its number stand at the maximum (0x180f015d9). The
+   notch name still follows the real value.
 
 So the text is per vehicle: tractive effort (`10 kN` … `290 kN`, `Z-Max` on the vR class 120 `_EL`, 101 and 185),
 step numbers (vR 151, 218), speeds (vR 143), brake pipe pressure (`4.5 BAR`), or words. Vehicles without such
@@ -100,4 +106,5 @@ Probably not needed at run time.
 
 ## Open questions
 - LIST, LBOX, EDIT, COMB and the rarer kinds. Scaling is up to each screen (one case: [route-map.md](../route-map.md), rule 21).
-- Lever readouts: we do not look up the `Key` of a notch name.
+- Lever readouts: we do not look up the `Key` of a notch name. None of the 231 installed vehicles with such names has one that
+  is in the game's `.lan` files, and no installed pack has a `.lan` file, so nothing installed would read differently.

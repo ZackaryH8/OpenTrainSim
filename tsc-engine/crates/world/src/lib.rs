@@ -47,8 +47,7 @@ mod weather;
 
 mod lan;
 pub use animations::{
-    AnimStyle, CabAnimation, ControlReference, ExteriorAnimation, NamedAnimation,
-    VehicleAnimations, VisibilityObject,
+    AnimStyle, CabAnimation, ExteriorAnimation, NamedAnimation, VehicleAnimations, VisibilityObject,
 };
 pub use banking::Cant;
 pub use blueprint::{

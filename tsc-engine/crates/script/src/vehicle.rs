@@ -221,7 +221,7 @@ impl VehicleObject {
 
     /// Whether the player may move this control right now.
     pub fn player_may_use(&self, name: &str) -> bool {
-        !self.locked.contains(name)
+        !self.locked.contains(name) && !self.controls.taken(name)
     }
 
     fn control(&self, a: &[Value]) -> Option<String> {
@@ -451,12 +451,9 @@ impl Object for VehicleObject {
         r.map(Ok)
     }
 
-    fn frame(&mut self, dt: f64) -> Vec<Callback> {
-        self.controls
-            .propose(dt)
-            .into_iter()
-            .map(|(name, value)| changed(&name, value))
-            .collect()
+    fn frame(&mut self, dt: f64, at: usize) -> Option<Vec<Callback>> {
+        let steps = self.controls.propose_one(at, dt)?.into_iter();
+        Some(steps.map(|(name, value)| changed(&name, value)).collect())
     }
 
     fn restored(&self) -> Vec<(Callback, bool)> {

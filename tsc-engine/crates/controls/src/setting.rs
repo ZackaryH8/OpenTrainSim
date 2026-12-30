@@ -69,6 +69,34 @@ pub struct Notch {
     pub colour: [f32; 4],
 }
 
+/// Another control that follows one (`ControlReference` of a `cInteriorMultiRefLever`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    /// The control that is driven (`ReferenceName`).
+    pub control: String,
+    pub minimum: f32,
+    pub maximum: f32,
+    pub output_at_min: f32,
+    pub output_at_max: f32,
+    /// The player can no longer use the driven control (`DisableInput`).
+    pub disable_input: bool,
+}
+
+impl Link {
+    /// What the driven control gets when the driving one is at `value`: linear between the two
+    /// outputs inside the range, the nearer one outside it (spec rule 12).
+    pub fn output(&self, value: f32) -> f32 {
+        if value > self.maximum {
+            self.output_at_max
+        } else if value <= self.minimum {
+            self.output_at_min
+        } else {
+            let ratio = (value - self.minimum) / (self.maximum - self.minimum);
+            self.output_at_min + (self.output_at_max - self.output_at_min) * ratio
+        }
+    }
+}
+
 /// One control of a vehicle, as the blueprint describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setting {
@@ -87,6 +115,11 @@ pub struct Setting {
     pub shown: Vec<Notch>,
     /// `ApplyToConsist`: the driven vehicle's value goes to the other vehicles of the train.
     pub apply_to_consist: bool,
+    /// The controls this one drives (spec rule 12).
+    pub links: Vec<Link>,
+    /// How many of `links`, from the first, are of its first multi-reference lever: those lend
+    /// it the notches of the control they drive (spec rule 9a).
+    pub lending: usize,
 }
 
 impl Setting {
@@ -101,6 +134,8 @@ impl Setting {
             identifiers: Vec::new(),
             shown: Vec::new(),
             apply_to_consist: false,
+            links: Vec::new(),
+            lending: 0,
         }
     }
 
@@ -127,7 +162,7 @@ impl Setting {
     /// name): of the first two neighbouring notches, in file order, that `value` lies between,
     /// the nearer one, the first in a tie; the last notch if there are none. Not the same rule
     /// as [`current_notch`](Self::current_notch). `None` without a name to show.
-    pub fn shown_notch(&self, value: f32) -> Option<&Notch> {
+    pub(crate) fn shown_notch(&self, value: f32) -> Option<&Notch> {
         let mut found = self.shown.last()?;
         for pair in self.shown.windows(2) {
             let (first, second) = (pair[0].value, pair[1].value);
@@ -164,6 +199,14 @@ impl Setting {
             .find(|lever| lever.difficulty.usable_at(level))
     }
 
+    /// The lever whose notches the control settles in, whatever its difficulty: the first with
+    /// even notches, else the first with listed ones.
+    pub(crate) fn notched(&self) -> Option<&Lever> {
+        let first = |wanted: fn(&Notches) -> bool| self.levers.iter().find(|l| wanted(&l.notches));
+        first(|notches| matches!(notches, Notches::Even(_)))
+            .or_else(|| first(|notches| matches!(notches, Notches::Listed(_))))
+    }
+
     /// Limits a value to the range (rule 1). A broken range (min above max) gives the minimum.
     pub fn limit(&self, value: f32) -> f32 {
         if self.minimum >= self.maximum {
@@ -189,14 +232,18 @@ impl Setting {
             }
             Notches::Even(_) => None,
             Notches::Listed(list) => {
-                // The first of equals wins: only a strictly closer notch replaces it.
-                let mut best: Option<f32> = None;
-                for &notch in list {
-                    if best.is_none_or(|b| (value - notch).abs() < (value - b).abs()) {
-                        best = Some(notch);
+                // Of the first two neighbours in the list that the value lies between, the nearer
+                // one, the earlier in a tie; without such a pair, the last.
+                let between = |pair: &&[f32]| {
+                    (value >= pair[0] && pair[1] > value) || (pair[0] >= value && value > pair[1])
+                };
+                match list.windows(2).find(between) {
+                    Some(pair) if (value - pair[1]).abs() < (value - pair[0]).abs() => {
+                        Some(pair[1])
                     }
+                    Some(pair) => Some(pair[0]),
+                    None => list.last().copied(),
                 }
-                best
             }
         }
     }

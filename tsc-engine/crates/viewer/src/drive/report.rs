@@ -70,18 +70,23 @@ impl Drive {
             let mut names = scenario.highlighted.keys();
             name.is_some_and(|name| names.any(|own| own.eq_ignore_ascii_case(name)))
         };
-        let notches = [power, reverser, brake].map(|name| {
-            let name = name?;
-            let setting = controls.setting(name)?;
-            setting.shown_notch(controls.value(name)?).cloned()
+        let notches = [power, reverser, brake].map(|name| controls.shown_notch(name?).cloned());
+        // The brake lever stands at its end while the emergency brake is on (0x180f015d9); its
+        // notch stays that of the real value.
+        let emergency = controls.value("EmergencyBrake").is_some_and(|v| v != 0.0);
+        let brake_lever = lever(brake).map(|lever| Lever {
+            value: if emergency { lever.max } else { lever.value },
+            ..lever
         });
         Reading {
             notches,
             speed: self.consist.speed(),
             acceleration: self.consist.acceleration(),
             power: lever(power),
-            brake: lever(brake),
+            brake: brake_lever,
+            combined: self.power == Some("ThrottleAndBrake"),
             reverser: levers.reverser,
+            direction: lever(reverser),
             pointed_out: [
                 [self.power, power],
                 [Some("Reverser"), reverser],

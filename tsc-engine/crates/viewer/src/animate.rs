@@ -93,7 +93,6 @@ pub struct Animator {
     parts_off: HashSet<String>,
     /// Wheel nodes with their radius in metres.
     wheels: Vec<(String, f32)>,
-    references: Vec<world::ControlReference>,
     /// Metres the vehicle has run, kept below one turn of the largest wheel's worth by wrapping
     /// each wheel's angle instead.
     run: f64,
@@ -166,7 +165,6 @@ impl Animator {
             off: false,
             parts_off: HashSet::new(),
             wheels,
-            references: list.references.clone(),
             run: 0.0,
         }
     }
@@ -192,15 +190,6 @@ impl Animator {
                     (node.clone(), (turns.fract() * std::f64::consts::TAU) as f32)
                 })
                 .collect();
-        }
-        for reference in &self.references {
-            let Some(value) = object.controls.value(&reference.control) else {
-                continue;
-            };
-            let out = reference_output(reference, value);
-            if object.controls.value(&reference.reference) != Some(out) {
-                object.controls.apply(&reference.reference, out);
-            }
         }
         let controls = &object.controls;
         for slot in &mut self.exterior {
@@ -302,18 +291,6 @@ impl Animator {
     }
 }
 
-/// What a multi-reference lever sets its other control to: the matching point between the two
-/// outputs, held at the nearer one outside the lever's range.
-fn reference_output(reference: &world::ControlReference, value: f32) -> f32 {
-    let span = reference.maximum - reference.minimum;
-    let ratio = if span > 0.0 {
-        ((value - reference.minimum) / span).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    reference.output_at_min + (reference.output_at_max - reference.output_at_min) * ratio
-}
-
 /// How far a control is from its minimum to its maximum, 0 to 1 (1 if it has no range).
 fn position(controls: &ControlSet, name: &str, value: f32) -> f32 {
     let (Some(min), Some(max)) = (controls.minimum(name), controls.maximum(name)) else {
@@ -400,21 +377,6 @@ fn show(model: &Nodes, pose: &mut render::NodePose, shown: &[(String, bool)]) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_multi_reference_lever_maps_its_range() {
-        let reference = world::ControlReference {
-            control: "L".into(),
-            reference: "R".into(),
-            minimum: 0.5,
-            maximum: 1.0,
-            output_at_min: 0.0,
-            output_at_max: 10.0,
-        };
-        assert_eq!(reference_output(&reference, 0.0), 0.0);
-        assert_eq!(reference_output(&reference, 0.75), 5.0);
-        assert_eq!(reference_output(&reference, 2.0), 10.0);
-    }
-
     fn one_wheel() -> (Animator, VehicleObject) {
         let animator = Animator {
             exterior: Vec::new(),
@@ -425,7 +387,6 @@ mod tests {
             off: false,
             parts_off: HashSet::new(),
             wheels: vec![("wheel".to_owned(), 0.5)],
-            references: Vec::new(),
             run: 0.0,
         };
         (animator, VehicleObject::new(ControlSet::new(Vec::new())))

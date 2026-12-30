@@ -414,10 +414,15 @@ impl ScriptHost {
         }
 
         for owner in self.owners() {
-            let moved = owner.borrow_mut().frame(dt);
-            for callback in moved {
-                if !self.deliver(&owner, &callback) {
-                    owner.borrow_mut().unhandled(&callback);
+            // One part at a time, as what it does may change what the next one does.
+            for part in 0.. {
+                let Some(moved) = owner.borrow_mut().frame(dt, part) else {
+                    break;
+                };
+                for callback in moved {
+                    if !self.deliver(&owner, &callback) {
+                        owner.borrow_mut().unhandled(&callback);
+                    }
                 }
             }
         }

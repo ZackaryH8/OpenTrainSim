@@ -25,16 +25,12 @@ impl Reading {
         if let Some(notch) = &self.notches[index] {
             return notch.name.clone();
         }
-        if index == 1 {
-            return match self.reverser {
-                r if r > 0.0 => "Fwd",
-                r if r < 0.0 => "Rev",
-                _ => "N",
-            }
-            .to_owned();
-        }
-        let lever = if index == 0 { self.power } else { self.brake };
-        lever.map_or_else(|| "-".to_owned(), |l| format!("{:.0}%", l.percent()))
+        let lever = [self.power, self.direction, self.brake][index];
+        let Some(lever) = lever else {
+            return "-".to_owned();
+        };
+        // Whole percents, cut off as the game does.
+        format!("{}%", lever.percent(index == 0 && self.combined) as i32)
     }
 }
 
@@ -80,17 +76,13 @@ impl Lever {
         }
     }
 
-    /// Percent of the end it is moved towards: a lever with braking below 0 reads -100 to 100.
-    pub(crate) fn percent(self) -> f32 {
-        let end = if self.value < 0.0 {
-            -self.min
+    /// What it reads without a notch name: 100 times its value, but for a lever that does power
+    /// and brake -100 to 100 over its range (0x180f02420).
+    pub(crate) fn percent(self, combined: bool) -> f32 {
+        if combined && self.max > self.min {
+            (self.value - self.min) * 200.0 / (self.max - self.min) - 100.0
         } else {
-            self.max
-        };
-        if end > 0.0 {
-            self.value / end * 100.0
-        } else {
-            0.0
+            self.value * 100.0
         }
     }
 }
@@ -105,8 +97,12 @@ pub struct Reading {
     pub power: Option<Lever>,
     /// The separate train brake lever; `None` if the power lever brakes too.
     pub brake: Option<Lever>,
+    /// The power lever is a `ThrottleAndBrake`.
+    pub combined: bool,
     /// -1, 0 or 1.
     pub reverser: f32,
+    /// The reverser's lever as it stands.
+    pub direction: Option<Lever>,
     /// The notch the power lever, the reverser and the brake lever are in, for those whose
     /// blueprint shows its name.
     pub notches: [Option<Notch>; 3],
@@ -788,10 +784,17 @@ mod tests {
         };
         let mut reading = Reading {
             power: Some(lever),
-            reverser: 1.0,
+            direction: Some(Lever {
+                value: -1.0,
+                min: -1.0,
+                max: 1.0,
+            }),
             ..Reading::default()
         };
-        assert_eq!([0, 1, 2].map(|i| reading.label(i)), ["50%", "Fwd", "-"]);
+        let labels = |reading: &Reading| [0, 1, 2].map(|i| reading.label(i));
+        assert_eq!(labels(&reading), ["50%", "-100%", "-"]);
+        reading.combined = true;
+        assert_eq!(labels(&reading), ["0%", "-100%", "-"]);
         let notch = |name: &str, alpha| {
             Some(Notch {
                 name: name.into(),
@@ -823,7 +826,14 @@ mod tests {
             min: -1.0,
             max: 1.0,
         };
-        assert_eq!((lever.fraction(), lever.percent()), (0.25, -50.0));
+        assert_eq!((lever.fraction(), lever.percent(false)), (0.25, -50.0));
+        // One lever for both, from 0 to 1: a quarter of the way is half the braking.
+        let lever = Lever {
+            value: 0.25,
+            min: 0.0,
+            max: 1.0,
+        };
+        assert_eq!((lever.percent(false), lever.percent(true)), (25.0, -50.0));
     }
 
     #[test]
