@@ -23,6 +23,18 @@ pub(super) fn read_controls(container: View) -> Vec<Setting> {
                 value.find_f32("DefaultValue").unwrap_or(0.0),
             );
             setting.apply_to_consist = value.find_text("ApplyToConsist") == Some("eTrue");
+            let mut linking = value.objects("InterfaceElements").filter(|element| {
+                element.class() == "cControlContainerBlueprint::cInteriorMultiRefLever"
+            });
+            let links = |element: View| -> Vec<Link> {
+                element
+                    .objects("ControlReference")
+                    .filter_map(read_link)
+                    .collect()
+            };
+            setting.links = linking.next().map(links).unwrap_or_default();
+            setting.lending = setting.links.len();
+            setting.links.extend(linking.flat_map(links));
             setting.levers = value
                 .objects("InterfaceElements")
                 .filter_map(read_lever)
@@ -49,6 +61,21 @@ pub(super) fn read_controls(container: View) -> Vec<Setting> {
             Some(setting)
         })
         .collect()
+}
+
+/// A control that a multi-reference lever drives.
+fn read_link(reference: View) -> Option<Link> {
+    Some(Link {
+        control: reference
+            .find_text("ReferenceName")
+            .filter(|name| !name.is_empty())?
+            .to_owned(),
+        minimum: reference.find_f32("MinimumValue").unwrap_or(0.0),
+        maximum: reference.find_f32("MaximumValue").unwrap_or(1.0),
+        output_at_min: reference.find_f32("OutputAtMin").unwrap_or(0.0),
+        output_at_max: reference.find_f32("OutputAtMax").unwrap_or(1.0),
+        disable_input: reference.flag("DisableInput"),
+    })
 }
 
 /// A lever, button or dial a player can move. Gauges and slave outputs are not levers.

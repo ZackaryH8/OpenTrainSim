@@ -26,6 +26,8 @@ pub struct ObjectBlueprint {
     pub all_views: bool,
     /// Set if the object is a point light, a spot light or a headlight.
     pub light: Option<LightSpec>,
+    /// A particle emitter's `_fEmissionRate`.
+    pub emission_rate: Option<f32>,
     pub children: Vec<Child>,
 }
 
@@ -84,6 +86,20 @@ pub struct LensGhost {
     pub picture: i32,
     pub scale: [f32; 2],
     pub offset: f32,
+}
+
+/// The emission rate in an emitter's `cEmitterComponentBlueprint`.
+fn emission_rate(parts: &[View]) -> Option<f32> {
+    let emitter = parts
+        .iter()
+        .find(|part| part.class() == "cEmitterComponentBlueprint")?;
+    let properties = emitter.find("_sEmitterProperties")?;
+    // The properties may be held one object down.
+    properties.find_f32("_fEmissionRate").or_else(|| {
+        properties
+            .direct_objects()
+            .find_map(|inner| inner.find_f32("_fEmissionRate"))
+    })
 }
 
 impl LightSpec {
@@ -230,6 +246,7 @@ impl ObjectBlueprint {
                 .collect();
             let all_parts: Vec<View> = parts().collect();
             let light = LightSpec::read(&all_parts);
+            let emission_rate = emission_rate(&all_parts);
             let children = parts()
                 .filter(|part| part.class() == "cEntityContainerBlueprint")
                 .flat_map(|container| container.objects("Children"))
@@ -260,6 +277,7 @@ impl ObjectBlueprint {
                 pickable,
                 all_views,
                 light,
+                emission_rate,
                 children,
             })
         })
@@ -528,6 +546,28 @@ pub fn read_sound_blueprint(bytes: &[u8]) -> Result<Option<SoundBlueprint>, Erro
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_emitter_gives_its_emission_rate() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta" d:version="1.0">
+ <Blueprint>
+  <cEmitterBlueprint>
+   <EmitterComponentBP>
+    <cEmitterComponentBlueprint>
+     <_sEmitterProperties>
+      <sEmitterBPProp>
+       <_fEmissionRate d:type="sFloat32">12.5</_fEmissionRate>
+      </sEmitterBPProp>
+     </_sEmitterProperties>
+    </cEmitterComponentBlueprint>
+   </EmitterComponentBP>
+  </cEmitterBlueprint>
+ </Blueprint>
+</cBlueprintLoader>"#;
+        let object = super::ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(object.emission_rate, Some(12.5));
+    }
+
     use super::*;
     use crate::testing::floats;
 

@@ -19,13 +19,19 @@ pub struct Child {
     pub place: [f32; 3],
     /// What the blueprint gives a light, which its getters answer until a script sets it.
     pub light: Option<LightDefaults>,
+    /// The emission rate an emitter's blueprint gives it, which `GetEmitterRate` answers until
+    /// a script sets one.
+    pub emitter_rate: Option<f32>,
 }
 
-/// A light's colour and range as its blueprint gives them.
+/// A light's colour, range and cone as its blueprint gives them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightDefaults {
     pub colour: [f32; 3],
     pub range: f32,
+    /// A spot light's `Phi` and `Theta` in degrees. `None` for a point light, which does not
+    /// have the functions for them.
+    pub cone: Option<[f32; 2]>,
 }
 
 /// Which functions a child has.
@@ -69,7 +75,8 @@ pub struct Emitter {
 impl Default for Emitter {
     fn default() -> Self {
         Emitter {
-            active: false,
+            // As its constructor leaves it (0x180b546c0).
+            active: true,
             rate: 0.0,
             colour: [1.0; 4],
             restarts: 0,
@@ -105,8 +112,8 @@ pub struct ModelPart {
 }
 
 impl VehicleObject {
-    /// The names of the children that a call to `target` tries, in order.
-    fn reached(&self, target: &str, kind: Option<ChildKind>) -> Vec<String> {
+    /// The names of the children that a call of `func` to `target` tries, in order.
+    fn reached(&self, target: &str, kind: Option<ChildKind>, func: &str) -> Vec<String> {
         let Some(children) = &self.children else {
             return (target != "*")
                 .then(|| target.to_owned())
@@ -117,6 +124,9 @@ impl VehicleObject {
             .iter()
             .filter(|child| target == "*" || child.name == target)
             .filter(|child| kind.is_none_or(|kind| child.kind == kind))
+            .filter(|child| {
+                !func.ends_with("mbraAngle") || child.light.is_none_or(|light| light.cone.is_some())
+            })
             .map(|child| child.name.clone())
             .collect()
     }
@@ -195,12 +205,25 @@ impl VehicleObject {
             return Some(self.near(child.place));
         }
         let Some(kind) = ChildKind::with(func) else {
-            let models = self.reached(target, Some(ChildKind::Model)).into_iter();
+            let models = self
+                .reached(target, Some(ChildKind::Model), func)
+                .into_iter();
             return { models }.find_map(|name| self.call_model(Some(&name), func, a));
         };
-        let name = self.reached(target, Some(kind)).into_iter().next()?;
+        let name = self.reached(target, Some(kind), func).into_iter().next()?;
         match kind {
-            ChildKind::Emitter => self.emitters.entry(name).or_default().call(func, a),
+            ChildKind::Emitter => {
+                let children = self.children.as_deref();
+                let rate = children.into_iter().flatten().find_map(|child| {
+                    (child.kind == ChildKind::Emitter && child.name == name)
+                        .then_some(child.emitter_rate)
+                });
+                let emitter = self.emitters.entry(name).or_insert_with(|| Emitter {
+                    rate: rate.flatten().unwrap_or(0.0),
+                    ..Emitter::default()
+                });
+                emitter.call(func, a)
+            }
             ChildKind::Light => {
                 let defaults = self.children.as_ref().and_then(|children| {
                     let light = children
@@ -307,6 +330,7 @@ impl Light {
         a: &[Value],
         defaults: Option<LightDefaults>,
     ) -> Option<Vec<Value>> {
+        let cone = defaults.and_then(|light| light.cone);
         match func {
             "Activate" => {
                 self.active = Some(flag(a, 0));
@@ -323,9 +347,15 @@ impl Light {
                 return Some(vec![n(range.unwrap_or(10.0))]);
             }
             "SetUmbraAngle" => self.umbra = Some(num(a, 0)?),
-            "GetUmbraAngle" => return Some(vec![n(self.umbra.unwrap_or(0.0))]),
+            "GetUmbraAngle" => {
+                let umbra = self.umbra.or(cone.map(|cone| cone[0]));
+                return Some(vec![n(umbra.unwrap_or(0.0))]);
+            }
             "SetPenumbraAngle" => self.penumbra = Some(num(a, 0)?),
-            "GetPenumbraAngle" => return Some(vec![n(self.penumbra.unwrap_or(0.0))]),
+            "GetPenumbraAngle" => {
+                let penumbra = self.penumbra.or(cone.map(|cone| cone[1]));
+                return Some(vec![n(penumbra.unwrap_or(0.0))]);
+            }
             _ => return None,
         }
         Some(vec![])

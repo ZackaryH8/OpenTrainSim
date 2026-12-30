@@ -1,6 +1,6 @@
 //! All the controls of one vehicle, and how a lever moves towards where it is sent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use saves::Archive;
 
@@ -19,26 +19,34 @@ struct Control {
     /// Where the first update sends it, until that has run: its default, unless the drive has
     /// put it somewhere else to start with.
     start: Option<f32>,
+    /// A link that drives it has taken it from the player (`DisableInput`).
+    taken: bool,
 }
 
 impl Control {
     /// The values a moving control goes through in `seconds`, one for each of its levers. The
-    /// movement is over once it gets there.
+    /// movement is over once it gets past where it is sent. The values are not limited: a control
+    /// sent out of its range never arrives, and is told of every frame (spec: controls.md, rule 17).
     fn steps(&mut self, seconds: f64) -> Vec<f32> {
         let seconds = seconds.clamp(0.0, MAX_STEP) as f32;
         let mut value = self.value;
         let mut steps = Vec::new();
         for lever in &self.setting.levers {
             let Some(target) = self.target else { break };
-            let goal = self.setting.limit(target);
             let step = lever.speed * seconds;
-            value = if lever.speed <= 0.0 || (goal - value).abs() <= step {
-                self.target = None;
-                goal
+            let (next, arrived) = if target <= value {
+                (value - step, value - step < target)
             } else {
-                value + step * (goal - value).signum()
+                (value + step, value + step > target)
             };
-            steps.push(value);
+            let next = if arrived || lever.speed <= 0.0 {
+                self.target = None;
+                target
+            } else {
+                next
+            };
+            steps.push(next);
+            value = self.setting.limit(next);
         }
         steps
     }
@@ -71,20 +79,34 @@ impl ControlSet {
         for (at, setting) in settings.iter().enumerate() {
             index.entry(setting.name.clone()).or_insert(at);
         }
+        let taken: HashSet<String> = settings
+            .iter()
+            .flat_map(|setting| &setting.links)
+            .filter(|link| link.disable_input)
+            .map(|link| link.control.clone())
+            .collect();
         let controls = settings
             .into_iter()
             .map(|setting| Control {
                 value: setting.limit(0.0),
                 start: Some(setting.limit(setting.default)),
+                taken: false,
                 setting,
                 target: None,
             })
             .collect();
-        Self {
+        let mut set = Self {
             controls,
             index,
             level: Difficulty::Expert,
+        };
+        // Of two with one name, a link finds the first.
+        for name in taken {
+            if let Some(control) = set.find_mut(&name) {
+                control.taken = true;
+            }
         }
+        set
     }
 
     /// Which controls the player may use.
@@ -102,6 +124,12 @@ impl ControlSet {
 
     pub fn exists(&self, name: &str) -> bool {
         self.find(name).is_some()
+    }
+
+    /// Whether a link has taken this control from the player (`DisableInput`; spec: controls.md,
+    /// rule 12). Scripts and the link still move it.
+    pub fn taken(&self, name: &str) -> bool {
+        self.find(name).is_some_and(|c| c.taken)
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
@@ -175,11 +203,11 @@ impl ControlSet {
     /// Puts a control somewhere: limited to the range, and ends any movement. Does nothing for
     /// an unknown control.
     pub fn set_value(&mut self, name: &str, value: f32) {
-        if let Some(c) = self.find_mut(name) {
+        self.write(name, |c| {
             c.value = c.setting.limit(value);
             c.target = None;
             c.start = c.start.and(Some(c.value));
-        }
+        });
     }
 
     /// Before the first update: the control starts at its default after all, not where
@@ -194,11 +222,11 @@ impl ControlSet {
     /// The player puts a control somewhere with the HUD's lever. It is there at once, and still
     /// counts as moving there, so that the scripts hear of it (spec: controls.md, "The HUD").
     pub fn place(&mut self, name: &str, value: f32) {
-        if let Some(c) = self.find_mut(name) {
+        self.write(name, |c| {
             c.value = c.setting.limit(value);
             c.target = Some(c.value);
             c.start = None;
-        }
+        });
     }
 
     /// Puts every control where one of the game's own saves has it, by their order: the value, and
@@ -209,6 +237,39 @@ impl ControlSet {
             c.target = target;
             c.start = None;
         }
+    }
+
+    /// Sends the value of the control at `at` on to the controls it drives, as every setting of
+    /// a value does (spec rule 12): each gets the output as its value (within its range) and as
+    /// its target, so it counts as moving there, and drives its own links in turn. `path` keeps
+    /// links that go round in a circle from going on for ever.
+    fn drive_links(&mut self, at: usize, path: &mut Vec<usize>) {
+        path.push(at);
+        for link in 0..self.controls[at].setting.links.len() {
+            let from = &self.controls[at];
+            let link = &from.setting.links[link];
+            let out = link.output(from.value);
+            let Some(&to) = self.index.get(&link.control) else {
+                continue;
+            };
+            if path.contains(&to) {
+                continue;
+            }
+            let driven = &mut self.controls[to];
+            driven.value = driven.setting.limit(out);
+            driven.target = Some(out);
+            self.drive_links(to, path);
+        }
+        path.pop();
+    }
+
+    /// Changes the control called `name`, then moves what it drives.
+    fn write(&mut self, name: &str, change: impl FnOnce(&mut Control)) {
+        let Some(&at) = self.index.get(name) else {
+            return;
+        };
+        change(&mut self.controls[at]);
+        self.drive_links(at, &mut Vec::new());
     }
 
     /// `SetControlTargetValue`: starts a movement (rule 17). The target is not limited, but
@@ -259,22 +320,39 @@ impl ControlSet {
         true
     }
 
-    /// The player lets go (rules 9 to 11).
+    /// The control whose notches count for the one at `at`: the last that its first
+    /// multi-reference lever drives in a range its value is in, else itself (spec rule 9a).
+    fn notches_of(&self, at: usize) -> &Setting {
+        let own = &self.controls[at];
+        let links = &own.setting.links[..own.setting.lending];
+        links
+            .iter()
+            .rev()
+            .filter(|link| own.value >= link.minimum && link.maximum >= own.value)
+            .find_map(|link| self.setting(&link.control))
+            .unwrap_or(&own.setting)
+    }
+
+    /// The player lets go (rules 9 to 11, `cEngineSimController::StopControl` 0x180c40da0).
     pub fn release(&mut self, name: &str) {
-        let level = self.level;
-        let Some(c) = self.find_mut(name) else { return };
-        let Some(lever) = c.setting.lever_for(level) else {
+        let Some(&at) = self.index.get(name) else {
             return;
         };
-        c.target = if lever.rest_in_notch
-            && let Some(notch) = c.setting.nearest_notch(&lever.notches, c.value)
-        {
-            Some(notch)
-        } else if lever.auto_release {
-            Some(c.setting.minimum)
-        } else {
-            None
+        let own = &self.controls[at];
+        if own.setting.levers.is_empty() {
+            return;
+        }
+        let target = match self.notches_of(at).notched() {
+            // Even notches are spread over the control's own range.
+            Some(lever) if lever.rest_in_notch => {
+                own.setting.nearest_notch(&lever.notches, own.value)
+            }
+            Some(_) => None,
+            None => (own.setting.levers.iter())
+                .any(|lever| lever.auto_release)
+                .then_some(own.setting.minimum),
         };
+        self.controls[at].target = target;
     }
 
     /// The first update: every control with a lever heads for where it starts, even if it is
@@ -292,9 +370,10 @@ impl ControlSet {
     /// Moves every moving lever for `seconds` (rule 4). The step is capped at [`MAX_STEP`].
     pub fn update(&mut self, seconds: f64) {
         self.start_new();
-        for c in &mut self.controls {
-            if let Some(&value) = c.steps(seconds).last() {
-                c.value = value;
+        for at in 0..self.controls.len() {
+            if let Some(&value) = self.controls[at].steps(seconds).last() {
+                self.controls[at].value = self.controls[at].setting.limit(value);
+                self.drive_links(at, &mut Vec::new());
             }
         }
     }
@@ -304,25 +383,28 @@ impl ControlSet {
     /// (spec rules 6 and 7). The movement ends when the value reaches its goal, whoever applies it.
     /// Each lever a control has moves it on; one without never gets anywhere.
     pub fn propose(&mut self, seconds: f64) -> Vec<(String, f32)> {
-        self.start_new();
-        let mut out = Vec::new();
-        for c in &mut self.controls {
-            let steps = c.steps(seconds);
-            out.extend(
-                steps
-                    .into_iter()
-                    .map(|value| (c.setting.name.clone(), value)),
-            );
+        (0..)
+            .map_while(|at| self.propose_one(at, seconds))
+            .flatten()
+            .collect()
+    }
+
+    /// [`propose`](Self::propose) for the control at `at` alone, counting from 0; `None` past the
+    /// last. A step is to be applied before the next control is asked for, as it may drive one
+    /// that comes later (spec rule 12).
+    pub fn propose_one(&mut self, at: usize, seconds: f64) -> Option<Vec<(String, f32)>> {
+        if at == 0 {
+            self.start_new();
         }
-        out
+        let c = self.controls.get_mut(at)?;
+        let steps = c.steps(seconds).into_iter();
+        Some(steps.map(|value| (c.setting.name.clone(), value)).collect())
     }
 
     /// Puts `value` on a control without ending a movement in progress (the game does this when
     /// no script handles a lever step).
     pub fn apply(&mut self, name: &str, value: f32) {
-        if let Some(c) = self.find_mut(name) {
-            c.value = c.setting.limit(value);
-        }
+        self.write(name, |c| c.value = c.setting.limit(value));
     }
 
     /// The controls of a saved game in order: the name, the value, and whether the scripts hear

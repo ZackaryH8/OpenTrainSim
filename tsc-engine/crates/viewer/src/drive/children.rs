@@ -47,9 +47,18 @@ impl Children {
     }
 }
 
-/// The colour and range a light's blueprint gives it.
+/// The emission rate an emitter starts with. The game puts 0.0001 where the blueprint has 0.
+fn emitter_rate(rate: f32) -> f32 {
+    if rate == 0.0 { 0.0001 } else { rate }
+}
+
+/// The colour, range and cone a light's blueprint gives it.
 fn light_defaults(light: &world::LightSpec) -> LightDefaults {
     LightDefaults {
+        cone: match light.shape {
+            world::LightShape::Spot { outer, inner } => Some([outer, inner]),
+            world::LightShape::Point => None,
+        },
         colour: light.colour,
         range: light.radius,
     }
@@ -116,6 +125,7 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
                     depth: self.above.len(),
                     place: matrix.w_axis.truncate().into(),
                     light: inner.light.as_ref().map(light_defaults),
+                    emitter_rate: inner.emission_rate.map(emitter_rate),
                 });
                 self.above.push(child.blueprint);
                 self.add(inner, matrix);
@@ -284,6 +294,7 @@ mod tests {
             depth: 1,
             place: [0.0; 3],
             light: None,
+            emitter_rate: None,
         };
         let children = Children {
             list: [driver].into(),
@@ -301,7 +312,7 @@ mod tests {
 
     #[test]
     fn a_light_gives_the_colour_and_range_of_its_blueprint() {
-        let spec = world::LightSpec {
+        let mut spec = world::LightSpec {
             shape: LightShape::Point,
             radius: 40.0,
             colour: [0.5, 0.25, 0.0],
@@ -315,7 +326,15 @@ mod tests {
             LightDefaults {
                 colour: [0.5, 0.25, 0.0],
                 range: 40.0,
+                cone: None,
             }
         );
+        spec.shape = LightShape::Spot {
+            outer: 45.0,
+            inner: 30.0,
+        };
+        let spot = light_defaults(&spec);
+        assert_eq!(spot.cone, Some([45.0, 30.0]));
+        assert_eq!((emitter_rate(0.0), emitter_rate(20.0)), (0.0001, 20.0));
     }
 }

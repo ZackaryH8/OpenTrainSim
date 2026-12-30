@@ -4,7 +4,7 @@
 //! couplings, bogies and cab cameras, `driver` the script and controls, `engine` the engine, and
 //! `brakes` the brake equipment.
 
-use controls::{Difficulty, Lever, Notches, Setting};
+use controls::{Difficulty, Lever, Link, Notches, Setting};
 
 use crate::animations::{self, VehicleAnimations};
 use crate::cab::{self, CabElement};

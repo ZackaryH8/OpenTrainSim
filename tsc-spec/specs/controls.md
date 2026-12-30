@@ -22,6 +22,7 @@ Settings of each control, from the vehicle blueprint:
 | Rests in a notch | yes/no | | `RestInNotchedPosition` |
 | Springs back | yes/no | buttons only | `AutoRelease` |
 | Difficulty | StopGo, StopGoOnly, Intermediate, Expert | | `DifficultyType` |
+| Links to other controls | list | | `ControlReference` entries of a `cInteriorMultiRefLever`: `ReferenceName`, `MinimumValue`, `MaximumValue`, `OutputAtMin`, `OutputAtMax`, `DisableInput` |
 
 ## Outputs
 | Output | Units | Range | Consumer |
@@ -57,9 +58,14 @@ Settings of each control, from the vehicle blueprint:
 
 ### Letting go
 9. A lever that rests in notches moves to the nearest one, at the same speed `s`:
-   - Listed notches: the notch with the smallest `|v - notch|`. In a tie, the first in the list (*static*).
+   - Listed notches: of the first two neighbours in the list that `v` lies between (either way round), the nearer one, the
+     earlier in a tie; the last in the list if there is no such pair (*static*, `GetCurrentNotch` 0x180c41c50).
    - `N` evenly spaced notches: number `k = floor(p·(N - 1) + 0.5)`, value
      `min + k/(N - 1)·(max - min)`.
+9a. The notches are those of the control's first evenly notched element, else of its first listed one, whatever its
+    difficulty. If the control has a multi-reference lever, each link of the first one whose range holds the value (both ends
+    included) puts the control it drives in its place, the last such link winning, even if that one has no notches. The value
+    is still the lever's own, and so are the minimum and maximum of even notches (*static*, 0x180c41c50).
 10. A notched lever that does not rest in notches stops where it is (*static*). So does a lever without notches.
 11. A button that springs back moves to its minimum at speed `s`.
 
@@ -68,12 +74,25 @@ Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlSto
 11a. `ToggleControl` (vtable +240, `cControlContainer::ToggleControl`): the target becomes the maximum if the stored target equals the minimum, otherwise the minimum. A control that is idle has its value as target (rule 3a), so on a switch at 0 of 0..1 it goes to 1, and a 3-position switch standing at 1 of 0..2 goes to 0.
 3a. (Related to rule 3.) The container's first update (0x180ba9f70) sets every control's target to its default, with the movement flag raised, whatever scripts did before, so a new control moves to its default.
    **Only controls with a cab element of a lever kind ever move** (levers, notched levers, push buttons, two- and three-way switches, multi-reference levers, geometry inputs): the
-   step runs once for each such element, so a control without one keeps its value and its raised flag, and its script is never told. After that, each update copies the value into the target of every idle control (one with no movement and no active link) before stepping it. `SetControlValue` leaves the target alone until that update.
+   step runs once for each such element, so a control without one keeps its value and its raised flag, and its script is never told. After that, each update copies the value into the target of every idle control (one with no movement and no exterior animation running) before stepping it. `SetControlValue` leaves the target alone until that update.
 
 ### Linked levers
-12. A lever can drive other controls. Each link has a source range and an output range. Inside the
-    source range the output is linear; outside it, the output stays at the nearer end. The result is
-    both the value and the target of the driven control (*static*).
+12. A lever can drive other controls. The links are stored in the vehicle blueprint, in the
+    driving control's `cInteriorMultiRefLever` element (see Inputs). `ReferenceName` names the
+    driven control; `MinimumValue`..`MaximumValue` is the source range, `OutputAtMin`..`OutputAtMax`
+    the output range. Inside the source range the output is linear; outside it, it stays at the
+    nearer end (*static*, `cChildControl::SetValueClamped`, 0x180bb20e0).
+    - The links act each time a value is set on the driving control (by a lever step, a drag or a
+      script), whether or not it changed, and at no other time. The difficulty level plays no part.
+    - The driven control's own limiting setter is called with the output, so it drives its own
+      links in turn. Then the unlimited output is stored as its target and its movement flag is
+      raised: if it has a lever element of its own, the next step reports it to its script.
+    - Links that lead round in a circle are not guarded against in the original; the engine stops
+      at a control it has already passed.
+    - A link with `DisableInput` takes the driven control from the player for good: when the container is set up
+      (0x180ba8090, 0x180bb1030) the control's active flag (+0x1C) is cleared. Keys (`IncreaseControlStart`, `...Stop`,
+      `ToggleControl`), the cab mouse (`IsEnabled`, 0x180bb2a60) and the HUD (slot +0x170, 0x180badac0) then leave it
+      alone. Scripts and the link still move it.
 
 ### Difficulty and locking
 13. The player can use a control only at these difficulty levels (*static*):
@@ -93,7 +112,8 @@ Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlSto
     None raises an error (*static*).
 17. `SetControlTargetValue` starts a movement as in rule 4, so `OnControlValueChange` is called on the way.
     The target itself is not limited (*static*): the value stops at the end of its range, and as it never gets to the target the
-    script is told in every frame.
+    script is told in every frame. What it is told is not limited either: one step past the end (`Advance`, 0x180bb2720).
+    A step that lands on the target exactly does not end the movement yet; the next one does.
 
 ## Timing
 - Lever movement happens once per frame, after the scripts' `Update`.
