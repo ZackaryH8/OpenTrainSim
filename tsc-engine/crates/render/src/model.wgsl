@@ -4,6 +4,8 @@ override CUT_OUT: bool = true;
 override SOFT: bool = false;
 // Which pass of a named shader this draw is.
 override PASS: u32 = 0;
+// For copies that are partly faded out: 1 if the surface is solid otherwise, 2 if it is blended.
+override FADE: u32 = 0;
 
 struct Material {
     specular_power: f32,
@@ -48,7 +50,7 @@ struct VertexIn {
     @location(7) axis_y: vec4f,
     @location(8) axis_z: vec4f,
     @location(9) origin: vec4f,
-    // 1 if any lamp reaches it, otherwise 0.
+    // 1 if any lamp reaches it, otherwise 0; and from the ninth bit how far it is faded out.
     @location(10) lamplit: u32,
     @location(11) uv2: vec2f,
     @location(12) uv3: vec2f,
@@ -167,7 +169,7 @@ fn vertex_wire(in: VertexIn) -> VertexOut {
 
 // The lamps to look at: see `lamps_near`.
 fn own_lamps(in: VertexOut) -> vec2u {
-    if in.lamplit == 0u {
+    if (in.lamplit & 1u) == 0u {
         return vec2u(0u);
     }
     return lamps_near(in.position);
@@ -183,7 +185,11 @@ fn part_shown(alpha: f32) -> f32 {
     return saturate(over / max(fwidth(alpha), 1e-3) + 0.5);
 }
 
-fn alpha_out(alpha: f32) -> f32 {
+fn alpha_out(in: VertexOut, alpha: f32) -> f32 {
+    if FADE != 0u {
+        let opacity = 1.0 - f32(in.lamplit >> 8u) / 255.0;
+        return select(alpha * opacity, opacity, FADE == 1u);
+    }
     return select(alpha, shown, SOFT);
 }
 
@@ -229,7 +235,7 @@ fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
 fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(texel.a));
+    return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
 }
 
 @fragment
@@ -237,7 +243,7 @@ fn fragment_light_mapped(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let openness = textureSample(second_map, texture_sampler, in.uv1).r;
     let colour = diffuse(texel.rgb, normalize(in.normal), openness, in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(texel.a));
+    return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
 }
 
 @fragment
@@ -249,26 +255,26 @@ fn fragment_wire(in: VertexOut) -> @location(0) vec4f {
     let at = in.wire.x / pixel;
     let radius = in.wire.y / pixel;
     let covered = saturate(min(at + 0.5, radius) - max(at - 0.5, -radius));
-    return vec4f(fogged(colour, in.position), covered);
+    return vec4f(fogged(colour, in.position), alpha_out(in, covered));
 }
 
 @fragment
 fn fragment_unlit(in: VertexOut) -> @location(0) vec4f {
     let colour = diffuse_texel(in) * in.colour;
-    return vec4f(fogged(colour.rgb, in.position), alpha_out(colour.a));
+    return vec4f(fogged(colour.rgb, in.position), alpha_out(in, colour.a));
 }
 
 @fragment
 fn fragment_unlit_decal(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    return vec4f(fogged(texel.rgb, in.position), alpha_out(texel.a));
+    return vec4f(fogged(texel.rgb, in.position), alpha_out(in, texel.a));
 }
 
 @fragment
 fn fragment_glossy(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let colour = glossy(texel, normalize(in.normal), in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(1.0));
+    return vec4f(fogged(colour, in.position), alpha_out(in, 1.0));
 }
 
 @fragment
@@ -284,7 +290,7 @@ fn fragment_bumped(in: VertexOut) -> @location(0) vec4f {
         normal = normalize(bump.x * normalize(along) + bump.y * normalize(across) + bump.z * up);
     }
     let colour = glossy(texel, normal, in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(1.0));
+    return vec4f(fogged(colour, in.position), alpha_out(in, 1.0));
 }
 
 @fragment
@@ -298,7 +304,7 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     // Seen at a shallow angle, glass reflects more and lets less through.
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
     let colour = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
-    return vec4f(fogged(colour, in.position), mix(texel.a, 1.0, mirror));
+    return vec4f(fogged(colour, in.position), alpha_out(in, mix(texel.a, 1.0, mirror)));
 }
 
 // The older materials, by the Direct3D 9 texture stages of their named shader. Each stage takes an
@@ -436,5 +442,5 @@ fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     if CUT_OUT && current.a <= material.alpha_test {
         discard;
     }
-    return vec4f(fogged(current.rgb, in.position), alpha_out(current.a));
+    return vec4f(fogged(current.rgb, in.position), alpha_out(in, current.a));
 }

@@ -19,13 +19,27 @@ const LAST_STOP: f64 = 60.0;
 const MPH: f32 = 2.236_936;
 
 impl Timetable {
-    /// Seconds loading at the current target takes, or the least it can if there is none.
+    /// Seconds loading at the current target is due to take, for telling when to arrive.
     pub(super) fn loading_time(&self) -> f64 {
         let instruction = self.instructions.get(self.current);
         let target = instruction.and_then(|i| i.targets.get(self.target));
         target.map_or(LOADING, |target| {
             dispatcher::loading_time(target, self.marker(target).wait)
         })
+    }
+
+    /// Seconds loading takes if it begins now, where the timetable says so. Elsewhere it is up to
+    /// the platform (spec: `passengers.md`, rule 20).
+    pub fn boarding_time(&self, now: f64) -> Option<f64> {
+        /// Seconds before the train is due out at which the doors shut.
+        const EARLY: f64 = 5.0;
+        let target = self
+            .instructions
+            .get(self.current)?
+            .targets
+            .get(self.target)?;
+        let left = f64::from(target.due) - now - EARLY;
+        target.timetabled.then(|| left.max(BOARDING))
     }
 
     pub fn marker(&self, target: &Target) -> Marker {
@@ -144,10 +158,15 @@ impl Timetable {
         if self.stage != Stage::Loading {
             return Step::Wait;
         }
+        let timed = self.boarding_time(self.ticked);
+        self.loads_for = timed.or(see.platform_time).unwrap_or(BOARDING);
+        let was_loading = self.waited < self.loads_for;
+        // The time only runs once everyone who gets off is out (spec: `passengers.md`, rule 20).
+        if !see.emptying {
+            self.waited += seconds;
+        }
+        let loading = self.waited < self.loads_for;
         let loading_time = self.loading_time();
-        let was_loading = self.waited < loading_time;
-        self.waited += seconds;
-        let loading = self.waited < loading_time;
         if was_loading && !loading {
             outcomes.push(Outcome::ShutDoors);
         }

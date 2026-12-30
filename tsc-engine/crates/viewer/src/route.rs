@@ -68,6 +68,7 @@ mod guide;
 mod loading;
 mod map;
 mod motion;
+mod people;
 mod permission;
 mod platforms;
 mod requests;
@@ -86,6 +87,8 @@ use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
 use loading::*;
+pub use people::PassengerOptions;
+use people::{People, Seated};
 pub use shunting::CouplingPick;
 use shunting::Shunting;
 use signs::*;
@@ -242,6 +245,9 @@ pub struct RouteView {
     /// Where the player looked from in the saved game that goes on, for the camera to go there.
     saved_camera: Option<saves::Archive>,
     popups: Popups,
+    people: People,
+    /// Where the camera last was.
+    seen_from: Option<DVec3>,
     /// The route shows kilometres.
     metric: bool,
     surroundings: Surroundings,
@@ -338,6 +344,8 @@ struct TrainCar {
     views: Views,
     /// Its lamps, with the children that hold them.
     lamps: Vec<lamps::Mount>,
+    /// The people in it.
+    seated: Seated,
 }
 
 /// What a vehicle's blueprint says about looking from it, besides the cab.
@@ -653,6 +661,8 @@ impl RouteView {
         let surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
         load_reflection(renderer, root);
         Ok(Self {
+            people: People::new(&source),
+            seen_from: None,
             ground: Ground::new(renderer, &pictures, load_detail(root).as_ref()),
             ground_tiles: HashMap::new(),
             scenery_tiles: HashMap::new(),
@@ -696,11 +706,12 @@ impl RouteView {
         let trains = self.train.as_ref();
         let (here, models) = trains.map_or((0, 0), |train| train.garage.count());
         format!(
-            "{} tiles, {} scenery models in {copies} places, {} trains with {} of {models} models",
+            "{} tiles, {} scenery models in {copies} places, {} trains with {} of {models} models, {} people on platforms",
             self.scenery_tiles.len(),
             self.crowd.models.len(),
             trains.map_or(0, |train| 1 + train.others.len()),
             here,
+            self.people.count(),
         )
     }
 
@@ -888,6 +899,7 @@ impl RouteView {
         self.task = None;
         self.uncoupling = false;
         self.popups.clear();
+        self.people.clear();
         // The scenery is gathered again, so that the new signals can dress theirs.
         self.chosen_at = None;
         let points = self.scenario.as_ref();
@@ -994,6 +1006,7 @@ impl RouteView {
                 }
             }
         }
+        self.run_people(seconds);
         self.run_scenario(seconds);
         self.guide(seconds);
     }
@@ -1122,6 +1135,7 @@ impl RouteView {
     }
 
     fn load(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
+        self.seen_from = Some(camera.position);
         self.wake_trains(camera.position, wait);
         self.origin.follow([camera.position.x, camera.position.z]);
         if let Some(train) = &mut self.train {
@@ -1290,6 +1304,9 @@ impl RouteView {
         for (model, _) in &self.crowd.models {
             renderer.prepare(model);
         }
+        let people = self.people.drawn(camera, self.seen_distance());
+        people.models().for_each(|model| renderer.prepare(model));
+        let people_poses = people.poses();
         self.surroundings.prepare_sky(&self.library, renderer);
         renderer.set_environment(self.surroundings.environment());
         renderer.set_detail(detail_at(self.distance));
@@ -1306,6 +1323,7 @@ impl RouteView {
                 poses,
             })
             .collect();
+        batches.extend(people.batches(&people_poses));
         let vehicles = self
             .train
             .as_ref()

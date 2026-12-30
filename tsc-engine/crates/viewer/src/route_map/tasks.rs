@@ -394,6 +394,7 @@ mod tests {
             stops_train: false,
             arrive: 0,
             depart: 0,
+            unloads: false,
         }
     }
 

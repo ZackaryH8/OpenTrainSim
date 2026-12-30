@@ -26,6 +26,9 @@ const SETTLED: f64 = 1.0;
 /// Slower than this, metres per second, is standing.
 const STANDING: f32 = 0.1;
 
+/// Seconds loading takes at the least, and where nothing else is said.
+const BOARDING: f64 = 30.0;
+
 /// What the train is doing.
 pub struct Observation<'a> {
     /// Metres per second, whichever way it goes.
@@ -36,6 +39,10 @@ pub struct Observation<'a> {
     pub on: &'a dyn Fn(&str) -> bool,
     /// Whether a door is open; `None` if the train has no door controls.
     pub doors_open: Option<bool>,
+    /// People still have to get off before others get on.
+    pub emptying: bool,
+    /// Seconds loading takes at the platform the train loads at, if there is one.
+    pub platform_time: Option<f64>,
     /// How far a coupling job has got, given those of the same instruction that are done.
     pub coupled: &'a dyn Fn(&Target, &[&Target]) -> Progress,
     /// What the scenario script says of a condition: 0 not yet, 1 met, 2 failed.
@@ -63,6 +70,8 @@ pub enum Outcome {
     Score(Task),
     /// The passengers are in: the doors shut by themselves.
     ShutDoors,
+    /// A stop for passengers went well: there are people in the train from now on, or none.
+    Seated(bool),
     /// The emergency brake goes on.
     StopTrain,
     /// The scenario is over.
@@ -125,6 +134,8 @@ pub struct Timetable {
     target: usize,
     /// Seconds a trigger has waited, or loading has taken.
     waited: f64,
+    /// Seconds loading takes this time.
+    loads_for: f64,
     /// The vehicles the current instruction has seen loaded or unloaded.
     served: Vec<String>,
     stage: Stage,
@@ -155,6 +166,7 @@ impl Timetable {
             current: 0,
             target: 0,
             waited: 0.0,
+            loads_for: BOARDING,
             served: Vec::new(),
             stage: Stage::Approaching,
             stood: 0.0,
@@ -397,6 +409,9 @@ impl Timetable {
                 text: text.clone(),
                 keep,
             });
+        }
+        if succeeded && instruction.kind == InstructionKind::PickUpPassengers {
+            outcomes.push(Outcome::Seated(!instruction.unloads));
         }
         if instruction.stops_train {
             outcomes.push(Outcome::StopTrain);

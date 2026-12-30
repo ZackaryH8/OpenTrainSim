@@ -30,7 +30,7 @@ use world::{
 };
 
 use crate::animate::{Animator, Update};
-use crate::audio::{Audio, AudioVehicle, TrainSound, Under};
+use crate::audio::{Audio, AudioVehicle, PlatformCrowd, TrainSound, Under};
 use crate::cab_input::CabInput;
 use crate::coupler::read_coupling;
 use crate::hud::{Lever, Reading};
@@ -723,6 +723,13 @@ impl Drive {
     pub fn keep_sound_tiles(&mut self, keep: impl Fn([i32; 2]) -> bool) {
         if let Some(audio) = &mut self.audio {
             audio.keep_tiles(keep);
+        }
+    }
+
+    /// Lets the people of a platform be heard, or none.
+    pub fn set_crowd(&mut self, library: &Library, crowd: Option<PlatformCrowd>) {
+        if let Some(audio) = &mut self.audio {
+            audio.set_crowd(library, crowd);
         }
     }
 

@@ -102,6 +102,8 @@ pub(crate) struct PipelineKey {
     pub mark: Mark,
     /// Which pass of a named shader with more than one. The others are 0.
     pub pass: u8,
+    /// For copies that are partly faded out: see [`NodePose::set_opacity`].
+    pub faded: bool,
 }
 
 /// What a draw does with the mark that each pixel has for whether its surface is unlit. The
@@ -183,6 +185,7 @@ fn style<'a>(material: &Material, named: &'a NamedShaders) -> Option<Style<'a>> 
         cut_out: material.alpha_test.is_some(),
         mark: Mark::Ignore,
         pass: 0,
+        faded: false,
     };
     let mut stage = if key.blend == AlphaBlend::None {
         Stage::Solid

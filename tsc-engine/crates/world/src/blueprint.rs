@@ -1,7 +1,7 @@
 //! What a scenery or track object is made of, read from its blueprint (spec: `formats/bin-blueprint.md`).
 
 use crate::view::{View, read};
-use crate::{BlueprintId, Error, WireKind};
+use crate::{BlueprintId, Error, PlatformPeople, WireKind};
 
 /// What an object is made of, from its blueprint (spec: `bin-blueprint.md`).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -315,6 +315,8 @@ pub struct SectionBlueprint {
     pub wire: WireKind,
     /// A platform (`cPlatformSectionBlueprint`): the doors open towards it.
     pub platform: bool,
+    /// Its people, if it is a platform with any.
+    pub people: Option<PlatformPeople>,
     /// The models that stand along it.
     pub standing: StandingModels,
 }
@@ -415,9 +417,11 @@ impl SectionBlueprint {
             let object = root.expect("cBlueprintLoader")?.object("Blueprint")?;
             let default_rumble = BlueprintId::find(object, "DefaultBedRumbleSound");
             let platform = object.class() == "cPlatformSectionBlueprint";
+            let people = PlatformPeople::read(object).filter(|_| platform);
             let Some(render) = object.find("Render") else {
                 return Ok(Self {
                     platform,
+                    people,
                     default_rumble,
                     tunnel: object.flag("isTunnel"),
                     ..Self::default()
@@ -425,6 +429,7 @@ impl SectionBlueprint {
             };
             Ok(Self {
                 platform,
+                people,
                 cross_section: render
                     .find_text("CrossSectionID")
                     .filter(|name| !name.is_empty())

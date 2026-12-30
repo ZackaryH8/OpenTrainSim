@@ -12,7 +12,7 @@ use world::{Leg, Router, Stop, TrackFollower, TrackGraph, Traffic, points_along}
 
 use crate::course::Course;
 use crate::holds::Holds;
-use crate::train::{Motion, State, Train};
+use crate::train::{Boarding, Motion, State, Train};
 use crate::{Job, Performance, Service, Stretch};
 
 pub use crate::course::Track;
@@ -151,6 +151,11 @@ impl Dispatcher {
     /// What a train is doing, if it is one of these.
     pub fn state(&self, number: usize) -> Option<State> {
         Some(self.trains.get(&number)?.state)
+    }
+
+    /// Set while a train stands for people to get on and off.
+    pub fn boarding(&self, number: usize) -> Option<Boarding> {
+        self.trains.get(&number)?.boarding()
     }
 
     /// How far a train has got, to be put back by [`Self::restore`].

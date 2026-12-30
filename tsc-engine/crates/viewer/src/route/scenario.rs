@@ -112,6 +112,7 @@ impl RouteView {
             return;
         };
         scenario.began = self.clock;
+        train.seat_all(consist, &scenario.others);
         if let Some(driver) = consist.and_then(|consist| consist.driver.as_ref()) {
             driver.service.any().clone_into(&mut train.stock.service);
         }

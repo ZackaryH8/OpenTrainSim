@@ -1,6 +1,6 @@
 //! A vehicle's scripted half: its object, levers and animations, and reading them from its blueprint.
 
-use world::CouplingBlueprint;
+use world::{CouplingBlueprint, Doorway};
 
 use super::*;
 
@@ -32,6 +32,8 @@ pub(super) struct Opened {
     /// What it holds, and the animations of each of those.
     children: Option<Children>,
     wheels: Vec<(String, f32)>,
+    /// The doors its passengers use.
+    pub doorways: Vec<Doorway>,
     /// At its own front and back.
     couplings: [Option<CouplingBlueprint>; 2],
 }
@@ -65,6 +67,7 @@ impl Opener {
         let (car, blueprint, sim_script, stores, dials) = open_car(library, path)?;
         let opened = Rc::new(Opened {
             children: children_of(library, path),
+            doorways: doorways_of(path),
             wheels: wheels_of(library, &blueprint),
             couplings: blueprint
                 .couplings
@@ -195,6 +198,13 @@ impl Unit {
             }
         }
     }
+}
+
+/// None if the blueprint says nothing of them.
+fn doorways_of(path: &Path) -> Vec<Doorway> {
+    let bytes = assets::read_file(path).ok();
+    let doors = bytes.and_then(|bytes| Doorway::read_all(&bytes).ok());
+    doors.unwrap_or_default()
 }
 
 /// What joins two vehicles: the coupling at the back of the first and at the front of the next.

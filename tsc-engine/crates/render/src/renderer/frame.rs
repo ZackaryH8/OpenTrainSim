@@ -25,6 +25,7 @@ pub(super) fn plan<'a>(
     let lamp_list = clusters::lamp_list(view, lamps);
     /// A copy of a model: how near it comes to the camera, where it is and its nodes.
     type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
+    let is_faded = |copy: &Copy| copy.2.is_some_and(|pose| pose.opacity() < 1.0);
     let mut near: Vec<(&GpuModel, Vec<Copy<'a>>)> = batches
         .iter()
         .map(|batch| {
@@ -61,9 +62,10 @@ pub(super) fn plan<'a>(
             return None;
         }
         let lamplit = lamps.iter().any(|lamp| lamp.reaches(centre, radius));
+        let gone = 1.0 - pose.map_or(1.0, NodePose::opacity);
         Some(Instance {
             matrix,
-            lamplit: lamplit.into(),
+            lamplit: u32::from(lamplit) | ((gone * 255.0).round() as u32) << 8,
             first_bone: first_bone as u32,
             _padding: [0; 2],
         })
@@ -76,12 +78,14 @@ pub(super) fn plan<'a>(
         for &(model, ref places) in &near {
             for draw in model.draws.iter().filter(|draw| wanted(draw)) {
                 let first = instances.len() as u32;
-                instances.extend(places.iter().filter_map(|copy| instance(model, draw, copy)));
+                let whole = places.iter().filter(|copy| !is_faded(copy));
+                instances.extend(whole.filter_map(|copy| instance(model, draw, copy)));
                 let drawn = first..instances.len() as u32;
                 if !drawn.is_empty() {
                     calls.push(Call {
                         model,
                         draw,
+                        key: draw.key,
                         instances: drawn,
                     });
                 }
@@ -117,11 +121,17 @@ pub(super) fn plan<'a>(
 
     let mut sorted = Vec::new();
     for &(model, ref places) in &near {
-        let draws = model.draws.iter();
-        for draw in draws.filter(|draw| draw.stage == Stage::Sorted) {
-            for copy in places {
+        for draw in &model.draws {
+            // What is partly faded shows what is behind it, so it is sorted whatever it is.
+            let sorts = |copy: &&Copy| draw.stage == Stage::Sorted || is_faded(copy);
+            for copy in places.iter().filter(sorts) {
                 if let Some(instance) = instance(model, draw, copy) {
-                    sorted.push((model.sort_distance(draw, &copy.1), model, draw, instance));
+                    let key = PipelineKey {
+                        faded: is_faded(copy),
+                        ..draw.key
+                    };
+                    let away = model.sort_distance(draw, &copy.1);
+                    sorted.push((away, model, draw, key, instance));
                 }
             }
         }
@@ -130,9 +140,9 @@ pub(super) fn plan<'a>(
     sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
     // Wires leave no depth, so what does, like a fence, has to come before them or it would cover
     // the wires in front of it. Glass nearer than that goes over them.
-    let writes = |entry: &(f32, &GpuModel, &GpuDraw, Instance)| entry.2.key.depth_write;
+    let writes = |entry: &(f32, &GpuModel, &GpuDraw, PipelineKey, Instance)| entry.3.depth_write;
     let before_wires = sorted.iter().rposition(writes).map_or(0, |last| last + 1);
-    for (number, (_, model, draw, instance)) in sorted.into_iter().enumerate() {
+    for (number, (_, model, draw, key, instance)) in sorted.into_iter().enumerate() {
         if number == before_wires {
             calls.append(&mut wires);
         }
@@ -141,6 +151,7 @@ pub(super) fn plan<'a>(
         calls.push(Call {
             model,
             draw,
+            key,
             instances: index..index + 1,
         });
     }

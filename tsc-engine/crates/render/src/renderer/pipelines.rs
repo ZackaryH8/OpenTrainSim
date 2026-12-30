@@ -137,7 +137,13 @@ impl ModelPipelines {
     fn create(&self, key: PipelineKey, samples: u32) -> wgpu::RenderPipeline {
         let added = matches!(key.blend, AlphaBlend::Add | AlphaBlend::Subtract);
         // Which samples of a pixel a cut-out surface fills goes by its alpha.
-        let soft = key.cut_out && key.blend == AlphaBlend::None && samples > 1;
+        let solid = key.blend == AlphaBlend::None;
+        let soft = key.cut_out && solid && samples > 1 && !key.faded;
+        let (fade, blend) = match (key.faded, solid) {
+            (false, _) => (0, key.blend),
+            (true, true) => (1, AlphaBlend::Blend),
+            (true, false) => (2, key.blend),
+        };
         let instance_attributes = wgpu::vertex_attr_array![
             6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Uint32,
             15 => Uint32
@@ -202,12 +208,13 @@ impl ModelPipelines {
                             ("CUT_OUT", f64::from(u8::from(key.cut_out))),
                             ("SOFT", f64::from(u8::from(soft))),
                             ("PASS", f64::from(key.pass)),
+                            ("FADE", f64::from(fade)),
                         ],
                         ..Default::default()
                     },
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.format,
-                        blend: blend_state(key.blend),
+                        blend: blend_state(blend),
                         write_mask: wgpu::ColorWrites::COLOR,
                     })],
                 }),

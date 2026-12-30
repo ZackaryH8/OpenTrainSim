@@ -104,7 +104,8 @@ pub(crate) struct Target<'a> {
 struct Instance {
     /// From its node to the space around the camera.
     matrix: Mat4,
-    /// 1 if any lamp reaches it, otherwise 0.
+    /// 1 if any lamp reaches it, otherwise 0; and from the ninth bit how far it is faded out, 0 to
+    /// 255.
     lamplit: u32,
     /// Where its bones begin in the list, if it is skinned.
     first_bone: u32,
@@ -115,6 +116,8 @@ struct Instance {
 struct Call<'a> {
     model: &'a GpuModel,
     draw: &'a GpuDraw,
+    /// That of the draw, or its faded form.
+    key: PipelineKey,
     instances: std::ops::Range<u32>,
 }
 
@@ -433,6 +436,10 @@ impl Renderer {
             self.environment.night,
             &lamps[..lamp_count as usize],
         );
+        // Few models ever fade, so theirs are made when one first does.
+        for call in calls.iter().filter(|call| call.key.faded) {
+            self.uploader.pipelines.prepare(call.key);
+        }
         let triangles =
             |call: &Call| call.instances.len() * call.draw.range.index_count as usize / 3;
         self.counts = FrameCounts {
@@ -557,20 +564,21 @@ impl Renderer {
         for Call {
             model,
             draw,
+            key,
             instances,
         } in calls
         {
-            let same = pipeline_set.filter(|(key, _)| *key == draw.key);
+            let same = pipeline_set.filter(|(set, _)| set == key);
             let pipeline = same
                 .map(|(_, pipeline)| pipeline)
-                .or_else(|| pipelines.get(&(self.samples(), draw.key)));
+                .or_else(|| pipelines.get(&(self.samples(), *key)));
             let (Some(pipeline), Some(material)) = (pipeline, &model.materials[draw.material])
             else {
                 continue;
             };
             if same.is_none() {
                 pass.set_pipeline(pipeline);
-                pipeline_set = Some((draw.key, pipeline));
+                pipeline_set = Some((*key, pipeline));
             }
             let group = material.at(time);
             if !group_set.is_some_and(|set| std::ptr::eq(set, group)) {
@@ -579,9 +587,9 @@ impl Renderer {
             }
             // Which of its buffers are used goes by the key.
             let mesh = &*model.mesh;
-            if !mesh_set.is_some_and(|(set, key)| std::ptr::eq(set, mesh) && key == draw.key) {
-                mesh.set(pass, &draw.key, &self.uploader.nothing);
-                mesh_set = Some((mesh, draw.key));
+            if !mesh_set.is_some_and(|(set, of)| std::ptr::eq(set, mesh) && of == *key) {
+                mesh.set(pass, key, &self.uploader.nothing);
+                mesh_set = Some((mesh, *key));
             }
             let range = draw.range;
             let indices = range.first_index..range.first_index + range.index_count;

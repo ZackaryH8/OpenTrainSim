@@ -19,7 +19,7 @@ pub use course::{LinkSpeed, SignalSpeed};
 pub use dispatcher::{Dispatcher, Journey, Player, Progress, Seen, Track};
 pub use portal::{out_after, way_out};
 pub use profile::{Hauled, Performance};
-pub use train::{Motion, State};
+pub use train::{Boarding, Motion, State};
 
 /// A stretch of a ribbon: metres from its start, the lower first.
 pub type Stretch = (world::Guid, f32, f32);

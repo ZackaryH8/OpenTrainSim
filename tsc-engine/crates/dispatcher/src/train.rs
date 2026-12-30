@@ -33,6 +33,15 @@ pub enum State {
     Gone,
 }
 
+/// People get on and off a train that stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boarding {
+    /// Seconds after the scenario's start when the train leaves at the earliest.
+    pub until: f64,
+    /// Nobody is left aboard afterwards.
+    pub unloads: bool,
+}
+
 /// How a train moves in a step, both positive towards where its front faces.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Motion {
@@ -305,6 +314,18 @@ impl Train {
             }
             None => self.go_on(now),
         }
+    }
+
+    /// Set while it stands for people to get on and off.
+    pub fn boarding(&self) -> Option<Boarding> {
+        let State::Standing { until } = self.state else {
+            return None;
+        };
+        let call = self.service.calls.get(self.call);
+        call.filter(|call| call.passengers).map(|call| Boarding {
+            until,
+            unloads: call.unloads,
+        })
     }
 
     /// Its time at a call is over.
