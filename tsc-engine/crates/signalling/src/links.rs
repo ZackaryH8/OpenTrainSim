@@ -1,6 +1,8 @@
 //! Where the signal links are on the track, and the walk from one place to the next of them
 //! (spec: `signalling.md`, "Track walk").
 
+use std::collections::HashSet;
+
 use world::{End, Guid, IdMap, TrackFollower, TrackGraph};
 
 /// One link of one signal.
@@ -26,6 +28,8 @@ struct Entry {
 #[derive(Debug, Default)]
 pub struct Links {
     ribbons: IdMap<Guid, Vec<Entry>>,
+    /// The junctions whose points are on the move, and so lead nowhere.
+    pub moving: HashSet<usize>,
 }
 
 /// A link met on a walk.
@@ -80,11 +84,12 @@ impl Links {
             reach: reach.min(FARTHEST),
             ribbons: 0,
             ran_out: false,
+            heeds_points: false,
         }
     }
 
     /// A walk from just past a link: `ahead` goes the way the link applies, else the other
-    /// way. Meeting the link again ends it. `None` if the link is not at `place`.
+    /// way. The track ends for it at points set against it. Meeting the link again ends it. `None` if the link is not at `place`.
     pub fn walk_from(&self, id: LinkId, place: Place, ahead: bool) -> Option<Walk> {
         let entries = self.ribbons.get(&place.ribbon)?;
         let index = entries.iter().position(|entry| entry.id == id)?;
@@ -99,6 +104,7 @@ impl Links {
             reach: FARTHEST,
             ribbons: 0,
             ran_out: false,
+            heeds_points: true,
         })
     }
 }
@@ -118,9 +124,20 @@ pub struct Walk {
     reach: f32,
     ribbons: usize,
     ran_out: bool,
+    /// The track ends at points not set for this way, or still moving, also from behind. A
+    /// train runs through those.
+    heeds_points: bool,
 }
 
 impl Walk {
+    /// The same walk, ending at points that are not set for it.
+    pub fn heeding_points(self) -> Self {
+        Self {
+            heeds_points: true,
+            ..self
+        }
+    }
+
     /// Whether the walk stopped because the track did.
     pub fn ran_out(&self) -> bool {
         self.ran_out
@@ -177,7 +194,13 @@ impl Walk {
             } else {
                 End::Start
             };
-            let Some((ribbon, entered)) = graph.next(self.ribbon, end) else {
+            let next = graph.next(self.ribbon, end).filter(|&next| {
+                !self.heeds_points
+                    || graph
+                        .set_between((self.ribbon, end), next)
+                        .is_none_or(|(junction, set)| set && !links.moving.contains(&junction))
+            });
+            let Some((ribbon, entered)) = next else {
                 self.ran_out = true;
                 self.reach = -1.0;
                 return None;

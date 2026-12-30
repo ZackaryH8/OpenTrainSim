@@ -298,6 +298,20 @@ impl TrackGraph {
             })
     }
 
+    /// The points between two ribbon ends that meet, from either side, and whether they are set to
+    /// join the two. `None` if there are no points between them.
+    pub fn set_between(&self, from: (Guid, End), to: (Guid, End)) -> Option<(usize, bool)> {
+        [(from, to), (to, from)]
+            .into_iter()
+            .find_map(|(toe, branch)| {
+                let Join::Points { junction, exits } = self.joins.get(&toe)? else {
+                    return None;
+                };
+                let set = exits.get(usize::from(self.states[*junction])) == Some(&branch);
+                exits.contains(&branch).then_some((*junction, set))
+            })
+    }
+
     /// Whether more than two ribbons meet at this end.
     pub fn branches_at(&self, ribbon: Guid, end: End) -> bool {
         self.branching.contains_key(&(ribbon, end))
@@ -732,6 +746,20 @@ mod tests {
         assert!(graph.set_points_towards(0, Guid([2, 0])));
         assert_eq!(graph.state(0), Some(0));
         assert_eq!(three_way("turnOutState").state(0), Some(1));
+    }
+
+    #[test]
+    fn points_join_the_toe_to_one_branch_at_a_time() {
+        let mut graph = three_way("straightOnState");
+        let (toe, main) = ((Guid([1, 0]), End::Finish), (Guid([2, 0]), End::Start));
+        let turnout = (Guid([3, 0]), End::Start);
+        assert_eq!(graph.set_between(toe, main), Some((0, true)));
+        assert_eq!(graph.set_between(main, toe), Some((0, true)));
+        assert_eq!(graph.set_between(turnout, toe), Some((0, false)));
+        assert!(graph.set_state(0, 1));
+        assert_eq!(graph.set_between(main, toe), Some((0, false)));
+        assert_eq!(graph.set_between(turnout, toe), Some((0, true)));
+        assert_eq!(graph.set_between(main, turnout), None);
     }
 
     #[test]

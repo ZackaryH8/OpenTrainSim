@@ -28,11 +28,23 @@ pub struct NodePose {
     to_model: Vec<Mat4>,
     /// Nothing of this copy is drawn; what its nodes show is kept for when it is again.
     off: bool,
+    /// How much of the copy shows, 0 to 1: below 1 it is blended over what is behind it.
+    opacity: f32,
 }
 
 impl NodePose {
     pub fn set_off(&mut self, off: bool) {
         self.off = off;
+    }
+
+    /// Fades the whole copy: 1 is solid, and at 0 it is not drawn.
+    pub fn set_opacity(&mut self, opacity: f32) {
+        self.opacity = opacity.clamp(0.0, 1.0);
+    }
+
+    /// See [`set_opacity`](Self::set_opacity).
+    pub fn opacity(&self) -> f32 {
+        self.opacity
     }
 }
 
@@ -103,6 +115,7 @@ impl Nodes {
             visible: self.0.iter().map(|n| n.visible).collect(),
             to_model: self.0.iter().map(|n| n.to_model).collect(),
             off: false,
+            opacity: 1.0,
         }
     }
 
@@ -158,6 +171,15 @@ impl Nodes {
         found
     }
 
+    /// Shows or hides the nodes that `shown` has an answer for, by their names.
+    pub fn show_matching(&self, pose: &mut NodePose, shown: impl Fn(&str) -> Option<bool>) {
+        for (node, visible) in self.0.iter().zip(&mut pose.visible) {
+            if let Some(shown) = shown(&node.name) {
+                *visible = shown;
+            }
+        }
+    }
+
     /// Shows or hides every node of `pose`.
     pub fn show_all(&self, pose: &mut NodePose, visible: bool) {
         pose.visible.fill(visible);
@@ -211,7 +233,7 @@ impl Nodes {
     ) -> bool {
         node.is_none_or(|index| {
             pose.map_or(self.0[index].visible, |pose| {
-                !pose.off && pose.visible[index]
+                !pose.off && pose.opacity > 0.0 && pose.visible[index]
             }) && self.0[index].only_at_night.is_none_or(|only| only == night)
         })
     }

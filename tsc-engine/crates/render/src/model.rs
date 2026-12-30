@@ -14,8 +14,10 @@ use crate::renderer::Uploader;
 use crate::stages::{MAX_TEXTURES, StageProgram, later_passes, textures_used};
 use crate::texture::GpuTexture;
 
+mod bones;
 mod mesh;
 mod nodes;
+pub(crate) use bones::{Bone, pose as pose_bones};
 use mesh::Range;
 pub(crate) use mesh::{INSTANCE_SLOT, Mesh, NOTHING, layouts};
 pub use nodes::{NodePose, Nodes};
@@ -74,6 +76,8 @@ pub const WIRE_SHADER: &str = "OpenTrainSimWire";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Shape {
     Mesh,
+    /// Each corner moved by up to four bones.
+    Skinned,
     /// As modelled, but lit as if everything pointed up.
     Plant,
     /// All corners of a quad are at one point and the second texture coordinate moves them
@@ -98,6 +102,8 @@ pub(crate) struct PipelineKey {
     pub mark: Mark,
     /// Which pass of a named shader with more than one. The others are 0.
     pub pass: u8,
+    /// For copies that are partly faded out: see [`NodePose::set_opacity`].
+    pub faded: bool,
 }
 
 /// What a draw does with the mark that each pixel has for whether its surface is unlit. The
@@ -179,6 +185,7 @@ fn style<'a>(material: &Material, named: &'a NamedShaders) -> Option<Style<'a>> 
         cut_out: material.alpha_test.is_some(),
         mark: Mark::Ignore,
         pass: 0,
+        faded: false,
     };
     let mut stage = if key.blend == AlphaBlend::None {
         Stage::Solid
@@ -429,6 +436,8 @@ pub(crate) struct GpuDraw {
     pub stage: Stage,
     pub material: usize,
     pub node: Option<usize>,
+    /// What moves its corners, if it is skinned.
+    pub bones: Arc<[Bone]>,
     pub range: Range,
     lod: Vec<Lod>,
     /// In the model's space.
@@ -544,7 +553,10 @@ impl GpuModel {
             .iter()
             .enumerate()
             .filter_map(|(number, draw)| {
-                let style = styles[draw.material]?;
+                let mut style = styles[draw.material]?;
+                if !draw.bones.is_empty() && style.key.shape == Shape::Mesh {
+                    style.key.shape = Shape::Skinned;
+                }
                 // The model can ask for sorting where the material does not blend.
                 let stage = if draw.sort.is_some() {
                     Stage::Sorted
@@ -584,6 +596,10 @@ impl GpuModel {
                     stage,
                     material: draw.material,
                     node: draw.transform,
+                    bones: match key.shape {
+                        Shape::Skinned => bones::of_draw(model, draw),
+                        _ => Arc::default(),
+                    },
                     range,
                     lod: draw
                         .lod
@@ -602,7 +618,12 @@ impl GpuModel {
             })
             .collect();
 
-        let (centre, radius) = bounds(model, &nodes);
+        let (centre, mut radius) = bounds(model, &nodes);
+        if draws.iter().any(|draw| !draw.bones.is_empty()) {
+            // Its animations take a figure out of the sphere it has at rest: at most 1.41 times as
+            // far, of the 65 that play one in a large install.
+            radius *= 1.5;
+        }
         Self {
             mesh: Arc::new(mesh),
             materials,
@@ -736,13 +757,7 @@ impl GpuDraw {
     /// The centre and radius of a sphere around it. `matrix` is from its node to the space around
     /// the camera.
     pub(crate) fn sphere(&self, matrix: &Mat4) -> (Vec3, f32) {
-        let axes = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.truncate());
-        // The longest axis if they are at right angles, and never too little if they are not.
-        let stretch = axes
-            .map(|axis| axes.iter().map(|other| axis.dot(*other).abs()).sum())
-            .into_iter()
-            .fold(0.0, f32::max);
-        let radius = self.radius * stretch.sqrt() + self.spread;
+        let radius = self.radius * stretch(matrix) + self.spread;
         (matrix.transform_point3(self.centre), radius)
     }
 
@@ -750,6 +765,17 @@ impl GpuDraw {
         let limits = self.lod.iter().map(|range| range.nearer_than);
         limits.fold(f32::INFINITY, f32::min)
     }
+}
+
+/// How much longer than before a matrix can make anything, or a little more.
+fn stretch(matrix: &Mat4) -> f32 {
+    let axes = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.truncate());
+    // The longest axis if they are at right angles, and never too little if they are not.
+    let squared = axes
+        .map(|axis| axes.iter().map(|other| axis.dot(*other).abs()).sum())
+        .into_iter()
+        .fold(0.0, f32::max);
+    squared.sqrt()
 }
 
 /// The distance beyond which none of the draws shows.
@@ -775,7 +801,7 @@ fn draw_bounds(model: &Model, draw: &assets::Draw, shape: Shape) -> (Vec3, f32, 
                 spread = spread.max(Vec2::from(vertex.uv[1]).length());
             }
             Shape::Wire => spread = spread.max(vertex.uv[1][0].abs()),
-            Shape::Mesh | Shape::Plant => {}
+            Shape::Mesh | Shape::Skinned | Shape::Plant => {}
         }
     }
     if min.x > max.x {
@@ -824,6 +850,7 @@ mod tests {
             stage: Stage::Solid,
             material: 0,
             node: None,
+            bones: Arc::default(),
             range: Range::default(),
             lod: Vec::new(),
             sort_point: Vec3::ZERO,
