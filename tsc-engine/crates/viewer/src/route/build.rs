@@ -359,6 +359,7 @@ impl Builder<'_> {
             .unwrap_or_default();
         for child in &mut text_models {
             if !child.plain {
+                self.garage.expect(&child.path, &child.digits);
                 child.model = Some(self.garage.open_still(&child.path));
                 continue;
             }
@@ -368,6 +369,9 @@ impl Builder<'_> {
             child.pose = nodes.map(|nodes| nodes.rest_pose());
         }
         let model = vehicle.model.as_ref();
+        if let Some(path) = model {
+            self.garage.expect(path, &root_digits);
+        }
         let model = model.and_then(|path| self.garage.open(path, self.now, self.renderer));
         TrainCar {
             engine: vehicle.engine,

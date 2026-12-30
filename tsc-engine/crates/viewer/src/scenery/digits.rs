@@ -12,12 +12,19 @@ impl Loader {
         let model = GpuModel::new(&self.uploader, &source, |texture| {
             self.texture(folder, texture)
         });
-        Ok(Digits {
+        let digits = Digits {
             model: Lettered::new(model, source),
             folder: folder.to_owned(),
             primary: set("PrimaryNamedTextureSet")?,
             secondary: set("SecondaryNamedTextureSet").unwrap_or_default(),
-        })
+        };
+        // Signals change theirs in the middle of a drive.
+        let sets = [&digits.primary, &digits.secondary];
+        digits.model.learn(sets, |name| {
+            self.find_texture(folder, name)?;
+            self.texture(folder, name)
+        });
+        Ok(digits)
     }
 
     /// The model with `primary` and `secondary` written on it.

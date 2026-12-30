@@ -254,6 +254,11 @@ pub fn texture_beside(uploader: &Uploader, path: &Path, name: &str) -> Option<Gp
         .ok()
 }
 
+/// The same, saying nothing if it cannot be read.
+pub fn try_texture_beside(uploader: &Uploader, path: &Path, name: &str) -> Option<GpuTexture> {
+    load_texture(uploader, path.parent().unwrap_or(Path::new("")), name).ok()
+}
+
 /// Reads a model and puts it on the GPU, leaving out the `hidden` nodes.
 pub fn open_model(
     path: &Path,

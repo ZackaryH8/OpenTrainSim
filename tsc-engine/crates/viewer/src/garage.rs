@@ -73,6 +73,32 @@ pub fn write(uploader: &Uploader, path: &Path, lettered: &Lettered, texts: &[Tex
 
 type Read = std::result::Result<Lettered, String>;
 
+/// By the path of a model, the textures of the characters that will be written on it.
+type Letters = Arc<Mutex<HashMap<PathBuf, HashMap<String, String>>>>;
+
+/// Reads a model with the characters that will be written on it.
+fn read_with(uploader: &Uploader, path: &Path, letters: &Letters) -> Result<Lettered> {
+    let lettered = read(uploader, path)?;
+    let digits = {
+        let letters = letters.lock().unwrap_or_else(PoisonError::into_inner);
+        letters.get(path).cloned()
+    };
+    learn(uploader, path, &lettered, &digits);
+    Ok(lettered)
+}
+
+/// Loads the characters of `sets` for a model read from `path`.
+pub fn learn<'a>(
+    uploader: &Uploader,
+    path: &Path,
+    lettered: &Lettered,
+    sets: impl IntoIterator<Item = &'a HashMap<String, String>>,
+) {
+    lettered.learn(sets, |name| {
+        loader::try_texture_beside(uploader, path, name)
+    });
+}
+
 /// All the vehicle models of a route.
 pub struct Garage {
     uploader: Uploader,
@@ -80,6 +106,7 @@ pub struct Garage {
     /// The number of each is what the workers know it by.
     stored: Vec<Rc<Stored>>,
     paths: Arc<Mutex<Vec<PathBuf>>>,
+    letters: Letters,
     workers: Workers<usize, Read>,
     now: u64,
 }
@@ -87,11 +114,13 @@ pub struct Garage {
 impl Garage {
     pub fn new(uploader: &Uploader) -> Self {
         let paths = Arc::<Mutex<Vec<PathBuf>>>::default();
+        let letters = Letters::default();
         let workers = {
             let (paths, uploader) = (paths.clone(), uploader.clone());
+            let letters = letters.clone();
             Workers::with_threads(THREADS, move |number: usize| {
                 let path = paths.lock().unwrap_or_else(PoisonError::into_inner)[number].clone();
-                read(&uploader, &path).map_err(|error| error.to_string())
+                read_with(&uploader, &path, &letters).map_err(|error| error.to_string())
             })
         };
         Self {
@@ -99,6 +128,7 @@ impl Garage {
             known: HashMap::new(),
             stored: Vec::new(),
             paths,
+            letters,
             workers,
             // Nothing is wanted before it is asked for.
             now: 1,
@@ -125,6 +155,20 @@ impl Garage {
         stored
     }
 
+    /// Says that the model of this file is going to be written on with `digits`, before it is opened.
+    pub fn expect(&self, path: &Path, digits: &HashMap<String, String>) {
+        if digits.is_empty() {
+            return;
+        }
+        let mut letters = self.letters.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = letters.entry(path.to_owned()).or_default();
+        known.extend(
+            digits
+                .iter()
+                .map(|(name, drawn)| (name.clone(), drawn.clone())),
+        );
+    }
+
     /// The model of this file with its nodes; `None` if it cannot be read. It goes on the GPU at
     /// once if `now`, and else when it is wanted.
     pub fn open(&mut self, path: &Path, now: bool, renderer: &mut Renderer) -> Option<Rc<Stored>> {
@@ -132,7 +176,7 @@ impl Garage {
             return known.clone();
         }
         let opened = if now {
-            read(&self.uploader, path).map(|lettered| {
+            read_with(&self.uploader, path, &self.letters).map(|lettered| {
                 renderer.prepare(lettered.model());
                 let nodes = lettered.model().nodes().clone();
                 (nodes, State::Here(Rc::new(lettered)))

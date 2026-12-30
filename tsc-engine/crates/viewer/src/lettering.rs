@@ -1,7 +1,7 @@
 //! Text on models: numbers, destinations and clocks. Every text on a model shares its triangles.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use assets::{Material, Model};
 use render::{GpuModel, GpuTexture, Uploader};
@@ -42,6 +42,34 @@ impl Lettered {
         &self.model
     }
 
+    /// Loads the textures of the characters of `sets` ahead of their first use, which is in the
+    /// middle of a frame. One that `load_texture` does not give is asked for again then.
+    pub fn learn<'a>(
+        &self,
+        sets: impl IntoIterator<Item = &'a HashMap<String, String>>,
+        mut load_texture: impl FnMut(&str) -> Option<GpuTexture>,
+    ) {
+        let mut textures = self.materials.iter().flat_map(|of| &of.textures);
+        if !textures.any(|name| name.to_ascii_lowercase().contains("number_")) {
+            return;
+        }
+        for name in sets.into_iter().flat_map(HashMap::values) {
+            // Not locked while loading.
+            let known = |characters: &HashMap<_, _>| characters.contains_key(name);
+            if !known(&self.characters())
+                && let Some(texture) = load_texture(name)
+            {
+                self.characters().insert(name.clone(), Some(texture));
+            }
+        }
+    }
+
+    fn characters(&self) -> MutexGuard<'_, HashMap<String, Option<GpuTexture>>> {
+        self.characters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The model with `texts` on it.
     pub fn write(
         &self,
@@ -53,10 +81,7 @@ impl Lettered {
         for text in texts {
             name_characters(&mut materials, text);
         }
-        let mut characters = self
-            .characters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut characters = self.characters();
         self.model.dressed(
             uploader,
             &self.materials,

@@ -36,12 +36,17 @@ pub(super) fn load_cab_parts(
             let mesh = PickMesh::new(&source);
             let blank = Lettered::new(model, source);
             let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
+            let (primary, secondary) = (
+                set("PrimaryNamedTextureSet"),
+                set("SecondaryNamedTextureSet"),
+            );
+            crate::garage::learn(renderer.uploader(), &path, &blank, [&primary, &secondary]);
             Some(CabPart {
                 name: child.name,
                 matrix: Mat4::from_cols_array(&child.matrix),
                 path,
-                primary: set("PrimaryNamedTextureSet"),
-                secondary: set("SecondaryNamedTextureSet"),
+                primary,
+                secondary,
                 clock,
                 texts: [None, None],
                 pose: blank.model().nodes().rest_pose(),

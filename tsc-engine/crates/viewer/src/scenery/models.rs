@@ -146,17 +146,18 @@ impl Loader {
         Ok((Arc::new(gpu), Arc::new(pick)))
     }
 
+    /// Beside the model, or else from `Assets`, as the names in a texture set are.
+    pub(super) fn find_texture(&self, folder: &str, name: &str) -> Option<PathBuf> {
+        let beside = self.library.find_texture(folder, name);
+        beside.or_else(|| self.library.find_texture("", name))
+    }
+
     pub(super) fn texture(&self, folder: &str, name: &str) -> Option<GpuTexture> {
         // The game supplies the real one.
         if name.to_lowercase().ends_with("dummy") {
             return None;
         }
-        // Beside the model, or else from `Assets`, as the names in a texture set are.
-        let found = self
-            .library
-            .find_texture(folder, name)
-            .or_else(|| self.library.find_texture("", name));
-        let Some(path) = found else {
+        let Some(path) = self.find_texture(folder, name) else {
             eprintln!("texture {name} of {folder}: not found");
             return None;
         };
