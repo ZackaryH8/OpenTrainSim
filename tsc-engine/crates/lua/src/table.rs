@@ -6,23 +6,38 @@ use std::rc::Rc;
 
 use crate::value::{Str, TableRef, Value};
 
+/// Hashes a key eight bytes at a time: scripts look up a name for nearly everything they do.
 #[derive(Default)]
-pub struct Fnv(u64);
+pub struct KeyHasher(u64);
 
-impl Hasher for Fnv {
+impl Hasher for KeyHasher {
     fn finish(&self) -> u64 {
-        self.0
+        // The product's high bits are the well mixed ones, and tables use the low ones too.
+        self.0.rotate_left(26)
     }
+
     fn write(&mut self, bytes: &[u8]) {
-        let mut h = if self.0 == 0 {
-            0xcbf29ce484222325
-        } else {
-            self.0
-        };
-        for b in bytes {
-            h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+        let (words, rest) = bytes.as_chunks::<8>();
+        for word in words {
+            self.write_u64(u64::from_le_bytes(*word));
         }
-        self.0 = h;
+        if !rest.is_empty() {
+            let mut last = [0; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.write_u64(u64::from_le_bytes(last));
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(value.into());
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
     }
 }
 
@@ -56,7 +71,7 @@ pub struct InvalidKey;
 #[derive(Default)]
 pub struct Table {
     arr: Vec<Value>,
-    map: HashMap<Key, usize, BuildHasherDefault<Fnv>>,
+    map: HashMap<Key, usize, BuildHasherDefault<KeyHasher>>,
     ents: Vec<(Value, Value)>,
     live: usize,
     pub meta: Option<TableRef>,
