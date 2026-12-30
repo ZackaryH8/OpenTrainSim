@@ -18,7 +18,7 @@ use world::{
     SoundPlace, StandingModels, WireKind,
 };
 
-use crate::lettering::{Lettered, Text};
+use crate::lettering::{Lettered, Text, UNWRITTEN};
 use crate::loader::Result;
 use crate::route::named_texture_set;
 

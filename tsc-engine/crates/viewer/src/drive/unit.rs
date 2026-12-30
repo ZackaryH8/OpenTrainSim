@@ -128,7 +128,7 @@ impl Opener {
         let animator = {
             let mut object = object.borrow_mut();
             if let Some(number) = number {
-                object.rv_number = number;
+                object.set_rv_number(number);
             }
             if let Some(children) = &opened.children {
                 children.give(&mut object, &mut self.seed);
