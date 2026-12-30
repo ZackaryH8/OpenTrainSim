@@ -618,6 +618,9 @@ impl RouteView {
             .ok_or("the route is not in a game folder")?;
         let library = Arc::new(Library::new(root.join("Assets")));
         let route = Route::open(&folder)?;
+        for pack in &route.properties.products {
+            library.use_pack(&pack.provider, &pack.product);
+        }
         println!("{}", route.properties.name.any());
         let metric = route_metric(&route);
         let style = ground_style(&library, route.properties.terrain.as_ref())?;

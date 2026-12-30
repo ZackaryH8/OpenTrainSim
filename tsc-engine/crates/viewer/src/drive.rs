@@ -341,7 +341,10 @@ impl Drive {
         let mut consist = opener.consist(vehicles)?;
         consist.driver = driver;
         let blueprint = opener.open(&driven.blueprint)?.blueprint.clone();
-        let mapper = find_mapper(library, &driven.blueprint, &blueprint.mappers);
+        for vehicle in vehicles {
+            library.use_pack_of(&vehicle.blueprint);
+        }
+        let mapper = find_mapper(library, &blueprint.mappers);
         println!(
             "keys: {}",
             mapper

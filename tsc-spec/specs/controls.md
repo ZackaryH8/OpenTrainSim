@@ -169,12 +169,22 @@ Wherever `IncreaseControlStart/Stop`, `DecreaseControlStart/Stop` and `ToggleCon
 
 ## Input mappers
 *Static* (IDA):
-1. A vehicle names its mapper by the `RemapperName` inside the mapper file, not by the file's name
+1. A vehicle names its mapper by the `RemapperName` inside the mapper file, not by the file's name or folder
    (`iInputMapper::FindInputMapper`, 0x180884410: visits every loaded blueprint, exact comparison, case included).
    The AP Class 317 asks for `317_AP`, which is in `317.bin`; the RSC Class 66 for `class66_expert`, in
-   `class66_mapper_expert.bin`. `US_Expert.bin` also calls itself `Default_Expert`; which of the two wins is not settled.
-2. `<name>_<two letters>` is tried first, then `<name>`. The letters are the first two of a text a DLL returns,
-   probably the language; no installed mapper has such a name.
+   `class66_mapper_expert.bin`; the BR 52 for `BR52_StopGo`, in its `Simulation` folder.
+   - Packs are visited by provider, then product, ignoring case (0x180812680); the vehicle's own pack has no priority.
+     So the `365_AP` of a loaded pack wins over that of `RSC\ECMLS` if its provider sorts before `RSC`.
+   - In a pack the order is that of loading (`cBlueprintSet::vf8`, 0x18082e7e0): `*.sbn`, `PreLoad`, `TemplateRoutes`,
+     `TemplateConsists` (0x18082e9d0), then the whole folder at any depth as Windows lists it (`loadDirectory`,
+     0x180831030). `Default_Expert.bin` thus wins over `US_Expert.bin`, which also calls itself `Default_Expert`.
+   - The first match wins, except that every later pack still shows its first blueprint, which replaces the match if it
+     is a mapper with the name (visitor 0x180884de0; the library's loop 0x18080f9d0 ignores the answer to stop).
+   - A pack is loaded whole once the route (`cRouteProperties::vf42`, 0x180c5a310) or scenario
+     (`cScenarioProperties::vf85`, 0x180cf1e40) lists it, or something from it is placed (0x1806fbbf0; bogies
+     0x180c09e20). `Kuju\RailSimulatorCore` is loaded from the start, and of the other packs the three folders above.
+2. `<name>_<language>` is tried first, then `<name>`. The language is the first two letters of what `GetLanguage` of
+   `LocalisedStrings64.dll` returns, `en` unless set; no installed mapper has such a name.
    A vehicle that names none for the player's level gets `Default_StopGo`, `Default_Intermediate` or `Default_Expert`
    (`getInputMapperName`, 0x180d997f0), as the stock Class 47 does.
 3. An entry fires when its device, button state (down or up), button and modifiers all match (`cInputMapper::vf7`,

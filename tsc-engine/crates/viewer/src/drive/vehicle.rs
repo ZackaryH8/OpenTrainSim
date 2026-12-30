@@ -55,156 +55,64 @@ pub(super) fn vehicle_number(
     Some(numbers[selected].clone())
 }
 
-/// The mapper file for the driver's difficulty level, Expert unless the vehicle has no Expert
-/// mapper (then the nearest level that has one). Looked for first beside the vehicle in an
-/// `InputMapper(s)` folder, directly or under `CommonResource`, and in the core folder.
-pub(super) fn find_mapper(
-    library: &Library,
-    blueprint: &Path,
-    names: &[String; 3],
-) -> Option<InputMapper> {
-    // The blueprint lists stop-and-go, intermediate, expert. The player is an expert, and the game
-    // has a mapper for vehicles that name none (spec: controls, "Input mappers").
+/// The mapper for the driver's difficulty level, which is always Expert here.
+///
+/// The game looks through the blueprints of every pack in use for the name inside the mapper,
+/// first with the player's language behind it. The mapper's folder and file name do not matter
+/// (spec: controls, "Input mappers").
+pub(super) fn find_mapper(library: &Library, names: &[String; 3]) -> Option<InputMapper> {
+    // The blueprint lists stop-and-go, intermediate, expert. The game has a mapper for vehicles
+    // that name none.
     let [_, _, expert] = names;
     let name = if expert.is_empty() {
         "Default_Expert"
     } else {
         expert
     };
-    let mut folders = Vec::new();
-    let mut folder = blueprint.parent();
-    while let Some(dir) = folder {
-        if let Ok(inside) = dir.strip_prefix(library.root()) {
-            let inside = inside.to_string_lossy();
-            for mapper_dir in ["InputMapper", "InputMappers"] {
-                folders.push(format!("{inside}/{mapper_dir}"));
-                folders.push(format!("{inside}/CommonResource/{mapper_dir}"));
-            }
-        }
-        folder = dir.parent();
-    }
-    folders.push("Kuju/RailSimulatorCore/InputMappers".to_owned());
-    let file = folders
+    let packs: Vec<_> = library
+        .packs()
         .iter()
-        .find_map(|dir| library.find(&format!("{dir}/{name}.bin")))
-        .or_else(|| find_mapper_in_pack(library, blueprint, name))?;
-    let bytes = assets::read_file(&file).ok()?;
-    InputMapper::read(&bytes)
-        .map_err(|error| eprintln!("{}: {error}", file.display()))
-        .ok()
-}
-
-/// A mapper kept elsewhere in the same pack, such as `Class365/AP/InputMappers` for a livery in
-/// `Class365/NSE_AP`, or in a file with another name: the Class 317's `317_AP` is in `317.bin`.
-/// The game looks through every loaded blueprint for the mapper's own `RemapperName` (IDA:
-/// `iInputMapper::FindInputMapper`; spec: controls, "Input mappers"). Here the vehicle's pack is
-/// searched first, then the others of its provider: their `InputMapper(s)` folders, and after
-/// them any blueprint, as a pack may keep its mapper in any folder.
-pub(super) fn find_mapper_in_pack(
-    library: &Library,
-    blueprint: &Path,
-    name: &str,
-) -> Option<PathBuf> {
-    fn search(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
-        let mut files = Vec::new();
-        mapper_files(dir, depth, &mut files);
-        let named = |file: &&PathBuf| {
-            file.file_stem()
-                .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case(name))
-        };
-        let holds = |file: &&PathBuf| {
-            assets::read_file(file)
-                .ok()
-                .and_then(|bytes| InputMapper::read(&bytes).ok())
-                .is_some_and(|mapper| mapper.name == name)
-        };
-        files
-            .iter()
-            .find(named)
-            .or_else(|| files.iter().find(holds))
-            .cloned()
-    }
-    /// A mapper in whatever folder. Only the name inside it counts.
-    fn search_everywhere(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .ok()?
-            .flatten()
-            .map(|entry| entry.path())
-            .collect();
-        entries.sort();
-        // A look at the bytes first: most blueprints are no mappers.
-        let holds = |file: &&PathBuf| {
-            file.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("bin"))
-                && assets::read_file(file).ok().is_some_and(|bytes| {
-                    bytes
-                        .windows(MAPPER_CLASS.len())
-                        .any(|window| window == MAPPER_CLASS)
-                        && InputMapper::read(&bytes).is_ok_and(|mapper| mapper.name == name)
-                })
-        };
-        if let Some(file) = entries.iter().filter(|path| path.is_file()).find(holds) {
-            return Some(file.clone());
-        }
-        let depth = depth.checked_sub(1)?;
-        entries
-            .iter()
-            .filter(|path| path.is_dir())
-            .find_map(|path| search_everywhere(path, name, depth))
-    }
-    let inside = blueprint.strip_prefix(library.root()).ok()?;
-    let mut parts = inside.components();
-    let provider = library.root().join(parts.next()?);
-    let pack = provider.join(parts.next()?);
-    // A pack may name a mapper of another by the same provider (the Class 465 pack's Class 365s
-    // use `365_AP` of the ECMLS pack).
-    let others = || {
-        std::fs::read_dir(&provider)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|other| *other != pack && other.is_dir())
-    };
-    search(&pack, name, 6)
-        .or_else(|| others().find_map(|other| search(&other, name, 6)))
-        .or_else(|| search_everywhere(&pack, name, 6))
-        .or_else(|| others().find_map(|other| search_everywhere(&other, name, 6)))
-}
-
-/// What every mapper blueprint names its class, in the binary and the XML form.
-const MAPPER_CLASS: &[u8] = b"cInputMapperBlueprint";
-
-/// The files in every `InputMapper(s)` folder at most `depth` folders below `dir`, in name order.
-fn mapper_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut inside: Vec<_> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .map(|pack| mappers_of(library, pack))
         .collect();
-    inside.sort();
-    for path in inside {
-        let folder = path.file_name().unwrap_or_default().to_string_lossy();
-        if ["inputmapper", "inputmappers"].contains(&folder.to_lowercase().as_str()) {
-            let mut found: Vec<_> = std::fs::read_dir(&path)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|file| {
-                    file.extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("bin"))
-                })
-                .collect();
-            found.sort();
-            files.append(&mut found);
-        } else if depth > 0 {
-            mapper_files(&path, depth - 1, files);
-        }
-    }
+    choose_mapper(&packs, &format!("{name}_{LANGUAGE}"))
+        .or_else(|| choose_mapper(&packs, name))
+        .cloned()
+}
+
+/// What the game's `GetLanguage` gives for English, the language of everything here.
+const LANGUAGE: &str = "en";
+
+/// The mappers of a pack in the order the game loads them, each with whether it is the pack's
+/// very first blueprint.
+type Mappers = Vec<(bool, InputMapper)>;
+
+fn mappers_of(library: &Library, pack: &assets::Pack) -> Mappers {
+    /// What every mapper names its class, in the binary and the XML form.
+    const CLASS: &[u8] = b"cInputMapperBlueprint";
+    library
+        .blueprints_of(pack)
+        .enumerate()
+        // A look at the bytes first: most blueprints are no mappers.
+        .filter(|(_, (_, bytes))| bytes.windows(CLASS.len()).any(|window| window == CLASS))
+        .filter_map(|(index, (path, bytes))| {
+            InputMapper::read(&bytes)
+                .map_err(|error| eprintln!("{path}: {error}"))
+                .ok()
+                .map(|mapper| (index == 0, mapper))
+        })
+        .collect()
+}
+
+/// The first mapper with the name, case included. The game does not stop there: of every later
+/// pack it still looks at the first blueprint, and takes that if it is a mapper with the name.
+fn choose_mapper<'a>(packs: &'a [Mappers], name: &str) -> Option<&'a InputMapper> {
+    packs.iter().fold(None, |found, mappers| {
+        mappers
+            .iter()
+            .find(|(first, mapper)| mapper.name == name && (*first || found.is_none()))
+            .map(|(_, mapper)| mapper)
+            .or(found)
+    })
 }
 
 /// The bogies of a vehicle that can be read.
