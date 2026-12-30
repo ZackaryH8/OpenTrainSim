@@ -268,18 +268,14 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
         // Plain lighting is also the fallback, so that no model is invisible.
         _ => {}
     }
-    // The game draws the older materials that it does not replace by their named shader: those
-    // under a Z sorter, which the blended ones all are. A material without an alpha mode takes
-    // the blend of the first pass (spec: formats/shaders.md). The shape stays as above.
-    // Unblended ones whose first pass does not blend either are still drawn by name.
+    // The game draws the older materials that it does not replace by their named shader: animated
+    // ones and those under a Z sorter, which the blended ones all are. A material without an alpha
+    // mode takes the blend of the first pass (spec: formats/shaders.md). The shape stays as above.
+    let kept = material.blend != AlphaBlend::None || sorted || material.animated;
     let technique = named
         .get(&material.shader)
-        .and_then(|shader| shader.technique())
-        .filter(|technique| {
-            !shader.ends_with(".fx")
-                && (material.blend != AlphaBlend::None
-                    || sorted && first_pass_blend(technique).is_some())
-        });
+        .filter(|_| kept && !shader.ends_with(".fx"))
+        .and_then(|shader| shader.technique());
     if let Some(technique) = technique {
         key.look = Look::Stages;
         if key.blend == AlphaBlend::None
@@ -923,6 +919,7 @@ mod tests {
             custom: [64.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             scroll: [0.5, -0.05],
             frames: None,
+            animated: false,
         }
     }
 
@@ -1103,11 +1100,22 @@ mod tests {
             style(&own, &named, true).unwrap().key.blend,
             AlphaBlend::Add
         );
-        for shader in ["PrelitViewSpaceOffset", "PrelitDualStencilmap.fx"] {
-            let other = style(&material(shader), &named, true).unwrap();
-            assert_eq!(other.key.blend, AlphaBlend::None, "{shader}");
-            assert!(other.technique.is_none(), "{shader}");
-        }
+        // An animated one is not replaced either, wherever it is.
+        let animated = Material {
+            animated: true,
+            ..material("PrelitDualStencilmap")
+        };
+        let animated = style(&animated, &named, false).unwrap();
+        assert_eq!((animated.key, animated.stage), (kept.key, kept.stage));
+        // A first pass that does not blend leaves it solid, but the named shader still draws it.
+        let solid = style(&material("PrelitViewSpaceOffset"), &named, true).unwrap();
+        assert_eq!(
+            (solid.key.look, solid.key.blend, solid.stage),
+            (Look::Stages, AlphaBlend::None, Stage::Solid)
+        );
+        let effect = style(&material("PrelitDualStencilmap.fx"), &named, true).unwrap();
+        assert_eq!(effect.key.blend, AlphaBlend::None);
+        assert!(effect.technique.is_none());
     }
 
     #[test]
@@ -1115,6 +1123,7 @@ mod tests {
         let draw = |material, sorted: bool| Draw {
             material,
             transform: None,
+            bones: Vec::new(),
             vertex_buffer: 0,
             base_vertex: 0,
             first_index: 0,

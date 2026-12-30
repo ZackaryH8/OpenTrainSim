@@ -15,8 +15,8 @@
 - Controls: linked levers (rule 12)
 - Rendering: no rain on cab glass
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
-  still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement") or, under a Z sorter,
-  keeps the named shader (done here only where its first pass blends). Not compared with the running game
+  still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"); animated ones and
+  those under a Z sorter keep the named shader. Not compared with the running game
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
   not checked). `../tsc-spec/specs/cab-input.md` rule 3
