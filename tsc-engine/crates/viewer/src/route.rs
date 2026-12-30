@@ -1409,7 +1409,11 @@ impl RouteView {
         let seconds = self.surroundings.seconds();
         let mut lamp_list = Vec::new();
         let mut flares = Vec::new();
+        let signals = self.train.as_ref().and_then(|train| train.signals.as_ref());
         for lamp in self.lamp_tiles.values().flatten() {
+            if signals.is_some_and(|s| s.is_off(lamp.object, &lamp.mount.slots)) {
+                continue;
+            }
             lamp.add(eye, darkness, seconds, &mut lamp_list, &mut flares);
         }
         if let Some(train) = &self.train {

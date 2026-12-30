@@ -942,6 +942,43 @@ fn what_a_child_is_told_stays_on_it() {
 }
 
 #[test]
+fn lights_and_sounds_are_switched_off_with_what_holds_them() {
+    let v = vehicle();
+    v.borrow_mut().children = Some(
+        [
+            child("Cab", ChildKind::Model, 0, [0.0; 3]),
+            child("Lamp", ChildKind::Light, 1, [0.0; 3]),
+            child("Horn", ChildKind::Sound, 0, [0.0; 3]),
+        ]
+        .into(),
+    );
+    let off = || {
+        let v = v.borrow();
+        [&["cab"][..], &["cab", "lamp"], &["horn"], &[]].map(|path| v.is_off(path))
+    };
+    ask(&v, "Lamp", "Activate", &[0.0]);
+    ask(&v, "Cab", "ActivateEntity", &[0.0]);
+    assert_eq!(off(), [true, true, false, false]);
+    // On again, the light is lit whatever `Activate` said before.
+    ask(&v, "Cab", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [false; 4]);
+    assert_eq!(v.borrow().lights["Lamp"].active, None);
+    ask(&v, "Horn", "ActivateEntity", &[0.0]);
+    assert_eq!(off(), [false, false, true, false]);
+    ask(&v, "", "ActivateEntity", &[0.0]);
+    assert_eq!(off(), [true; 4]);
+    // A child can be on inside what is off.
+    ask(&v, "Horn", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [true, true, false, true]);
+    ask(&v, "Cab", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [false, false, false, true]);
+    ask(&v, "Cab", "ActivateEntity", &[0.0]);
+    // By rule 5 the child switched off by itself comes on with the vehicle.
+    ask(&v, "", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [false; 4]);
+}
+
+#[test]
 fn syscall_tries_named_objects_then_the_player_then_running_numbers() {
     let mut r = rig(&[]);
     let (named, player, numbered) = (vehicle(), vehicle(), vehicle());

@@ -261,6 +261,12 @@ impl Drive {
         Some(std::cell::Ref::map(object, |object| &object.lights))
     }
 
+    /// Whether `ActivateEntity` has switched off what is at `path` on a vehicle.
+    pub fn is_off(&self, train: Option<usize>, car: usize, path: &[String]) -> bool {
+        let unit = self.units(train).get(car);
+        unit.is_some_and(|unit| unit.object.borrow().is_off(path))
+    }
+
     /// The head and tail lights asked of a vehicle. A train without a driver has none on
     /// (spec: `lights.md`).
     pub fn channels(&self, train: Option<usize>, car: usize) -> headlights::Channels {
@@ -725,6 +731,13 @@ impl Drive {
     pub fn tell_object(&mut self, object: Guid, look: &Look) {
         if let Some(audio) = &mut self.audio {
             audio.tell_object(object, look);
+        }
+    }
+
+    /// Which sounds by the line the scripts of their objects have switched off.
+    pub fn switch_objects(&mut self, is_off: impl Fn(Guid, &[usize]) -> bool) {
+        if let Some(audio) = &mut self.audio {
+            audio.switch_objects(is_off);
         }
     }
 

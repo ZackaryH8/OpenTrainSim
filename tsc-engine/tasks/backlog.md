@@ -44,7 +44,7 @@
 - Named shaders (formats/shaders.md, Q110): generated coordinates need scale 0.5 and offset 0.5 (`render/src/stages.rs`);
   unblended materials take the first pass's `AlphaOp`
 - Game menus: what is left is in `tasks/E43.md`
-- `ActivateEntity`: hides models and stops `Update`, but leaves the entity's lights, sounds and emitters as they were.
+- `ActivateEntity`: does not switch particle emitters (not drawn yet) or a vehicle's bogie and coupling sounds
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
   one. Level crossings: no road traffic; a resumed save does not call `SetState` (Q89)
 - GPU memory (`viewer/src/budget.rs`, `gauge.rs`): tried with made-up limits and refusals on an Intel laptop, not on a

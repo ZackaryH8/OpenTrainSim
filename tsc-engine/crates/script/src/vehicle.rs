@@ -143,6 +143,8 @@ pub struct VehicleObject {
     pub sound_calls: u64,
     /// Switched off with `ActivateEntity`: not drawn, and its scripts are not updated.
     pub inactive: bool,
+    /// The children switched off with it, by their places in `children`.
+    switched_off: HashSet<usize>,
     /// `CheckOverspeed` has put the emergency brake on. Whoever scores the drive takes it back.
     pub stopped_for_speed: bool,
     events: Vec<Event>,
@@ -173,6 +175,7 @@ impl VehicleObject {
             sound_parameters: HashMap::new(),
             sound_calls: 0,
             inactive: false,
+            switched_off: HashSet::new(),
             stopped_for_speed: false,
             events: Vec::new(),
         }

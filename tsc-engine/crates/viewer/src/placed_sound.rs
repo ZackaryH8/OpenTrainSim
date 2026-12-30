@@ -99,6 +99,13 @@ impl PlacedSounds {
         }
     }
 
+    /// Switches off those whose part its object's script has switched off, and on the others.
+    pub fn switch(&mut self, is_off: impl Fn(Guid, &[usize]) -> bool) {
+        for placed in &mut self.0 {
+            placed.on = !is_off(placed.object, &placed.part);
+        }
+    }
+
     /// Tells the sound system where they are from the camera and what they have been told,
     /// `seconds` after the last time. The system's update comes after.
     pub fn update(&mut self, system: &mut SoundSystem, camera: DVec3, seconds: f32) {
@@ -204,6 +211,11 @@ mod tests {
         assert!(ringing(&mut sounds, 4990.0));
         sounds.tell(object, &bell(0.0), &none);
         assert!(!ringing(&mut sounds, 4990.0));
+        sounds.tell(object, &bell(1.0), &none);
+        sounds.switch(|of, part| of == object && part == [0]);
+        assert!(!ringing(&mut sounds, 4990.0));
+        sounds.switch(|_, _| false);
+        assert!(ringing(&mut sounds, 4990.0));
     }
 
     #[test]

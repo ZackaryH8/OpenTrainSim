@@ -195,6 +195,15 @@ impl Signals {
         self.crossings.iter().any(|&(_, id)| id == object)
     }
 
+    /// Whether the script of the signal or crossing that is this object has switched off the
+    /// part at `slots` (`ActivateEntity`).
+    pub fn is_off(&self, object: Guid, slots: &[usize]) -> bool {
+        self.numbers.get(&object).is_some_and(|&number| {
+            let off = self.sim.look(number, |look| look.inactive.contains(slots));
+            off == Some(true)
+        })
+    }
+
     /// Gives `tell` the level crossings' objects and what their scripts have made of them.
     pub fn crossing_looks(&self, mut tell: impl FnMut(Guid, &Look)) {
         for &(number, object) in &self.crossings {

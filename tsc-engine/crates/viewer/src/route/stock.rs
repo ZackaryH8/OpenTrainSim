@@ -426,6 +426,9 @@ impl Stock {
             let Some(place) = car.place else { continue };
             let scripted = drive.and_then(|drive| drive.lights(train, index));
             for mount in &car.lamps {
+                if drive.is_some_and(|drive| drive.is_off(train, index, &mount.names)) {
+                    continue;
+                }
                 let state = scripted.as_ref().and_then(|lights| {
                     let name = mount.names.last()?;
                     (lights.iter()).find(|(key, _)| key.eq_ignore_ascii_case(name))

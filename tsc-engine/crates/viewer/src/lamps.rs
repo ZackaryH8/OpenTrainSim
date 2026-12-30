@@ -6,13 +6,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use assets::Library;
 use glam::{DVec3, Mat3, Mat4, Vec3};
 use render::{Cone, Flare, FlareArt, Ghost, Lamp, Uploader};
-use world::{BlueprintId, Entity, LightShape, LightSpec, ObjectBlueprint, SavedLight};
+use world::{BlueprintId, Entity, Guid, LightShape, LightSpec, ObjectBlueprint, SavedLight};
 
 /// A light in a blueprint, with where its blueprint's tree of children puts it.
 pub struct MountData {
     /// The names of the children down to this light, in lower case, outermost first. Scripts
     /// address a light by its own name, the last.
     pub names: Vec<String>,
+    /// The same way down, by each child's place among those its object makes: what signal
+    /// scripts' `ActivateEntity` goes by.
+    pub slots: Vec<usize>,
     /// From the light to the object that holds it.
     pub to_object: Mat4,
     pub spec: LightSpec,
@@ -109,6 +112,7 @@ impl Kit {
                 .and_then(|name| self.anim(name));
             mounts.push(Arc::new(MountData {
                 names: Vec::new(),
+                slots: Vec::new(),
                 to_object: Mat4::IDENTITY,
                 spec,
                 art,
@@ -116,18 +120,31 @@ impl Kit {
                 anim,
             }));
         }
+        let mut made = 0;
         for child in &blueprint.children {
+            let id = &child.blueprint;
             // A blueprint that holds itself would wait for itself for ever.
-            if depth == 0 || own == Some(&child.blueprint) {
+            if depth == 0
+                || own == Some(id)
+                || self
+                    .library
+                    .find_blueprint(&id.provider, &id.product, &id.path)
+                    .is_none()
+            {
                 continue;
             }
+            let slot = made;
+            made += 1;
             let to_parent = Mat4::from_cols_array(&child.matrix);
             let name = child.name.to_lowercase();
             for inner in self.in_id(&child.blueprint, depth - 1).iter() {
                 let mut names = vec![name.clone()];
                 names.extend(inner.names.iter().cloned());
+                let mut slots = vec![slot];
+                slots.extend(&inner.slots);
                 mounts.push(Arc::new(MountData {
                     names,
+                    slots,
                     to_object: to_parent * inner.to_object,
                     spec: inner.spec.clone(),
                     art: inner.art.clone(),
@@ -225,6 +242,7 @@ impl Kit {
             .iter()
             .map(|mount| Placed {
                 mount: mount.clone(),
+                object: entity.id,
                 origin,
                 axes,
                 // Only the object's own light is saved with it, never a child's.
@@ -237,6 +255,8 @@ impl Kit {
 /// A light standing in the scenery.
 pub struct Placed {
     pub mount: Mount,
+    /// The object that holds it.
+    pub object: Guid,
     /// Where the object that holds it stands, and how it is turned.
     pub origin: DVec3,
     pub axes: Mat3,
@@ -364,6 +384,7 @@ mod tests {
     fn mount(shape: LightShape, to_object: Mat4) -> MountData {
         MountData {
             names: vec!["headlight".into()],
+            slots: vec![0],
             to_object,
             spec: LightSpec {
                 shape,

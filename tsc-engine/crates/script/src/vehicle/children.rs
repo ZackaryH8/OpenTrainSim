@@ -134,49 +134,88 @@ impl VehicleObject {
     }
 
     /// `ActivateEntity` on the vehicle ("" or "*", as it is the first to answer) or a child. What
-    /// is in it goes along, but not what is in a part that was that way already
+    /// is in it goes along, but not what is in an object that was that way already
     /// (spec: `lua-api/ActivateEntity.md`).
     pub(super) fn activate(&mut self, target: &str, active: bool) {
         let children = self.children.clone();
-        let (inside, base) = if target.is_empty() || target == "*" {
+        let (from, base) = if target.is_empty() || target == "*" {
             if self.inactive != active {
                 return;
             }
             self.inactive = !active;
-            let Some(children) = &children else {
+            if children.is_none() {
                 let parts = self.parts.values_mut();
                 return parts.for_each(|part| part.inactive = !active);
-            };
-            (&children[..], None)
+            }
+            (0, None)
         } else if let Some(children) = &children {
             let Some(at) = children.iter().position(|child| child.name == target) else {
                 return;
             };
-            (&children[at..], Some(children[at].depth))
+            (at, Some(children[at].depth))
         } else {
             if let Some(part) = self.parts.get_mut(&target.to_ascii_lowercase()) {
                 part.inactive = !active;
             }
             return;
         };
+        let Some(children) = &children else { return };
         let mut settled = None;
-        for (index, child) in inside.iter().enumerate() {
-            if index > 0 && base.is_some_and(|base| child.depth <= base) {
+        for (index, child) in children.iter().enumerate().skip(from) {
+            if index > from && base.is_some_and(|base| child.depth <= base) {
                 break;
             }
             if settled.is_some_and(|depth| child.depth > depth) {
                 continue;
             }
             settled = None;
-            let part = (child.kind == ChildKind::Model)
-                .then(|| self.parts.entry(child.name.to_ascii_lowercase()));
-            if let Some(part) = part.map(|part| part.or_default()) {
-                if part.inactive != active {
-                    settled = Some(child.depth);
+            let changed = if active {
+                self.switched_off.remove(&index)
+            } else {
+                self.switched_off.insert(index)
+            };
+            if !changed {
+                settled = Some(child.depth);
+                continue;
+            }
+            match child.kind {
+                ChildKind::Model => {
+                    let part = self.parts.entry(child.name.to_ascii_lowercase());
+                    part.or_default().inactive = !active;
                 }
-                part.inactive = !active;
+                // A light that is registered again forgets what `Activate` last said, and is as
+                // one no script has spoken to.
+                ChildKind::Light if active => {
+                    if let Some(light) = self.lights.get_mut(&child.name) {
+                        light.active = None;
+                        light.written = false;
+                    }
+                }
+                ChildKind::Light | ChildKind::Emitter | ChildKind::Sound => {}
             }
         }
+    }
+
+    /// Whether `ActivateEntity` has switched off what is at `path`: the names of the children
+    /// down to it from the vehicle, in any case. An empty path is the vehicle itself. Of children
+    /// with the same names, one that is off counts for all.
+    pub fn is_off<S: AsRef<str>>(&self, path: &[S]) -> bool {
+        // A child can be switched on inside a vehicle that is off.
+        let Some(children) = self.children.as_ref().filter(|_| !path.is_empty()) else {
+            return self.inactive;
+        };
+        self.switched_off.iter().any(|&at| {
+            // The child and then what it is in, innermost first.
+            let mut depth = children[at].depth + 1;
+            depth == path.len()
+                && children[..=at].iter().rev().all(|child| {
+                    if child.depth + 1 != depth {
+                        return true;
+                    }
+                    depth -= 1;
+                    child.name.eq_ignore_ascii_case(path[depth].as_ref())
+                })
+        })
     }
 
     /// A call to `target`, a child's name or "*", that the vehicle has not answered itself.
