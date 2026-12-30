@@ -372,6 +372,7 @@ fn animated_materials_scroll_and_change_textures() {
         element("TextureAnimator", vec![animator(vec![])]),
     ]);
     assert_eq!((still.scroll, still.frames), ([0.0; 2], None));
+    assert!(still.animated);
 }
 
 #[test]
