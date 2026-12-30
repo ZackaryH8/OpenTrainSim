@@ -1,7 +1,9 @@
 //! Opens the GPU and loads what the command line names: a model, a route or a drive.
 
+use std::collections::HashMap;
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use assets::Model;
 use glam::{DVec3, Mat3};
@@ -299,7 +301,7 @@ pub fn start_rig(args: &Args, camera: Camera, base_fov: f32) -> Rig {
 }
 
 /// The key of the pack a model file is in, if its path is `.../Assets/<Provider>/<Product>/...`.
-fn pack_key(path: &Path) -> Option<std::sync::Arc<[u8]>> {
+fn pack_key(path: &Path) -> Option<Arc<[u8]>> {
     let path = std::path::absolute(path).ok()?;
     let assets = path.ancestors().find(|folder| {
         folder
@@ -309,7 +311,17 @@ fn pack_key(path: &Path) -> Option<std::sync::Arc<[u8]>> {
     let mut parts = path.strip_prefix(assets).ok()?.components();
     let provider = parts.next()?.as_os_str().to_str()?;
     let product = parts.next()?.as_os_str().to_str()?;
-    assets::Library::new(assets).pack_key(provider, product)
+    // Finding a key goes through one of the game's programs, and a pack has many models. That there
+    // is none is quickly found, and may change while this runs.
+    static KEYS: LazyLock<Mutex<HashMap<PathBuf, Arc<[u8]>>>> = LazyLock::new(Mutex::default);
+    let keys = || KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let pack = assets.join(provider).join(product);
+    if let Some(key) = keys().get(&pack) {
+        return Some(key.clone());
+    }
+    let key = assets::Library::new(assets).pack_key(provider, product)?;
+    keys().insert(pack, key.clone());
+    Some(key)
 }
 
 fn load_texture(uploader: &Uploader, folder: &Path, name: &str) -> Result<GpuTexture> {
