@@ -342,6 +342,7 @@ mod tests {
             index_count: 3,
             lod: Vec::new(),
             sort: None,
+            collidable: true,
         };
         Model {
             materials: Vec::new(),

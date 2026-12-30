@@ -297,7 +297,7 @@ fn cab_mouse_works_the_166() {
     );
     let mut drive = Drive::open(&library, Path::new(&loco), 0.0).unwrap();
     let model = assets::read_model(&std::fs::read(drive.cab_model().unwrap()).unwrap()).unwrap();
-    let mesh = render::PickMesh::for_cab(&model);
+    let mesh = render::PickMesh::new(&model);
     let to_model = |mut node: Option<usize>| {
         let mut matrix = Mat4::IDENTITY;
         while let Some(index) = node {

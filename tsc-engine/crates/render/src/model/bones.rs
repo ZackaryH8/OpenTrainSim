@@ -101,6 +101,7 @@ mod tests {
             index_count: 3,
             lod: Vec::new(),
             sort: None,
+            collidable: true,
         };
         let model = Model {
             materials: Vec::new(),

@@ -140,12 +140,19 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
     })
 }
 
-/// The children of a vehicle's blueprint, to any depth, that have a model seen only from inside:
-/// each with its blueprint file. Their matrices are to the vehicle.
-pub(crate) fn cab_children(
-    library: &Library,
-    blueprint: &[u8],
-) -> Vec<(world::Child, Vec<u8>, world::ObjectBlueprint)> {
+/// A child of a vehicle that is only seen from inside.
+pub(crate) struct CabChild {
+    /// Its matrix is to the vehicle.
+    pub child: world::Child,
+    /// The blueprint file, and what was read from it.
+    pub bytes: Vec<u8>,
+    pub part: world::ObjectBlueprint,
+    /// Whether it is a child of another child.
+    pub nested: bool,
+}
+
+/// The children of a vehicle's blueprint, to any depth, that have a model seen only from inside.
+pub(crate) fn cab_children(library: &Library, blueprint: &[u8]) -> Vec<CabChild> {
     let Ok(vehicle) = world::ObjectBlueprint::read(blueprint) else {
         return Vec::new();
     };
@@ -168,7 +175,7 @@ fn add_cab_children(
     children: Vec<world::Child>,
     to_vehicle: Mat4,
     above: &mut Vec<world::BlueprintId>,
-    found: &mut Vec<(world::Child, Vec<u8>, world::ObjectBlueprint)>,
+    found: &mut Vec<CabChild>,
 ) {
     for mut child in children {
         let id = &child.blueprint;
@@ -188,7 +195,13 @@ fn add_cab_children(
         let id = child.blueprint.clone();
         if part.internal_view && !part.is_editor_only() && part.geometry.is_some() {
             child.matrix = matrix.to_cols_array();
-            found.push((child, bytes, part));
+            let nested = !above.is_empty();
+            found.push(CabChild {
+                child,
+                bytes,
+                part,
+                nested,
+            });
         }
         above.push(id);
         add_cab_children(library, inner, matrix, above, found);
@@ -246,9 +259,14 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         let found: Vec<_> = found
             .iter()
-            .map(|(child, ..)| (&*child.name, child.matrix[12]))
+            .map(|found| (&*found.child.name, found.child.matrix[12], found.nested))
             .collect();
-        assert_eq!(found, [("desk", 1.0), ("knob", 3.0), ("lamp", 24.0)]);
+        let expected = [
+            ("desk", 1.0, false),
+            ("knob", 3.0, true),
+            ("lamp", 24.0, true),
+        ];
+        assert_eq!(found, expected);
     }
 
     use world::LightShape;
