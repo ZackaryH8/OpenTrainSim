@@ -8,6 +8,7 @@ use world::{Connection, End, Guid, NearOrigin, Network, Node, Ribbon, TrackFollo
 
 use crate::{Link, Output, Part, Place, Restrictive, Setup, Signalling, Train};
 
+mod deliver;
 mod pass;
 mod points;
 
