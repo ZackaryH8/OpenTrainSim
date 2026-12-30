@@ -63,5 +63,6 @@ Confidence: static analysis
 Name: registered in GameManagerVC64.dll. Trace: offered by Animated model; Model nodes (any rendered object) (S02 captures).
 
 ## Open questions
-- What a vehicle shows when no script calls `SetText`: whether the game writes the RV number
-  itself, and how `NumberingFormat` picks its characters.
+- A vehicle whose scripts never call `SetText` shows its RV number: the game pushes the number
+  string to `PrimaryText` (consist.md, `SetRVNumber` / `InitNodeLightsAndNumberText`). Open: what a
+  non-empty `NumberingFormat` changes about the characters.
