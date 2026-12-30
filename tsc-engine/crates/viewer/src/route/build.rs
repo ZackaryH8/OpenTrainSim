@@ -183,6 +183,7 @@ impl Train {
         others: &[Placed],
         points: PointsSaved<'_>,
         throttle: f32,
+        opening: Opening,
     ) -> Result<Self> {
         let (graph, shapes, properties, rules, track_sounds, signals, chart) =
             read_track(route, library, points)?;
@@ -216,7 +217,8 @@ impl Train {
             }
         };
         let vehicles = driven_as(train);
-        let mut drive = Drive::open_consist(library, &vehicles, train.driver, throttle)?;
+        let mut drive =
+            Drive::open_consist_at(library, &vehicles, train.driver, throttle, opening)?;
         let in_portal = |of: &&Placed| !of.consist.portal.is_empty();
         let portal_trains: Vec<_> = others.iter().filter(in_portal).collect();
         let others = builder.others(others, &graph, &mut drive);

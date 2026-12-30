@@ -23,8 +23,9 @@
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
   not checked). `../tsc-spec/specs/cab-input.md` rule 3
 - Environment (`environment.md`): no rain or snow drawing, lightning or location events. The
-  cloud layers' turn is not saved. `AmbientLevel` / `ContrastLevel` not read from the player profile. Scripts see
-  12:00 in `Initialise`. Only the Deferred Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried on a real one
+  cloud layers' turn is not saved. `AmbientLevel` / `ContrastLevel` not read from the player profile. Only the Deferred
+  Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried
+  on a real one
 - Lights (`lights.md`): matches the original's falloff, half-angles, night flag, glare, specular and `AnimTexture` (IDA-confirmed). Missing: projected textures (`ProjectedTexture`, scenery
   `ProjectedLight`), shadows, graphics option 37 (glare on or off), the lights of road vehicles and of cars not in the driven
   train's scripts' reach (they stay off until a script activates them), a cap of 256 lamps per frame (the original has none)

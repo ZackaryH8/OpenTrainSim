@@ -33,7 +33,7 @@ use crate::camera::{self, Rig};
 use crate::career::Career;
 use crate::coupler::{self, Couplers};
 use crate::dash;
-use crate::drive::{Drive, Places, Vehicle};
+use crate::drive::{Drive, Opening, Places, Vehicle};
 use crate::fleet;
 use crate::hud;
 use crate::lamps;
@@ -798,6 +798,11 @@ impl RouteView {
             &others,
             points.unwrap_or_default(),
             throttle,
+            Opening {
+                time_of_day: self.midnight_offset + self.clock,
+                season: self.surroundings.season(),
+                weather: *self.surroundings.conditions(),
+            },
         )?);
         // The route map shows what the scenario puts beside the track too.
         if let (Some(train), Some(scenario)) = (&mut self.train, &self.scenario) {

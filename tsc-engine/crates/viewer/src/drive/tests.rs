@@ -695,3 +695,27 @@ fn a_156_headlight_has_a_place_of_its_own() {
     assert_eq!(place("hl_d"), None);
     assert_eq!(place("No such child"), None);
 }
+
+/// A train's scripts see the time, season and weather from `Initialise`: the drive's scenario
+/// is made with those of the moment the train is placed, before its scripts load.
+#[test]
+fn scripts_see_time_season_and_weather_in_initialise() {
+    let opening = Opening {
+        time_of_day: 9.5 * 3600.0,
+        season: 3,
+        weather: environment::Conditions {
+            precipitation_type: 2,
+            ..Default::default()
+        },
+    };
+    let mut host = ScriptHost::new(scenario_at(opening), |_| None);
+    let src = b"function Initialise()
+        t = SysCall('ScenarioManager:GetTimeOfDay')
+        s = SysCall('ScenarioManager:GetSeason')
+        p = SysCall('WeatherController:GetCurrentPrecipitationType')
+    end";
+    let id = host.load("s.lua", src, ScriptKind::Scenario, None).unwrap();
+    assert_eq!(host.global(id, "t").to_num(), Some(34_200.0));
+    assert_eq!(host.global(id, "s").to_num(), Some(3.0));
+    assert_eq!(host.global(id, "p").to_num(), Some(2.0));
+}
