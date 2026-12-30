@@ -1,6 +1,7 @@
 //! The cab model and its parts, and text drawn on models.
 
 use super::*;
+use crate::drive::CabChild;
 use crate::popup::Popup;
 
 /// The inside of the driven vehicle's cab, if it has one.
@@ -23,38 +24,45 @@ pub(super) fn load_cab_parts(
 ) -> Vec<CabPart> {
     crate::drive::cab_children(library, bytes)
         .into_iter()
-        .filter_map(|(child, bytes, part)| {
-            let (path, _) = library.find_model(part.geometry.as_deref()?)?;
-            let (model, source) = open_model(&path, &[], renderer)
-                .inspect_err(|error| eprintln!("{}: {error}", child.name))
-                .ok()?;
-            let clock = matches!(part.clock, Some(world::Clock::Digital)).then(|| {
-                let textures = source.materials.iter().flat_map(|of| &of.textures);
-                let mut names = textures.map(|name| name.to_ascii_lowercase());
-                names.any(|name| name.contains("secondarynumber_"))
-            });
-            let mesh = PickMesh::new(&source);
-            let blank = Lettered::new(model, source);
-            let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
-            let (primary, secondary) = (
-                set("PrimaryNamedTextureSet"),
-                set("SecondaryNamedTextureSet"),
-            );
-            crate::garage::learn(renderer.uploader(), &path, &blank, [&primary, &secondary]);
-            Some(CabPart {
-                name: child.name,
-                matrix: Mat4::from_cols_array(&child.matrix),
-                path,
-                primary,
-                secondary,
-                clock,
-                texts: [None, None],
-                pose: blank.model().nodes().rest_pose(),
-                mesh,
-                model: blank.model().clone(),
-                blank,
-            })
-        })
+        .filter_map(
+            |CabChild {
+                 child,
+                 bytes,
+                 part,
+                 nested,
+             }| {
+                let (path, _) = library.find_model(part.geometry.as_deref()?)?;
+                let (model, source) = open_model(&path, &[], renderer)
+                    .inspect_err(|error| eprintln!("{}: {error}", child.name))
+                    .ok()?;
+                let clock = matches!(part.clock, Some(world::Clock::Digital)).then(|| {
+                    let textures = source.materials.iter().flat_map(|of| &of.textures);
+                    let mut names = textures.map(|name| name.to_ascii_lowercase());
+                    names.any(|name| name.contains("secondarynumber_"))
+                });
+                let mesh = (!nested).then(|| PickMesh::new(&source));
+                let blank = Lettered::new(model, source);
+                let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
+                let (primary, secondary) = (
+                    set("PrimaryNamedTextureSet"),
+                    set("SecondaryNamedTextureSet"),
+                );
+                crate::garage::learn(renderer.uploader(), &path, &blank, [&primary, &secondary]);
+                Some(CabPart {
+                    name: child.name,
+                    matrix: Mat4::from_cols_array(&child.matrix),
+                    path,
+                    primary,
+                    secondary,
+                    clock,
+                    texts: [None, None],
+                    pose: blank.model().nodes().rest_pose(),
+                    mesh,
+                    model: blank.model().clone(),
+                    blank,
+                })
+            },
+        )
         .collect()
 }
 
