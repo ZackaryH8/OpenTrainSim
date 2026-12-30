@@ -21,7 +21,7 @@ impl Source {
     }
 
     /// The height of the ground between the points of the terrain around a place.
-    fn ground_at(&self, x: f64, z: f64) -> Option<f64> {
+    pub(in crate::route) fn ground_at(&self, x: f64, z: f64) -> Option<f64> {
         let spacing = f64::from(Terrain::SPACING);
         let [west, south] = [x, z].map(|metres| (metres / spacing).floor() * spacing);
         let [east, north] = [x - west, z - south].map(|metres| (metres / spacing).clamp(0.0, 1.0));

@@ -18,6 +18,8 @@ struct Frame {
     lamp_count: u32,
     // Metres across a pixel, one metre ahead.
     pixel: f32,
+    // From the camera to what the copies that never move are relative to.
+    still_origin: vec3f,
     lamps: array<Lamp, 256>,
 }
 

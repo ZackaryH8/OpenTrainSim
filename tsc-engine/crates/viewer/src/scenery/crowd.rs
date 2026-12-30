@@ -88,6 +88,21 @@ impl Crowd {
         crowd
     }
 
+    /// Puts the copies of models that nothing ever moves on the GPU for good, so that not every
+    /// frame has to.
+    pub fn keep_stills(&mut self, uploader: &Uploader) {
+        // Whatever finds a copy by its number, or changes the model.
+        let known = self.known.values().flatten().map(|(at, ..)| *at);
+        let levers = self.levers.values().flatten().map(|(at, ..)| *at);
+        let clocks = self.clocks.iter().map(|(at, _)| *at);
+        let texted = self.texted.keys().copied();
+        let changing: HashSet<usize> = known.chain(levers).chain(clocks).chain(texted).collect();
+        let moving = &self.moving;
+        self.stills = Stills::new(uploader, &mut self.models, |at| {
+            moving[at].is_empty() && !changing.contains(&at)
+        });
+    }
+
     /// Puts the lever `object` this far through its animation, 0 to 1.
     pub fn throw(&mut self, object: Guid, ratio: f32) {
         for (at, placement, animation) in self.levers.get(&object).into_iter().flatten() {

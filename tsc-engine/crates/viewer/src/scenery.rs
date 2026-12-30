@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use crate::placed_sound::Cycle;
 use assets::{Animation, Library, Model, Outline};
 use glam::{Mat3, Mat4, Vec3};
-use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Uploader};
+use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Stills, Uploader};
 use signalling::{Look, PlacedSound};
 use world::{
     BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, Planting,
@@ -256,6 +256,10 @@ impl Loader {
         &self.library
     }
 
+    pub fn uploader(&self) -> &Uploader {
+        &self.uploader
+    }
+
     pub fn new(library: Arc<Library>, uploader: Uploader) -> Self {
         Self {
             library,
@@ -308,6 +312,25 @@ impl Loader {
             },
             id: Guid::default(),
         }
+    }
+
+    /// A card of the flora texture `name`, the one with `ending` for the season if there is one.
+    /// `model` builds it around the name of that texture.
+    pub fn flora_card(
+        &self,
+        name: &str,
+        ending: &str,
+        model: impl Fn(&str) -> assets::Model,
+    ) -> Option<Arc<GpuModel>> {
+        let seasonal = format!("{name}{ending}");
+        let found = |name: &str| self.library.find_texture("", name).is_some();
+        let name = if found(&seasonal) { &seasonal } else { name };
+        if !found(name) {
+            return None;
+        }
+        let model = model(name);
+        let texture = |name: &str| self.texture("", name);
+        Some(Arc::new(GpuModel::new(&self.uploader, &model, texture)))
     }
 
     /// Drops what lacks something the GPU had no room for, so that it is loaded anew.
@@ -380,6 +403,8 @@ pub struct Crowd {
     dressed: HashMap<usize, HashMap<usize, NodePose>>,
     /// The models that scripts write text on, by their index in `models`: each is one object's own.
     texted: HashMap<usize, TextModel>,
+    /// The copies that nothing ever moves, of `models`.
+    pub stills: Option<Stills>,
 }
 
 /// A model of one object that scripts write text on.

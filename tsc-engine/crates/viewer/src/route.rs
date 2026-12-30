@@ -82,6 +82,7 @@ mod source;
 mod stock;
 mod task_list;
 mod traffic;
+mod tufts;
 use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
@@ -205,6 +206,7 @@ pub struct RouteView {
     levers: HashMap<Tile, Vec<Lever>>,
     /// All of `scenery_tiles`, except those that `backstage` is still sorting in.
     crowd: Crowd,
+    tufts: tufts::Tufts,
     backstage: Backstage,
     /// The tiles have changed since a crowd was last ordered.
     crowd_is_old: bool,
@@ -593,6 +595,8 @@ struct Source {
     mixes: Cache<GroundMix>,
     /// What the scenario has placed besides the route's own scenery.
     added: Mutex<HashMap<Tile, Vec<Entity>>>,
+    /// What grows on the ground of the loaded tiles.
+    growth: Mutex<HashMap<Tile, Arc<tufts::Growth>>>,
 }
 
 /// What stands beside the track, by tile, and what each speed sign among it shows.
@@ -639,6 +643,7 @@ impl RouteView {
             terrain: Mutex::default(),
             mixes: Mutex::default(),
             added: Mutex::default(),
+            growth: Mutex::default(),
         });
         let workers = {
             let source = source.clone();
@@ -660,6 +665,7 @@ impl RouteView {
             blades: HashMap::new(),
             levers: HashMap::new(),
             crowd: Crowd::default(),
+            tufts: tufts::Tufts::default(),
             backstage: Backstage::new(),
             crowd_is_old: false,
             clock: 0.0,
@@ -1290,6 +1296,11 @@ impl RouteView {
         for (model, _) in &self.crowd.models {
             renderer.prepare(model);
         }
+        let season = self.surroundings.season();
+        self.tufts.update(&self.source, camera.position, season);
+        for model in self.tufts.models() {
+            renderer.prepare(model);
+        }
         self.surroundings.prepare_sky(&self.library, renderer);
         renderer.set_environment(self.surroundings.environment());
         renderer.set_detail(detail_at(self.distance));
@@ -1399,6 +1410,7 @@ impl RouteView {
                 poses,
             });
         }
+        batches.extend(self.tufts.batches());
         batches.extend(self.blades.values().flatten().map(|blade| Batch {
             model: &blade.model,
             placements: std::slice::from_ref(&blade.placed),
@@ -1424,6 +1436,7 @@ impl RouteView {
         }
         let scene = Scene {
             batches: &batches,
+            stills: self.crowd.stills.as_ref(),
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,
             flares: &flares,

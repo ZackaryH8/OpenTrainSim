@@ -29,6 +29,7 @@ mod flares;
 mod frame;
 mod pipelines;
 mod post;
+mod still;
 mod uploader;
 pub use environment::{Environment, Light};
 use flares::Flares;
@@ -37,6 +38,7 @@ pub(crate) use pipelines::layout;
 use pipelines::*;
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
+pub use still::Stills;
 pub use uploader::Uploader;
 
 /// Features the device must be created with. The game's textures are block-compressed, and decals
@@ -64,6 +66,7 @@ struct FrameUniform {
     lamp_count: u32,
     pixel: f32,
     _padding: [u32; 2],
+    still_origin: [f32; 4],
     lamps: [GpuLamp; MAX_LAMPS],
 }
 
@@ -81,6 +84,8 @@ pub struct Batch<'a> {
 #[derive(Clone, Copy, Default)]
 pub struct Scene<'a> {
     pub batches: &'a [Batch<'a>],
+    /// The copies in the first batches that never move, by the number of the batch.
+    pub stills: Option<&'a Stills>,
     pub ground: Option<(&'a Ground, &'a [&'a GroundTile])>,
     /// Lights that shine from one place. The nearest few light the frame.
     pub lamps: &'a [Lamp],
@@ -102,11 +107,29 @@ pub(crate) struct Target<'a> {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Instance {
-    /// From its node to the space around the camera.
-    matrix: Mat4,
-    /// 1 if any lamp reaches it, otherwise 0.
-    lamplit: u32,
-    _padding: [u32; 3],
+    /// From its node to the space around the camera: the axes and the origin.
+    matrix: [[f32; 3]; 4],
+    /// `LAMPLIT` and `STILL` of `model.wgsl`.
+    flags: u32,
+}
+
+impl Instance {
+    fn new(matrix: &Mat4, lamplit: bool) -> Self {
+        Self::flagged(matrix, lamplit.into())
+    }
+
+    /// `matrix` is to the space around [`Stills::origin`].
+    fn still(matrix: &Mat4) -> Self {
+        const STILL: u32 = 2;
+        Self::flagged(matrix, STILL)
+    }
+
+    fn flagged(matrix: &Mat4, flags: u32) -> Self {
+        Self {
+            matrix: matrix.to_cols_array_2d().map(|[x, y, z, _]| [x, y, z]),
+            flags,
+        }
+    }
 }
 
 /// One draw call.
@@ -114,6 +137,19 @@ struct Call<'a> {
     model: &'a GpuModel,
     draw: &'a GpuDraw,
     instances: std::ops::Range<u32>,
+    /// The instances are among [`Stills::copies`], not the frame's.
+    still: bool,
+}
+
+impl<'a> Call<'a> {
+    fn still(model: &'a GpuModel, draw: &'a GpuDraw, instances: std::ops::Range<u32>) -> Self {
+        Self {
+            model,
+            draw,
+            instances,
+            still: true,
+        }
+    }
 }
 
 pub struct Renderer {
@@ -406,6 +442,9 @@ impl Renderer {
             lamp_count,
             pixel: seen.pixel(drawn),
             _padding: [0; 2],
+            still_origin: scene.stills.map_or([0.0; 4], |stills| {
+                pad((stills.origin - camera.position).as_vec3().to_array())
+            }),
             lamps,
         };
         let [r, g, b] = surroundings.background.map(f64::from);
@@ -421,6 +460,7 @@ impl Renderer {
         } = plan(
             &seen,
             scene.batches,
+            scene.stills,
             self.environment.night,
             &lamps[..lamp_count as usize],
         );
@@ -428,7 +468,7 @@ impl Renderer {
             |call: &Call| call.instances.len() * call.draw.range.index_count as usize / 3;
         self.counts = FrameCounts {
             calls: calls.len(),
-            copies: instances.len(),
+            copies: calls.iter().map(|call| call.instances.len()).sum(),
             triangles: calls.iter().map(triangles).sum(),
         };
         if size_of_val(lamp_list.as_slice()) as u64 > self.lamp_list.size() {
@@ -508,7 +548,7 @@ impl Renderer {
             pass.set_stencil_reference(UNLIT_MARK);
             // The ground costs the most for each pixel, so what hides it comes first. Decals lie
             // on it and come after.
-            self.draw_calls(&mut pass, &calls[..solid], time);
+            self.draw_calls(&mut pass, &calls[..solid], scene.stills, time);
             if let Some((ground, tiles)) = scene.ground {
                 ground.draw(self, &mut pass, &seen, tiles.iter().copied());
             }
@@ -516,7 +556,7 @@ impl Renderer {
             if let Some((meshes, sky)) = sky {
                 self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
-            self.draw_calls(&mut pass, &calls[solid..], time);
+            self.draw_calls(&mut pass, &calls[solid..], None, time);
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
         }
@@ -532,17 +572,24 @@ impl Renderer {
         self.queue().submit([encoder.finish()]);
     }
 
-    fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {
-        pass.set_vertex_buffer(INSTANCE_SLOT as u32, self.instances.slice(..));
+    fn draw_calls(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        calls: &[Call],
+        stills: Option<&Stills>,
+        time: f64,
+    ) {
         let pipelines = self.uploader.pipelines.made();
         // What is set already is left, as every change is checked and tracked anew.
         let mut pipeline_set: Option<(PipelineKey, &wgpu::RenderPipeline)> = None;
         let mut group_set: Option<&wgpu::BindGroup> = None;
         let mut mesh_set: Option<(&Mesh, PipelineKey)> = None;
+        let mut still_set = None;
         for Call {
             model,
             draw,
             instances,
+            still,
         } in calls
         {
             let same = pipeline_set.filter(|(key, _)| *key == draw.key);
@@ -567,6 +614,12 @@ impl Renderer {
             if !mesh_set.is_some_and(|(set, key)| std::ptr::eq(set, mesh) && key == draw.key) {
                 mesh.set(pass, &draw.key, &self.uploader.nothing);
                 mesh_set = Some((mesh, draw.key));
+            }
+            if still_set != Some(*still) {
+                let copies = stills.filter(|_| *still);
+                let copies = copies.map_or(&self.instances, |stills| &stills.copies);
+                pass.set_vertex_buffer(INSTANCE_SLOT as u32, copies.slice(..));
+                still_set = Some(*still);
             }
             let range = draw.range;
             let indices = range.first_index..range.first_index + range.index_count;

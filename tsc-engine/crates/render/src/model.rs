@@ -722,6 +722,40 @@ impl GpuModel {
             })
     }
 
+    /// What [`shows`](Self::shows) says for many copies as the model has them, if it is the same
+    /// for all. `depths` gives the least and the most depth that a point of the model has among
+    /// them.
+    pub(crate) fn shows_between(
+        &self,
+        draw: &GpuDraw,
+        view: &View,
+        night: bool,
+        depths: impl Fn(Vec3) -> [f32; 2],
+    ) -> Option<bool> {
+        if !self.nodes.is_visible(draw.node, None, night) {
+            return Some(false);
+        }
+        let detail = self.detail(view);
+        let mut all = true;
+        for range in &draw.lod {
+            let [least, most] = depths(range.point).map(|depth| depth * detail);
+            if least > range.nearer_than || most <= range.further_than {
+                return Some(false);
+            }
+            all &= most <= range.nearer_than && least > range.further_than;
+        }
+        all.then_some(true)
+    }
+
+    /// As [`reach`](Self::reach), with all that shaders move.
+    pub(crate) fn full_reach(&self) -> f32 {
+        let draws = self.draws.iter().map(|draw| {
+            let (centre, radius) = draw.sphere(&self.nodes.node_matrix(draw.node, None));
+            centre.length() + radius
+        });
+        draws.fold(self.reach(), f32::max)
+    }
+
     fn detail(&self, view: &View) -> f32 {
         if self.scaled { view.detail } else { 1.0 }
     }
@@ -736,13 +770,7 @@ impl GpuDraw {
     /// The centre and radius of a sphere around it. `matrix` is from its node to the space around
     /// the camera.
     pub(crate) fn sphere(&self, matrix: &Mat4) -> (Vec3, f32) {
-        let axes = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.truncate());
-        // The longest axis if they are at right angles, and never too little if they are not.
-        let stretch = axes
-            .map(|axis| axes.iter().map(|other| axis.dot(*other).abs()).sum())
-            .into_iter()
-            .fold(0.0, f32::max);
-        let radius = self.radius * stretch.sqrt() + self.spread;
+        let radius = self.radius * stretch(&Mat3::from_mat4(*matrix)) + self.spread;
         (matrix.transform_point3(self.centre), radius)
     }
 
@@ -750,6 +778,17 @@ impl GpuDraw {
         let limits = self.lod.iter().map(|range| range.nearer_than);
         limits.fold(f32::INFINITY, f32::min)
     }
+}
+
+/// How much longer `axes` make anything at most.
+pub(crate) fn stretch(axes: &Mat3) -> f32 {
+    let axes = [axes.x_axis, axes.y_axis, axes.z_axis];
+    // The longest axis if they are at right angles, and never too little if they are not.
+    let most = axes
+        .map(|axis| axes.iter().map(|other| axis.dot(*other).abs()).sum())
+        .into_iter()
+        .fold(0.0, f32::max);
+    most.sqrt()
 }
 
 /// The distance beyond which none of the draws shows.

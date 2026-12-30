@@ -35,6 +35,7 @@ impl Source {
         let cells = GroundCells::new(&self.style, &heights, |[east, north]| {
             mixes[east + 2 * north].as_deref()
         });
+        self.keep_growth([x, z], &cells);
         let size = Terrain::SIZE as i32;
         let points = (0..=size)
             .flat_map(|north| (0..=size).map(move |east| (east, north)))
@@ -498,6 +499,7 @@ impl Source {
     pub(super) fn forget(&self, keep: impl Fn(Tile) -> bool) {
         lock(&self.terrain).retain(|&tile, _| keep(tile));
         lock(&self.mixes).retain(|&tile, _| keep(tile));
+        lock(&self.growth).retain(|&tile, _| keep(tile));
         self.loader.forget_unused();
     }
 }

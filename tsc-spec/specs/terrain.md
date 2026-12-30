@@ -92,6 +92,12 @@ The route's `DistantPatches` folder (separate distant meshes, "Distant Terrain" 
 - The `FadeTex`, `TexTransform0` (level texture, `2^(7−l) / 4096` per metre) and `TexTransform1` (the window) are set per
   level by `SetTextureTransform`.
 
+## Flora
+A palette texture has `FloraIndex` and `FloraDensity` (0 where nothing grows), and the terrain
+blueprint names a picture, `ProceduralFloraTextureID`. In the one seen (Muenster-Bremen) it is a 4 by 4
+atlas of grasses, ferns and crops, and `FloraIndex` counts its pictures from 0, row by row: 12 is
+grain, 13 maize, 14 rape, as the textures' names say. How the game places them is UNKNOWN (Q127).
+
 ## Open questions
 - Which diagonal splits a cell into triangles.
 - The baked `tile_XX_YY` pictures of the distant atlas: their file type (`.TgPcDx` through the texture library, as the batch file suggests), the meaning of `XX_YY`, and the `DistantPatches` meshes. No installed route has either.
