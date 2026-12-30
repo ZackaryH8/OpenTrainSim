@@ -5,6 +5,20 @@ use super::*;
 /// A model with where each copy stands and how its nodes are posed.
 type Copies<'a> = (Arc<GpuModel>, Vec<Placement>, Vec<Option<&'a NodePose>>);
 
+/// From a child of a vehicle to the vehicle. `matrix` counts from the node called `parent_node` of
+/// the vehicle's model, where that is now, or from the vehicle itself if there is none.
+pub(super) fn to_vehicle(
+    matrix: Mat4,
+    parent_node: Option<&str>,
+    vehicle: Option<(&render::Nodes, Option<&NodePose>)>,
+) -> Mat4 {
+    let on_node = parent_node.zip(vehicle).and_then(|(name, (nodes, pose))| {
+        let node = nodes.find_node(name)?;
+        Some(nodes.node_matrix(Some(node), pose) * matrix)
+    });
+    on_node.unwrap_or(matrix)
+}
+
 /// Models with where each copy stands and how its nodes are posed.
 #[derive(Default)]
 pub struct Drawn<'a> {

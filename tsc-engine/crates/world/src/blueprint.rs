@@ -176,6 +176,9 @@ pub struct Child {
     /// From the child to its parent. Row vectors with the translation last, which is the same
     /// memory order as column vectors stored by column.
     pub matrix: [f32; 16],
+    /// The node of the parent's model that it stands on, and `matrix` counts from, if there is one
+    /// with this name (`ParentNodeName`).
+    pub parent_node: Option<String>,
 }
 
 impl ObjectBlueprint {
@@ -237,6 +240,10 @@ impl ObjectBlueprint {
                             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
                             0.0, 1.0,
                         ]),
+                        parent_node: child
+                            .find_text("ParentNodeName")
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned),
                     })
                 })
                 .collect();
@@ -528,6 +535,7 @@ mod tests {
                     name: path.to_owned(),
                     blueprint: id(path),
                     matrix: [0.0; 16],
+                    parent_node: None,
                 })
                 .into(),
             ..ObjectBlueprint::default()
@@ -553,7 +561,7 @@ mod tests {
                 <_object><cSceneryRenderBlueprint><GeometryID>P\Q\[00]Post</GeometryID>
                 </cSceneryRenderBlueprint></_object>
                 <_container><cEntityContainerBlueprint><Children>
-                    <c>{}{}</c><c>{}</c>
+                    <c>{}{}<ParentNodeName>seat</ParentNodeName></c><c>{}</c>
                 </Children></cEntityContainerBlueprint></_container>
             </cSignalBlueprint></Blueprint></cBlueprintLoader>"#,
             id("lamp.xml"),
@@ -566,6 +574,7 @@ mod tests {
         assert_eq!(blueprint.children.len(), 1);
         assert_eq!(blueprint.children[0].blueprint.path, "lamp.xml");
         assert_eq!(blueprint.children[0].matrix[13], 13.0);
+        assert_eq!(blueprint.children[0].parent_node.as_deref(), Some("seat"));
         assert!(!blueprint.is_editor_only());
     }
 

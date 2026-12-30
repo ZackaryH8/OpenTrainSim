@@ -12,8 +12,11 @@ use crate::tree::{
     values,
 };
 
+mod skin;
 #[cfg(test)]
 mod tests;
+
+use skin::Skins;
 
 /// A model, with its scene graph flattened into a list of draws.
 ///
@@ -182,7 +185,7 @@ fn from_root(root: &Element, key: Option<&[u8]>) -> Result<Model, Error> {
     }
     let ids = Ids::new(root);
 
-    let transforms = read_transforms(root)?;
+    let mut transforms = read_transforms(root)?;
 
     let data = ids
         .object(root, "VertexData")
@@ -220,6 +223,7 @@ fn from_root(root: &Element, key: Option<&[u8]>) -> Result<Model, Error> {
     let mut walker = Walker {
         ids: &ids,
         materials: &material_of_id,
+        skins: Skins::new(&transforms),
         transform_count: transforms.len(),
         vertex_buffers: &vertex_buffers,
         source_indices: &source_indices,
@@ -231,7 +235,13 @@ fn from_root(root: &Element, key: Option<&[u8]>) -> Result<Model, Error> {
             walker.node(node, &Scope::default())?;
         }
     }
-    let Walker { indices, draws, .. } = walker;
+    let Walker {
+        indices,
+        draws,
+        skins,
+        ..
+    } = walker;
+    transforms.extend(skins.into_added());
 
     let extent = |name| {
         field(root, name)
@@ -399,7 +409,8 @@ fn declared_layout(vertex_type: &Element) -> Result<Vec<(Part, usize)>, Error> {
                 }
                 ("D3DDECLUSAGE_TANGENT", 0, _) => Part::Tangent,
                 ("D3DDECLUSAGE_COLOR", 0, 4) => Part::Colour,
-                // Blend weights and indices: skinned models are drawn in their rest pose.
+                // Blend weights and indices: a skinned mesh is drawn in its rest pose, where all
+                // its bones agree (see `skin`).
                 _ => Part::Skip,
             };
             Ok((part, size))
@@ -554,7 +565,8 @@ fn read_frames(material: &Element) -> Option<TextureFrames> {
 #[derive(Clone, Default)]
 struct Scope {
     material: Option<(usize, Option<usize>)>,
-    skinned: bool,
+    /// Set below a node that lists bones: what takes the mesh to the model at rest.
+    skin: Option<Option<usize>>,
     lod: Vec<LodRange>,
     sort: Option<SortPoint>,
 }
@@ -563,6 +575,7 @@ struct Walker<'a> {
     ids: &'a Ids<'a>,
     /// Material index and vertex buffer for each material id.
     materials: &'a HashMap<u32, (usize, Option<usize>)>,
+    skins: Skins,
     transform_count: usize,
     vertex_buffers: &'a [VertexBuffer],
     source_indices: &'a [u16],
@@ -595,7 +608,10 @@ impl<'a> Walker<'a> {
                     transform: self.transform(node, "TransformID")?,
                 });
             }
-            "cHcSGNodeBlendTransforms" => scope.skinned = true,
+            "cHcSGNodeBlendTransforms" => {
+                let bones = list(node, "TransformID").into_iter().flat_map(values);
+                scope.skin = Some(self.skins.at_rest(bones.filter_map(integer)));
+            }
             "cHcGeometryNode" | "cHcGeometryNodeSameState" => self.geometry(node, &scope)?,
             // Bounding spheres only cull. Unknown nodes may still have visible children.
             _ => {}
@@ -644,10 +660,9 @@ impl<'a> Walker<'a> {
         let (material, buffer) = scope
             .material
             .ok_or(Error::Inconsistent("geometry has no material"))?;
-        let transform = if scope.skinned {
-            None
-        } else {
-            self.transform(node, "PrimaryTransformID")?
+        let transform = match scope.skin {
+            Some(at_rest) => at_rest,
+            None => self.transform(node, "PrimaryTransformID")?,
         };
         for set in list(node, "PrimitiveSetByDesc")
             .into_iter()

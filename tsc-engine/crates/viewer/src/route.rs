@@ -371,7 +371,9 @@ struct CabPart {
 #[derive(Clone)]
 struct TextModel {
     name: String,
+    /// From the child to the vehicle, or to `parent_node` if the vehicle's model has it.
     matrix: Mat4,
+    parent_node: Option<String>,
     digits: HashMap<String, String>,
     text: Option<String>,
     /// Where its file is.

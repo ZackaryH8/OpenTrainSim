@@ -97,6 +97,7 @@ pub(super) fn text_geometry(
             Some(TextModel {
                 name: child.name,
                 matrix: Mat4::from_cols_array(&child.matrix),
+                parent_node: child.parent_node,
                 path,
                 digits,
                 text: None,

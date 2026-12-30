@@ -33,7 +33,8 @@ matrix of its own, written by `cEntityContainer::UpdateChildMatrices` (0x1806f63
 (`StaticChildrenMatrix`) first, then the matrix in the parent's blueprint, then the parent's own place.
 A child whose blueprint entry has a `ParentNodeName` that the parent's model has takes that node's matrix in place of the
 parent's (`cAnimObjectRender::vf7` 0x1808ede60 finds the node, `vf6` 0x1808edbe0 reads its matrix). No installed signal
-has one; 12 vehicle children do, 11 of them `Sparks` on `panto_3`, and no script asks for their place.
+has one; 12 vehicle children do, 11 of them `Sparks` on `panto_3`, and no script asks for their place. (Another install has more:
+the drivers of the Pegnitztalbahn BR612, on `driver_point`.)
 
 A container makes its children in blueprint order (`cEntityContainer::vf8` 0x1806f2d00). It makes none whose blueprint is
 not found, nor one of a blueprint the container is itself in. `StaticChildrenMatrix` is numbered by the children made, not
