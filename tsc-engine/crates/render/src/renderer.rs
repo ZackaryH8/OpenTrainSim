@@ -117,10 +117,7 @@ struct Call<'a> {
 pub struct Renderer {
     uploader: Uploader,
     format: wgpu::TextureFormat,
-    shader: wgpu::ShaderModule,
-    pipeline_layout: wgpu::PipelineLayout,
     frame_layout: wgpu::BindGroupLayout,
-    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     /// What shiny surfaces reflect.
@@ -200,6 +197,13 @@ impl Renderer {
             anisotropy_clamp: 8,
             ..Default::default()
         });
+        let pipelines = ModelPipelines::new(
+            device.clone(),
+            pipeline_layout,
+            shader,
+            format,
+            antialiasing.samples,
+        );
         let post = Post::new(&device, format);
         let lamp_list = lamp_list_buffer(&device, 4096);
         let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
@@ -224,12 +228,9 @@ impl Renderer {
             sky_pipelines,
             sky_meshes: None,
             instances: instance_buffer(&device, 1024),
-            uploader: Uploader::new(device, queue, material_layout),
+            uploader: Uploader::new(device, queue, material_layout, pipelines),
             format,
-            shader,
-            pipeline_layout,
             frame_layout,
-            pipelines: HashMap::new(),
             frame_uniform,
             frame_bind_group,
             reflection: stand_in,
@@ -277,10 +278,7 @@ impl Renderer {
         self.targets = None;
         // Pipelines only fit pictures with the samples they were made for.
         if samples_differ {
-            let keys: Vec<_> = self.pipelines.drain().map(|(key, _)| key).collect();
-            for key in keys {
-                self.prepare_pipeline(key);
-            }
+            self.uploader.pipelines.set_samples(antialiasing.samples);
             self.flares = Flares::new(
                 &self.uploader.device,
                 self.format,
@@ -357,10 +355,11 @@ impl Renderer {
         &self.uploader
     }
 
-    /// Has to be called once for a model before it is drawn.
+    /// Has to be called once for a model before it is drawn. Costs nothing if the model was made
+    /// since the antialiasing last changed.
     pub fn prepare(&mut self, model: &GpuModel) {
         for draw in &model.draws {
-            self.prepare_pipeline(draw.key);
+            self.uploader.pipelines.prepare(draw.key);
         }
     }
 
@@ -527,6 +526,7 @@ impl Renderer {
 
     fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {
         pass.set_vertex_buffer(INSTANCE_SLOT as u32, self.instances.slice(..));
+        let pipelines = self.uploader.pipelines.made();
         for Call {
             model,
             draw,
@@ -534,7 +534,7 @@ impl Renderer {
         } in calls
         {
             let (Some(pipeline), Some(material)) = (
-                self.pipelines.get(&draw.key),
+                pipelines.get(&(self.samples(), draw.key)),
                 &model.materials[draw.material],
             ) else {
                 continue;

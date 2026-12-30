@@ -554,6 +554,9 @@ impl GpuModel {
             .iter()
             .map(|(number, passes)| (*number, passes.iter().map(|(key, _)| *key).collect()))
             .collect();
+        for &key in keys.iter().flat_map(|(_, keys)| keys) {
+            uploader.pipelines.prepare(key);
+        }
         let mesh = Mesh::new(uploader, model, &keys);
         let (mesh, ranges) = mesh.unwrap_or_else(|| (Mesh::empty(uploader), Vec::new()));
         let draws: Vec<_> = seen

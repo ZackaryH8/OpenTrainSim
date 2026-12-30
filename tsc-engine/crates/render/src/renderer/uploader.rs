@@ -9,6 +9,7 @@ use std::task::{Context, Poll, Waker};
 
 use assets::NamedShaders;
 
+use super::pipelines::ModelPipelines;
 use crate::model::{MATERIAL_BYTES, NOTHING};
 use crate::stages::MAX_TEXTURES;
 use crate::texture::{self, GpuTexture};
@@ -19,6 +20,7 @@ pub struct Uploader {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     pub(super) material_layout: wgpu::BindGroupLayout,
+    pub(crate) pipelines: Arc<ModelPipelines>,
     pub(crate) grey: GpuTexture,
     pub(crate) white: GpuTexture,
     pub(crate) flat_normal: GpuTexture,
@@ -69,6 +71,7 @@ impl Uploader {
         device: wgpu::Device,
         queue: wgpu::Queue,
         material_layout: wgpu::BindGroupLayout,
+        pipelines: ModelPipelines,
     ) -> Self {
         let zeros = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -93,6 +96,7 @@ impl Uploader {
             nothing: zeros("nothing", NOTHING.len() as u64, either),
             plain: zeros("material", MATERIAL_BYTES, wgpu::BufferUsages::UNIFORM),
             material_layout,
+            pipelines: Arc::new(pipelines),
             named_shaders: Arc::default(),
             room,
             files: Arc::default(),

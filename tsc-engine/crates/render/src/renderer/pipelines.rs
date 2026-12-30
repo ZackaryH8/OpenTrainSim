@@ -1,5 +1,8 @@
 //! Building the render pipelines for models and ground, and the states they share.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard};
+
 use super::*;
 
 impl Renderer {
@@ -54,27 +57,77 @@ impl Renderer {
                 cache: None,
             })
     }
+}
 
-    /// Makes the pipeline for `key` if there is none yet.
-    pub(super) fn prepare_pipeline(&mut self, key: PipelineKey) {
-        if !self.pipelines.contains_key(&key) {
-            let pipeline = self.create_model_pipeline(key);
-            self.pipelines.insert(key, pipeline);
+/// The pipelines of models by their samples for each pixel and keys. What loads a model makes
+/// those it needs, on its own thread: the driver may take many frames over one.
+pub(crate) struct ModelPipelines {
+    device: wgpu::Device,
+    layout: wgpu::PipelineLayout,
+    shader: wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    samples: AtomicU32,
+    made: RwLock<Made>,
+}
+
+type Made = HashMap<(u32, PipelineKey), wgpu::RenderPipeline>;
+
+impl ModelPipelines {
+    pub fn new(
+        device: wgpu::Device,
+        layout: wgpu::PipelineLayout,
+        shader: wgpu::ShaderModule,
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> Self {
+        Self {
+            device,
+            layout,
+            shader,
+            format,
+            samples: AtomicU32::new(samples),
+            made: RwLock::default(),
         }
     }
 
-    pub(super) fn create_model_pipeline(&self, key: PipelineKey) -> wgpu::RenderPipeline {
+    /// Those there are now, by samples and key.
+    pub fn made(&self) -> RwLockReadGuard<'_, Made> {
+        self.made.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes the pipeline for `key` if there is none yet.
+    pub fn prepare(&self, key: PipelineKey) {
+        let samples = self.samples.load(Ordering::Relaxed);
+        if self.made().contains_key(&(samples, key)) {
+            return;
+        }
+        // Not locked meanwhile, so that drawing goes on.
+        let pipeline = self.create(key, samples);
+        let mut made = self.made.write().unwrap_or_else(PoisonError::into_inner);
+        made.entry((samples, key)).or_insert(pipeline);
+    }
+
+    /// Makes all of them anew for pictures with this many samples for each pixel.
+    pub fn set_samples(&self, samples: u32) {
+        self.samples.store(samples, Ordering::Relaxed);
+        let old = std::mem::take(&mut *self.made.write().unwrap_or_else(PoisonError::into_inner));
+        for (_, key) in old.into_keys() {
+            self.prepare(key);
+        }
+    }
+
+    fn create(&self, key: PipelineKey, samples: u32) -> wgpu::RenderPipeline {
         let added = matches!(key.blend, AlphaBlend::Add | AlphaBlend::Subtract);
         // Which samples of a pixel a cut-out surface fills goes by its alpha.
-        let soft = key.cut_out && key.blend == AlphaBlend::None && self.samples() > 1;
+        let soft = key.cut_out && key.blend == AlphaBlend::None && samples > 1;
         let instance_attributes = wgpu::vertex_attr_array![
             6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Uint32x2
         ];
         let (corners, [tangent, second_uv, more_uv]) = layouts(&key);
-        self.device()
+        self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(&format!("{key:?}")),
-                layout: Some(&self.pipeline_layout),
+                layout: Some(&self.layout),
                 vertex: wgpu::VertexState {
                     module: &self.shader,
                     entry_point: Some(match key.shape {
@@ -105,7 +158,7 @@ impl Renderer {
                 depth_stencil: Some(depth_state(key.depth_write, key.mark)),
                 multisample: wgpu::MultisampleState {
                     alpha_to_coverage_enabled: soft,
-                    ..multisample_state(self.samples())
+                    ..multisample_state(samples)
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &self.shader,
