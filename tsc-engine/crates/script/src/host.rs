@@ -194,11 +194,15 @@ impl ScriptHost {
             in_list: false,
         });
         let sid = ScriptId(id);
-        let top = self.scripts[id].lua.borrow_mut().call(func, vec![]);
+        let (top, trace) = {
+            let mut lua = self.scripts[id].lua.borrow_mut();
+            let top = lua.call(func, vec![]);
+            (top, lua.take_traceback())
+        };
         if let Err(e) = top {
             let message = format!("Error creating instance of script {name}");
             let mut log = self.log.borrow_mut();
-            log.push(format!("{name}: {}", e.text()));
+            log.push(with_traceback(format!("{name}: {}", e.text()), &trace));
             log.push(message.clone());
             drop(log);
             // The slot stays so that the ids keep their numbers; it has no functions left.
@@ -289,20 +293,22 @@ impl ScriptHost {
         args: Vec<Value>,
     ) -> (Handled, Vec<Value>) {
         let s = &self.scripts[id.0];
-        let r = {
+        let (r, trace) = {
             let mut lua = s.lua.borrow_mut();
             let f = lua.get_global(func);
             if !matches!(f, Value::Func(_) | Value::Native(_)) {
                 return (Handled::NotDefined, vec![]);
             }
-            lua.call(f, args)
+            let r = lua.call(f, args);
+            (r, lua.take_traceback())
         };
         let (h, vals) = match r {
             Ok(v) => (Handled::Ok, v),
             Err(e) => {
-                self.log
-                    .borrow_mut()
-                    .push(format!("{}: {func}: {}", s.name, e.text()));
+                self.log.borrow_mut().push(with_traceback(
+                    format!("{}: {func}: {}", s.name, e.text()),
+                    &trace,
+                ));
                 (Handled::Failed, vec![])
             }
         };
@@ -644,4 +650,13 @@ fn sys_call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
         Some(r) => r,
         None => Ok(vec![]),
     }
+}
+
+/// The log entry for an error, with its traceback on the following lines.
+fn with_traceback(entry: String, trace: &[String]) -> String {
+    trace.iter().fold(entry, |mut acc, line| {
+        acc.push('\n');
+        acc.push_str(line);
+        acc
+    })
 }

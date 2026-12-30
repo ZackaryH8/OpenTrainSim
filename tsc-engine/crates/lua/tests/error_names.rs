@@ -42,6 +42,47 @@ fn names_of_locals_globals_fields_and_methods() {
     );
 }
 
+#[test]
+fn names_in_arithmetic_and_concatenation() {
+    error_is(
+        "return x + 1",
+        "attempt to perform arithmetic on global `x' (a nil value)",
+    );
+    error_is(
+        "local a return 2 * a",
+        "attempt to perform arithmetic on local `a' (a nil value)",
+    );
+    error_is(
+        "local t = {} return 1 - t.n",
+        "attempt to perform arithmetic on field `n' (a nil value)",
+    );
+    error_is(
+        "return -undefined_var",
+        "attempt to perform arithmetic on global `undefined_var' (a nil value)",
+    );
+    error_is(
+        "return 'a' .. undefined_var",
+        "attempt to concatenate global `undefined_var' (a nil value)",
+    );
+    error_is(
+        "return g .. 'x'",
+        "attempt to concatenate global `g' (a nil value)",
+    );
+    error_is(
+        "local s = 'a' return s .. nilglobal .. 'c'",
+        "attempt to concatenate global `nilglobal' (a nil value)",
+    );
+    // a value that is not still in its operand register has no name
+    error_is(
+        "return (function() end)() + 1",
+        "attempt to perform arithmetic on a nil value",
+    );
+    error_is(
+        "return 'a' .. (function() end)()",
+        "attempt to concatenate a nil value",
+    );
+}
+
 /// A constant of a hand-built function.
 enum K {
     Num(f64),

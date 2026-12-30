@@ -13,6 +13,35 @@ impl Lua {
         Ok(())
     }
 
+    /// The value of slot `idx` on the stack of thread `owner` (None: the main thread). The
+    /// thread is the running one, one that resumed it, or a suspended coroutine.
+    pub(super) fn upval_get(&self, owner: &Option<Rc<Coroutine>>, idx: usize) -> Value {
+        if same_thread(owner, &self.current) {
+            return self.ex.stack[idx].clone();
+        }
+        if let Some((_, ex)) = self.parents.iter().find(|(t, _)| same_thread(t, owner)) {
+            return ex.stack[idx].clone();
+        }
+        let co = owner.as_ref().expect("open upvalue of an unknown thread");
+        let st = co.st.borrow();
+        st.exec.stack[idx].clone()
+    }
+
+    /// Set slot `idx` on the stack of thread `owner`, as `upval_get` finds it.
+    pub(super) fn upval_set(&mut self, owner: &Option<Rc<Coroutine>>, idx: usize, v: Value) {
+        if same_thread(owner, &self.current) {
+            self.ex.stack[idx] = v;
+            return;
+        }
+        if let Some((_, ex)) = self.parents.iter_mut().find(|(t, _)| same_thread(t, owner)) {
+            ex.stack[idx] = v;
+            return;
+        }
+        let co = owner.as_ref().expect("open upvalue of an unknown thread");
+        let mut st = co.st.borrow_mut();
+        st.exec.stack[idx] = v;
+    }
+
     pub(super) fn frame_top(&self) -> usize {
         self.ex
             .frames
@@ -26,13 +55,14 @@ impl Lua {
         let mut pos = open.len();
         while pos > 0 {
             match &*open[pos - 1].borrow() {
-                Upval::Open(i) if *i == idx => return open[pos - 1].clone(),
-                Upval::Open(i) if *i < idx => break,
+                Upval::Open { idx: i, .. } if *i == idx => return open[pos - 1].clone(),
+                Upval::Open { idx: i, .. } if *i < idx => break,
                 _ => {}
             }
             pos -= 1;
         }
-        let u = Rc::new(RefCell::new(Upval::Open(idx)));
+        let owner = self.current.clone();
+        let u = Rc::new(RefCell::new(Upval::Open { owner, idx }));
         self.ex.open.insert(pos, u.clone());
         u
     }
@@ -40,7 +70,7 @@ impl Lua {
     pub(super) fn close_upvals(&mut self, level: usize) {
         while let Some(u) = self.ex.open.last() {
             let idx = match &*u.borrow() {
-                Upval::Open(i) => *i,
+                Upval::Open { idx, .. } => *idx,
                 Upval::Closed(_) => usize::MAX,
             };
             if idx != usize::MAX && idx < level {
@@ -129,6 +159,9 @@ impl Lua {
         if self.c_depth >= MAX_C_DEPTH {
             return Err(self.rt_error("C stack overflow"));
         }
+        if self.c_depth == 0 {
+            self.trace = None;
+        }
         let mut f = f;
         for _ in 0..8 {
             match &f {
@@ -137,7 +170,11 @@ impl Lua {
                     self.c_depth += 1;
                     let r = (n.f)(self, args);
                     self.c_depth -= 1;
-                    return r;
+                    // A yield through a C call is an error, as in Lua 5.0.
+                    return match r {
+                        Err(Throw::Yield(_)) => Err(Throw::msg(YIELD_ACROSS_C)),
+                        r => r,
+                    };
                 }
                 Value::Func(cl) => {
                     let cl = cl.clone();
@@ -155,12 +192,13 @@ impl Lua {
                     return match r {
                         Ok(()) => Ok(self.ex.stack[top..self.ex.ret_top].to_vec()),
                         Err(e) => {
+                            if matches!(e, Throw::Error(_)) {
+                                self.record_trace(depth);
+                            }
                             self.ex.frames.truncate(depth);
                             self.close_upvals(top);
                             Err(match e {
-                                Throw::Yield(_) => {
-                                    Throw::msg("attempt to yield across a call boundary")
-                                }
+                                Throw::Yield(_) => Throw::msg(YIELD_ACROSS_C),
                                 e => e,
                             })
                         }
