@@ -166,6 +166,12 @@ impl Dispatcher {
         }
     }
 
+    /// Where the ways of the trains have yet to turn round, in no order.
+    pub fn turns(&self) -> Vec<Leg> {
+        let trains = self.trains.values();
+        trains.flat_map(Train::turns_ahead).collect()
+    }
+
     /// Whether the front of a train goes first.
     pub fn front_leads(&self, number: usize) -> bool {
         self.trains

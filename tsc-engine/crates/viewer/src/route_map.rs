@@ -71,6 +71,8 @@ pub struct Live<'a> {
     /// In a free roam scenario all points can be switched here, else only those worked by hand.
     pub free_roam: bool,
     pub timetable: Option<&'a Timetable>,
+    /// Where the ways of the trains turn round, ahead of them.
+    pub turns: Vec<[f64; 2]>,
 }
 
 impl Live<'_> {

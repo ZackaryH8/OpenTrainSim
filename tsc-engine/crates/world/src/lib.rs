@@ -101,7 +101,7 @@ pub use vehicle::{
     FuelUse, HeadOutCamera, Joint, PowerUnit, Sway, Traction, VehicleBlueprint, VehicleCard,
     Viewpoint, matching_connection, read_curve, read_numbering_list,
 };
-pub use way::{Leg, LineUse, Router, Stop, Traffic, points_along};
+pub use way::{Leg, LineUse, Router, Stop, Traffic, points_along, turns};
 pub use weather::{
     CLEAR, EventChain, Fog, LoopMode, OVERCAST, PRECIPITATION_HAIL, PRECIPITATION_RAIN,
     PRECIPITATION_SLEET, PRECIPITATION_SNOW, RAIN, STORM, SilverLiningTransition, SilverLiningType,
