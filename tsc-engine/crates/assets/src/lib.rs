@@ -30,7 +30,7 @@ pub use cube_map::{CubeMap, read_cube_map};
 pub use dds::read_dds;
 pub use error::Error;
 pub use files::{find_file, list_folder, read_file};
-pub use library::Library;
+pub use library::{Library, Pack};
 pub use model::{
     AlphaBlend, Draw, Influence, LodRange, Material, Model, SortPoint, TextureFrames, Transform,
     UV_SETS, Vertex, VertexBuffer, read_model, read_model_with_key,

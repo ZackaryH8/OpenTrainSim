@@ -19,6 +19,10 @@ impl RouteView {
         weather: Option<&str>,
     ) -> Result<()> {
         let scenario = world::Scenario::open(folder)?;
+        let library = self.source.loader.library();
+        for pack in &scenario.properties.products {
+            library.use_pack(&pack.provider, &pack.product);
+        }
         for tile in self.source.add_scenery(&scenario) {
             // Read again with what the scenario has there.
             self.scenery_tiles.remove(&tile);
