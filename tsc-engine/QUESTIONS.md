@@ -19,6 +19,7 @@ move the row to QUESTIONS-answered.md. New IDs continue from the highest.
 
 
 - Q93 (open): the track profile's other icons (kinds 0, 4, 5, 6 of `trackprofile_icons.tga`), the type-8 section brackets, and the exact thickness of a marker's stretch are not drawn or are guessed. Original: `kWin::cTrackProfile` 0x180F07F70.
+| Q126 | bin-route.md "Road junctions": some are also in a neighbouring tile's road file. Which one does the game show? | The one in the file of the tile it stands on; a copy elsewhere is left out. | Look at such a junction in the game, e.g. tile (-56,14) of route `47b6f7ad`. |
 | Q122 | ai-traffic.md "Out of a portal": does the line speed, or anything else, hold a train back while it is still in its portal? | No: it is out when its own acceleration has taken it its length. | No installed scenario starts a train in a portal: make one in the editor and time it. |
 | Q123 | consist.md 23c: how does an AI train come up to the player's train it is to pick up? The dispatcher lets it onto that track, and nothing found slows it for the stock. | It goes on to its marker; a touch on the way is coupled, bumped or a collision by rules 15 to 22. | A scenario with an AI `AddToBack` on the player's train, watched in the game. |
 | Q124 | consist.md "Suspension": does the body move in the game as our roll solver has it: how fast it tips, any bounce at the stops, and which way it rests on level straight track? | From the game's joint values; upright until something pushes it. | Capture body and bogie poses per step (`SetPoseFromPhysics`) and compare. |

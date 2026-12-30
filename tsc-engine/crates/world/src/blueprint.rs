@@ -579,6 +579,23 @@ mod tests {
     }
 
     #[test]
+    fn a_road_junction_has_a_model_beside_its_section() {
+        let xml = r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+            <cFixedNetworkBlueprint>
+                <Render><cSectionRenderBlueprint><CrossSectionID></CrossSectionID>
+                </cSectionRenderBlueprint></Render>
+                <_object><cAnimObjectRenderBlueprint><GeometryID>P\Q\[00]T</GeometryID>
+                </cAnimObjectRenderBlueprint></_object>
+            </cFixedNetworkBlueprint></Blueprint></cBlueprintLoader>"#;
+        let object = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(object.geometry.as_deref(), Some(r"P\Q\[00]T"));
+        assert!(!object.is_editor_only());
+        // Nothing is swept along its arms.
+        let section = SectionBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(section.cross_section, None);
+    }
+
+    #[test]
     fn sections_name_their_outline() {
         let read = |render: &str| {
             let xml = format!(

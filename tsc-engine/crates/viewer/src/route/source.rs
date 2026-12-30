@@ -75,12 +75,14 @@ impl Source {
         let trackside = self.trackside.get_or_init(|| self.read_trackside());
         let texts = &trackside.texts;
         let trackside = trackside.tiles.get(&tile).into_iter().flatten();
+        let (track, blades, road_junctions) = self.track(tile);
         let mut objects = Vec::new();
         let mut sounds = Vec::new();
         let mut lights = Vec::new();
         // Not locked any longer than this, so that other threads can load their tiles.
         let added = lock(&self.added).get(&tile).cloned().unwrap_or_default();
-        for entity in placed.iter().chain(global).chain(&added).chain(trackside) {
+        let own = placed.iter().chain(global).chain(&added);
+        for entity in own.chain(trackside).chain(&road_junctions) {
             let object = self.loader.object(entity);
             objects.extend(match (object, texts.get(&entity.id)) {
                 (Some(object), Some((primary, secondary))) => {
@@ -91,7 +93,6 @@ impl Source {
             sounds.extend(self.loader.sounds(entity));
             lights.extend(self.lamps.placed(entity));
         }
-        let (track, blades) = self.track(tile);
         let (graph, junctions) = self.junctions();
         let levers = objects
             .iter()
@@ -146,8 +147,9 @@ impl Source {
         (graph, found)
     }
 
-    /// The track, roads and lofts whose curves are in the tile.
-    pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>) {
+    /// The track, roads and lofts whose curves are in the tile, and the models of the road
+    /// junctions in it.
+    pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>, Vec<Entity>) {
         let (graph, junctions) = self.junctions();
         let (ribbons, ..) = self.ribbons();
         let curves = self.route.track_curves(tile);
@@ -179,7 +181,18 @@ impl Source {
                 ..Piece::new(ribbon, &ribbon.curves)
             })
         });
-        track::tile_objects(&self.loader, tile, junctions, graph, track.chain(others))
+        let (objects, blades) =
+            track::tile_objects(&self.loader, tile, junctions, graph, track.chain(others));
+        let road_junctions = roads.0.junctions.into_iter().flat_map(|j| j.entities);
+        let road_junctions = without_neighbours_copies(tile, road_junctions, |there| {
+            let network = self.route.roads(there).unwrap_or_default();
+            network
+                .junctions
+                .into_iter()
+                .flat_map(|j| j.entities)
+                .collect()
+        });
+        (objects, blades, road_junctions)
     }
 
     /// Where the track of the whole route runs into itself. A junction can cross tiles.
@@ -510,6 +523,30 @@ fn not_among<'a>(placed: &[Entity], global: &'a [Entity]) -> impl Iterator<Item 
     })
 }
 
+/// The road junctions in a tile's file, without those that stand on another tile whose own file
+/// (`of`) has them: a few are copied into a neighbour's, not always up to date. An id alone does
+/// not tell, as different junctions of one tile can share it.
+///
+/// ASSUMPTION(Q126): the game shows the one in the file of the tile it stands on.
+fn without_neighbours_copies(
+    tile: Tile,
+    found: impl Iterator<Item = Entity>,
+    of: impl Fn(Tile) -> Vec<Entity>,
+) -> Vec<Entity> {
+    let is_copy = |entity: &Entity| {
+        let Some(here) = entity.placement.map(|p| p.position) else {
+            return false;
+        };
+        let [x, z] = here.metres();
+        here.tile != tile
+            && of(here.tile).iter().any(|other| {
+                let there = other.placement.map(|p| p.position.metres());
+                other.id == entity.id && there.is_some_and(|[a, b]| (a - x).hypot(b - z) < 0.1)
+            })
+    };
+    found.filter(|entity| !is_copy(entity)).collect()
+}
+
 /// The objects by the tile they stand on, without those that stand nowhere.
 fn by_tile(entities: impl IntoIterator<Item = Entity>) -> HashMap<Tile, Vec<Entity>> {
     let mut tiles = HashMap::<_, Vec<_>>::new();
@@ -631,6 +668,27 @@ mod tests {
             child_matrices: Vec::new(),
             saved_light: None,
         }
+    }
+
+    #[test]
+    fn a_neighbours_copy_of_a_road_junction_is_left_out() {
+        let (here, there) = ([1, 1], [1, 2]);
+        // The same id twice in one tile at different places is two junctions.
+        let mut second = object(1, Some(here));
+        if let Some(placement) = &mut second.placement {
+            placement.position.offset = [100.0, 2.0];
+        }
+        let found = [
+            object(1, Some(here)),
+            second,
+            object(2, Some(there)),
+            object(3, Some(there)),
+        ];
+        let owned = |_| vec![object(2, Some(there))];
+        let kept = without_neighbours_copies(here, found.into_iter(), owned);
+        let ids: Vec<_> = kept.iter().map(|one| one.id.0[0]).collect();
+        // The third stands elsewhere, but no other file has it.
+        assert_eq!(ids, [1, 1, 3]);
     }
 
     #[test]
