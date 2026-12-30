@@ -70,6 +70,14 @@ fn a_mapper_is_found_by_the_name_inside_it() {
     std::fs::create_dir_all(&mappers).unwrap();
     std::fs::write(mappers.join("other.bin"), mapper_xml("Other", &[])).unwrap();
     std::fs::write(mappers.join("unit.bin"), mapper_xml("Unit_Keys", &[])).unwrap();
+    // A mapper in another folder, under another file name.
+    let simulation = pack.join("Simulation");
+    std::fs::create_dir_all(&simulation).unwrap();
+    std::fs::write(
+        simulation.join("Unit keys.bin"),
+        mapper_xml("Loose_Keys", &[]),
+    )
+    .unwrap();
     let library = Library::new(&root);
     let blueprint = pack.join("Liveries/Blue/unit_cab.bin");
     let find = |name: &str| {
@@ -77,11 +85,13 @@ fn a_mapper_is_found_by_the_name_inside_it() {
         find_mapper(&library, &blueprint, &names).map(|mapper| mapper.name)
     };
     let found = (find("Unit_Keys"), find("other"), find("Missing"));
+    let loose = find("Loose_Keys");
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(found.0.as_deref(), Some("Unit_Keys"));
     // By its file's name, whatever the case.
     assert_eq!(found.1.as_deref(), Some("Other"));
     assert_eq!(found.2, None);
+    assert_eq!(loose.as_deref(), Some("Loose_Keys"));
 }
 
 /// A button that springs back does so with the entry for the modifiers held.
