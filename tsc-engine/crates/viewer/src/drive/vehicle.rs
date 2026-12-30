@@ -48,11 +48,16 @@ pub(super) fn vehicle_number(
         .collect();
 
     // Match the game's rand() % candidate_count tie-break (MSVC CRT LCG).
-    *seed = seed.wrapping_mul(214013).wrapping_add(2531011);
-    let random = (*seed >> 16) & 0x7fff;
+    let random = next_random(seed);
     let selected = candidates[random as usize % candidates.len()];
     counts[selected] = counts[selected].saturating_add(1);
     Some(numbers[selected].clone())
+}
+
+/// The next of the game's random numbers, 0 to 0x7fff (`rand` of the MSVC runtime).
+pub(super) fn next_random(seed: &mut u32) -> u32 {
+    *seed = seed.wrapping_mul(214_013).wrapping_add(2_531_011);
+    (*seed >> 16) & 0x7fff
 }
 
 /// The mapper file for the driver's difficulty level, Expert unless the vehicle has no Expert

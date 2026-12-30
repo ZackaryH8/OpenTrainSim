@@ -126,7 +126,7 @@ impl Opener {
                 object.rv_number = number;
             }
             if let Some(children) = &opened.children {
-                children.give(&mut object);
+                children.give(&mut object, &mut self.seed);
             }
             object.state.is_engine = opened.car.engine.is_some();
             object.state.is_dead = vehicle.disabled;

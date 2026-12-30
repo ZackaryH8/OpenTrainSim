@@ -19,7 +19,7 @@ use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
 use crate::model::{
     GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, Mesh, NodePose, PipelineKey, Placement, Shape,
-    Stage, layouts,
+    Stage, layouts, pose_bones,
 };
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
@@ -106,7 +106,9 @@ struct Instance {
     matrix: Mat4,
     /// 1 if any lamp reaches it, otherwise 0.
     lamplit: u32,
-    _padding: [u32; 3],
+    /// Where its bones begin in the list, if it is skinned.
+    first_bone: u32,
+    _padding: [u32; 2],
 }
 
 /// One draw call.
@@ -125,6 +127,7 @@ pub struct Renderer {
     /// What shiny surfaces reflect.
     reflection: wgpu::TextureView,
     lamp_list: wgpu::Buffer,
+    bones: wgpu::Buffer,
     sampler: wgpu::Sampler,
     flares: Flares,
     sky_pipelines: SkyPipelines,
@@ -177,7 +180,7 @@ impl Renderer {
             has_dynamic_offset: false,
             min_binding_size: None,
         };
-        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list]);
+        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list, list]);
         let material_layout = layout(&device, "material", &[uniform, image, image, image, image]);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -209,6 +212,7 @@ impl Renderer {
         );
         let post = Post::new(&device, format);
         let lamp_list = lamp_list_buffer(&device, 4096);
+        let bones = bone_buffer(&device, 256);
         let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
         let frame_bind_group = frame_bind_group(
             &device,
@@ -217,6 +221,7 @@ impl Renderer {
             &sampler,
             &stand_in,
             &lamp_list,
+            &bones,
         );
         let flares = Flares::new(
             &device,
@@ -238,6 +243,7 @@ impl Renderer {
             frame_bind_group,
             reflection: stand_in,
             lamp_list,
+            bones,
             sampler,
             environment: Environment::default(),
             antialiasing,
@@ -259,6 +265,7 @@ impl Renderer {
         self.targets = None;
         self.instances = instance_buffer(self.device(), 1024);
         self.lamp_list = lamp_list_buffer(self.device(), 4096);
+        self.bones = bone_buffer(self.device(), 256);
         self.bind_frame();
     }
 
@@ -341,6 +348,7 @@ impl Renderer {
             &self.sampler,
             &self.reflection,
             &self.lamp_list,
+            &self.bones,
         );
     }
 
@@ -417,6 +425,7 @@ impl Renderer {
             calls,
             solid,
             instances,
+            bones,
             lamp_list,
         } = plan(
             &seen,
@@ -437,6 +446,12 @@ impl Renderer {
         }
         self.queue()
             .write_buffer(&self.lamp_list, 0, bytemuck::cast_slice(&lamp_list));
+        if size_of_val(bones.as_slice()) as u64 > self.bones.size() {
+            self.bones = bone_buffer(self.device(), bones.len().next_power_of_two());
+            self.bind_frame();
+        }
+        self.queue()
+            .write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
         let needed = size_of_val(instances.as_slice()) as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(self.device(), instances.len().next_power_of_two());

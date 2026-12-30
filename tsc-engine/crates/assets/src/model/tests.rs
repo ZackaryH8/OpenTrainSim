@@ -511,3 +511,43 @@ fn a_skinned_mesh_in_metres_needs_no_transform() {
         );
     }
 }
+
+#[test]
+fn a_skinned_vertex_keeps_its_bones_and_weights() {
+    let part = |usage: &str, kind: &str| {
+        let kind = format!("D3DDECLTYPE_{kind}");
+        let usage = format!("D3DDECLUSAGE_{usage}");
+        element("part", vec![text("Usage", &usage), text("Type", &kind)])
+    };
+    let layout = |parts| {
+        let node = element_with_id(
+            "cHcVertexTypeDeclarationDx",
+            VERTEX_TYPE,
+            vec![element("Element", parts)],
+        );
+        let Node::Element(layout) = node else {
+            unreachable!()
+        };
+        layout
+    };
+    let Node::Element(buffer) = element("buffer", vec![number("NumVertices", 1)]) else {
+        unreachable!()
+    };
+    let weighted = vec![
+        part("POSITION", "FLOAT3"),
+        part("BLENDWEIGHT", "FLOAT4"),
+        part("BLENDINDICES", "FLOAT4"),
+    ];
+    let values = [1.0, 2.0, 3.0, 0.75, 0.25, 0.0, 0.0, 21.0, 4.0, 0.0, 0.0_f32];
+    let data: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let read = read_vertices(&buffer, &layout(weighted), &data).unwrap();
+    let expected = Influence {
+        bones: [21, 4, 0, 0],
+        weights: [0.75, 0.25, 0.0, 0.0],
+    };
+    assert_eq!(read.skin, [expected]);
+
+    let plain = layout(vec![part("POSITION", "FLOAT3")]);
+    let read = read_vertices(&buffer, &plain, &data[..12]).unwrap();
+    assert!(read.skin.is_empty());
+}

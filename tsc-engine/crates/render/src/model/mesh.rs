@@ -20,16 +20,26 @@ struct Corner {
     uv: [f32; 2],
 }
 
+/// Which bones move a vertex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+struct Hold {
+    weights: [u16; 4],
+    bones: [u8; 4],
+}
+
 /// The buffers after [`Corner`]'s, in the order of their slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Extra {
     Tangent,
     SecondUv,
     MoreUv,
+    /// How much each bone moves it, and which.
+    Skin,
 }
 
 impl Extra {
-    const ALL: [Self; 3] = [Self::Tangent, Self::SecondUv, Self::MoreUv];
+    const ALL: [Self; 4] = [Self::Tangent, Self::SecondUv, Self::MoreUv, Self::Skin];
 
     /// Whether what the pipeline draws depends on it.
     fn is_used_by(self, key: &PipelineKey) -> bool {
@@ -37,9 +47,10 @@ impl Extra {
             Self::Tangent => key.look == Look::Bumped || key.shape == Shape::Wire,
             Self::SecondUv => {
                 matches!(key.look, Look::Bumped | Look::LightMapped | Look::Stages)
-                    || !matches!(key.shape, Shape::Mesh | Shape::Plant)
+                    || !matches!(key.shape, Shape::Mesh | Shape::Skinned | Shape::Plant)
             }
             Self::MoreUv => key.look == Look::Stages,
+            Self::Skin => key.shape == Shape::Skinned,
         }
     }
 
@@ -47,6 +58,7 @@ impl Extra {
         match self {
             Self::Tangent | Self::SecondUv => 8,
             Self::MoreUv => 16,
+            Self::Skin => size_of::<Hold>() as u64,
         }
     }
 }
@@ -64,6 +76,8 @@ const TANGENT_ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![
 const SECOND_UV_ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![3 => Float32x2];
 const MORE_UV_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![11 => Float32x2, 12 => Float32x2];
+const SKIN_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+    wgpu::vertex_attr_array![13 => Unorm16x4, 14 => Uint8x4];
 
 /// The layout of a model's vertex buffers for a pipeline: the first, and those after the
 /// instances'. An extra it does not use stays at the one value of [`NOTHING`].
@@ -71,7 +85,7 @@ pub(crate) fn layouts(
     key: &PipelineKey,
 ) -> (
     wgpu::VertexBufferLayout<'static>,
-    [wgpu::VertexBufferLayout<'static>; 3],
+    [wgpu::VertexBufferLayout<'static>; 4],
 ) {
     let layout = |array_stride, attributes| wgpu::VertexBufferLayout {
         array_stride,
@@ -83,6 +97,7 @@ pub(crate) fn layouts(
             Extra::Tangent => &TANGENT_ATTRIBUTES,
             Extra::SecondUv => &SECOND_UV_ATTRIBUTES,
             Extra::MoreUv => &MORE_UV_ATTRIBUTES,
+            Extra::Skin => &SKIN_ATTRIBUTES,
         };
         layout(
             if extra.is_used_by(key) {
@@ -114,6 +129,7 @@ struct Packed {
     tangents: Vec<[i16; 4]>,
     second_uvs: Vec<[f32; 2]>,
     more_uvs: Vec<[[f32; 2]; 2]>,
+    holds: Vec<Hold>,
     indices: Vec<u32>,
     /// For each of the draws asked for.
     ranges: Vec<Range>,
@@ -127,7 +143,7 @@ impl Packed {
             let mut keys = draws.iter().flat_map(|(_, keys)| keys);
             keys.any(|key| extra.is_used_by(key))
         };
-        let [tangents, second, more] = Extra::ALL.map(uses);
+        let [tangents, second, more, skin] = Extra::ALL.map(uses);
         // Only their direction counts, but they have to fit; all alike, so that what lies between
         // two of them stays the same.
         let scale_of = |pick: fn(&assets::Vertex) -> [f32; 3]| {
@@ -163,6 +179,18 @@ impl Packed {
                     let found = vertices.iter().map(|v| [v.uv[2], v.uv[3]]);
                     packed.more_uvs.extend(found);
                 }
+                if skin {
+                    // Every buffer has its share, so that the places stay the same in all.
+                    let held = &model.vertex_buffers[draw.vertex_buffer].skin;
+                    packed.holds.extend((0..vertices.len()).map(|at| {
+                        let influence = held.get(at).copied().unwrap_or_default();
+                        let most = f32::from(u16::MAX);
+                        Hold {
+                            weights: influence.weights.map(|part| (part * most).round() as u16),
+                            bones: influence.bones,
+                        }
+                    }));
+                }
                 start
             });
             // Two draws can be of the same triangles.
@@ -195,7 +223,7 @@ fn small(direction: [f32; 3], scale: f32) -> [i16; 4] {
 pub(crate) struct Mesh {
     corners: wgpu::Buffer,
     /// In the order of [`Extra::ALL`]: [`NOTHING`] where no draw needs it.
-    extras: [wgpu::Buffer; 3],
+    extras: [wgpu::Buffer; 4],
     indices: wgpu::Buffer,
     index_format: wgpu::IndexFormat,
 }
@@ -216,6 +244,7 @@ impl Mesh {
             vertex(bytemuck::cast_slice(&packed.tangents))?,
             vertex(bytemuck::cast_slice(&packed.second_uvs))?,
             vertex(bytemuck::cast_slice(&packed.more_uvs))?,
+            vertex(bytemuck::cast_slice(&packed.holds))?,
         ];
         let index = |contents| uploader.buffer("indices", contents, wgpu::BufferUsages::INDEX);
         let short: Result<Vec<u16>, _> = packed.indices.iter().map(|&i| u16::try_from(i)).collect();
@@ -295,10 +324,17 @@ mod tests {
                     colour: [255; 4],
                 })
                 .collect(),
+            skin: (0..count)
+                .map(|n| assets::Influence {
+                    bones: [n as u8, 0, 0, 0],
+                    weights: [0.75, 0.25, 0.0, 0.0],
+                })
+                .collect(),
         };
         let draw = |vertex_buffer, first_index| assets::Draw {
             material: 0,
             transform: None,
+            bones: Vec::new(),
             vertex_buffer,
             base_vertex: 1,
             first_index,
@@ -346,6 +382,19 @@ mod tests {
         assert_eq!(sizes(Look::Stages, Shape::Mesh), [0, 4, 4]);
         assert_eq!(sizes(Look::Unlit, Shape::FacingCamera), [0, 4, 0]);
         assert_eq!(sizes(Look::Wire, Shape::Wire), [4, 4, 0]);
+    }
+
+    #[test]
+    fn a_skinned_draw_has_the_bones_of_each_corner() {
+        let packed = Packed::new(&model(), &[(1, vec![key(Look::Lit, Shape::Skinned)])]);
+        assert_eq!(packed.holds.len(), packed.corners.len());
+        let expected = Hold {
+            weights: [49151, 16384, 0, 0],
+            bones: [2, 0, 0, 0],
+        };
+        assert_eq!(packed.holds[2], expected);
+        let plain = Packed::new(&model(), &[(1, vec![key(Look::Lit, Shape::Mesh)])]);
+        assert!(plain.holds.is_empty());
     }
 
     #[test]

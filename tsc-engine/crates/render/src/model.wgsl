@@ -33,6 +33,9 @@ struct Material {
 @group(1) @binding(3) var third_map: texture_2d<f32>;
 @group(1) @binding(4) var fourth_map: texture_2d<f32>;
 
+// From the meshes that are skinned to the space around the camera, for each of their bones.
+@group(0) @binding(4) var<storage, read> bones: array<mat4x4f>;
+
 struct VertexIn {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
@@ -98,6 +101,26 @@ const UP = vec3f(0.0, 1.0, 0.0);
 @vertex
 fn vertex_mesh(in: VertexIn) -> VertexOut {
     return place(in, own_position(in), in.normal);
+}
+
+// As the original's `SkinDiffuse.fx`: each bone moves the corner by its share.
+@vertex
+fn vertex_skinned(
+    in: VertexIn,
+    @location(13) weights: vec4f,
+    @location(14) held_by: vec4u,
+    @location(15) first_bone: u32,
+) -> VertexOut {
+    let matrix = bones[first_bone + held_by.x] * weights.x
+        + bones[first_bone + held_by.y] * weights.y
+        + bones[first_bone + held_by.z] * weights.z
+        + bones[first_bone + held_by.w] * weights.w;
+    var moved = in;
+    moved.axis_x = matrix[0];
+    moved.axis_y = matrix[1];
+    moved.axis_z = matrix[2];
+    moved.origin = matrix[3];
+    return place(moved, own_position(moved), in.normal);
 }
 
 @vertex

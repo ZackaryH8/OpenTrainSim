@@ -139,9 +139,10 @@ impl ModelPipelines {
         // Which samples of a pixel a cut-out surface fills goes by its alpha.
         let soft = key.cut_out && key.blend == AlphaBlend::None && samples > 1;
         let instance_attributes = wgpu::vertex_attr_array![
-            6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Uint32
+            6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Uint32,
+            15 => Uint32
         ];
-        let (corners, [tangent, second_uv, more_uv]) = layouts(&key);
+        let (corners, [tangent, second_uv, more_uv, skin]) = layouts(&key);
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(&format!("{key:?}")),
@@ -150,6 +151,7 @@ impl ModelPipelines {
                     module: &self.shader,
                     entry_point: Some(match key.shape {
                         Shape::Mesh => "vertex_mesh",
+                        Shape::Skinned => "vertex_skinned",
                         Shape::Plant => "vertex_plant",
                         Shape::FacingCamera => "vertex_facing_camera",
                         Shape::AroundAxis => "vertex_around_axis",
@@ -166,6 +168,7 @@ impl ModelPipelines {
                         Some(tangent),
                         Some(second_uv),
                         Some(more_uv),
+                        Some(skin),
                     ],
                 },
                 primitive: wgpu::PrimitiveState {

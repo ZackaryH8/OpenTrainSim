@@ -708,6 +708,7 @@ impl Mesh {
             materials: Vec::new(),
             transforms: Vec::new(),
             vertex_buffers: vec![assets::VertexBuffer {
+                skin: Vec::new(),
                 vertices: Vec::new(),
             }],
             indices: Vec::new(),
@@ -742,6 +743,7 @@ impl Mesh {
             model.draws.push(assets::Draw {
                 material: model.materials.len(),
                 transform: None,
+                bones: Vec::new(),
                 vertex_buffer: 0,
                 base_vertex: base,
                 first_index: model.indices.len() as u32,
