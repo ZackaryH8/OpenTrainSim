@@ -35,6 +35,8 @@ pub struct Surroundings {
     /// How the wind has turned the cloud layers.
     drift: CloudDrift,
     falling: precipitation::Falling,
+    /// The game's "Deferred Mode": lit by the sun or moon alone, and by lamps.
+    deferred: bool,
     /// The sky model and pictures the renderer was last given.
     given: Option<String>,
 }
@@ -82,6 +84,7 @@ impl Surroundings {
             levels: Levels::default(),
             drift: CloudDrift::default(),
             falling: Default::default(),
+            deferred: true,
             given: None,
         };
         new.load(library, None, None, time);
@@ -187,9 +190,12 @@ impl Surroundings {
         self.falling.prepare(library, renderer, texture);
     }
 
-    /// Saves how far the weather has got, or puts it back.
+    /// Saves how far the weather and the clouds have got, or puts it back.
     pub fn keep(&mut self, archive: &mut Archive) {
         archive.section("weather", |archive| self.weather.keep(archive));
+        if !archive.section("clouds", |archive| self.drift.keep(archive)) {
+            self.drift = CloudDrift::default();
+        }
         self.update(self.time);
     }
 
@@ -204,6 +210,11 @@ impl Surroundings {
             ambient: ambient as f32,
             contrast: contrast as f32,
         };
+    }
+
+    /// The game's "Deferred Mode" (`environment.md` rules 7 and 8).
+    pub fn set_deferred(&mut self, deferred: bool) {
+        self.deferred = deferred;
     }
 
     pub fn season(&self) -> i32 {
@@ -253,8 +264,9 @@ impl Surroundings {
         // Only fog that ends within a kilometre reaches into the sky.
         let near = ((1000.0 - fog.end) / 1000.0).clamp(0.0, 1.0);
         let in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
-        // The distant haze takes its colour from the sky; only thick fog shows the weather's.
-        if !self.conditions.silver_lining {
+        // In deferred mode the distant haze takes its colour from the sky; only thick fog shows
+        // the weather's.
+        if self.deferred && !self.conditions.silver_lining {
             let sky = sky_fog(&self.sky, self.time).colour;
             fog.colour = haze(sky, dome.upper_sky, fog.colour, in_sky);
         }
@@ -264,6 +276,12 @@ impl Surroundings {
                 colour: lit.main.colour,
             },
             ambient: lit.ambient,
+            fill: (!self.deferred).then(|| {
+                lit.fill.map(|light| Light {
+                    towards: Vec3::from(light.towards),
+                    colour: light.colour,
+                })
+            }),
             // ASSUMPTION(Q120): below the dome's rim, the horizon's colour.
             background: std::array::from_fn(|i| {
                 dome.lower_sky[i] + (fog.colour[i] - dome.lower_sky[i]) * in_sky

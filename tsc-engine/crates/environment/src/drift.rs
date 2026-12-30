@@ -3,6 +3,7 @@
 use std::f32::consts::TAU;
 
 use glam::Mat3;
+use saves::Archive;
 
 /// Radians a layer turns for each metre of wind.
 const RATE: f32 = 0.003;
@@ -37,6 +38,32 @@ impl CloudDrift {
         let y = self.high.y_axis.reject_from_normalized(x).normalize();
         self.high = Mat3::from_cols(x, y, x.cross(y));
         self.storm = (self.storm + gone).rem_euclid(TAU);
+    }
+
+    /// Saves how far the layers have turned, or puts it back. A save without it, or with
+    /// something that is no turn, starts them unturned.
+    pub fn keep(&mut self, archive: &mut Archive) {
+        let mut high = if archive.is_reading() {
+            [f32::NAN; 9]
+        } else {
+            self.high.to_cols_array()
+        };
+        for (index, value) in high.iter_mut().enumerate() {
+            archive.value(&format!("high{index}"), value);
+        }
+        let mut storm = if archive.is_reading() {
+            f32::NAN
+        } else {
+            self.storm
+        };
+        archive.value("storm", &mut storm);
+        if archive.is_reading() {
+            let high = Mat3::from_cols_array(&high);
+            let turns = (high.transpose() * high).abs_diff_eq(Mat3::IDENTITY, 1e-3)
+                && high.determinant() > 0.0;
+            self.high = if turns { high } else { Mat3::IDENTITY };
+            self.storm = if storm.is_finite() { storm } else { 0.0 };
+        }
     }
 
     /// The turn of the wispy and thick layers, applied to their meshes before anything else.
@@ -80,5 +107,28 @@ mod tests {
         let mut drift = CloudDrift::default();
         drift.advance(10.0, 1.0, 0.0);
         assert_eq!(drift, CloudDrift::default());
+    }
+
+    #[test]
+    fn the_turn_is_saved() {
+        let mut from = CloudDrift::default();
+        from.advance(100.0, 1.0, 5.0);
+        from.advance(30.0, 2.5, 8.0);
+        let mut to = CloudDrift::default();
+        let (saved, again) = saves::transfer(&mut from, &mut to, CloudDrift::keep);
+        assert_eq!(saved, again);
+        assert_eq!(from, to);
+    }
+
+    #[test]
+    fn a_save_without_a_turn_leaves_the_layers_unturned() {
+        let empty = Archive::writer().into_text();
+        let nonsense = format!("{empty}high0=7\nstorm=NaN\n");
+        for text in [empty, nonsense] {
+            let mut drift = CloudDrift::default();
+            drift.advance(100.0, 1.0, 5.0);
+            drift.keep(&mut Archive::read(&text).unwrap());
+            assert_eq!(drift, CloudDrift::default(), "{text}");
+        }
     }
 }

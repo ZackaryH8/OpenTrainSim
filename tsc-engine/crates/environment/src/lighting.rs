@@ -1,7 +1,7 @@
-//! The sun, the moon and the colours of the lights (rules 1–7).
+//! The sun, the moon and the colours of the lights (rules 1–8).
 //!
-//! The game lights as it does in its deferred mode, with one light. Without it, it adds a back
-//! fill and a light from below (rule 8), which are not worked out here.
+//! In its deferred mode the game lights with one light. Without it, it adds a back fill and a
+//! light from below.
 
 use std::f32::consts::PI;
 
@@ -37,6 +37,8 @@ pub struct Light {
 pub struct Lighting {
     /// The sun by day, the moon by night (rule 7).
     pub main: Light,
+    /// The back fill and the up light, for use without deferred mode (rule 8).
+    pub fill: [Light; 2],
     pub ambient: Rgb,
     /// The sky at the horizon and overhead.
     pub lower_sky: Rgb,
@@ -157,11 +159,22 @@ pub fn light(sky: &SkyBlueprint, time: f32, darkening: f32, levels: Levels) -> L
             scaled(colours.moon_light, strength),
         )
     };
-    Lighting {
-        main: Light {
-            towards: source(body),
-            colour,
+    let towards = source(body);
+    let [x, y, z] = towards;
+    let fill = [
+        Light {
+            towards: [-x, y, -z],
+            colour: scaled(colours.back_fill, strength),
         },
+        // From below, on the body's side: by where it is, not by where its light comes from.
+        Light {
+            towards: [body[0], -body[1], body[2]],
+            colour: scaled(colours.up_light, strength),
+        },
+    ];
+    Lighting {
+        main: Light { towards, colour },
+        fill,
         ambient: clamped(colours.ambient, strength * level),
         lower_sky: dimmed(colours.lower_sky),
         upper_sky: dimmed(colours.upper_sky),
@@ -261,6 +274,28 @@ mod tests {
     fn the_moon_takes_over_at_night() {
         let lit = light(&summer(), 0.0, 0.0, Levels::default());
         assert!(close(lit.main.towards, position(&summer().moon, 0.0)));
+    }
+
+    #[test]
+    fn the_back_fill_mirrors_the_light_and_the_up_light_comes_from_below() {
+        let mut sky = summer();
+        for colours in &mut sky.colours {
+            colours.back_fill = [0.5; 3];
+            colours.up_light = [0.25; 3];
+        }
+        let noon = light(&sky, 13.0 * HOUR, 1.0, Levels::default());
+        let [x, y, z] = noon.main.towards;
+        let [back, up] = noon.fill;
+        assert!(close(back.towards, [-x, y, -z]));
+        assert!(close(back.colour, [0.3; 3]));
+        let [x, y, z] = noon.sun;
+        assert!(close(up.towards, [x, -y, z]));
+        assert!(close(up.colour, [0.15; 3]));
+
+        let night = light(&sky, 0.0, 0.0, Levels::default());
+        let [x, y, z] = night.moon;
+        assert!(close(night.fill[0].towards, [-x, y, -z]));
+        assert!(close(night.fill[1].towards, [x, -y, z]));
     }
 
     #[test]

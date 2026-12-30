@@ -108,7 +108,7 @@ scenery shaders take the three directional lights only. `cOcclusionVolume` entit
 ## Not drawn
 `ProjectedTexture` (a picture projected by the cone: the shader multiplies the light by it, through `LightProj`),
 `CastShadow` (below), `cSceneryRenderBlueprint::ProjectedLight` and `ProjectedLightElement` (a texture projected onto
-scenery), the back fill and up light (environment.md rule 8). None of the 25 light blueprints sampled across the core and
+scenery). None of the 25 light blueprints sampled across the core and
 add-on packs names a `ProjectedTexture` or `AnimTexture`, so the first and the table of colours are rarely met; shadows are
 the difference you can see.
 

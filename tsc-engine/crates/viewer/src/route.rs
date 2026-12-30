@@ -650,7 +650,8 @@ impl RouteView {
                 }
             })
         };
-        let surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
+        let mut surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
+        surroundings.set_deferred(!args.forward_lighting);
         load_reflection(renderer, root);
         Ok(Self {
             ground: Ground::new(renderer, &pictures, load_detail(root).as_ref()),

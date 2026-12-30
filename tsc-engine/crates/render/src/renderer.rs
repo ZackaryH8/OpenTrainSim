@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use assets::{AlphaBlend, NamedShaders};
 use bytemuck::{Pod, Zeroable};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 use crate::camera::{Camera, View};
 use crate::clusters;
@@ -64,7 +64,11 @@ struct FrameUniform {
     fog_density: f32,
     lamp_count: u32,
     pixel: f32,
-    _padding: [u32; 2],
+    /// The part of each light's colour that reflections take.
+    reflection_share: f32,
+    _padding: u32,
+    fill_directions: [[f32; 4]; 2],
+    fill_colours: [[f32; 4]; 2],
     lamps: [GpuLamp; MAX_LAMPS],
 }
 
@@ -407,7 +411,25 @@ impl Renderer {
         let limit = self.device().limits().max_texture_dimension_2d;
         let drawn = self.antialiasing.scene_size(size, limit);
         let surroundings = &self.environment;
-        let (lamp_count, lamps) = lamp::choose(&seen, scene.lamps);
+        // Without deferred mode the game has no point or spot lights.
+        let lit_by: &[_] = match surroundings.fill {
+            None => scene.lamps,
+            Some(_) => &[],
+        };
+        let (lamp_count, lamps) = lamp::choose(&seen, lit_by);
+        let fill = surroundings.fill.unwrap_or(
+            [Light {
+                towards: Vec3::ZERO,
+                colour: [0.0; 3],
+            }; 2],
+        );
+        // The game divides the sum of the lights in use by 1.33 times their number.
+        // ASSUMPTION(Q126): without deferred mode, the three that object shaders take are in use.
+        let lights = if surroundings.fill.is_some() {
+            3.0
+        } else {
+            1.0
+        };
         let uniform = FrameUniform {
             view_projection: seen.matrix,
             sun_direction: surroundings
@@ -425,7 +447,11 @@ impl Renderer {
             fog_density: surroundings.fog_density,
             lamp_count,
             pixel: seen.pixel(drawn),
-            _padding: [0; 2],
+            reflection_share: 1.0 / (1.33 * lights),
+            _padding: 0,
+            fill_directions: fill
+                .map(|light| light.towards.normalize_or_zero().extend(0.0).to_array()),
+            fill_colours: fill.map(|light| pad(light.colour)),
             lamps,
         };
         let [r, g, b] = surroundings.background.map(f64::from);

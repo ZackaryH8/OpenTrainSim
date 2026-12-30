@@ -20,10 +20,11 @@
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
   not checked). `../tsc-spec/specs/cab-input.md` rule 3
-- Environment (`environment.md`): no lightning or location events. The
-  cloud layers' turn is not saved. Only the Deferred
-  Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried
-  on a real one
+- Environment (`environment.md`): no lightning or location events. Weather extension blueprints:
+  none installed loose, parser untried on a real one
+- Light without Deferred Mode (rule 8, `--forward-lighting` only, not on the settings page): the near ground still takes
+  one light (the original's slot count was not traced); highlights, cloud layers and headlight glare as in deferred mode
+  (not specified). Not compared with the running game
 - Lights (`lights.md`): matches the original's falloff, half-angles, night flag, glare, specular and `AnimTexture` (IDA-confirmed). Missing: projected textures (`ProjectedTexture`, scenery
   `ProjectedLight`), shadows, graphics option 37 (glare on or off), the lights of road vehicles and of cars not in the driven
   train's scripts' reach (they stay off until a script activates them), a cap of 256 lamps per frame (the original has none)
