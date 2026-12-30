@@ -126,7 +126,10 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
 
 ## Unknowns
 - The atmosphere colour model (sun, moon, ambient) — location known, equations not read. The engine keeps the stand-in of DIFFERENCES D02.
-- Cloud drawing and shading, precipitation drawing, the effect of `CrepuscularEffect`, `TerrainShadows`, `NearClipAdjustment`.
+- Cloud drawing and shading, the particle code of precipitation drawing (the engine works from the `Precipitation` keys of `SilverLining.config`:
+  `…-volume-radius` 10, 20, 10 m for rain, snow, sleet; `…-max-particles` 30000, 100000, 50000; `…-max-rendered-particles` 1500, 30000, 2000;
+  streak time 1/60 s rain, 0.01 s sleet; width multipliers 3 and 2; `sleet-alpha` 0.6; `…-minimum-pixels` 5; `snowflake-size-multiplier` 15;
+  Q130), the effect of `CrepuscularEffect`, `TerrainShadows`, `NearClipAdjustment`.
 - Whether the precipitation step is scaled by the time scale, location-event interplay, in-cab behaviour of the gating call at `iWeatherController` vf +184.
 
 ## Implementation requirements

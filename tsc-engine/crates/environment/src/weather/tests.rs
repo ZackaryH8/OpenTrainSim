@@ -26,6 +26,7 @@ fn pattern() -> WeatherBlueprint {
     WeatherBlueprint::Pattern(WeatherPattern {
         types,
         events: vec![event(CLEAR, 10.0), event(RAIN, 10.0)],
+        ..Default::default()
     })
 }
 

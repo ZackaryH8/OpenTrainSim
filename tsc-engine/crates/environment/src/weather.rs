@@ -8,7 +8,7 @@ use world::{
     WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType,
 };
 
-use crate::{DAY, mix, mix3};
+use crate::{DAY, Look, mix, mix3};
 
 /// The weather at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -18,6 +18,8 @@ pub struct Conditions {
     pub precipitation_type: i32,
     pub precipitation_density: f32,
     pub precipitation_speed: f32,
+    /// A legacy weather's particles; `None` for a SilverLining weather, whose library has its own.
+    pub look: Option<Look>,
     pub wind_direction: f32,
     pub wind_speed: f32,
     /// The clouds' `c`, 0 to 1.
@@ -101,6 +103,16 @@ fn blend(from: Conditions, to: Conditions, weight: f32) -> Conditions {
         precipitation_type: if later { to } else { from }.precipitation_type,
         precipitation_density: number(from.precipitation_density, to.precipitation_density),
         precipitation_speed: number(from.precipitation_speed, to.precipitation_speed),
+        look: match (from.look, to.look) {
+            (Some(from), Some(to)) => Some(from.blend(to, weight)),
+            (from_look, to_look) => {
+                if later {
+                    to_look
+                } else {
+                    from_look
+                }
+            }
+        },
         wind_direction: (from.wind_direction + turn * weight).rem_euclid(TAU),
         wind_speed: number(from.wind_speed, to.wind_speed),
         darkening: number(from.darkening, to.darkening),
@@ -122,6 +134,7 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
         precipitation_type: kind.precipitation_type,
         precipitation_density: kind.precipitation_density,
         precipitation_speed: kind.precipitation_speed,
+        look: None,
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
         darkening: kind.darkening,
@@ -137,7 +150,11 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
 fn legacy(pattern: &WeatherPattern, passed: f32, sky_fog: Fog) -> Conditions {
     let of = |weather: usize| {
         let weather = weather.min(STORM);
-        state(&pattern.types[weather], weather, sky_fog)
+        let kind = &pattern.types[weather];
+        Conditions {
+            look: Some(Look::of(pattern, kind.precipitation_type)),
+            ..state(kind, weather, sky_fog)
+        }
     };
     let Some((index, start)) = current(&pattern.events, passed, |event| event.minutes) else {
         return of(CLEAR);
@@ -185,6 +202,7 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
         precipitation_type: kind.precipitation_type,
         precipitation_density: kind.precipitation_density,
         precipitation_speed: 1.0,
+        look: None,
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
         darkening: 0.5,
@@ -258,6 +276,16 @@ impl WeatherController {
         self.running = running.pop().filter(known);
     }
 
+    /// The `TextureID` of a legacy weather's particles of type `kind`; empty for none.
+    pub fn particle_texture(&self, kind: usize) -> &str {
+        match &self.weather {
+            WeatherBlueprint::Pattern(pattern) => {
+                pattern.looks.get(kind).map_or("", |look| &look.texture)
+            }
+            WeatherBlueprint::SilverLining(_) => "",
+        }
+    }
+
     /// The weather at `time`, seconds since midnight. `sky_fog` is the sky blueprint's fog then.
     /// Scripts' chains move on each time this is called.
     pub fn update(&mut self, time: f32, sky_fog: Fog) -> Conditions {
@@ -314,6 +342,8 @@ impl WeatherController {
                             result = blend(result, chain, weight);
                             result.weather_type = kept.weather_type;
                             result.precipitation_type = kept.precipitation_type;
+                            // Not done: a chain's own `PrecipitationDescription` is not read (rule 17).
+                            result.look = kept.look;
                         }
                         None => self.running = None,
                     }

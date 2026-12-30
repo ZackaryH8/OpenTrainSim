@@ -1291,6 +1291,8 @@ impl RouteView {
             renderer.prepare(model);
         }
         self.surroundings.prepare_sky(&self.library, renderer);
+        self.surroundings
+            .prepare_precipitation(&self.library, renderer);
         renderer.set_environment(self.surroundings.environment());
         renderer.set_detail(detail_at(self.distance));
         let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
@@ -1422,7 +1424,12 @@ impl RouteView {
                 &mut flares,
             );
         }
+        let shelter = self
+            .train
+            .as_ref()
+            .and_then(|train| train.shelter(self.inside));
         let scene = Scene {
+            shelter,
             batches: &batches,
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,

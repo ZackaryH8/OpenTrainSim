@@ -21,6 +21,7 @@ use crate::model::{
     GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, Mesh, NodePose, PipelineKey, Placement, Shape,
     Stage, layouts,
 };
+use crate::precipitation::{Particles, Shelter};
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
 
@@ -33,8 +34,8 @@ mod uploader;
 pub use environment::{Environment, Light};
 use flares::Flares;
 use frame::*;
-pub(crate) use pipelines::layout;
 use pipelines::*;
+pub(crate) use pipelines::{layout, multisample_state};
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
 pub use uploader::Uploader;
@@ -85,6 +86,8 @@ pub struct Scene<'a> {
     /// Lights that shine from one place. The nearest few light the frame.
     pub lamps: &'a [Lamp],
     pub flares: &'a [Flare<'a>],
+    /// Where no rain or snow is drawn.
+    pub shelter: Option<Shelter>,
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -127,6 +130,7 @@ pub struct Renderer {
     lamp_list: wgpu::Buffer,
     sampler: wgpu::Sampler,
     flares: Flares,
+    particles: Particles,
     sky_pipelines: SkyPipelines,
     sky_meshes: Option<SkyMeshes>,
     environment: Environment,
@@ -226,8 +230,10 @@ impl Renderer {
             antialiasing.samples,
         );
         let sky_pipelines = SkyPipelines::new(&device, format, &frame_layout, antialiasing.samples);
+        let particles = Particles::new(&device, format, &frame_layout, antialiasing.samples);
         Self {
             flares,
+            particles,
             sky_pipelines,
             sky_meshes: None,
             instances: instance_buffer(&device, 1024),
@@ -290,6 +296,14 @@ impl Renderer {
                 &self.uploader.material_layout,
                 antialiasing.samples,
             );
+            let picture = self.particles.picture();
+            self.particles = Particles::new(
+                &self.uploader.device,
+                self.format,
+                &self.frame_layout,
+                antialiasing.samples,
+            );
+            self.particles.set_picture(picture);
             self.sky_pipelines = SkyPipelines::new(
                 &self.uploader.device,
                 self.format,
@@ -325,6 +339,12 @@ impl Renderer {
     ) {
         let meshes = SkyMeshes::new(&self.uploader, model, textures, sun, moon);
         self.sky_meshes = Some(meshes);
+    }
+
+    /// The picture of precipitation's [`Shape::Picture`](crate::Shape::Picture).
+    pub fn set_precipitation_picture(&mut self, picture: Option<&assets::Texture>) {
+        let picture = picture.and_then(|picture| self.uploader.texture(picture));
+        self.particles.set_picture(picture);
     }
 
     /// The picture that shiny surfaces reflect.
@@ -448,6 +468,16 @@ impl Renderer {
         self.flares
             .upload(&self.uploader.device, &self.uploader.queue, &flares.quads);
 
+        let rain = self.environment.precipitation.filter(|rain| rain.count > 0);
+        if let Some(rain) = &rain {
+            self.particles.upload(
+                &self.uploader,
+                rain,
+                camera.position,
+                scene.shelter.as_ref(),
+            );
+        }
+
         if self
             .targets
             .as_ref()
@@ -517,6 +547,9 @@ impl Renderer {
                 self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
             self.draw_calls(&mut pass, &calls[solid..], time);
+            if let Some(rain) = &rain {
+                self.particles.draw(&mut pass, rain.count);
+            }
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
         }

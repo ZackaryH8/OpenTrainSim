@@ -24,6 +24,7 @@ mod junction;
 mod map_blueprint;
 mod metadata;
 mod network;
+mod particle_look;
 mod path;
 mod platform;
 mod projection;
@@ -72,6 +73,7 @@ pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
 };
+pub use particle_look::ParticleLook;
 pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
     point_at, signed_curvature_at, spaced_points, stretch,

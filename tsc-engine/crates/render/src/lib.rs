@@ -14,6 +14,7 @@ mod memory;
 mod model;
 mod overlay;
 mod pick;
+mod precipitation;
 mod renderer;
 mod sky;
 mod stages;
@@ -29,6 +30,7 @@ pub use memory::{FrameCounts, MemoryReport};
 pub use model::{GpuModel, NodePose, Nodes, Placement, WIRE_SHADER};
 pub use overlay::{Font, Image, Overlay};
 pub use pick::PickMesh;
+pub use precipitation::{Precipitation, Shape, Shelter};
 pub use renderer::{
     Antialiasing, Batch, Environment, Light, REQUIRED_FEATURES, Renderer, Scene, Uploader,
     most_samples,

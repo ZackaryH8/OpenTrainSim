@@ -20,7 +20,7 @@
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
   not checked). `../tsc-spec/specs/cab-input.md` rule 3
-- Environment (`environment.md`): no rain or snow drawing, lightning or location events. The
+- Environment (`environment.md`): no lightning or location events. The
   cloud layers' turn is not saved. Only the Deferred
   Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried
   on a real one

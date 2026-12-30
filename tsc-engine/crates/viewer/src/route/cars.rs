@@ -140,6 +140,21 @@ impl Train {
         self.stock.cars.get(self.driver)?.place
     }
 
+    /// The room of the vehicle the camera is `inside`, where no rain or snow is drawn.
+    ///
+    /// ASSUMPTION(Q130): what the original does inside a vehicle is unknown. The box is the
+    /// vehicle's length, 3.2 m wide and 4.8 m high from its origin.
+    pub(super) fn shelter(&self, inside: Option<(usize, bool)>) -> Option<render::Shelter> {
+        let car = self.stock.cars.get(inside?.0)?;
+        let place = car.place?;
+        let up = place.axes.y_axis.normalize_or_zero();
+        Some(render::Shelter {
+            centre: place.position + (up * 2.2).as_dvec3(),
+            axes: place.axes,
+            half: Vec3::new(1.6, 2.6, car.length / 2.0),
+        })
+    }
+
     /// The vehicles within `distance` metres of `eye`, without the outside of the one the camera is
     /// `inside`, if there is something to see there.
     pub(super) fn placements(

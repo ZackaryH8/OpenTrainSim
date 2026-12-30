@@ -4,10 +4,12 @@
 
 mod drift;
 mod lighting;
+mod look;
 mod stand_in;
 mod weather;
 
 pub use drift::CloudDrift;
+pub use look::Look;
 pub use stand_in::stand_in_weather;
 
 pub use lighting::{Levels, Light, Lighting, colours_at, is_night, light, sky_fog};

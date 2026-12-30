@@ -14,6 +14,7 @@ use world::{
 };
 
 mod dome;
+mod precipitation;
 
 /// The core set's blueprints, used where a route or scenario names none.
 const CORE: &str = "Kuju/RailSimulatorCore";
@@ -33,6 +34,7 @@ pub struct Surroundings {
     levels: Levels,
     /// How the wind has turned the cloud layers.
     drift: CloudDrift,
+    falling: precipitation::Falling,
     /// The sky model and pictures the renderer was last given.
     given: Option<String>,
 }
@@ -79,6 +81,7 @@ impl Surroundings {
             conditions: Conditions::default(),
             levels: Levels::default(),
             drift: CloudDrift::default(),
+            falling: Default::default(),
             given: None,
         };
         new.load(library, None, None, time);
@@ -155,7 +158,7 @@ impl Surroundings {
             .update(self.time, sky_fog(&self.sky, self.time));
     }
 
-    /// Lets the wind turn the clouds for `seconds`.
+    /// Lets the wind turn the clouds, and rain or snow fall, for `seconds`.
     pub fn drift(&mut self, seconds: f32) {
         let Conditions {
             wind_direction,
@@ -163,6 +166,7 @@ impl Surroundings {
             ..
         } = self.conditions;
         self.drift.advance(seconds, wind_direction, wind_speed);
+        self.falling.advance(seconds, &self.conditions);
     }
 
     /// Gives the renderer the dome this sky is drawn on, if it has not got it.
@@ -172,6 +176,15 @@ impl Surroundings {
             dome::load(library, &self.sky, renderer);
             self.given = Some(key);
         }
+    }
+
+    /// Gives the renderer the picture of the particles falling now.
+    pub fn prepare_precipitation(&mut self, library: &Library, renderer: &mut Renderer) {
+        let texture = self
+            .conditions
+            .look
+            .map_or("", |look| self.weather.particle_texture(look.texture));
+        self.falling.prepare(library, renderer, texture);
     }
 
     /// Saves how far the weather has got, or puts it back.
@@ -259,6 +272,11 @@ impl Surroundings {
             fog_density: if depth > 0.0 { 1.0 / depth } else { 0.0 },
             night: is_night(&self.sky, self.time),
             sky: Some(self.sky_of(&dome, in_sky)),
+            // A legacy weather without a picture draws nothing.
+            precipitation: self
+                .falling
+                .now(&self.conditions)
+                .filter(|_| self.conditions.look.is_none() || self.falling.has_picture()),
         }
     }
 
