@@ -1,5 +1,6 @@
 //! Putting textures on the GPU, including solid colours and cube maps.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use assets::{Image, PixelFormat, Texture};
@@ -50,23 +51,52 @@ pub fn upload(
     if width > limit || height > limit || (texture.format.is_compressed() && !blocks_fit) {
         return None;
     }
-    let mut data: Vec<u8> = mips.iter().flat_map(|mip| &mip.data).copied().collect();
     let format = match texture.format {
         PixelFormat::Dxt1 => wgpu::TextureFormat::Bc1RgbaUnorm,
         PixelFormat::Dxt3 => wgpu::TextureFormat::Bc2RgbaUnorm,
         PixelFormat::Dxt5 => wgpu::TextureFormat::Bc3RgbaUnorm,
         PixelFormat::Bgra8 => wgpu::TextureFormat::Bgra8Unorm,
-        PixelFormat::Bgrx8 => {
-            data.iter_mut()
-                .skip(3)
-                .step_by(4)
-                .for_each(|alpha| *alpha = 255);
-            wgpu::TextureFormat::Bgra8Unorm
-        }
+        PixelFormat::Bgrx8 => wgpu::TextureFormat::Bgra8Unorm,
     };
-    let mips = u32::try_from(mips.len()).ok()?;
-    let view = create(device, queue, (width, height), mips, format, &data);
+    let gpu = device.create_texture(&wgpu::TextureDescriptor {
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        ..descriptor((width, height), u32::try_from(mips.len()).ok()?, format)
+    });
+    // Straight from the file's data: joining the levels first would copy it all once more.
+    for (level, mip) in (0..).zip(mips) {
+        let data = if texture.format == PixelFormat::Bgrx8 {
+            Cow::Owned(opaque(&mip.data))
+        } else {
+            Cow::Borrowed(mip.data.as_slice())
+        };
+        // Whole blocks, also where the picture is smaller than one.
+        let size = gpu.size().mip_level_size(level, gpu.dimension());
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &gpu,
+                mip_level: level,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(texture.format.bytes_per_row(size.width)),
+                rows_per_image: Some(texture.format.rows(size.height)),
+            },
+            size.physical_size(format),
+        );
+    }
+    let view = gpu.create_view(&wgpu::TextureViewDescriptor::default());
     Some(GpuTexture(Arc::new(view)))
+}
+
+/// Pixels of four bytes with the last, the alpha, full.
+fn opaque(pixels: &[u8]) -> Vec<u8> {
+    let mut pixels = pixels.to_vec();
+    let alphas = pixels.iter_mut().skip(3).step_by(4);
+    alphas.for_each(|alpha| *alpha = 255);
+    pixels
 }
 
 /// A texture of one colour.
@@ -142,7 +172,18 @@ fn create(
     format: wgpu::TextureFormat,
     data: &[u8],
 ) -> wgpu::TextureView {
-    let descriptor = wgpu::TextureDescriptor {
+    let descriptor = descriptor((width, height), mip_level_count, format);
+    device
+        .create_texture_with_data(queue, &descriptor, TextureDataOrder::LayerMajor, data)
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn descriptor(
+    (width, height): (u32, u32),
+    mip_level_count: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
         label: Some("texture"),
         size: wgpu::Extent3d {
             width,
@@ -156,10 +197,7 @@ fn create(
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
         texture_binding_view_dimension: None,
-    };
-    device
-        .create_texture_with_data(queue, &descriptor, TextureDataOrder::LayerMajor, data)
-        .create_view(&wgpu::TextureViewDescriptor::default())
+    }
 }
 
 #[cfg(test)]
