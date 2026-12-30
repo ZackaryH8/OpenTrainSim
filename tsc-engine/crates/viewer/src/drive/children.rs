@@ -116,8 +116,8 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
     })
 }
 
-/// The children of a vehicle's blueprint that have a model seen only from inside: each with
-/// its blueprint file.
+/// The children of a vehicle's blueprint, to any depth, that have a model seen only from inside:
+/// each with its blueprint file. Their matrices are to the vehicle.
 pub(crate) fn cab_children(
     library: &Library,
     blueprint: &[u8],
@@ -125,23 +125,108 @@ pub(crate) fn cab_children(
     let Ok(vehicle) = world::ObjectBlueprint::read(blueprint) else {
         return Vec::new();
     };
-    let children = vehicle.children.into_iter();
-    children
-        .filter_map(|child| {
-            let id = &child.blueprint;
-            let bytes = library
-                .read_blueprint(&id.provider, &id.product, &id.path)?
-                .ok()?;
-            let part = world::ObjectBlueprint::read(&bytes).ok()?;
-            let seen = part.internal_view && !part.is_editor_only() && part.geometry.is_some();
-            seen.then_some((child, bytes, part))
-        })
-        .collect()
+    let mut found = Vec::new();
+    let (mut above, to_vehicle) = (Vec::new(), Mat4::IDENTITY);
+    add_cab_children(
+        library,
+        vehicle.children,
+        to_vehicle,
+        &mut above,
+        &mut found,
+    );
+    found
+}
+
+/// Adds those of `children`, and of theirs, that [`cab_children`] wants. `above` has the
+/// blueprints they are in.
+fn add_cab_children(
+    library: &Library,
+    children: Vec<world::Child>,
+    to_vehicle: Mat4,
+    above: &mut Vec<world::BlueprintId>,
+    found: &mut Vec<(world::Child, Vec<u8>, world::ObjectBlueprint)>,
+) {
+    for mut child in children {
+        let id = &child.blueprint;
+        // As in `children_of`: the game makes no child of a blueprint that it would be inside.
+        if above.contains(id) {
+            continue;
+        }
+        let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
+        let Some(Ok(bytes)) = bytes else {
+            continue;
+        };
+        let Ok(mut part) = world::ObjectBlueprint::read(&bytes) else {
+            continue;
+        };
+        let matrix = to_vehicle * Mat4::from_cols_array(&child.matrix);
+        let inner = std::mem::take(&mut part.children);
+        let id = child.blueprint.clone();
+        if part.internal_view && !part.is_editor_only() && part.geometry.is_some() {
+            child.matrix = matrix.to_cols_array();
+            found.push((child, bytes, part));
+        }
+        above.push(id);
+        add_cab_children(library, inner, matrix, above, found);
+        above.pop();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cab_children_are_found_at_any_depth() {
+        let root = std::env::temp_dir().join(format!("viewer-cab-{}", std::process::id()));
+        let folder = root.join("P/Q");
+        std::fs::create_dir_all(&folder).unwrap();
+        // A blueprint with children, each `x` metres along from it.
+        let blueprint = |internal: bool, children: &[(&str, f32)]| {
+            let view = if internal { "InternalView" } else { "AllViews" };
+            let children: String = children
+                .iter()
+                .map(|&(path, x)| {
+                    let matrix = Mat4::from_translation(glam::Vec3::X * x).to_cols_array();
+                    let matrix = matrix.map(|number| number.to_string()).join(" ");
+                    format!(
+                        r#"<c><ChildName>{path}</ChildName><BlueprintID><a><BlueprintSetID><b>
+                        <Provider>P</Provider><Product>Q</Product></b></BlueprintSetID>
+                        <BlueprintID>{path}.xml</BlueprintID></a></BlueprintID>
+                        <Matrix d:numElements="16" d:elementType="sFloat32">{matrix}</Matrix></c>"#
+                    )
+                })
+                .collect();
+            format!(
+                r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+                <cSceneryBlueprint>
+                <_object><cSceneryRenderBlueprint><GeometryID>P\Q\Box</GeometryID>
+                <ViewType>{view}</ViewType></cSceneryRenderBlueprint></_object>
+                <_container><cEntityContainerBlueprint><Children>{children}</Children>
+                </cEntityContainerBlueprint></_container>
+                </cSceneryBlueprint></Blueprint></cBlueprintLoader>"#
+            )
+        };
+        let write = |name: &str, text: String| {
+            std::fs::write(folder.join(format!("{name}.xml")), text).unwrap();
+        };
+        write("desk", blueprint(true, &[("knob", 2.0)]));
+        // The knob holds the desk again, which is not made.
+        write("knob", blueprint(true, &[("desk", 4.0)]));
+        // A child only seen from inside of one that is seen from everywhere.
+        write("body", blueprint(false, &[("lamp", 8.0)]));
+        write("lamp", blueprint(true, &[]));
+        let vehicle = blueprint(false, &[("desk", 1.0), ("body", 16.0)]);
+
+        let found = cab_children(&Library::new(&root), vehicle.as_bytes());
+        std::fs::remove_dir_all(&root).unwrap();
+        let found: Vec<_> = found
+            .iter()
+            .map(|(child, ..)| (&*child.name, child.matrix[12]))
+            .collect();
+        assert_eq!(found, [("desk", 1.0), ("knob", 3.0), ("lamp", 24.0)]);
+    }
+
     use world::LightShape;
 
     #[test]

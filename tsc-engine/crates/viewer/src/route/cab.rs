@@ -10,7 +10,7 @@ pub(super) fn load_cab(
 ) -> Option<(GpuModel, PickMesh)> {
     let path = drive?.cab_model()?;
     open_model(path, &[], renderer)
-        .map(|(gpu, model)| (gpu, PickMesh::new(&model)))
+        .map(|(gpu, model)| (gpu, PickMesh::for_cab(&model)))
         .inspect_err(|error| eprintln!("{error}"))
         .ok()
 }
@@ -33,7 +33,7 @@ pub(super) fn load_cab_parts(
                 let mut names = textures.map(|name| name.to_ascii_lowercase());
                 names.any(|name| name.contains("secondarynumber_"))
             });
-            let mesh = PickMesh::new(&source);
+            let mesh = PickMesh::for_cab(&source);
             let blank = Lettered::new(model, source);
             let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
             let (primary, secondary) = (
