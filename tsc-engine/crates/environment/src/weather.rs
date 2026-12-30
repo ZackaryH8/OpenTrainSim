@@ -8,7 +8,7 @@ use world::{
     WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType,
 };
 
-use crate::{DAY, mix, mix3};
+use crate::{DAY, TurnRate, mix, mix3};
 
 /// The weather at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -20,6 +20,8 @@ pub struct Conditions {
     pub precipitation_speed: f32,
     pub wind_direction: f32,
     pub wind_speed: f32,
+    /// How fast the wind turns the sky dome's cloud layers.
+    pub cloud_turn: TurnRate,
     /// The clouds' `c`, 0 to 1.
     pub darkening: f32,
     /// The `c` of the sky dome's colours: a SilverLining weather's dome is that of its stand-in.
@@ -103,6 +105,7 @@ fn blend(from: Conditions, to: Conditions, weight: f32) -> Conditions {
         precipitation_speed: number(from.precipitation_speed, to.precipitation_speed),
         wind_direction: (from.wind_direction + turn * weight).rem_euclid(TAU),
         wind_speed: number(from.wind_speed, to.wind_speed),
+        cloud_turn: from.cloud_turn.blend(to.cloud_turn, weight),
         darkening: number(from.darkening, to.darkening),
         sky_darkening: number(from.sky_darkening, to.sky_darkening),
         cloud_alphas: mix3(from.cloud_alphas, to.cloud_alphas, weight),
@@ -124,6 +127,7 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
         precipitation_speed: kind.precipitation_speed,
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
+        cloud_turn: TurnRate::legacy(kind.wind_speed),
         darkening: kind.darkening,
         sky_darkening: kind.darkening,
         cloud_alphas: kind.cloud_alphas,
@@ -187,6 +191,7 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
         precipitation_speed: 1.0,
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
+        cloud_turn: TurnRate::silver_lining(kind),
         darkening: 0.5,
         sky_darkening: 0.5,
         cloud_alphas: [0.0; 3],

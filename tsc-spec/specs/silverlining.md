@@ -105,6 +105,18 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
 3. Darkening constant 0.5; speed constant 1.
 4. The blueprint's cloud layers, wind altitude range, crepuscular effect, time-zone and audio override and near-clip adjustment are parsed and kept; the library-facing ones are not used because there is no cloud renderer yet.
 
+## Cloud motion
+CONFIRMED in code (static reading, 2026-12-30), not compared with the running game:
+- `Update` hands the library one wind volume (`0x181067dc0`): the type's `WindMinAltitude`, `WindMaxAltitude`, `WindSpeed` and
+  `WindDirection` as they are, only blended. The library converts the direction from degrees.
+- The wind at an altitude (`0x1810671d0`) is that of the first volume with min ≤ altitude < max, else 0.
+- Once per library update (`0x181070ea0`, call at `0x181070fa8`) every layer is moved in a straight line (`0x181066c90`):
+  distance = (wind at the layer's base altitude + the layer's own velocity) · dt, with dt the milliseconds since the last update · 0.001.
+  The library's unit is the metre, so `WindSpeed` is in **metres a second**, and a layer h metres up goes by overhead at v / h radians a second.
+- Its horizontal components before the change to the world's axes are −sin(direction) and +cos(direction). The legacy dome's
+  clouds go towards +sin. HYPOTHESIS: a SilverLining direction is where the wind comes **from**. The engine does not use this yet (Q143).
+- The core files have winds of 2 to 25; the legacy `RW_*` files 0 to 3.5, mostly 0 or 0.3.
+
 ## Rendering
 - CONFIRMED (location only): the library draws the sky box (`sky-box-size 100000`, resolution 40, Preetham/Hosek gamma keys), the sun and moon (`sun-width-degrees`,
   glow sizes), the clouds from `CloudAtlas.tga` and the `Clouds` folder, and rain, sleet and snow from `rain`, `sleet`, `snow` in the resource folder. `cSilverLiningWeather::vf1` triggers the draw.

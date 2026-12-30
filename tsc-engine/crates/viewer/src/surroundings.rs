@@ -159,10 +159,10 @@ impl Surroundings {
     pub fn drift(&mut self, seconds: f32) {
         let Conditions {
             wind_direction,
-            wind_speed,
+            cloud_turn,
             ..
         } = self.conditions;
-        self.drift.advance(seconds, wind_direction, wind_speed);
+        self.drift.advance(seconds, wind_direction, cloud_turn);
     }
 
     /// Gives the renderer the dome this sky is drawn on, if it has not got it.

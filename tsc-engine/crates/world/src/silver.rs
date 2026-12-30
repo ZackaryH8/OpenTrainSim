@@ -38,7 +38,7 @@ impl CloudType {
 }
 
 /// `cSLCloudLayer`: one layer of a weather type. Only what the game hands the library.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CloudLayer {
     /// A layer that covers the whole sky; the others are boxes at `longitude`, `latitude`.
     pub infinite: bool,

@@ -3,9 +3,74 @@
 use std::f32::consts::TAU;
 
 use glam::Mat3;
+use world::SilverLiningType;
 
-/// Radians a layer turns for each metre of wind.
+use crate::mix;
+
+/// Radians a layer turns for each metre of a legacy weather's wind (rules 33 and 34).
 const RATE: f32 = 0.003;
+
+/// How fast the wispy layer of the core set's dome goes by overhead, radians a second, for each
+/// radian a second it turns. It is a ball of radius 94 whose middle is 80 below the camera, drawn
+/// 16 times as wide and 8 times as high (rule 28): only its cap shows, close above the camera.
+const WISPY_OVERHEAD: f32 = overhead(94.0);
+
+/// The same for the storm layer, of radius 100.
+const STORM_OVERHEAD: f32 = overhead(100.0);
+
+const fn overhead(radius: f32) -> f32 {
+    (16.0 * radius) / (8.0 * (radius - 80.0))
+}
+
+/// How fast the wind turns the cloud layers, radians a second.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TurnRate {
+    /// The wispy and thick layers.
+    pub high: f32,
+    pub storm: f32,
+}
+
+impl TurnRate {
+    /// Of a legacy weather with the wind `speed`.
+    pub(crate) fn legacy(speed: f32) -> Self {
+        let rate = speed * RATE;
+        Self {
+            high: rate,
+            storm: rate,
+        }
+    }
+
+    /// Of the dome that stands in for the clouds of a SilverLining weather. The library moves a
+    /// cloud layer in a straight line by the wind at its altitude, in metres a second (spec:
+    /// silverlining, "Cloud motion"), so the dome turns as fast as makes its clouds go by overhead
+    /// like that layer. The rule of the legacy dome would be far too fast: its weathers have winds
+    /// of 0 to 3.5, these of 2 to 25.
+    ///
+    /// ASSUMPTION(Q143): the lowest layer sets the pace, its `BaseAltitude` is its height above the
+    /// camera, and without a layer the stand-in's clouds stay where they are.
+    pub(crate) fn silver_lining(kind: &SilverLiningType) -> Self {
+        let heights = kind.layers.iter().map(|layer| layer.base_altitude);
+        let Some(height) = heights.filter(|&up| up > 0.0).min_by(f32::total_cmp) else {
+            return Self::default();
+        };
+        let [from, to] = kind.wind_altitude;
+        if !(from..to).contains(&height) {
+            return Self::default();
+        }
+        let seen = kind.wind_speed / height;
+        Self {
+            high: seen / WISPY_OVERHEAD,
+            storm: seen / STORM_OVERHEAD,
+        }
+    }
+
+    pub(crate) fn blend(self, to: Self, weight: f32) -> Self {
+        Self {
+            high: mix(self.high, to.high, weight),
+            storm: mix(self.storm, to.storm, weight),
+        }
+    }
+}
 
 /// How far the cloud layers have turned. The wispy and thick layers turn together, about the two
 /// level axes as the wind blows; the storm layer rolls about the east-west axis alone.
@@ -25,9 +90,9 @@ impl Default for CloudDrift {
 }
 
 impl CloudDrift {
-    /// Lets `seconds` pass with the wind `speed` towards `direction`, radians.
-    pub fn advance(&mut self, seconds: f32, direction: f32, speed: f32) {
-        let gone = seconds * speed * RATE;
+    /// Lets `seconds` pass with the wind towards `direction`, radians, turning the layers at `rate`.
+    pub fn advance(&mut self, seconds: f32, direction: f32, rate: TurnRate) {
+        let gone = seconds * rate.high;
         let (sine, cosine) = direction.sin_cos();
         // Each step is added after what has turned already, the Z turn first.
         let step = Mat3::from_rotation_x(-cosine * gone) * Mat3::from_rotation_z(-sine * gone);
@@ -36,7 +101,7 @@ impl CloudDrift {
         let x = self.high.x_axis.normalize();
         let y = self.high.y_axis.reject_from_normalized(x).normalize();
         self.high = Mat3::from_cols(x, y, x.cross(y));
-        self.storm = (self.storm + gone).rem_euclid(TAU);
+        self.storm = (self.storm + seconds * rate.storm).rem_euclid(TAU);
     }
 
     /// The turn of the wispy and thick layers, applied to their meshes before anything else.
@@ -52,7 +117,8 @@ impl CloudDrift {
 
 #[cfg(test)]
 mod tests {
-    use glam::Vec3;
+    use glam::{Mat4, Vec3};
+    use world::CloudLayer;
 
     use super::*;
 
@@ -64,7 +130,7 @@ mod tests {
     fn a_northward_wind_turns_about_the_east_west_axis() {
         let mut drift = CloudDrift::default();
         for _ in 0..100 {
-            drift.advance(1.0, 0.0, 5.0);
+            drift.advance(1.0, 0.0, TurnRate::legacy(5.0));
         }
         // 100 s at 5 m/s: 1.5 radians.
         let expected = Mat3::from_rotation_x(-1.5) * Vec3::Y;
@@ -75,10 +141,55 @@ mod tests {
         ));
     }
 
+    /// How fast the top of a layer of `radius` goes by, radians a second, placed as rule 28 says.
+    fn seen(radius: f32, rate: f32) -> f32 {
+        let dome = Mat4::from_scale(Vec3::new(16.0, 8.0, 16.0))
+            * Mat4::from_translation(Vec3::new(0.0, -80.0, 0.0));
+        let step = 0.01;
+        let turned = Mat4::from_rotation_x(rate * step);
+        let top = (dome * turned).transform_point3(Vec3::Y * radius);
+        (top.z / top.y).atan() / step
+    }
+
+    /// The Munich-Garmisch route's `3D cloudy`.
+    fn cloudy() -> SilverLiningType {
+        let layer = |base_altitude| CloudLayer {
+            base_altitude,
+            ..Default::default()
+        };
+        SilverLiningType {
+            wind_speed: 10.0,
+            wind_altitude: [0.0, 5000.0],
+            layers: vec![layer(4200.0), layer(1000.0)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn silver_lining_clouds_go_by_like_the_lowest_layer() {
+        // 10 m/s at 1000 m.
+        let rate = TurnRate::silver_lining(&cloudy());
+        assert!((seen(94.0, rate.high) - 0.01).abs() < 1e-4);
+        assert!((seen(100.0, rate.storm) - 0.01).abs() < 1e-4);
+        // The legacy rule would have them race by at 23 degrees a second.
+        let legacy = TurnRate::legacy(10.0);
+        assert!((seen(94.0, legacy.high).to_degrees() - 23.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn silver_lining_clouds_need_a_layer_in_the_wind() {
+        let mut clear = cloudy();
+        clear.layers.clear();
+        assert_eq!(TurnRate::silver_lining(&clear), TurnRate::default());
+        let mut above = cloudy();
+        above.wind_altitude = [0.0, 500.0];
+        assert_eq!(TurnRate::silver_lining(&above), TurnRate::default());
+    }
+
     #[test]
     fn still_air_leaves_them_where_they_are() {
         let mut drift = CloudDrift::default();
-        drift.advance(10.0, 1.0, 0.0);
+        drift.advance(10.0, 1.0, TurnRate::legacy(0.0));
         assert_eq!(drift, CloudDrift::default());
     }
 }

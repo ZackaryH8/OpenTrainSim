@@ -44,6 +44,9 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
   game shows them with SilverLining off (`environment.md` rule 10 and "The sky dome"): the substitute legacy
   weather for the archetype and the hour at load gives the cloud layers and the dome colours' darkening. The
   lights, wind, precipitation and fog stay those described above.
+- **Cloud motion (2026-12-30, not yet agreed):** the dome's layers do not turn by the legacy rule (0.003 rad a metre of wind),
+  which is made for winds of 0 to 3.5 and would race with a SilverLining weather's 2 to 25. They turn so that the clouds overhead go
+  by as fast as the library's lowest layer would (`silverlining.md`, "Cloud motion"; Q143). `RW_…` weathers keep the legacy rule.
 
 ## D03 Own front end and HUD
 
