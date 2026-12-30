@@ -28,7 +28,7 @@ pub(super) struct Opened {
     pub stores: Stores,
     pub dials: Dials,
     /// What it holds, and the animations of each of those.
-    children: Option<Children>,
+    pub(super) children: Option<Children>,
     wheels: Vec<(String, f32)>,
     /// At its own front and back.
     couplings: [Option<CouplingBlueprint>; 2],

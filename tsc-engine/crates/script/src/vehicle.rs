@@ -16,7 +16,7 @@ use crate::object::{Callback, Event, Object};
 use crate::track::{NextLimit, SignalsNear, TrackProfile};
 
 mod children;
-pub use children::{Child, ChildKind, Emitter, Light, LightDefaults, ModelPart};
+pub use children::{Child, ChildKind, Emitter, Light, LightDefaults, ModelPart, child_key};
 
 /// What the simulation tells a vehicle's scripts. Set it every frame.
 #[derive(Clone, Debug, Default)]
@@ -112,8 +112,8 @@ pub struct VehicleObject {
     /// The animations of the vehicle's model, which scripts move (`AddTime`, `SetTime`, `Reset`
     /// and, on scenario objects, `PlayAnim` and the rest).
     pub clips: animation::Clips,
-    /// The children that have their own nodes and animations, by name in lower case. Whoever
-    /// draws them adds them before the scripts start.
+    /// The children that have their own nodes and animations, by [`child_key`] in lower case.
+    /// Whoever draws them adds them before the scripts start.
     pub parts: HashMap<String, ModelPart>,
     pub emitters: HashMap<String, Emitter>,
     pub lights: HashMap<String, Light>,
@@ -127,6 +127,9 @@ pub struct VehicleObject {
     /// What the vehicle holds, each child before what is in it. `None` if not known, and then
     /// every name is taken to exist and to have the function called.
     pub children: Option<Rc<[Child]>>,
+    /// Where those on a moving node are now, by their place in `children`, in place of
+    /// [`Child::place`].
+    pub moved_places: HashMap<usize, [f32; 3]>,
     /// Where its model's origin is, metres from the route's origin: X, height, Z.
     pub position: [f64; 3],
     /// Its right, up and forward.
@@ -166,6 +169,7 @@ impl VehicleObject {
             power_proportion: HashMap::new(),
             rv_number: String::new(),
             children: None,
+            moved_places: HashMap::new(),
             position: [0.0; 3],
             axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             origin: [0.0; 2],

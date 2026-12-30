@@ -566,6 +566,29 @@ impl Drive {
         }
     }
 
+    /// What a vehicle's scripts call: who draws a child needs it for [`script::child_key`].
+    pub fn children(&self, train: Option<usize>, vehicle: usize) -> Option<Rc<[script::Child]>> {
+        let unit = self.units(train).get(vehicle)?;
+        unit.object.borrow().children.clone()
+    }
+
+    /// Puts the children that stand on nodes of a vehicle's model where `pose` has those now,
+    /// for `getNearPosition`.
+    pub fn follow_nodes(
+        &self,
+        train: Option<usize>,
+        vehicle: usize,
+        nodes: &render::Nodes,
+        pose: &render::NodePose,
+    ) {
+        let Some(unit) = self.units(train).get(vehicle) else {
+            return;
+        };
+        if let Some(children) = &unit.opened.children {
+            children.follow(&mut unit.object.borrow_mut(), nodes, pose);
+        }
+    }
+
     /// The latest `SetText` values sent by scripts, indexed by vehicle, child, and texture set.
     pub fn texts(&self, train: Option<usize>, vehicle: usize) -> HashMap<(String, i32), String> {
         self.units(train)

@@ -23,7 +23,7 @@ pub(super) fn load_cab_parts(
 ) -> Vec<CabPart> {
     crate::drive::cab_children(library, bytes)
         .into_iter()
-        .filter_map(|(child, bytes, part)| {
+        .filter_map(|(index, child, bytes, part)| {
             let (path, _) = library.find_model(part.geometry.as_deref()?)?;
             let (model, source) = open_model(&path, &[], renderer)
                 .inspect_err(|error| eprintln!("{}: {error}", child.name))
@@ -43,6 +43,7 @@ pub(super) fn load_cab_parts(
             crate::garage::learn(renderer.uploader(), &path, &blank, [&primary, &secondary]);
             Some(CabPart {
                 name: child.name,
+                index,
                 matrix: Mat4::from_cols_array(&child.matrix),
                 path,
                 primary,
@@ -70,8 +71,8 @@ pub(super) fn text_geometry(
         named_texture_set(library, blueprint_bytes, "PrimaryNamedTextureSet").unwrap_or_default();
     let text_models = object
         .into_iter()
-        .flat_map(|blueprint| blueprint.children)
-        .filter_map(|child| {
+        .flat_map(|blueprint| blueprint.children.into_iter().enumerate())
+        .filter_map(|(index, child)| {
             let child_bytes = library
                 .read_blueprint(
                     &child.blueprint.provider,
@@ -96,6 +97,7 @@ pub(super) fn text_geometry(
             let (path, _) = library.find_model(geometry)?;
             Some(TextModel {
                 name: child.name,
+                index,
                 matrix: Mat4::from_cols_array(&child.matrix),
                 parent_node: child.parent_node,
                 path,

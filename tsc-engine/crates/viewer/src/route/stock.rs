@@ -425,10 +425,12 @@ impl Stock {
         for (index, car) in self.cars.iter().enumerate() {
             let Some(place) = car.place else { continue };
             let scripted = drive.and_then(|drive| drive.lights(train, index));
+            let children = drive.and_then(|drive| drive.children(train, index));
             for mount in &car.lamps {
                 let state = scripted.as_ref().and_then(|lights| {
                     let name = mount.names.last()?;
-                    (lights.iter()).find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    let own = script::child_key(children.as_deref(), &mount.path, name);
+                    (lights.iter()).find(|(key, _)| key.eq_ignore_ascii_case(&own))
                 });
                 let state = state.map(|(_, state)| state);
                 // Only the vehicle's own children are head and tail lights.

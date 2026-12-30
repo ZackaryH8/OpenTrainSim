@@ -400,9 +400,12 @@ impl TrainSound {
                     }
                 }
                 // `SetParameter` is a call on one child: only that sound component's proxy gets it.
-                for (name, value) in
-                    parameters_for(&object.sound_parameters, &component.child, heard)
-                {
+                let child = script::child_key(
+                    object.children.as_deref(),
+                    &[component.index],
+                    &component.child,
+                );
+                for (name, value) in parameters_for(&object.sound_parameters, &child, heard) {
                     desk.system.set_controller(proxy, name, value);
                 }
                 if car.speed.abs() > 0.01 {
@@ -514,6 +517,7 @@ mod tests {
             components: vec![Component {
                 name: "cab".into(),
                 child: "CabSound".into(),
+                index: 0,
                 control: Arc::new(control),
                 offset: Vec3::ZERO,
                 place: SoundPlace::Cab,

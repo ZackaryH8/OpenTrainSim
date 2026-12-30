@@ -13,6 +13,8 @@ pub struct MountData {
     /// The names of the children down to this light, in lower case, outermost first. Scripts
     /// address a light by its own name, the last.
     pub names: Vec<String>,
+    /// Which entry of each blueprint's children leads to it, as in [`script::Child`].
+    pub path: Vec<usize>,
     /// From the light to the object that holds it.
     pub to_object: Mat4,
     pub spec: LightSpec,
@@ -109,6 +111,7 @@ impl Kit {
                 .and_then(|name| self.anim(name));
             mounts.push(Arc::new(MountData {
                 names: Vec::new(),
+                path: Vec::new(),
                 to_object: Mat4::IDENTITY,
                 spec,
                 art,
@@ -116,7 +119,7 @@ impl Kit {
                 anim,
             }));
         }
-        for child in &blueprint.children {
+        for (index, child) in blueprint.children.iter().enumerate() {
             // A blueprint that holds itself would wait for itself for ever.
             if depth == 0 || own == Some(&child.blueprint) {
                 continue;
@@ -126,8 +129,11 @@ impl Kit {
             for inner in self.in_id(&child.blueprint, depth - 1).iter() {
                 let mut names = vec![name.clone()];
                 names.extend(inner.names.iter().cloned());
+                let mut path = vec![index];
+                path.extend(&inner.path);
                 mounts.push(Arc::new(MountData {
                     names,
+                    path,
                     to_object: to_parent * inner.to_object,
                     spec: inner.spec.clone(),
                     art: inner.art.clone(),
@@ -364,6 +370,7 @@ mod tests {
     fn mount(shape: LightShape, to_object: Mat4) -> MountData {
         MountData {
             names: vec!["headlight".into()],
+            path: vec![0],
             to_object,
             spec: LightSpec {
                 shape,

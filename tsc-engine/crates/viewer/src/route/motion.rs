@@ -215,6 +215,8 @@ impl Train {
     pub(super) fn move_nodes(&mut self) {
         let Some(drive) = &mut self.drive else { return };
         for (train, vehicle, update) in drive.take_updates() {
+            let children = drive.children(train, vehicle);
+            let key = |index, name: &str| script::child_key(children.as_deref(), &[index], name);
             let stock = match train {
                 None => Some(&mut self.stock),
                 Some(other) => self.others.get_mut(other),
@@ -225,13 +227,15 @@ impl Train {
             if let Some(nodes) = car.model.as_ref().and_then(|model| model.nodes()) {
                 let pose = car.pose.get_or_insert_with(|| nodes.rest_pose());
                 animate::apply(nodes, pose, &update);
+                drive.follow_nodes(train, vehicle, nodes, pose);
             }
             for child in car.text_models.iter_mut().filter(|child| child.plain) {
                 let Some(nodes) = child.model.as_ref().and_then(|model| model.nodes()) else {
                     continue;
                 };
                 let pose = child.pose.get_or_insert_with(|| nodes.rest_pose());
-                animate::apply_child(nodes, pose, &child.name, &update);
+                let name = key(child.index, &child.name);
+                animate::apply_child(nodes, pose, &name, &update);
             }
             if train.is_some() || vehicle != self.driver {
                 continue;
@@ -241,7 +245,8 @@ impl Train {
                 animate::apply_cab(cab.nodes(), pose, &update);
             }
             for part in &mut self.cab_parts {
-                animate::apply_part(part.model.nodes(), &mut part.pose, &part.name, &update);
+                let name = key(part.index, &part.name);
+                animate::apply_part(part.model.nodes(), &mut part.pose, &name, &update);
             }
         }
     }
