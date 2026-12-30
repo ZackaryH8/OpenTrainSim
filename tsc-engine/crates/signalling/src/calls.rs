@@ -1,12 +1,29 @@
-//! What a signal script can ask and do (`Call`, `SysCall`, `Print`).
+//! What a signal script can ask and do (`Call`, `SysCall`, `Print`), and delivering to it.
 //! Arguments are read leniently, as the game reads them.
 
 use std::rc::Rc;
 
 use lua::{LResult, Lua, Throw, Value};
 
-use crate::deliver::{self, Message};
 use crate::{CURRENT_MODE, LinkId, Part, Shared, Signal, pass, run};
+
+/// Runs `OnSignalMessage` of the signal that has link `to`, before returning.
+pub(crate) fn deliver(
+    lua: &mut Lua,
+    shared: &Shared,
+    to: LinkId,
+    message: i32,
+    argument: &str,
+    direction: i32,
+) {
+    let args = vec![
+        number(message as f32),
+        Value::str(argument),
+        number(direction as f32),
+        number(to.link as f32),
+    ];
+    run(lua, shared, to.signal, "OnSignalMessage", args);
+}
 
 /// The number the signal's script answers `function` with. `None` if it has no answer, which
 /// includes -1.
@@ -93,7 +110,7 @@ fn call(lua: &mut Lua, shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
         return Ok(vec![]);
     }
     Ok(match function {
-        "SendSignalMessage" => return send(lua, shared, me, args),
+        "SendSignalMessage" => send(lua, shared, me, args),
         "GetNextSignalState" => {
             vec![number(next_state(lua, shared, me, args, "GetSignalState"))]
         }
@@ -163,7 +180,7 @@ fn from_top(args: &[Value], count: Option<usize>) -> Vec<Value> {
 
 /// `SendSignalMessage(message, argument, direction, link, index)`: whether a signal link was
 /// found, and whether the track ran out. The receiver has run when this returns.
-fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> LResult<Vec<Value>> {
+fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> Vec<Value> {
     let (message, argument) = (int(args, 0), text(args, 1));
     let (direction, link, index) = (int(args, 2), int(args, 3), int(args, 4));
     let (found, ran_out) = {
@@ -186,20 +203,16 @@ fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> LResult<Ve
             None => (None, false),
         }
     };
+    if let Some(to) = found
+        && message >= 0
+    {
+        // The receiver sees it come from the other side, unless it faces the other way.
+        let heard = if link < 0 { direction } else { -direction };
+        deliver(lua, shared, to, message, &argument, heard);
+    }
     // The game has no boolean result: both are pushed as integers (`cScriptState::PushInt`).
     let flag = |set: bool| number(if set { 1.0 } else { 0.0 });
-    let returns = vec![flag(found.is_some()), flag(ran_out)];
-    let Some(to) = found.filter(|_| message >= 0) else {
-        return Ok(returns);
-    };
-    let message = Message {
-        to,
-        message,
-        argument,
-        // The receiver sees it come from the other side, unless it faces the other way.
-        direction: if link < 0 { direction } else { -direction },
-    };
-    deliver::send(lua, shared, message, returns)
+    vec![flag(found.is_some()), flag(ran_out)]
 }
 
 /// `GetNextSignalState(argument, direction, link, index)`: what the next signal with an answer

@@ -103,7 +103,10 @@ fn a_signal_hears_an_answer_while_it_sends() {
 fn a_sender_goes_on_after_a_receiver_fails() {
     let fails = [
         ("error('no', 0)", "no"),
-        ("coroutine.yield()", lua::YIELD_ACROSS_C),
+        (
+            "coroutine.yield()",
+            "attempt to yield across metamethod/C-call boundary",
+        ),
     ];
     for (fail, text) in fails {
         let mut signals = line(3, &format!("{RELAY} function fail() {fail} end"));
@@ -125,7 +128,8 @@ fn a_sender_goes_on_after_a_receiver_fails() {
     }
 }
 
-/// Two signals that answer each other for ever stop at the game's limit for one script.
+/// Two signals that answer each other for ever stop at the game's limit for one script: its 200th
+/// call fails.
 #[test]
 fn signals_that_answer_without_end_are_stopped() {
     let mut signals = line(
@@ -143,10 +147,51 @@ fn signals_that_answer_without_end_are_stopped() {
         0,
         "Call('SendSignalMessage', 20, '', 1, 1, 0)",
     );
-    assert_eq!(shown(&signals, 0, "count"), "200");
-    assert_eq!(shown(&signals, 1, "count"), "200");
+    // One of its calls is the one from this test.
+    assert_eq!(shown(&signals, 0, "count"), "198");
+    assert_eq!(shown(&signals, 1, "count"), "199");
     assert_eq!(
         signals.take_log(),
         ["signal s: OnSignalMessage: C stack overflow"]
     );
+}
+
+/// What else a script has open counts too: here a `pcall` for each message.
+#[test]
+fn every_open_call_of_a_script_counts() {
+    let mut signals = line(
+        2,
+        r#"
+        count = 0
+        function OnSignalMessage(message, argument, direction, link)
+            count = count + 1
+            pcall(Call, "SendSignalMessage", message, "", direction, 1, link)
+        end
+        "#,
+    );
+    tell(
+        &mut signals,
+        0,
+        "Call('SendSignalMessage', 20, '', 1, 1, 0)",
+    );
+    assert_eq!(shown(&signals, 1, "count"), "100");
+    assert_eq!(shown(&signals, 0, "count"), "99");
+}
+
+/// Asking on works along a line of any length as well.
+#[test]
+fn a_question_passes_a_line_of_any_length() {
+    let mut signals = line(
+        500,
+        r#"
+        function GetSignalState()
+            local next = Call("GetNextSignalState", "", 1, 1, 0)
+            if next == -1 then return 1 end
+            return next + 1
+        end
+        "#,
+    );
+    tell(&mut signals, 0, "answer = GetSignalState()");
+    assert_eq!(signals.take_log(), Vec::<String>::new());
+    assert_eq!(shown(&signals, 0, "answer"), "500");
 }

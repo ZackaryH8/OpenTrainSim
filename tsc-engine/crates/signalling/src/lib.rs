@@ -8,7 +8,6 @@
 //! returns, however deep that goes (even back into the sender).
 
 mod calls;
-mod deliver;
 mod links;
 mod load;
 mod pass;
@@ -22,8 +21,7 @@ use std::sync::Arc;
 
 use animation::Clips;
 use assets::Animation;
-use deliver::{Message, Sent, deliver};
-use lua::{Coroutine, Lua, Table, Throw, Value};
+use lua::{Lua, OpenCalls, Table, Value};
 use script::ScenarioRef;
 use world::{End, Guid, NearOrigin, TrackFollower, TrackGraph};
 
@@ -204,9 +202,8 @@ const CURRENT_MODE: f32 = 0.0;
 struct Signal {
     setup: Setup,
     globals: Rc<RefCell<Table>>,
-    /// How many messages its script is hearing, each while it waits for the one before to be passed
-    /// on.
-    hearing: usize,
+    /// The calls open in its script while that of another signal runs.
+    open_calls: OpenCalls,
     wants_update: bool,
     /// What `SetSignalState`, `Set2DMapSignalState` and `Set2DMapProSignalState` were given.
     state: i32,
@@ -256,10 +253,6 @@ struct Data {
 struct Shared {
     /// The signal whose script is running.
     current: Cell<usize>,
-    /// The script hearing a message now, if one is.
-    hearing: RefCell<Option<Rc<Coroutine>>>,
-    /// What that script has just sent, for [`deliver`] to take on.
-    sent: RefCell<Option<Sent>>,
     data: RefCell<Data>,
     scenario: ScenarioRef,
 }
@@ -297,8 +290,6 @@ impl Signalling {
     ) -> Self {
         let shared = Rc::new(Shared {
             current: Cell::new(0),
-            hearing: RefCell::new(None),
-            sent: RefCell::new(None),
             data: RefCell::new(Data {
                 graph,
                 ..Data::default()
@@ -383,7 +374,7 @@ impl Signalling {
                 data.signals.push(Signal {
                     setup,
                     globals,
-                    hearing: 0,
+                    open_calls: OpenCalls::default(),
                     wants_update: false,
                     state: 0,
                     // As the game starts them: nothing shown yet.
@@ -419,7 +410,7 @@ impl Signalling {
                 continue;
             }
             let head = LinkId { signal, link: 0 };
-            self.tell(head, 0, "", 1);
+            calls::deliver(&mut self.lua, &self.shared, head, 0, "", 1);
         }
         for (number, train) in trains.iter().enumerate() {
             self.tell_blocks(number, train, 1, false, 1);
@@ -434,18 +425,6 @@ impl Signalling {
         for _ in 0..(SECONDS / MAX_DT).ceil() as usize {
             self.frame(MAX_DT);
         }
-    }
-
-    /// The game itself sends a message to the signal that has link `to`.
-    fn tell(&mut self, to: LinkId, message: i32, argument: &str, direction: i32) {
-        let argument = argument.to_owned();
-        let message = Message {
-            to,
-            message,
-            argument,
-            direction,
-        };
-        deliver(&mut self.lua, &self.shared, message);
     }
 
     /// A train is there that was not, such as one of the parts of a train just uncoupled
@@ -557,7 +536,7 @@ impl Signalling {
                 .collect()
         };
         for id in told {
-            self.tell(id, 2, moving, 1);
+            calls::deliver(&mut self.lua, &self.shared, id, 2, moving, 1);
         }
     }
 
@@ -601,7 +580,14 @@ impl Signalling {
             };
             for (id, under) in told {
                 let argument = if under { "DoNotForward" } else { "" };
-                self.tell(id, message, argument, direction);
+                calls::deliver(
+                    &mut self.lua,
+                    &self.shared,
+                    id,
+                    message,
+                    argument,
+                    direction,
+                );
             }
         }
         self.shared.data.borrow_mut().handled = None;
@@ -909,6 +895,18 @@ fn own_globals(base: &Rc<RefCell<Table>>, address: usize) -> Rc<RefCell<Table>> 
     globals
 }
 
+/// Goes from the Lua state of one signal's script to that of another, as each has its own in the
+/// game. Returns the calls open in the first, to go back with.
+fn switch_state(lua: &mut Lua, shared: &Shared, from: usize, to: usize) -> OpenCalls {
+    let signals = &mut shared.data.borrow_mut().signals;
+    let left = lua.switch_state(OpenCalls::default());
+    if let Some(from) = signals.get_mut(from) {
+        from.open_calls = left.of_main_thread();
+    }
+    lua.switch_state(signals[to].open_calls);
+    left
+}
+
 /// Calls a signal's function, if its script has it, with that signal current. Errors are
 /// logged, never raised.
 fn run(
@@ -925,23 +923,21 @@ fn run(
     }
     let outer_globals = std::mem::replace(&mut lua.globals, globals);
     let outer = shared.current.replace(signal);
+    let outer_calls = switch_state(lua, shared, outer, signal);
     let result = lua.call(found, args);
+    lua.switch_state(outer_calls);
     lua.globals = outer_globals;
     shared.current.set(outer);
     match result {
         Ok(values) => Some(values),
         Err(error) => {
-            log_error(shared, signal, function, &error);
+            let mut data = shared.data.borrow_mut();
+            let name = data.signals[signal].setup.label();
+            data.log
+                .push(format!("{name}: {function}: {}", error.text()));
             None
         }
     }
-}
-
-fn log_error(shared: &Shared, signal: usize, function: &str, error: &Throw) {
-    let mut data = shared.data.borrow_mut();
-    let name = data.signals[signal].setup.label();
-    data.log
-        .push(format!("{name}: {function}: {}", error.text()));
 }
 
 /// The links within [`PASS_REACH`] of the train, ahead and behind: how far each is from its

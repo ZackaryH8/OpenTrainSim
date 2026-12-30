@@ -19,7 +19,15 @@ mod traceback;
 mod varname;
 
 const MAX_FRAMES: usize = 8000;
-const MAX_C_DEPTH: usize = 160;
+/// A call that would be this many deep in one Lua thread fails (`LUAI_MAXCCALLS`).
+const MAX_C_CALLS: usize = 200;
+const C_STACK_OVERFLOW: &str = "C stack overflow";
+/// How deep calls may be over all threads and scripts. The game has no such limit: its stack runs
+/// out and it crashes.
+const MAX_C_DEPTH: usize = 20_000;
+/// Below this much stack left, a call gets [`MORE_STACK`] of its own.
+const LEAST_STACK: usize = 256 << 10;
+const MORE_STACK: usize = 4 << 20;
 const MAX_STACK: usize = 1 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,8 +103,7 @@ pub struct Lua {
     pub ex: Exec,
     names: Names,
     c_depth: usize,
-    /// What `c_depth` was when the running coroutine was resumed.
-    resumed_at: usize,
+    open_calls: OpenCalls,
     current: Option<Rc<Coroutine>>,
     /// The threads that resumed the running one, outermost (main thread) first, each with its
     /// stack. The running thread's own stack is `ex`.
@@ -114,6 +121,33 @@ pub struct Lua {
     pub find_file: Option<FileFinder>,
     /// The frames of the last uncaught error, innermost first: (prototype, saved pc).
     trace: Option<traceback::Trace>,
+}
+
+/// How many calls from native code are open in the state a script has to itself in the game. The
+/// game's library limits them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpenCalls {
+    running: usize,
+    /// Those of the main thread, while a coroutine runs.
+    main: Option<usize>,
+}
+
+impl OpenCalls {
+    /// As the main thread of the state has them, on which the host calls the script.
+    pub fn of_main_thread(self) -> Self {
+        Self {
+            running: self.main.unwrap_or(self.running),
+            main: None,
+        }
+    }
+
+    /// A coroutine counts its own.
+    fn in_coroutine(self) -> Self {
+        Self {
+            running: 0,
+            main: self.of_main_thread().running.into(),
+        }
+    }
 }
 
 /// Whether two thread references name the same thread (None is the main thread).
@@ -186,7 +220,7 @@ impl Lua {
             ex: Exec::default(),
             names,
             c_depth: 0,
-            resumed_at: 0,
+            open_calls: OpenCalls::default(),
             current: None,
             parents: vec![],
             out: Box::new(|s| println!("{s}")),
@@ -495,7 +529,7 @@ impl Lua {
                                                 "attempt to perform arithmetic on {what}"
                                             )));
                                         }
-                                        self.call1(h, vec![x.clone(), x])?
+                                        self.call1_for_script(h, vec![x.clone(), x])?
                                     }
                                 }
                             }
@@ -588,7 +622,7 @@ impl Lua {
                                 let args: Vec<Value> =
                                     self.ex.stack[func + 1..func + 1 + nargs].to_vec();
                                 let rets = self
-                                    .call(other.clone(), args)
+                                    .call_uncounted(other.clone(), args)
                                     .map_err(|e| self.name_failure(e, p, pc - 1, &other))?;
                                 self.place_results(func, rets, nres)?;
                             }
@@ -659,7 +693,7 @@ impl Lua {
                         save!();
                         let f = reg!(a).clone();
                         let args = vec![reg!(a + 1).clone(), reg!(a + 2).clone()];
-                        let rets = self.call(f, args)?;
+                        let rets = self.call_for_script(f, args)?;
                         let mut it = rets.into_iter();
                         for k in 0..=c(i) {
                             reg!(a + 2 + k) = it.next().unwrap_or(Value::Nil);

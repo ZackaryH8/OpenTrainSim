@@ -178,8 +178,10 @@ as documented.
 - Delivery is synchronous and re-entrant: the receiver's `OnSignalMessage` runs, and may itself send, before the sender's
   call returns.
 - Nothing limits how many signals a message passes on through except the native stack. Lua's own limit on nested C calls
-  is 200 (`luaD_call` 0x18104D1B0, the stock value), counted per Lua state, so per signal script: a signal reached again
-  and again while still in earlier calls fails with "C stack overflow", but a long line of different signals does not.
+  is 200 (`luaD_call` 0x18104D1B0, the stock value: 199 can be open, the 200th fails), counted per Lua state, so per
+  signal script: a signal reached again and again while still in earlier calls fails with "C stack overflow", but a long
+  line of different signals does not. All calls from C into that script count (a message, `Update`, a function given to
+  `pcall`, a metamethod), not those a script makes itself. A coroutine starts at 0 (resume, 0x18104DB40, adds nothing).
   't Groene Hart sends one message through 134 signals (seen in the engine).
 - `"DoNotForward"` in `argument` is just a string. The game never reads it; the script decides about forwarding.
 
