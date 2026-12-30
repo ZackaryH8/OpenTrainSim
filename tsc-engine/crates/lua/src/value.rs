@@ -20,6 +20,9 @@ pub enum Throw {
     Yield(Vec<Value>),
 }
 
+/// Lua 5.0's error for a yield inside a metamethod, `pcall` or other C call (ldo.c `lua_yield`).
+pub const YIELD_ACROSS_C: &str = "attempt to yield across metamethod/C-call boundary";
+
 impl Throw {
     pub fn msg(s: impl AsRef<str>) -> Throw {
         Throw::Error(Value::str(s.as_ref()))
@@ -55,7 +58,11 @@ pub struct Userdata {
 }
 
 pub enum Upval {
-    Open(usize),
+    /// A local still on the stack of `owner` (None: the main thread), at slot `idx` of it.
+    Open {
+        owner: Option<Rc<crate::state::Coroutine>>,
+        idx: usize,
+    },
     Closed(Value),
 }
 

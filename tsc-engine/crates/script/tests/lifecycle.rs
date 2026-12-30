@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use controls::{ControlSet, Difficulty, Lever, Notches, Setting};
 use script::{
-    Child, ChildKind, Object, ObjectRef, ScenarioState, ScriptHost, ScriptKind, TrackProfile,
-    Value, VehicleObject,
+    Child, ChildKind, LightDefaults, Object, ObjectRef, ScenarioState, ScriptHost, ScriptKind,
+    TrackProfile, Value, VehicleObject,
 };
 
 fn lever(speed: f32) -> Lever {
@@ -209,6 +209,29 @@ fn a_script_error_does_not_disable_the_script() {
     }
     assert_eq!(r.host.global(id, "n").to_num(), Some(5.0));
     assert!(r.host.take_log().iter().any(|l| l.contains("boom")));
+}
+
+#[test]
+fn a_script_error_logs_its_traceback_under_the_message() {
+    let mut r = rig(&[]);
+    let src =
+        "function Initialise() Call('BeginUpdate') end\nfunction Update(dt)\n  error('boom')\nend";
+    r.host
+        .load(
+            "e.lua",
+            src.as_bytes(),
+            ScriptKind::Engine,
+            Some(obj(&vehicle())),
+        )
+        .unwrap();
+    r.host.frame(0.016);
+    let log = r.host.take_log();
+    let entry = log.iter().find(|l| l.contains("boom")).unwrap();
+    assert!(entry.lines().next().unwrap().ends_with("boom"), "{entry}");
+    assert!(
+        entry.contains("\n  ") && entry.contains("in function <"),
+        "{entry}"
+    );
 }
 
 #[test]
@@ -764,6 +787,7 @@ fn child(name: &str, kind: ChildKind, depth: usize, place: [f32; 3]) -> Child {
         kind,
         depth,
         place,
+        light: None,
     }
 }
 
@@ -821,6 +845,32 @@ fn a_call_goes_to_the_first_child_that_has_the_function() {
     assert_eq!(v.lights.len(), 1);
     assert_eq!(v.emitters["Smoke"].rate, 0.5);
     assert_eq!(v.emitters.len(), 1);
+}
+
+#[test]
+fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
+    let v = vehicle();
+    let mut lamp = child("Lamp", ChildKind::Light, 0, [0.0; 3]);
+    lamp.light = Some(LightDefaults {
+        colour: [0.5, 0.25, 0.0],
+        range: 40.0,
+    });
+    v.borrow_mut().children = Some([lamp].into());
+    assert_eq!(
+        ask(&v, "Lamp", "GetColour", &[]),
+        Some(vec![0.5, 0.25, 0.0])
+    );
+    assert_eq!(ask(&v, "Lamp", "GetRange", &[]), Some(vec![40.0]));
+    ask(&v, "Lamp", "SetRange", &[5.0]);
+    assert_eq!(ask(&v, "Lamp", "GetRange", &[]), Some(vec![5.0]));
+    // Setting the range leaves the colour to the blueprint, and the state stays unset.
+    assert_eq!(
+        ask(&v, "Lamp", "GetColour", &[]),
+        Some(vec![0.5, 0.25, 0.0])
+    );
+    let v = v.borrow();
+    assert_eq!(v.lights["Lamp"].colour, None);
+    assert_eq!(v.lights["Lamp"].range, Some(5.0));
 }
 
 #[test]

@@ -311,11 +311,13 @@ impl View {
         let exit_on_spad = self.ui.settings.exit_on_spad;
         let volumes = self.ui.settings.volumes();
         let coupling = self.ui.settings.coupling();
+        let levels = [self.ui.settings.brightness, self.ui.settings.contrast];
         if let Some(route) = self.content.route_mut() {
             route.set_distance(self.args.distance);
             route.set_exit_on_spad(exit_on_spad);
             route.set_coupling(coupling);
             route.set_volumes(volumes);
+            route.set_levels(levels);
         }
         self.dirty = true;
     }
@@ -344,6 +346,7 @@ impl View {
         route.set_exit_on_spad(self.ui.settings.exit_on_spad);
         route.set_coupling(self.ui.settings.coupling());
         route.set_volumes(self.ui.settings.volumes());
+        route.set_levels([self.ui.settings.brightness, self.ui.settings.contrast]);
         // They show the drive before.
         self.map = None;
         self.tasks = None;
@@ -501,7 +504,9 @@ impl View {
     /// A key goes down.
     fn press(&mut self, key: KeyCode) {
         match key {
-            KeyCode::Digit9 => return self.toggle_map(),
+            KeyCode::Digit9 if !self.held().fast && !self.held().ctrl => {
+                return self.toggle_map();
+            }
             KeyCode::F1 => return self.toggle_tasks(),
             // The game's key too.
             KeyCode::F2 => return self.save(),
@@ -524,7 +529,7 @@ impl View {
             self.rig.press(arrow, self.held().ctrl);
             return;
         }
-        if let Some(view) = camera_key(key, self.held().fast) {
+        if let Some(view) = camera_key(key, self.held().fast, self.held().ctrl) {
             self.rig.select(view);
             return;
         }
@@ -812,7 +817,12 @@ pub fn arrow(key: KeyCode) -> Option<Arrow> {
 }
 
 /// The camera a number key selects, as the game's drive mapper has them.
-fn camera_key(key: KeyCode, shift: bool) -> Option<Seen> {
+fn camera_key(key: KeyCode, shift: bool, ctrl: bool) -> Option<Seen> {
+    // A number with Shift or Control is the train's (PZB, LZB and Sifa in many key maps); Shift+2
+    // alone is a camera.
+    if ctrl || (shift && key != KeyCode::Digit2) {
+        return None;
+    }
     Some(match key {
         KeyCode::Digit1 => Seen::Cab,
         KeyCode::Digit2 if shift => Seen::HeadOut,
@@ -944,5 +954,23 @@ fn present_mode(vsync: bool) -> wgpu::PresentMode {
         wgpu::PresentMode::AutoVsync
     } else {
         wgpu::PresentMode::AutoNoVsync
+    }
+}
+
+#[cfg(test)]
+mod camera_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_number_with_shift_or_control_is_not_a_camera() {
+        for key in [KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8] {
+            assert!(camera_key(key, false, false).is_some());
+            assert!(camera_key(key, true, false).is_none());
+            assert!(camera_key(key, false, true).is_none());
+        }
+        assert!(matches!(
+            camera_key(KeyCode::Digit2, true, false),
+            Some(Seen::HeadOut)
+        ));
     }
 }

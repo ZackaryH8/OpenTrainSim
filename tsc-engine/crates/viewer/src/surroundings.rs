@@ -29,6 +29,8 @@ pub struct Surroundings {
     season: usize,
     time: f32,
     conditions: Conditions,
+    /// The settings page's brightness and contrast.
+    levels: Levels,
     /// How the wind has turned the cloud layers.
     drift: CloudDrift,
     /// The sky model and pictures the renderer was last given.
@@ -75,6 +77,7 @@ impl Surroundings {
             season: SUMMER,
             time,
             conditions: Conditions::default(),
+            levels: Levels::default(),
             drift: CloudDrift::default(),
             given: None,
         };
@@ -182,6 +185,14 @@ impl Surroundings {
         self.weather.set_chain(name, self.time);
     }
 
+    /// The settings page's brightness and contrast, 10 being the game's default for both.
+    pub fn set_levels(&mut self, [ambient, contrast]: [u32; 2]) {
+        self.levels = Levels {
+            ambient: ambient as f32,
+            contrast: contrast as f32,
+        };
+    }
+
     pub fn season(&self) -> i32 {
         self.season as i32
     }
@@ -209,22 +220,20 @@ impl Surroundings {
 
     /// What the renderer needs.
     pub fn environment(&self) -> Environment {
-        let lit = light(
-            &self.sky,
-            self.time,
-            self.conditions.darkening,
-            Levels::default(),
-        );
+        let lit = light(&self.sky, self.time, self.conditions.darkening, self.levels);
         // The same, but with the darkening of the sky the dome shows.
         let dome = light(
             &self.sky,
             self.time,
             self.conditions.sky_darkening,
-            Levels::default(),
+            self.levels,
         );
         let mut fog = self.conditions.fog;
         if self.conditions.fog_takes_ambient {
-            fog.colour = std::array::from_fn(|i| fog.colour[i] * lit.ambient[i]);
+            // The fog takes the library's ambient colour, which the player's level does not change.
+            let level = Levels::default();
+            let plain = light(&self.sky, self.time, self.conditions.darkening, level);
+            fog.colour = std::array::from_fn(|i| fog.colour[i] * plain.ambient[i]);
         }
         // The air thickens exponentially, by 1 / (end − start) per metre (Q71).
         let depth = fog.end - fog.start;

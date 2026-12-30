@@ -259,9 +259,84 @@ check!(
     "1\t2\t3"
 );
 check!(
+    coroutine_yield_in_pcall,
+    "local co = coroutine.create(function() print(pcall(coroutine.yield, 1)) return 'done' end) print(coroutine.resume(co)) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary\ntrue\tdone\nfalse\tcannot resume dead coroutine"
+);
+check!(
+    coroutine_yield_in_pcall_function,
+    "local co = coroutine.create(function() print(pcall(function() coroutine.yield(1) end)) return 'done' end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary\ntrue\tdone"
+);
+check!(
+    coroutine_yield_in_metamethod,
+    "local co = coroutine.create(function() local t = setmetatable({}, {__index = function(t, k) return coroutine.yield(k) end}) return t.x end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary"
+);
+check!(
+    coroutine_yield_in_sort,
+    "local co = coroutine.create(function() local t = {3, 1, 2} table.sort(t, function(a, b) coroutine.yield() return a < b end) end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary"
+);
+check!(
+    coroutine_yield_in_native_metamethod,
+    "local co = coroutine.create(function() local t = setmetatable({}, {__index = coroutine.yield}) return t.x end) print(coroutine.resume(co))",
+    "false\tattempt to yield across metamethod/C-call boundary"
+);
+check!(
     coroutine_error,
     "local co = coroutine.create(function() error('bad') end) print(coroutine.resume(co))",
     "false\ttest:1: bad"
+);
+check!(
+    coroutine_reads_creator_local,
+    "local x = 5 local co = coroutine.create(function() return x end) print(coroutine.resume(co))",
+    "true\t5"
+);
+check!(
+    coroutine_writes_creator_local,
+    "local x = 1 local co = coroutine.create(function() x = 7 coroutine.yield() x = x + 1 end) coroutine.resume(co) print(x) coroutine.resume(co) print(x)",
+    "7\n8"
+);
+check!(
+    coroutine_local_out_of_scope,
+    "local co local function make() local y = 9 co = coroutine.create(function() return y end) end make() print(coroutine.resume(co))",
+    "true\t9"
+);
+check!(
+    coroutine_nested_creator_local,
+    "local x = 3 local outer = coroutine.create(function() local inner = coroutine.create(function() x = x + 10 return x end) return coroutine.resume(inner) end) print(coroutine.resume(outer)) print(x)",
+    "true\ttrue\t13\n13"
+);
+check!(
+    coroutine_nested_middle_local,
+    "local outer = coroutine.create(function() local y = 4 local inner = coroutine.create(function() return y * 2 end) return coroutine.resume(inner) end) print(coroutine.resume(outer))",
+    "true\ttrue\t8"
+);
+check!(
+    coroutine_wrap_creator_local,
+    "local x = 6 local gen = coroutine.wrap(function() coroutine.yield(x) x = x + 1 coroutine.yield(x) end) print(gen(), gen(), x)",
+    "6\t7\t7"
+);
+check!(
+    coroutine_dead_keeps_local,
+    "local co = coroutine.create(function() local z = 2 f = function() return z end error('x') end) coroutine.resume(co) print(f())",
+    "2"
+);
+check!(
+    coroutine_own_local_after_yield,
+    "local co = coroutine.create(function() local n = 1 f = function() return n end coroutine.yield() n = 5 return f() end) coroutine.resume(co) print(coroutine.resume(co))",
+    "true\t5"
+);
+check!(
+    coroutine_suspended_local_read_outside,
+    "local co = coroutine.create(function() local n = 1 f = function() return n end n = 2 coroutine.yield() n = 3 coroutine.yield() end) coroutine.resume(co) print(f()) coroutine.resume(co) print(f())",
+    "2\n3"
+);
+check!(
+    coroutine_suspended_local_written_outside,
+    "local co = coroutine.create(function() local n = 1 s = function(v) n = v end coroutine.yield() return n end) coroutine.resume(co) s(9) print(coroutine.resume(co))",
+    "true\t9"
 );
 
 check!(

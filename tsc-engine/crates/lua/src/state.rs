@@ -15,6 +15,7 @@ mod calls;
 mod coroutines;
 mod meta;
 use meta::*;
+mod traceback;
 mod varname;
 
 const MAX_FRAMES: usize = 8000;
@@ -95,6 +96,9 @@ pub struct Lua {
     names: Names,
     c_depth: usize,
     current: Option<Rc<Coroutine>>,
+    /// The threads that resumed the running one, outermost (main thread) first, each with its
+    /// stack. The running thread's own stack is `ex`.
+    parents: Vec<(Option<Rc<Coroutine>>, Exec)>,
     /// Where `print` writes. Hosts can redirect it.
     pub out: Box<dyn FnMut(&str)>,
     pub rng: u64,
@@ -106,6 +110,17 @@ pub struct Lua {
     /// Where `io.open` and `io.lines` look for a file they are to read. None, or no answer:
     /// the name as given. Writing always uses the name as given.
     pub find_file: Option<FileFinder>,
+    /// The frames of the last uncaught error, innermost first: (prototype, saved pc).
+    trace: Option<traceback::Trace>,
+}
+
+/// Whether two thread references name the same thread (None is the main thread).
+pub fn same_thread(a: &Option<Rc<Coroutine>>, b: &Option<Rc<Coroutine>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
 }
 
 pub fn chunk_name_id(src: &str) -> String {
@@ -170,12 +185,14 @@ impl Lua {
             names,
             c_depth: 0,
             current: None,
+            parents: vec![],
             out: Box::new(|s| println!("{s}")),
             rng: 0x2545F4914F6CDD1D,
             next_fn: Value::Nil,
             chunks: Chunks::default(),
             read_file: None,
             find_file: None,
+            trace: None,
         }
     }
 
@@ -341,7 +358,7 @@ impl Lua {
                     }
                     GETUPVAL => {
                         let v = match &*cl.upvals[b(i)].borrow() {
-                            Upval::Open(idx) => self.ex.stack[*idx].clone(),
+                            Upval::Open { owner, idx } => self.upval_get(owner, *idx),
                             Upval::Closed(v) => v.clone(),
                         };
                         reg!(a) = v;
@@ -350,7 +367,7 @@ impl Lua {
                         let v = reg!(a).clone();
                         let mut u = cl.upvals[b(i)].borrow_mut();
                         match &mut *u {
-                            Upval::Open(idx) => self.ex.stack[*idx] = v,
+                            Upval::Open { owner, idx } => self.upval_set(owner, *idx, v),
                             Upval::Closed(c) => *c = v,
                         }
                     }
@@ -445,7 +462,10 @@ impl Lua {
                             None => {
                                 save!();
                                 let (x, y) = (rk!(b(i)).clone(), rk!(c(i)).clone());
-                                self.arith_slow(o, &x, &y)?
+                                let regs = [b(i), c(i)].map(varname::register);
+                                self.arith_slow(o, &x, &y, |side| {
+                                    varname::operand(p, pc - 1, regs[side])
+                                })?
                             }
                         };
                         reg!(a) = v;
@@ -461,9 +481,15 @@ impl Lua {
                                     None => {
                                         let h = self.metamethod(&x, &self.names.unm);
                                         if h.is_nil() {
+                                            let name = varname::operand(p, pc - 1, Some(b(i)));
+                                            let what = match name {
+                                                Some(name) => {
+                                                    format!("{name} (a {} value)", x.type_name())
+                                                }
+                                                None => format!("a {} value", x.type_name()),
+                                            };
                                             return Err(self.rt_error(format!(
-                                                "attempt to perform arithmetic on a {} value",
-                                                x.type_name()
+                                                "attempt to perform arithmetic on {what}"
                                             )));
                                         }
                                         self.call1(h, vec![x.clone(), x])?
@@ -480,7 +506,8 @@ impl Lua {
                     CONCAT => {
                         save!();
                         let vals: Vec<Value> = self.ex.stack[base + b(i)..=base + c(i)].to_vec();
-                        let v = self.concat(&vals)?;
+                        let v =
+                            self.concat(&vals, &|k| varname::operand(p, pc - 1, Some(b(i) + k)))?;
                         reg!(a) = v;
                     }
                     JMP => pc = (pc as i64 + i64::from(sbx(i))) as usize,

@@ -20,6 +20,6 @@ pub use scenario::{
     Message, MessageKind, Recorded, Request, Scenario, ScenarioRef, ScenarioState, Weather,
 };
 pub use track::{NextLimit, RestrictiveSignal, SignalsNear, SpeedSign, TrackProfile};
-pub use vehicle::{Child, ChildKind, Light, ModelPart, VehicleObject, VehicleState};
+pub use vehicle::{Child, ChildKind, Light, LightDefaults, ModelPart, VehicleObject, VehicleState};
 
 pub use lua::{LResult, Throw, Value};

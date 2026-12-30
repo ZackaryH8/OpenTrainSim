@@ -114,6 +114,18 @@ pub(super) fn describe(p: &Proto, pc: usize, reg: usize) -> Option<(&'static str
     }
 }
 
+/// The operand in register `reg` before instruction `pc`, named as in `describe`, e.g. "global `x'".
+/// A constant operand (`None`) has no name.
+pub(super) fn operand(p: &Proto, pc: usize, reg: Option<usize>) -> Option<String> {
+    let (kind, name) = describe(p, pc, reg?)?;
+    Some(format!("{kind} `{name}'"))
+}
+
+/// The register of an RK operand, or `None` for a constant.
+pub(super) fn register(rk: usize) -> Option<usize> {
+    (rk < MAXSTACK as usize).then_some(rk)
+}
+
 fn string_const(p: &Proto, k: usize) -> Option<String> {
     match p.k.get(k)? {
         Value::Str(s) => Some(String::from_utf8_lossy(s).into_owned()),

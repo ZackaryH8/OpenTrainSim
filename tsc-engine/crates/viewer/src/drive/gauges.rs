@@ -69,6 +69,12 @@ impl Haul {
     }
 }
 
+/// Writes how fast the wheels turn against how fast the train goes: 1, as the physics has no
+/// wheel slip. A script that is left with 0 takes the wheels for locked and gives no power.
+fn show_grip(controls: &mut ControlSet) {
+    controls.apply("Wheelslip", 1.0);
+}
+
 /// Moves the speed of a power unit on for `seconds` at this part of its engine's force.
 fn turn(rpm: f32, unit: &PowerUnit, effort: f32, speed: f32, seconds: f32) -> f32 {
     let target = if speed < unit.activation_speed * 0.447_04 {
@@ -111,6 +117,7 @@ impl Drive {
             controls.apply("SpeedometerMPH", speed * 2.236_936);
             controls.apply("SpeedometerKPH", speed * 3.6);
             controls.apply("Accelerometer", acceleration);
+            show_grip(controls);
             if let Some(current) = current {
                 controls.apply("Ammeter", current);
             }
@@ -195,6 +202,14 @@ mod tests {
             ..unit
         };
         assert_eq!(turn(100.0, &late, 1.0, 5.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn the_wheels_turn_with_the_train() {
+        let wheelslip = controls::Setting::new("Wheelslip", 0.0, 3.0, 0.0);
+        let mut controls = ControlSet::new(vec![wheelslip]);
+        show_grip(&mut controls);
+        assert_eq!(controls.value("Wheelslip"), Some(1.0));
     }
 
     #[test]

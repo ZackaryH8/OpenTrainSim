@@ -17,12 +17,11 @@
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
   still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"). Generated
   coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game
-- Lua VM: no stack traces in errors, no variable names in arithmetic or concatenation errors (coroutine limits: Q22)
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
   not checked). `../tsc-spec/specs/cab-input.md` rule 3
 - Environment (`environment.md`): no rain or snow drawing, lightning or location events. The
-  cloud layers' turn is not saved. `AmbientLevel` / `ContrastLevel` not read from the player profile. Only the Deferred
+  cloud layers' turn is not saved. Only the Deferred
   Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried
   on a real one
 - Lights (`lights.md`): matches the original's falloff, half-angles, night flag, glare, specular and `AnimTexture` (IDA-confirmed). Missing: projected textures (`ProjectedTexture`, scenery
@@ -37,7 +36,8 @@
   forward-lit `ModT1Detail` (detail added after lighting) is not used. Look at the ballast and grass close up by hand.
 - Route map (`../tsc-spec/specs/route-map.md`): not drawn, because the engine has none yet: dispatcher
   search paths and reversing points. No joystick axes or pad shortcuts. Arial and Verdana are the built-in Liberation Sans. Momentum after a drag
-  assumes 60 frames a second (the original's depends on the frame rate). Not yet compared with the running game
+  is worked out in 60ths of a second, so it is the same at any frame rate; the original moves the map its speed each frame
+  (spec 14), so it goes further at a low frame rate
 - Vehicle lights (lights.md rule 2): `CastShadow` shadows missing. Head and tail lights not yet seen lit in the viewer
   (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
 - Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)

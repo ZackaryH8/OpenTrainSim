@@ -108,7 +108,15 @@ impl Lua {
         })
     }
 
-    pub(super) fn arith_slow(&mut self, op: u32, a: &Value, b: &Value) -> LResult<Value> {
+    /// `operand_name(0)` and `operand_name(1)` name the left and right operands, and are only asked
+    /// for when the operation fails.
+    pub(super) fn arith_slow(
+        &mut self,
+        op: u32,
+        a: &Value,
+        b: &Value,
+        operand_name: impl FnOnce(usize) -> Option<String>,
+    ) -> LResult<Value> {
         if let (Some(x), Some(y)) = (a.to_num(), b.to_num()) {
             return Ok(Value::Num(arith_num(op, x, y)));
         }
@@ -126,11 +134,10 @@ impl Lua {
             h = self.metamethod(b, &name);
         }
         if h.is_nil() {
-            let bad = if a.to_num().is_none() { a } else { b };
-            return Err(self.rt_error(format!(
-                "attempt to perform arithmetic on a {} value",
-                bad.type_name()
-            )));
+            let left = a.to_num().is_none();
+            let bad = if left { a } else { b };
+            let what = describe_bad(operand_name(usize::from(!left)), bad);
+            return Err(self.rt_error(format!("attempt to perform arithmetic on {what}")));
         }
         self.call1(h, vec![a.clone(), b.clone()])
     }
@@ -208,7 +215,12 @@ impl Lua {
         }
     }
 
-    pub fn concat(&mut self, vals: &[Value]) -> LResult<Value> {
+    /// `operand_name(k)` names `vals[k]`, and is only asked for when the concatenation fails.
+    pub fn concat(
+        &mut self,
+        vals: &[Value],
+        operand_name: &dyn Fn(usize) -> Option<String>,
+    ) -> LResult<Value> {
         if vals
             .iter()
             .all(|v| matches!(v, Value::Str(_) | Value::Num(_)))
@@ -223,32 +235,41 @@ impl Lua {
             return Ok(Value::bytes(&out));
         }
         let mut acc = vals[vals.len() - 1].clone();
+        // the index in `vals` of `acc` while it is still that operand, which only the first step has
+        let mut acc_index = Some(vals.len() - 1);
         for i in (0..vals.len() - 1).rev() {
             let l = &vals[i];
+            let acc_index = acc_index.take();
             acc = if matches!(l, Value::Str(_) | Value::Num(_))
                 && matches!(acc, Value::Str(_) | Value::Num(_))
             {
-                self.concat(&[l.clone(), acc])?
+                self.concat(&[l.clone(), acc], &|_| None)?
             } else {
                 let mut h = self.metamethod(l, &self.names.concat);
                 if h.is_nil() {
                     h = self.metamethod(&acc, &self.names.concat);
                 }
                 if h.is_nil() {
-                    let bad = if matches!(l, Value::Str(_) | Value::Num(_)) {
-                        &acc
+                    let (bad, index) = if matches!(l, Value::Str(_) | Value::Num(_)) {
+                        (&acc, acc_index)
                     } else {
-                        l
+                        (l, Some(i))
                     };
-                    return Err(self.rt_error(format!(
-                        "attempt to concatenate a {} value",
-                        bad.type_name()
-                    )));
+                    let what = describe_bad(index.and_then(operand_name), bad);
+                    return Err(self.rt_error(format!("attempt to concatenate {what}")));
                 }
                 self.call1(h, vec![l.clone(), acc])?
             };
         }
         Ok(acc)
+    }
+}
+
+/// "a nil value", or with the operand's name "global `x' (a nil value)" when it is known.
+fn describe_bad(name: Option<String>, bad: &Value) -> String {
+    match name {
+        Some(name) => format!("{name} (a {} value)", bad.type_name()),
+        None => format!("a {} value", bad.type_name()),
     }
 }
 

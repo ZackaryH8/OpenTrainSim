@@ -1,7 +1,7 @@
 //! What a vehicle's blueprint holds: the objects its scripts call, and the models seen from inside.
 
 use glam::Mat4;
-use script::{Child, ChildKind};
+use script::{Child, ChildKind, LightDefaults};
 
 use super::*;
 
@@ -33,6 +33,14 @@ impl Children {
             let part = object.parts.entry(part).or_default();
             part.clips.add(name, animation.clone());
         }
+    }
+}
+
+/// The colour and range a light's blueprint gives it.
+fn light_defaults(light: &world::LightSpec) -> LightDefaults {
+    LightDefaults {
+        colour: light.colour,
+        range: light.radius,
     }
 }
 
@@ -85,6 +93,7 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
                     kind,
                     depth: self.above.len(),
                     place: matrix.w_axis.truncate().into(),
+                    light: inner.light.as_ref().map(light_defaults),
                 });
                 self.above.push(child.blueprint);
                 self.add(inner, matrix);
@@ -128,4 +137,30 @@ pub(crate) fn cab_children(
             seen.then_some((child, bytes, part))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use world::LightShape;
+
+    #[test]
+    fn a_light_gives_the_colour_and_range_of_its_blueprint() {
+        let spec = world::LightSpec {
+            shape: LightShape::Point,
+            radius: 40.0,
+            colour: [0.5, 0.25, 0.0],
+            day_night: false,
+            projected_texture: None,
+            anim_texture: None,
+            flare: None,
+        };
+        assert_eq!(
+            light_defaults(&spec),
+            LightDefaults {
+                colour: [0.5, 0.25, 0.0],
+                range: 40.0,
+            }
+        );
+    }
 }
