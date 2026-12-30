@@ -26,6 +26,12 @@ use voices::*;
 /// `Assets`, with `\` between folders, and with the ending.
 pub trait SampleSource {
     fn load(&self, path: &str) -> Option<Arc<Sample>>;
+
+    /// Whether `load` can answer now. A source that reads in the background starts on the sample
+    /// here, and its sound does not play until it is ready.
+    fn is_ready(&self, _path: &str) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -230,9 +236,17 @@ impl SoundSystem {
         if let Some(hit) = self.cache.get(&key) {
             return hit.clone();
         }
+        if !self.source.is_ready(path) {
+            return None;
+        }
         let loaded = self.source.load(path);
         self.cache.insert(key, loaded.clone());
         loaded
+    }
+
+    /// Whether a sample has been read, or found to be unreadable. Asks for it if not.
+    pub fn is_ready(&self, path: &str) -> bool {
+        self.source.is_ready(path)
     }
 
     // ------------------------------------------------------------------ frame

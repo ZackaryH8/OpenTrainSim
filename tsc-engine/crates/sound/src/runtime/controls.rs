@@ -120,6 +120,10 @@ impl SoundSystem {
     }
 
     pub fn add_proxy(&mut self, control: Arc<ProxyControl>, source: SourceState) -> ProxyId {
+        // Asked for now, to be there by the time they are to play.
+        for (_, path) in control.sounds.iter().flat_map(|sound| &sound.samples) {
+            self.source.is_ready(path);
+        }
         let proxy = Proxy {
             ctl: Controllers::default(),
             source,

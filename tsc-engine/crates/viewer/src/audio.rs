@@ -3,7 +3,6 @@
 //! of a train are heard, and the bogies play the rail joints (specs: `sound-train.md`, `sound.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
@@ -11,32 +10,20 @@ use assets::Library;
 use glam::{DVec3, Mat3};
 use script::VehicleObject;
 use signalling::{Look, PlacedSound};
-use sound::{Config, Listener, Occlusion, Player, ProxyId, Sample, SampleSource, SoundSystem};
+use sound::{Config, Listener, Occlusion, Player, ProxyId, SoundSystem};
 use world::{BlueprintId, Guid, SoundPlace};
 
 use crate::placed_sound::{Cycle, PlacedSounds};
 pub use cars::AudioVehicle;
 use parts::Controls;
+use samples::Samples;
 pub use train::{TrainSound, Under};
 
 mod cars;
 mod dialogue;
 mod parts;
+mod samples;
 mod train;
-
-/// Reads samples from the game's `Assets`, or from any file by its whole path.
-struct Disk(Arc<Library>);
-
-impl SampleSource for Disk {
-    fn load(&self, path: &str) -> Option<Arc<Sample>> {
-        let bytes = if Path::new(path).is_absolute() {
-            assets::read_file(Path::new(path)).ok()?
-        } else {
-            self.0.read(&path.replace('\\', "/"))?.ok()?
-        };
-        sound::decode(&bytes).ok().map(Arc::new)
-    }
-}
 
 /// What the trains sound on.
 struct Desk {
@@ -97,7 +84,7 @@ impl Audio {
             return None;
         }
         let config = Config::default();
-        let mut system = SoundSystem::new(config, Box::new(Disk(library.clone())));
+        let mut system = SoundSystem::new(config, Box::new(Samples::new(library.clone())));
         let mut controls = Controls::default();
         let own = TrainSound::new(library, vehicles, &mut controls);
         if let Some(id) = occlusion
@@ -280,6 +267,7 @@ impl Audio {
         self.placed
             .update(&mut self.desk.system, camera.position, seconds);
         self.desk.system.update(seconds);
+        self.start_lines();
         let rate = f64::from(self.desk.system.config().sample_rate);
         self.owed += f64::from(seconds) * rate;
         let frames = (self.owed as usize).min((rate / 5.0) as usize);
