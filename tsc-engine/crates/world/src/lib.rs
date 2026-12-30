@@ -9,7 +9,9 @@ mod animations;
 mod banking;
 mod cargo;
 mod install;
-pub use install::{detect_install_dir, find_game_in, install_dir, is_game_dir, set_install_dir};
+pub use install::{
+    detect_install_dir, find_game_in, game_language, install_dir, is_game_dir, set_install_dir,
+};
 mod blueprint;
 mod cab;
 mod consist_blueprint;

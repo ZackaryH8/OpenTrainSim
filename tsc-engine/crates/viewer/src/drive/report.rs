@@ -70,7 +70,13 @@ impl Drive {
             let mut names = scenario.highlighted.keys();
             name.is_some_and(|name| names.any(|own| own.eq_ignore_ascii_case(name)))
         };
+        let notches = [power, reverser, brake].map(|name| {
+            let name = name?;
+            let setting = controls.setting(name)?;
+            setting.shown_notch(controls.value(name)?).cloned()
+        });
         Reading {
+            notches,
             speed: self.consist.speed(),
             acceleration: self.consist.acceleration(),
             power: lever(power),

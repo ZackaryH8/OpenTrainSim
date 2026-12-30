@@ -29,6 +29,30 @@ pub fn install_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("RailWorks"))
 }
 
+/// The language Steam runs the game in, as blueprints name it (`German`); `English` if Steam's
+/// manifest does not say.
+pub fn game_language() -> &'static str {
+    static FOUND: OnceLock<String> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        // The game is in `steamapps/common/RailWorks`.
+        let manifest = install_dir().join("../../appmanifest_24010.acf");
+        std::fs::read_to_string(manifest)
+            .ok()
+            .and_then(|text| language_of(&text))
+            .unwrap_or_else(|| "English".to_owned())
+    })
+}
+
+fn language_of(manifest: &str) -> Option<String> {
+    let line = manifest
+        .lines()
+        .find(|line| line.trim_start().starts_with("\"language\""))?;
+    let name = line.split('"').nth(3)?;
+    let mut letters = name.chars();
+    let first = letters.next()?.to_ascii_uppercase();
+    Some(std::iter::once(first).chain(letters).collect())
+}
+
 /// Whether `folder` holds the game's content.
 pub fn is_game_dir(folder: &Path) -> bool {
     folder.join("Content/Routes").is_dir() && folder.join("Assets").is_dir()
@@ -128,6 +152,13 @@ fn libraries(list: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_manifest_names_the_language() {
+        let manifest = "\t\"UserConfig\"\n\t{\n\t\t\"language\"\t\t\"german\"\n\t}\n";
+        assert_eq!(language_of(manifest).as_deref(), Some("German"));
+        assert_eq!(language_of("\"name\" \"x\""), None);
+    }
 
     #[test]
     fn reads_steams_libraries() {

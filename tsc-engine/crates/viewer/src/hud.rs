@@ -5,6 +5,7 @@
 //! across; how the groups sit beside each other follows the guide's pictures.
 
 use crate::camera::View;
+use controls::Notch;
 use std::path::Path;
 
 use render::{Image, Overlay, Renderer};
@@ -16,6 +17,42 @@ pub enum Mode {
     Off,
     Minimal,
     Full,
+}
+
+impl Reading {
+    /// What is written on the power lever (0), the reverser (1) or the brake lever (2).
+    pub(crate) fn label(&self, index: usize) -> String {
+        if let Some(notch) = &self.notches[index] {
+            return notch.name.clone();
+        }
+        if index == 1 {
+            return match self.reverser {
+                r if r > 0.0 => "Fwd",
+                r if r < 0.0 => "Rev",
+                _ => "N",
+            }
+            .to_owned();
+        }
+        let lever = if index == 0 { self.power } else { self.brake };
+        lever.map_or_else(|| "-".to_owned(), |l| format!("{:.0}%", l.percent()))
+    }
+}
+
+impl Reading {
+    /// What lies behind the lever's readout, if its notch has a colour.
+    pub(crate) fn colour(&self, index: usize) -> Option<[f32; 4]> {
+        let colour = self.notches[index].as_ref()?.colour;
+        (colour[3] > 0.0).then_some(colour)
+    }
+}
+
+/// `size`, or smaller so that a text `width` wide at that size fits in `room`.
+pub(crate) fn fitted(size: f32, width: f32, room: f32) -> f32 {
+    if width > room {
+        size * room / width
+    } else {
+        size
+    }
 }
 
 impl Mode {
@@ -70,6 +107,9 @@ pub struct Reading {
     pub brake: Option<Lever>,
     /// -1, 0 or 1.
     pub reverser: f32,
+    /// The notch the power lever, the reverser and the brake lever are in, for those whose
+    /// blueprint shows its name.
+    pub notches: [Option<Notch>; 3],
     /// Whether a tutorial points out the power lever, the reverser and the brake lever.
     pub pointed_out: [bool; 3],
     pub pipe_bar: f32,
@@ -315,6 +355,12 @@ impl Page<'_> {
         let half = self.width(size, text) / 2.0;
         self.text(x - half, y, size, colour, text);
     }
+
+    /// White text with its middle at `x`, no wider than `room`.
+    fn fitted_centred(&mut self, [x, y]: [f32; 2], size: f32, room: f32, text: &str) {
+        let size = fitted(size, self.width(size, text), room);
+        self.centred(x, y, size, WHITE, text);
+    }
 }
 
 impl Hud {
@@ -372,6 +418,33 @@ impl Hud {
         self.monitor(page, [296.0, 30.0, 636.0, 84.0], situation);
         self.sprite_at(page, self.diesel, [4.0, 309.0, 53.0, 83.0], [934.0, 30.0]);
         self.pause(page, [989.0, 43.0]);
+        self.readouts(page, &situation.reading);
+    }
+
+    /// Power, reverser and brake as the minimal HUD has them, above the band
+    /// (`Dialogs/HUD/Minimal.dlg`, in the window at 390 of `DriverInterfaceMinimal.dlg`).
+    fn readouts(&self, page: &mut Page, reading: &Reading) {
+        // Each with its icon's place in the picture and on the readout.
+        let icons = [
+            ([83.0, 318.0, 44.0, 17.0], [29.0, 8.0, 21.0, 10.0]),
+            ([135.0, 318.0, 22.0, 17.0], [30.0, 6.0, 18.0, 12.0]),
+            ([162.5, 318.0, 25.0, 17.0], [30.0, 6.0, 18.0, 12.0]),
+        ];
+        for (index, (from, [ix, iy, iw, ih])) in icons.into_iter().enumerate() {
+            let x = 398.0 + 80.0 * index as f32;
+            let tint = if reading.pointed_out[index] {
+                POINTED_OUT
+            } else {
+                WHITE
+            };
+            let back = [98.0, 268.0, 79.0, 35.0];
+            page.sprite(self.extra, back, [x, 0.0, 80.0, 32.0], tint);
+            page.sprite(self.extra, from, [x + ix, iy, iw, ih], WHITE);
+            if let Some(colour) = reading.colour(index) {
+                page.rect([x, 18.0, 80.0, 14.0], colour);
+            }
+            page.fitted_centred([x + 40.0, 18.0], 12.0, 76.0, &reading.label(index));
+        }
     }
 
     fn full(&self, page: &mut Page, view: Viewpoint, situation: &Situation) {
@@ -502,7 +575,7 @@ impl Hud {
                 0 => reading.power.map(|lever| {
                     let y = 29.0 + (1.0 - lever.fraction()) * 39.0;
                     self.sprite_at(page, self.diesel, [92.0, 8.0, 74.0, 35.0], [x + 5.0, y]);
-                    format!("{:.0}%", lever.percent())
+                    reading.label(0)
                 }),
                 1 => {
                     let y = 29.0 + (1.0 - (reading.reverser + 1.0) / 2.0) * 33.0;
@@ -512,14 +585,7 @@ impl Hud {
                         [x + 22.0, y, 40.0, 42.0],
                         WHITE,
                     );
-                    Some(
-                        match reading.reverser {
-                            r if r > 0.0 => "Fwd",
-                            r if r < 0.0 => "Rev",
-                            _ => "N",
-                        }
-                        .to_owned(),
-                    )
+                    Some(reading.label(1))
                 }
                 _ => reading.brake.map(|lever| {
                     let y = 29.0 + lever.fraction() * 33.0;
@@ -529,10 +595,14 @@ impl Hud {
                         [x + 21.0, y, 42.0, 43.0],
                         WHITE,
                     );
-                    format!("{:.0}%", lever.percent())
+                    reading.label(2)
                 }),
             };
-            page.centred(middle, 10.0, 12.0, WHITE, value.as_deref().unwrap_or("-"));
+            if let Some(colour) = reading.colour(index) {
+                page.rect([middle - 25.5, 10.0, 51.0, 13.0], colour);
+            }
+            let value = value.as_deref().unwrap_or("-");
+            page.fitted_centred([middle, 10.0], 12.0, 80.0, value);
         }
     }
 
@@ -708,6 +778,36 @@ pub(crate) fn read_tga(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notch_name_goes_before_the_percentage() {
+        let lever = Lever {
+            value: 0.5,
+            min: 0.0,
+            max: 1.0,
+        };
+        let mut reading = Reading {
+            power: Some(lever),
+            reverser: 1.0,
+            ..Reading::default()
+        };
+        assert_eq!([0, 1, 2].map(|i| reading.label(i)), ["50%", "Fwd", "-"]);
+        let notch = |name: &str, alpha| {
+            Some(Notch {
+                name: name.into(),
+                value: 0.0,
+                colour: [1.0, 0.0, 0.0, alpha],
+            })
+        };
+        reading.notches = [notch("150 kN", 1.0), notch("Cab on", 0.0), None];
+        let red = Some([1.0, 0.0, 0.0, 1.0]);
+        assert_eq!([0, 1, 2].map(|i| reading.colour(i)), [red, None, None]);
+        assert_eq!(
+            [0, 1, 2].map(|i| reading.label(i)),
+            ["150 kN", "Cab on", "-"]
+        );
+        assert_eq!(fitted(12.0, 100.0, 50.0), 6.0);
+    }
 
     #[test]
     fn keys_toggle_the_two_huds() {
