@@ -13,7 +13,7 @@
 - Trains: `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
 - Diesel: start-up, field diverts; the geared model (Class 166) has assumed shift thresholds and gear units, and the flat unit power ignores the RPM curve (Q17, Q31)
 - Controls: linked levers (rule 12)
-- Rendering: characters in rest pose, no rain on cab glass
+- Rendering: no rain on cab glass
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
   still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"). Generated
   coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game

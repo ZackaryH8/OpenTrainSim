@@ -57,8 +57,9 @@ A career scores a timed stop by when state 4 began, against `DueTime` less the *
 set it); else 20. At a plain marker (no platform, siding or destination): `WaitTime` + ⌊2 · its length / 17.9⌋.
 
 ### Passengers (`cPickUpPassengers`)
-As a stop, but 3 turns to 4 when a door of the train is open. Loading then takes `Duration` if that is over 35, else the
-platform's `WaitTime` if it has one, else 35 s. When the time is up both door controls are set to 0, and the stop
+As a stop, but 3 turns to 4 when a door of the train is open. How long loading then takes is up to the platform, mostly 30 s
+([passengers.md](passengers.md) rule 20). The *loading time* for telling when to arrive (`GetLoadingTime` 0x1808C9700) is something
+else: `Duration` if that is over 35, else the platform's `WaitTime` if it has one, else 35 s. When the time is up both door controls are set to 0, and the stop
 is over once the `Condition` is met too. It fails if it is `Timetabled` and loading began after `DueTime`; a career scores it
 against `DueTime` less the loading time instead. The last stop of all, if loading began earlier than that, is over after 60 s at the
 latest. Moving while loading (v² > 0.1) ends a career scenario (reason 11) and is operational

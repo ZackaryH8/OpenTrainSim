@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::drive::headlights::LampNodes;
 use animation::{Exterior, NodePose};
 use assets::{Animation, Library};
 use controls::{ControlSet, Difficulty};
@@ -25,6 +26,8 @@ pub struct Update {
     pub shown: Vec<(String, bool)>,
     /// What the cab's visibility objects show and hide.
     pub cab_shown: Vec<(String, bool)>,
+    /// Of the vehicle's own model: its lamp nodes, all of them.
+    pub lamps: Option<LampNodes>,
     /// Of the children with their own models.
     pub parts: Vec<PartUpdate>,
     /// Wheel nodes and how far each has turned about its X axis, radians.
@@ -41,6 +44,7 @@ impl Update {
             && self.shown.is_empty()
             && self.cab_shown.is_empty()
             && self.spins.is_empty()
+            && self.lamps.is_none()
             && self.parts.is_empty()
     }
 }
@@ -329,6 +333,9 @@ pub fn apply(model: &Nodes, pose: &mut render::NodePose, update: &Update) {
         model.spin_node(pose, node, *angle);
     }
     show(model, pose, &update.shown);
+    if let Some(lamps) = &update.lamps {
+        model.show_matching(pose, |name| lamps.shows(name));
+    }
     switch(pose, update.off);
     model.solve(pose);
 }

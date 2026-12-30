@@ -145,7 +145,13 @@ Everything that needs "the next signal" uses one walk. Inputs: the start link pr
    facing (facing flag set) or differs from it (flag clear), and, if the **skip-own** flag is set, it belongs to another
    signal.
 3. At junctions follow the way the junction is set; when a step crosses into an edge that runs the other way, flip the
-   facing being looked for (and invert the facing flag).
+   facing being looked for (and invert the facing flag). **The walk ends there, as at the end of the track, if the points do not join
+   the two edges**: they are set for another branch (met from behind, trailing), or are still moving (transition not at 1.0).
+   So the signal of a siding finds no connected link, and stays at danger, while the points ahead lie for the main line.
+   * The walks to the next signal for `FindNextSignalLink` (a train's passing messages, asking to pass) and `FindNextSignalHead`
+     end there too. The walk that tells signals of a junction change does not: it goes through.
+   * Crossings and slips have a state as well (the pair of edges joined now), so a walk ends at one set for the other road.
+     Not in the engine: its crossings have no state.
 4. The first matching signal property ends the walk and is returned. Running out of track returns none with the
    end-of-track flag set.
 
@@ -382,6 +388,7 @@ IDB names are used where they exist; the `sub_` ones listed here were renamed in
 | Rule | Function | Address | What is there |
 |---|---|---|---|
 | Walk | `Network::cSignalProperty::vf20` (FindSignal) | 0x180AEB4A0 | the track walk; local `cSignalProperty::FindSignal` enumerator |
+| Walk ends at points | `cTrackNetwork::vf8` (walk of `FindNextSignalLink`), `cConsist::FindNextSignalHead`; junction change walk `cTrackNode::vf7_o56`; blades home before "0" `cTurnoutPattern::update`; state of a crossing `cCrossingPattern::getState` | 0x180AB8C60, 0x180C2A950; 0x180B31E10; 0x180AF6E40; 0x180AD5B60 | |
 | Link of an owner | `Network::cSignalProperty::GetSignalComponent` | 0x180AEC5A0 | cached owner lookup |
 | Link index / facing | `cSignalProperty::vf4`, `vf3`, `vf19` | 0x180A98220, 0x180A94040, 0x180A94F40 | `+108` index, `+104` facing |
 | Property forwards | `cSignalProperty::vf7`..`vf16` | 0x180AEB200.. | thin forwards to the component |

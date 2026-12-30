@@ -10,13 +10,17 @@ pub(super) struct Children {
     list: Rc<[Child]>,
     /// The animations of those that have any, by the child's place in the list.
     animations: Vec<(usize, String, Arc<assets::Animation>)>,
+    /// Those that play all the time by themselves, such as a driver at the controls: the child's
+    /// place in the list, and the animation.
+    playing: Vec<(usize, String)>,
 }
 
 impl Children {
     /// Tells a vehicle of this kind what it holds. Each child that has a model has its own nodes
     /// and animations: the game gives each its own renderer (`cSceneryRender::Lua_ActivateNode`
     /// works on the one `Call("child:...")` reaches).
-    pub fn give(&self, object: &mut VehicleObject) {
+    /// `seed` is for where in them the animations start.
+    pub fn give(&self, object: &mut VehicleObject, seed: &mut u32) {
         object.children = Some(self.list.clone());
         let models = self
             .list
@@ -32,6 +36,13 @@ impl Children {
             let part = self.list[*child].name.to_ascii_lowercase();
             let part = object.parts.entry(part).or_default();
             part.clips.add(name, animation.clone());
+        }
+        for (child, name) in &self.playing {
+            let part = self.list[*child].name.to_ascii_lowercase();
+            let clips = &mut object.parts.entry(part).or_default().clips;
+            // The game starts each somewhere in its first minute (IDA: `cAutoAnimation`).
+            clips.set_wrapped(name, next_random(seed) as f32 / 32768.0 * 60.0);
+            clips.play(name, true, 1.0);
         }
     }
 }
@@ -50,6 +61,7 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
         library: &'a Library,
         list: Vec<Child>,
         animations: Vec<(usize, String, Arc<assets::Animation>)>,
+        playing: Vec<(usize, String)>,
         /// The blueprints it is in at the moment.
         above: Vec<world::BlueprintId>,
     }
@@ -78,7 +90,17 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
                     _ if inner.light.is_some() => ChildKind::Light,
                     _ => ChildKind::Model,
                 };
-                for (name, path) in &inner.named_animations {
+                let own = inner.animation.as_ref();
+                let named = &inner.named_animations;
+                // One without a name still plays, so its path stands in.
+                let unnamed = own.filter(|own| named.iter().all(|(_, path)| path != *own));
+                let unnamed = unnamed.map(|path| (path.clone(), path.clone()));
+                if let Some(own) = own {
+                    let name = named.iter().find(|(_, path)| path == own);
+                    let name = name.map_or(own, |(name, _)| name);
+                    self.playing.push((self.list.len(), name.clone()));
+                }
+                for (name, path) in named.iter().chain(&unnamed) {
                     match self.library.read_animation(path) {
                         Some(Ok(animation)) => {
                             let animation = (self.list.len(), name.clone(), Arc::new(animation));
@@ -107,12 +129,14 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
         library,
         list: Vec::new(),
         animations: Vec::new(),
+        playing: Vec::new(),
         above: Vec::new(),
     };
     found.add(object, Mat4::IDENTITY);
     Some(Children {
         list: found.list.into(),
         animations: found.animations,
+        playing: found.playing,
     })
 }
 
@@ -228,6 +252,34 @@ mod tests {
     }
 
     use world::LightShape;
+
+    #[test]
+    fn a_driver_plays_without_a_script() {
+        let animation = assets::Animation {
+            name: "sit".to_owned(),
+            duration: 2.0,
+            tracks: Vec::new(),
+        };
+        let driver = Child {
+            name: "Driver".to_owned(),
+            kind: ChildKind::Model,
+            depth: 1,
+            place: [0.0; 3],
+            light: None,
+        };
+        let children = Children {
+            list: [driver].into(),
+            animations: vec![(0, "Drive".to_owned(), Arc::new(animation))],
+            playing: vec![(0, "Drive".to_owned())],
+        };
+        let mut object = VehicleObject::new(ControlSet::new(Vec::new()));
+        children.give(&mut object, &mut 1);
+        let clips = &mut object.parts.get_mut("driver").unwrap().clips;
+        let before = clips.time("Drive").unwrap();
+        clips.advance(0.5);
+        let after = clips.time("Drive").unwrap();
+        assert!(((after - before).rem_euclid(2.0) - 0.5).abs() < 1e-4);
+    }
 
     #[test]
     fn a_light_gives_the_colour_and_range_of_its_blueprint() {

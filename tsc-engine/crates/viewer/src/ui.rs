@@ -24,6 +24,7 @@ use setup::Setup;
 pub use setup::{From, Start, clock};
 
 use crate::hud::Mode;
+use crate::route::PassengerOptions;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -377,6 +378,12 @@ impl Ui {
             11 => settings.couple_any_type = !settings.couple_any_type,
             14 => settings.brightness = settings.brightness.saturating_add_signed(step).min(20),
             15 => settings.contrast = settings.contrast.saturating_add_signed(step).min(20),
+            16 => {
+                let levels = PassengerOptions::LEVELS.len() as i32;
+                let level = settings.passengers.level() as i32 + step;
+                let options = PassengerOptions::of_level(level.rem_euclid(levels) as usize);
+                settings.passengers = options.unwrap_or_default();
+            }
             _ => {
                 let volume = if row == 12 {
                     &mut settings.volume
@@ -495,7 +502,7 @@ impl Ui {
 
 /// Rows of the settings page; the last is the game's folder.
 const ROWS: usize = FOLDER_ROW + 1;
-const FOLDER_ROW: usize = 16;
+const FOLDER_ROW: usize = 17;
 
 /// A page's card in the middle of the window, with its title and a Done button. Returns the
 /// left, top and width of the room inside.
@@ -566,6 +573,10 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
         ("Ambient volume", format!("{}%", settings.ambient_volume)),
         ("Brightness", settings.brightness.to_string()),
         ("Contrast", settings.contrast.to_string()),
+        (
+            "People on platforms",
+            PassengerOptions::LEVELS[settings.passengers.level()].to_owned(),
+        ),
     ];
     for (index, (label, value)) in rows.into_iter().enumerate() {
         if index == cursor {
@@ -590,7 +601,7 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
             Hit::Change(index, -1),
             Hit::Change(index, 1),
         );
-        top += canvas.s(36.0);
+        top += canvas.s(34.0);
     }
     if cursor == FOLDER_ROW {
         let mark = [
