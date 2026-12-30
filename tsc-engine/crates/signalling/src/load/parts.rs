@@ -55,9 +55,9 @@ impl Spot {
         let [east, north] = placement.position.metres();
         let mut position = [east, f64::from(placement.height), north];
         for (axis, along) in local.into_iter().enumerate() {
-            let step = along * placement.scale[axis];
+            // The object's scale is for its own model only.
             for (at, direction) in position.iter_mut().zip(placement.axes[axis]) {
-                *at += f64::from(direction * step);
+                *at += f64::from(direction * along);
             }
         }
         position
@@ -222,7 +222,7 @@ mod tests {
                 },
                 height: 5.0,
                 axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                scale: [1.0; 3],
+                scale: [2.0; 3],
             }),
             child_matrices: vec![moved],
             saved_light: None,

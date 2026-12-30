@@ -22,6 +22,17 @@ fn a_sound_on_a_child_moves_as_the_route_moves_the_child() {
 }
 
 #[test]
+fn scaling_an_object_leaves_its_children_as_they_are() {
+    let mount = Mat4::from_translation(Vec3::new(0.0, 0.0, -30.0));
+    let raised = Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)).to_cols_array();
+    let twice = Vec3::splat(2.0);
+    assert_eq!(moved(None, twice, &[raised]), Mat4::from_scale(twice));
+    let child = moved(Some((0, mount)), twice, &[raised]) * mount;
+    assert_eq!(child, Mat4::from_translation(Vec3::new(0.0, 2.0, -30.0)));
+    assert_eq!(moved(Some((1, mount)), twice, &[raised]), Mat4::IDENTITY);
+}
+
+#[test]
 fn hands_turn_with_the_time_of_day() {
     // 15:30:45 is three and a half hours round a twelve hour face.
     let [hours, minutes, seconds] = turns(15 * 3600 + 30 * 60 + 45);

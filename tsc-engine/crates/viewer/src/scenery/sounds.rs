@@ -26,8 +26,8 @@ impl Loader {
         }
         let [x, z] = placement.position.metres();
         let origin = glam::DVec3::new(x, placement.height.into(), z);
-        let axis = |index: usize| Vec3::from(placement.axes[index]) * placement.scale[index];
-        let axes = Mat3::from_cols(axis(0), axis(1), axis(2));
+        // The object's scale is for its own model only.
+        let axes = Mat3::from_cols_array_2d(&placement.axes);
         let cycle = kind.animation.as_ref().map(|(name, length)| {
             let at = Placement {
                 position: origin,

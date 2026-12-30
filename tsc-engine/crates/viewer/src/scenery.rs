@@ -149,23 +149,30 @@ type Solid = (Arc<GpuModel>, Arc<PickMesh>);
 /// What to draw for a blueprint.
 type Parts = Arc<Vec<Part>>;
 
-/// The parts with each child moved as this one object has it, within the child's own frame.
-// ASSUMPTION(Q88): the order of the two matrices is read from the data, not from the loader.
-fn adjusted(parts: Parts, matrices: &[[f32; 16]]) -> Parts {
-    if matrices.is_empty() {
+/// The parts as this one object has them: its own model scaled, and each child moved within the
+/// child's own frame.
+fn adjusted(parts: Parts, scale: Vec3, matrices: &[[f32; 16]]) -> Parts {
+    if matrices.is_empty() && scale == Vec3::ONE {
         return parts;
     }
     let moved = parts.iter().map(|part| {
         let mut part = part.clone();
-        if let Some((slot, mount)) = part.mount
-            && let Some(matrix) = matrices.get(slot)
-        {
-            part.to_object =
-                mount * Mat4::from_cols_array(matrix) * mount.inverse() * part.to_object;
-        }
+        part.to_object = moved(part.mount, scale, matrices) * part.to_object;
         part
     });
     Arc::new(moved.collect())
+}
+
+/// What one object does to a part that is in the child `mount`, or its own model without one.
+/// Children are neither scaled nor put further away with their parent (spec: `level-crossings.md`,
+/// "Where the children stand").
+fn moved(mount: Option<(usize, Mat4)>, scale: Vec3, matrices: &[[f32; 16]]) -> Mat4 {
+    let Some((slot, mount)) = mount else {
+        return Mat4::from_scale(scale);
+    };
+    matrices.get(slot).map_or(Mat4::IDENTITY, |matrix| {
+        mount * Mat4::from_cols_array(matrix) * mount.inverse()
+    })
 }
 
 /// A sound of a placed object.
@@ -258,15 +265,14 @@ impl Loader {
     pub fn object(&self, entity: &Entity) -> Option<Object> {
         let placement = entity.placement?;
         let parts = self.parts(entity.blueprint.as_ref()?, Self::DEPTH);
-        let parts = adjusted(parts, &entity.child_matrices);
+        let parts = adjusted(parts, placement.scale.into(), &entity.child_matrices);
         if parts.is_empty() {
             return None;
         }
         let [x, z] = placement.position.metres();
-        let axis = |index: usize| Vec3::from(placement.axes[index]) * placement.scale[index];
         let place = Placement {
             position: glam::DVec3::new(x, placement.height.into(), z),
-            axes: Mat3::from_cols(axis(0), axis(1), axis(2)),
+            axes: Mat3::from_cols_array_2d(&placement.axes),
         };
         Some(Object {
             parts,

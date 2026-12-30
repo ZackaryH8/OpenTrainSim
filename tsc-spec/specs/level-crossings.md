@@ -27,6 +27,10 @@ matrix (`vf8` pads the route's list with identity for each child, so every child
 run time) get their own matrix x the owner's. The entity's own axes are identity on the Great
 Western crossing, so these matrices are what turn it to face the line. On that route every other entity's matrices are
 identity. Applies to every placed container, not only crossings.
+The owner's `Scale` is **not** in it: the matrix (`cPosOri::vf24_o40`, 0x1808FA7B0) is the stored axes and position only,
+and `Scale` is a field of its own (`vf28_o40`, 0x1808FB320) that `cSceneryRender` reads for the entity it draws. So a scaled
+object's children keep their size and distance. King's Lynn shows it: its rows of trees (`ATS_Near_Tree_Flexiirow_1`, scaled up
+to 1.8) reach over the line if the children are scaled too.
 
 ## Telling the script of trains
 
