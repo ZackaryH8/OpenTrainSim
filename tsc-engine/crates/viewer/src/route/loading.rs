@@ -2,18 +2,6 @@
 
 use super::*;
 
-/// Moves the front of a train. Going back, it takes the way it came at points, even ones
-/// set against it, as the cars behind do.
-pub(super) fn move_front(
-    front: &mut TrackFollower,
-    graph: &TrackGraph,
-    trail: &[Guid],
-    distance: f32,
-) -> f32 {
-    let back = distance < 0.0;
-    front.advance_preferring(graph, distance, |id| !back || trail.contains(&id))
-}
-
 /// The passenger and head out views of the vehicle whose blueprint is at `path`.
 pub(super) fn read_views(library: &Library, path: &Path) -> Views {
     let Some(blueprint) = assets::read_file(path)

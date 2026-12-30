@@ -539,6 +539,18 @@ impl TrackFollower {
         distance: f32,
         wanted: impl Fn(Guid) -> bool,
     ) -> f32 {
+        self.advance_over(graph, distance, wanted, |_, _, _| ())
+    }
+
+    /// `advance_preferring`, handing each stretch of ribbon gone over to `visit`: where on it
+    /// from and to.
+    pub fn advance_over(
+        &mut self,
+        graph: &TrackGraph,
+        distance: f32,
+        wanted: impl Fn(Guid) -> bool,
+        mut visit: impl FnMut(Guid, f32, f32),
+    ) -> f32 {
         if distance.is_nan() {
             return 0.0;
         }
@@ -553,6 +565,7 @@ impl TrackFollower {
         for _ in 0..10_000 {
             let position = self.at + left;
             if (0.0..=length).contains(&position) {
+                visit(self.ribbon, self.at, position);
                 self.at = position;
                 return 0.0;
             }
@@ -561,7 +574,9 @@ impl TrackFollower {
             } else {
                 (End::Start, -position)
             };
-            self.at = if end == End::Finish { length } else { 0.0 };
+            let edge = if end == End::Finish { length } else { 0.0 };
+            visit(self.ribbon, self.at, edge);
+            self.at = edge;
             let Some((next, entered)) = graph.next_preferring(self.ribbon, end, &wanted) else {
                 return excess;
             };

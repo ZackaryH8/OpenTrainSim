@@ -1,6 +1,7 @@
 //! A train moving along the track: signals, points, the front's walk, and what it reports.
 
 use super::shunting::tell_places;
+use super::stock::Rails;
 use super::*;
 use signalling::{Beyond, Permission};
 
@@ -53,8 +54,7 @@ impl Train {
         let front = behind == turned;
         let mut place = self.stock.follower;
         if !front {
-            let length = self.stock.length();
-            place.advance_preferring(&self.graph, -length, |id| self.stock.trail.contains(&id));
+            place = self.stock.back(self.rails(), self.stock.length());
             place.turn_round();
         }
         (place, front)
@@ -184,14 +184,27 @@ impl Train {
             if let Some((_, since)) = &mut self.line {
                 *since += moved as f32;
             }
-            if self.stock.roll(&self.graph, moved as f32) > 0.0 {
+            let rails = Rails {
+                graph: &self.graph,
+                shapes: &self.shapes,
+            };
+            let left = if taken.is_some() {
+                self.stock.carry(&self.graph, moved as f32)
+            } else {
+                self.stock.roll(rails, moved as f32)
+            };
+            if left > 0.0 {
                 // The buffers.
                 drive.halt();
             }
             return;
         }
         self.clock += seconds;
-        let left = self.stock.roll(&self.graph, (self.speed * seconds) as f32);
+        let rails = Rails {
+            graph: &self.graph,
+            shapes: &self.shapes,
+        };
+        let left = self.stock.roll(rails, (self.speed * seconds) as f32);
         if left > 0.0 {
             // The end of the track: go back the way it came.
             self.stock.follower.turn_round();
@@ -298,11 +311,7 @@ impl Train {
             None => &self.stock,
             Some(other) => &self.others[other],
         };
-        let back = |behind: f32| {
-            let mut follower = stock.follower;
-            follower.advance_preferring(&self.graph, -behind, |id| stock.trail.contains(&id));
-            follower
-        };
+        let back = |behind: f32| stock.back(self.rails(), behind);
         let curvatures = bogies.iter().map(|&behind| {
             let follower = back(behind);
             let shape = self.shapes.get(&follower.ribbon);
@@ -332,9 +341,7 @@ impl Train {
         }
         let mut lead = self.stock.follower;
         if self.drive.as_ref().is_some_and(Drive::driver_turned) {
-            lead.advance_preferring(&self.graph, -self.stock.length(), |id| {
-                self.stock.trail.contains(&id)
-            });
+            lead = self.stock.back(self.rails(), self.stock.length());
             lead.forward = !lead.forward;
         }
         let mut found = None;
@@ -369,7 +376,7 @@ impl Train {
         // The end that leads, facing the way the train goes.
         let mut lead = self.stock.follower;
         if backwards {
-            lead.advance_preferring(&self.graph, -length, |id| self.stock.trail.contains(&id));
+            lead = self.stock.back(self.rails(), length);
             lead.forward = !lead.forward;
         }
         let cars = self
@@ -441,10 +448,7 @@ impl Train {
         }
         marks.sort_by(|a, b| a.0.total_cmp(&b.0));
         let gradient = self.stock.slope(self.rails()) * if backwards { -100.0 } else { 100.0 };
-        let mut middle = self.stock.follower;
-        middle.advance_preferring(&self.graph, -length / 2.0, |id| {
-            self.stock.trail.contains(&id)
-        });
+        let middle = self.stock.back(self.rails(), length / 2.0);
         let curvature = self.shapes.get(&middle.ribbon).map_or(0.0, |(curves, _)| {
             let bend = world::curvature_at(curves, middle.at);
             if middle.forward { bend } else { -bend }

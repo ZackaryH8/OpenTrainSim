@@ -133,3 +133,78 @@ fn placing_cars_again_leaves_them_drawn_between_steps() {
     }));
     assert!((now.position.z - drawn.position.z - 0.2).abs() < 1e-6);
 }
+
+#[test]
+fn a_train_covers_the_ground_evenly_where_a_curve_is_measured_wrong() {
+    // A bend, then the second track's way out of it, as a real route has them.
+    let ribbon = Guid([1, 0]);
+    let graph = TrackGraph::new(&Network {
+        ribbons: vec![Ribbon {
+            id: ribbon,
+            length: 343.0,
+            heights: vec![],
+            properties: vec![],
+            curves: vec![],
+            superelevated: false,
+            one_way: None,
+        }],
+        ..Network::default()
+    });
+    let bend = world::Curve {
+        start: Position {
+            tile: [0; 2],
+            offset: [0.0; 2],
+        },
+        direction: [0.0, 1.0],
+        length: 100.0,
+        shape: CurveShape::Arc {
+            curvature: 0.001,
+            sign: 1.0,
+        },
+    };
+    let end = bend.at(100.0);
+    let out = world::Curve {
+        start: Position {
+            tile: [0; 2],
+            offset: end.position.map(|part| part as f32),
+        },
+        direction: end.direction,
+        length: 243.0,
+        shape: CurveShape::Easement {
+            sharpness: 4.65109e-6,
+            offset: 8.0,
+            l0: 243.0,
+            curve_sign: 1.0,
+            traversal_sign: -1.0,
+            l0_offset: [0.0; 4],
+            l0_tangent: [0.0; 2],
+        },
+    };
+    let shapes = Shapes::from([(ribbon, (vec![bend, out], Vec::new()))]);
+    let rails = Rails {
+        graph: &graph,
+        shapes: &shapes,
+    };
+    for forward in [true, false] {
+        let at = if forward { 60.0 } else { 330.0 };
+        let mut place = TrackFollower {
+            ribbon,
+            at,
+            forward,
+        };
+        let point = |place: &TrackFollower| {
+            let (curves, heights) = &shapes[&ribbon];
+            world::point_at(curves, heights, place.at).unwrap().position
+        };
+        for _ in 0..500 {
+            let before = point(&place);
+            assert_eq!(rails.go(&mut place, 0.5, |_| true), 0.0);
+            let after = point(&place);
+            let gone = (after[0] - before[0]).hypot(after[2] - before[2]);
+            assert!((gone - 0.5).abs() < 5e-4, "{gone} at {}", place.at);
+        }
+        // And back again to where it was.
+        rails.go(&mut place, -250.0, |_| true);
+        assert!((place.at - at).abs() < 0.02, "{}", place.at);
+    }
+}

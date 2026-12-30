@@ -71,7 +71,7 @@ pub use network::{
 };
 pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
-    point_at, signed_curvature_at,
+    point_at, signed_curvature_at, stretch,
 };
 pub use platform::{PLATFORM_REACH, crossings, platform_beside};
 pub use projection::MapProjection;

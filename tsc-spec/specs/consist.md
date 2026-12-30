@@ -110,6 +110,9 @@ network, because the engine has to choose between one follower per vehicle, per 
       because the track ended.
     The axle's support (rule 8) is then put at the moved follower. So axles are **not** kept at exactly rigid spacing along the
     track; they track the rigid bodies, and on a curve the arc between two axles is slightly longer than the chord.
+    So a train's speed over the ground does not depend on how a ribbon is measured. That matters on easements beside a
+    clothoid run towards their straight end, whose measure is up to 2% off ([track.md](track.md)). Rule 11 goes by the measure.
+    (`moveFollowerToPhysicsPosition`, called by `cPhysicalConsist_update` 0x180B60C00.)
 11. **Outside the physics consist** `cConsist::MoveAlongTrack(d)` moves every vehicle by the same `d` (`−d` for a flipped vehicle):
     both end followers, every bogie follower and every axle follower. Any that runs out of track makes the move fail. The poses then
     come from rule 9.

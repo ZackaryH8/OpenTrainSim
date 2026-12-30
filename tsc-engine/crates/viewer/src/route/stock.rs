@@ -26,6 +26,32 @@ pub(super) struct Rails<'a> {
     pub shapes: &'a Shapes,
 }
 
+impl Rails<'_> {
+    /// Moves a place on the track by `metres` on the ground, which some curves do not measure
+    /// right. In the game the wheels move and the place follows them (spec: consist, rule 10).
+    /// Returns the metres left where the track ends.
+    fn go(&self, place: &mut TrackFollower, metres: f32, wanted: impl Fn(Guid) -> bool) -> f32 {
+        /// The error left is at most a fiftieth of the one before.
+        const PASSES: usize = 3;
+        let from = *place;
+        let mut distance = metres;
+        for _ in 0..PASSES {
+            *place = from;
+            let mut more = 0.0;
+            let left = place.advance_over(self.graph, distance, &wanted, |ribbon, a, b| {
+                let shape = self.shapes.get(&ribbon);
+                more += shape.map_or(0.0, |(curves, _)| world::stretch(curves, a, b));
+            });
+            if more == 0.0 || left > 0.0 {
+                return left;
+            }
+            distance = metres - more * metres.signum();
+        }
+        *place = from;
+        place.advance_preferring(self.graph, distance, &wanted)
+    }
+}
+
 /// Coupled vehicles, front to back: the driven train, or one of the others.
 pub(super) struct Stock {
     /// What the signals know it by. The driven train is 0.
@@ -60,7 +86,7 @@ impl Stock {
     pub fn back(&self, rails: Rails, behind: f32) -> TrackFollower {
         let mut follower = self.follower;
         if behind != 0.0 {
-            follower.advance_preferring(rails.graph, -behind, |id| self.trail.contains(&id));
+            rails.go(&mut follower, -behind, |id| self.trail.contains(&id));
         }
         follower
     }
@@ -145,16 +171,33 @@ impl Stock {
         })
     }
 
-    /// Moves its front along the track. Returns the metres left at the end of the track.
-    pub fn roll(&mut self, graph: &TrackGraph, metres: f32) -> f32 {
-        let left = move_front(&mut self.follower, graph, &self.trail, metres);
+    /// Moves its front along the track. Returns the metres left at the end of the track. Going
+    /// back, it takes the way it came at points, even ones set against it, as the cars do.
+    pub fn roll(&mut self, rails: Rails, metres: f32) -> f32 {
+        let (back, trail) = (metres < 0.0, &self.trail);
+        let wanted = |id| !back || trail.contains(&id);
+        let left = rails.go(&mut self.follower, metres, wanted);
+        self.leave_trail();
+        left
+    }
+
+    /// As [`Self::roll`], by the track's own measure: the computer keeps count of where its
+    /// trains are by that, and so does the game (spec: consist, rule 11).
+    pub fn carry(&mut self, graph: &TrackGraph, metres: f32) -> f32 {
+        let (back, trail) = (metres < 0.0, &self.trail);
+        let wanted = |id| !back || trail.contains(&id);
+        let left = self.follower.advance_preferring(graph, metres, wanted);
+        self.leave_trail();
+        left
+    }
+
+    fn leave_trail(&mut self) {
         if self.trail.last() != Some(&self.follower.ribbon) {
             self.trail.push(self.follower.ribbon);
             if self.trail.len() > 64 {
                 self.trail.remove(0);
             }
         }
-        left
     }
 
     /// Moves each car back by the slack in the couplers ahead of it.

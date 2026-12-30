@@ -181,15 +181,19 @@ impl Train {
             drive.push(own, (touch.other, touch.other_front));
         }
         let back = if touch.front { touch.gap } else { -touch.gap };
+        let rails = Rails {
+            graph: &self.graph,
+            shapes: &self.shapes,
+        };
         match train {
             None => {
-                self.stock.roll(&self.graph, back);
+                self.stock.roll(rails, back);
                 if let Some((_, since)) = &mut self.line {
                     *since += back;
                 }
             }
             Some(other) => {
-                self.others[other].roll(&self.graph, back);
+                self.others[other].roll(rails, back);
                 self.settle(other);
             }
         }
@@ -315,6 +319,7 @@ impl Train {
             let slope = self.others[other].slope(self.rails());
             let motion = self.computer_drives(other, seconds);
             let Some(drive) = &mut self.drive else { return };
+            let carried = motion.is_some();
             let moved = match motion {
                 Some(motion) if motion.metres != 0.0 || drive.is_rolling(other) => {
                     drive.carry(other, motion);
@@ -323,7 +328,17 @@ impl Train {
                 None if drive.is_rolling(other) => drive.roll(other, seconds, slope) as f32,
                 _ => continue,
             };
-            if self.others[other].roll(&self.graph, moved) > 0.0 {
+            let rails = Rails {
+                graph: &self.graph,
+                shapes: &self.shapes,
+            };
+            let stock = &mut self.others[other];
+            let left = if carried {
+                stock.carry(&self.graph, moved)
+            } else {
+                stock.roll(rails, moved)
+            };
+            if left > 0.0 {
                 drive.halt_other(other);
             }
             self.settle(other);

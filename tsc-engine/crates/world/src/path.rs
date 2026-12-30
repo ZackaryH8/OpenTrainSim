@@ -2,6 +2,9 @@
 
 use crate::{Curve, CurveShape, HeightPoint};
 
+mod metres;
+pub use metres::stretch;
+
 /// A point on a curve.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CurvePoint {
@@ -283,12 +286,17 @@ struct SpiralPoint {
 }
 
 impl Spiral {
+    /// Metres along the clothoid where the line beside it is `at` metres long, as the game has it.
+    fn beside(&self, at: f64) -> f64 {
+        let root = (1.0 - 2.0 * self.offset * self.sharpness * at).max(0.0);
+        2.0 * at / (1.0 + root.sqrt())
+    }
+
     /// `at` is measured along the line, from the straight end.
     fn at(&self, at: f64) -> SpiralPoint {
         // The line is shorter or longer than the clothoid beside it, by offset × angle. For
         // `way` -1 the sign of that is wrong, but the game does the same, and the files fit it.
-        let root = (1.0 - 2.0 * self.offset * self.sharpness * at).max(0.0);
-        let l = 2.0 * at / (1.0 + root.sqrt());
+        let l = self.beside(at);
         // The first terms of the Fresnel integrals and of sine and cosine are not exact, but the
         // files were made with them.
         let angle = self.sharpness * l * l / 2.0;
