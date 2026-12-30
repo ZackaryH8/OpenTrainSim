@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use assets::{AlphaBlend, Material, Model, NamedShaders, Technique};
 use bytemuck::{Pod, Zeroable};
@@ -15,8 +16,8 @@ use crate::texture::GpuTexture;
 
 mod mesh;
 mod nodes;
-pub(crate) use mesh::{INSTANCE_SLOT, NOTHING, layouts};
-use mesh::{Mesh, Range};
+use mesh::Range;
+pub(crate) use mesh::{INSTANCE_SLOT, Mesh, NOTHING, layouts};
 pub use nodes::{NodePose, Nodes};
 
 /// Where a copy of a model stands in the world.
@@ -101,7 +102,8 @@ pub(crate) struct PipelineKey {
 
 /// What a draw does with the mark that each pixel has for whether its surface is unlit. The
 /// original blends decals into the surface's colour before it is lit, so they are as bright as
-/// what they lie on: the text on a backlit screen does not darken with the cab.
+/// what they lie on: the text on a backlit screen does not darken with the cab. Every pixel begins
+/// as lit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Mark {
     Ignore,
@@ -288,7 +290,8 @@ fn passes(key: PipelineKey, stage: Stage) -> Vec<PipelineKey> {
     let with = |look, mark| PipelineKey { look, mark, ..key };
     match stage {
         Stage::Solid if key.look == Look::Unlit => vec![with(key.look, Mark::SetUnlit)],
-        Stage::Solid => vec![with(key.look, Mark::SetLit)],
+        // Nothing is marked yet where these are drawn: see `plan`.
+        Stage::Solid => vec![with(key.look, Mark::Ignore)],
         // Only one of them shows in each pixel.
         Stage::Decal => vec![
             with(key.look, Mark::OnlyOnLit),
@@ -460,6 +463,8 @@ pub struct GpuModel {
     visible_to: f32,
     /// Nothing was left out for lack of room.
     whole: bool,
+    /// The generation of the pipelines among which all of its own are.
+    pub(crate) prepared: AtomicU32,
 }
 
 /// Finds out whether a model was made with everything it needs.
@@ -605,6 +610,7 @@ impl GpuModel {
             centre,
             radius,
             whole: check.is_whole(uploader),
+            prepared: AtomicU32::default(),
         }
     }
 
@@ -642,6 +648,7 @@ impl GpuModel {
             centre: self.centre,
             radius: self.radius,
             whole: self.whole && check.is_whole(uploader),
+            prepared: AtomicU32::default(),
         }
     }
 
@@ -897,7 +904,7 @@ mod tests {
             passes.map(|k| (k.look, k.mark)).collect::<Vec<_>>()
         };
         assert_eq!(marks("UnlitSingle"), [(Look::Unlit, Mark::SetUnlit)]);
-        assert_eq!(marks("Lit3DirSingle"), [(Look::Lit, Mark::SetLit)]);
+        assert_eq!(marks("Lit3DirSingle"), [(Look::Lit, Mark::Ignore)]);
         let both = [
             (Look::Lit, Mark::OnlyOnLit),
             (Look::UnlitDecal, Mark::OnlyOnUnlit),

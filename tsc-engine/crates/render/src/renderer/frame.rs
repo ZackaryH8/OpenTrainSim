@@ -60,9 +60,11 @@ pub(super) fn plan<'a>(
     };
 
     // Copies of a model share a draw call, except where they have to be sorted.
-    let shared = |stage: Stage, calls: &mut Vec<Call<'a>>, instances: &mut Vec<Instance>| {
+    let shared = |wanted: &dyn Fn(&GpuDraw) -> bool,
+                  calls: &mut Vec<Call<'a>>,
+                  instances: &mut Vec<Instance>| {
         for &(model, ref places) in &near {
-            for draw in model.draws.iter().filter(|draw| draw.stage == stage) {
+            for draw in model.draws.iter().filter(|draw| wanted(draw)) {
                 let first = instances.len() as u32;
                 instances.extend(places.iter().filter_map(|copy| instance(model, draw, copy)));
                 let drawn = first..instances.len() as u32;
@@ -76,11 +78,32 @@ pub(super) fn plan<'a>(
             }
         }
     };
-    shared(Stage::Solid, &mut calls, &mut instances);
+    // Unlit surfaces leave a mark for the decals. They come after the lit ones, which then have
+    // none to take away, as marking every pixel costs a lot.
+    let marks = |draw: &GpuDraw| draw.key.mark == Mark::SetUnlit;
+    let solid = |draw: &GpuDraw| draw.stage == Stage::Solid;
+    shared(
+        &|draw| solid(draw) && !marks(draw),
+        &mut calls,
+        &mut instances,
+    );
+    shared(
+        &|draw| solid(draw) && marks(draw),
+        &mut calls,
+        &mut instances,
+    );
     let solid = calls.len();
-    shared(Stage::Decal, &mut calls, &mut instances);
+    shared(
+        &|draw| draw.stage == Stage::Decal,
+        &mut calls,
+        &mut instances,
+    );
     let mut wires = Vec::new();
-    shared(Stage::Wire, &mut wires, &mut instances);
+    shared(
+        &|draw| draw.stage == Stage::Wire,
+        &mut wires,
+        &mut instances,
+    );
 
     let mut sorted = Vec::new();
     for &(model, ref places) in &near {

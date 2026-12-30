@@ -17,8 +17,8 @@ use crate::ground::{Ground, GroundTile};
 use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
 use crate::model::{
-    GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, NodePose, PipelineKey, Placement, Shape, Stage,
-    layouts,
+    GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, Mesh, NodePose, PipelineKey, Placement, Shape,
+    Stage, layouts,
 };
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
@@ -359,9 +359,7 @@ impl Renderer {
     /// Has to be called once for a model before it is drawn. Costs nothing if the model was made
     /// since the antialiasing last changed.
     pub fn prepare(&mut self, model: &GpuModel) {
-        for draw in &model.draws {
-            self.uploader.pipelines.prepare(draw.key);
-        }
+        self.uploader.pipelines.prepare_model(model);
     }
 
     /// Draws one frame into `view`, which is `size` pixels wide and high.
@@ -528,21 +526,39 @@ impl Renderer {
     fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {
         pass.set_vertex_buffer(INSTANCE_SLOT as u32, self.instances.slice(..));
         let pipelines = self.uploader.pipelines.made();
+        // What is set already is left, as every change is checked and tracked anew.
+        let mut pipeline_set: Option<(PipelineKey, &wgpu::RenderPipeline)> = None;
+        let mut group_set: Option<&wgpu::BindGroup> = None;
+        let mut mesh_set: Option<(&Mesh, PipelineKey)> = None;
         for Call {
             model,
             draw,
             instances,
         } in calls
         {
-            let (Some(pipeline), Some(material)) = (
-                pipelines.get(&(self.samples(), draw.key)),
-                &model.materials[draw.material],
-            ) else {
+            let same = pipeline_set.filter(|(key, _)| *key == draw.key);
+            let pipeline = same
+                .map(|(_, pipeline)| pipeline)
+                .or_else(|| pipelines.get(&(self.samples(), draw.key)));
+            let (Some(pipeline), Some(material)) = (pipeline, &model.materials[draw.material])
+            else {
                 continue;
             };
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(1, material.at(time), &[]);
-            model.mesh.set(pass, &draw.key, &self.uploader.nothing);
+            if same.is_none() {
+                pass.set_pipeline(pipeline);
+                pipeline_set = Some((draw.key, pipeline));
+            }
+            let group = material.at(time);
+            if !group_set.is_some_and(|set| std::ptr::eq(set, group)) {
+                pass.set_bind_group(1, group, &[]);
+                group_set = Some(group);
+            }
+            // Which of its buffers are used goes by the key.
+            let mesh = &*model.mesh;
+            if !mesh_set.is_some_and(|(set, key)| std::ptr::eq(set, mesh) && key == draw.key) {
+                mesh.set(pass, &draw.key, &self.uploader.nothing);
+                mesh_set = Some((mesh, draw.key));
+            }
             let range = draw.range;
             let indices = range.first_index..range.first_index + range.index_count;
             pass.draw_indexed(indices, range.base_vertex, instances.clone());

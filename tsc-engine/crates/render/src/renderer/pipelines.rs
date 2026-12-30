@@ -67,6 +67,8 @@ pub(crate) struct ModelPipelines {
     shader: wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     samples: AtomicU32,
+    /// Goes up whenever all are made anew.
+    generation: AtomicU32,
     made: RwLock<Made>,
 }
 
@@ -86,6 +88,8 @@ impl ModelPipelines {
             shader,
             format,
             samples: AtomicU32::new(samples),
+            // A model that was never prepared has 0.
+            generation: AtomicU32::new(1),
             made: RwLock::default(),
         }
     }
@@ -93,6 +97,19 @@ impl ModelPipelines {
     /// Those there are now, by samples and key.
     pub fn made(&self) -> RwLockReadGuard<'_, Made> {
         self.made.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes the pipelines of a model that has not been through here since they were last all made
+    /// anew.
+    pub fn prepare_model(&self, model: &GpuModel) {
+        let now = self.generation.load(Ordering::Relaxed);
+        if model.prepared.load(Ordering::Relaxed) == now {
+            return;
+        }
+        for draw in &model.draws {
+            self.prepare(draw.key);
+        }
+        model.prepared.store(now, Ordering::Relaxed);
     }
 
     /// Makes the pipeline for `key` if there is none yet.
@@ -114,6 +131,7 @@ impl ModelPipelines {
         for (_, key) in old.into_keys() {
             self.prepare(key);
         }
+        self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
     fn create(&self, key: PipelineKey, samples: u32) -> wgpu::RenderPipeline {
