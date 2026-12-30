@@ -8,6 +8,7 @@
 //! returns, however deep that goes (even back into the sender).
 
 mod calls;
+mod deliver;
 mod links;
 mod load;
 mod pass;
@@ -21,7 +22,8 @@ use std::sync::Arc;
 
 use animation::Clips;
 use assets::Animation;
-use lua::{Lua, Table, Value};
+use deliver::{Message, Sent, deliver};
+use lua::{Coroutine, Lua, Table, Throw, Value};
 use script::ScenarioRef;
 use world::{End, Guid, NearOrigin, TrackFollower, TrackGraph};
 
@@ -202,6 +204,9 @@ const CURRENT_MODE: f32 = 0.0;
 struct Signal {
     setup: Setup,
     globals: Rc<RefCell<Table>>,
+    /// How many messages its script is hearing, each while it waits for the one before to be passed
+    /// on.
+    hearing: usize,
     wants_update: bool,
     /// What `SetSignalState`, `Set2DMapSignalState` and `Set2DMapProSignalState` were given.
     state: i32,
@@ -251,6 +256,10 @@ struct Data {
 struct Shared {
     /// The signal whose script is running.
     current: Cell<usize>,
+    /// The script hearing a message now, if one is.
+    hearing: RefCell<Option<Rc<Coroutine>>>,
+    /// What that script has just sent, for [`deliver`] to take on.
+    sent: RefCell<Option<Sent>>,
     data: RefCell<Data>,
     scenario: ScenarioRef,
 }
@@ -288,6 +297,8 @@ impl Signalling {
     ) -> Self {
         let shared = Rc::new(Shared {
             current: Cell::new(0),
+            hearing: RefCell::new(None),
+            sent: RefCell::new(None),
             data: RefCell::new(Data {
                 graph,
                 ..Data::default()
@@ -372,6 +383,7 @@ impl Signalling {
                 data.signals.push(Signal {
                     setup,
                     globals,
+                    hearing: 0,
                     wants_update: false,
                     state: 0,
                     // As the game starts them: nothing shown yet.
@@ -407,7 +419,7 @@ impl Signalling {
                 continue;
             }
             let head = LinkId { signal, link: 0 };
-            calls::deliver(&mut self.lua, &self.shared, head, 0, "", 1);
+            self.tell(head, 0, "", 1);
         }
         for (number, train) in trains.iter().enumerate() {
             self.tell_blocks(number, train, 1, false, 1);
@@ -422,6 +434,18 @@ impl Signalling {
         for _ in 0..(SECONDS / MAX_DT).ceil() as usize {
             self.frame(MAX_DT);
         }
+    }
+
+    /// The game itself sends a message to the signal that has link `to`.
+    fn tell(&mut self, to: LinkId, message: i32, argument: &str, direction: i32) {
+        let argument = argument.to_owned();
+        let message = Message {
+            to,
+            message,
+            argument,
+            direction,
+        };
+        deliver(&mut self.lua, &self.shared, message);
     }
 
     /// A train is there that was not, such as one of the parts of a train just uncoupled
@@ -532,7 +556,7 @@ impl Signalling {
                 .collect()
         };
         for id in told {
-            calls::deliver(&mut self.lua, &self.shared, id, 2, moving, 1);
+            self.tell(id, 2, moving, 1);
         }
     }
 
@@ -576,14 +600,7 @@ impl Signalling {
             };
             for (id, under) in told {
                 let argument = if under { "DoNotForward" } else { "" };
-                calls::deliver(
-                    &mut self.lua,
-                    &self.shared,
-                    id,
-                    message,
-                    argument,
-                    direction,
-                );
+                self.tell(id, message, argument, direction);
             }
         }
         self.shared.data.borrow_mut().handled = None;
@@ -912,13 +929,17 @@ fn run(
     match result {
         Ok(values) => Some(values),
         Err(error) => {
-            let mut data = shared.data.borrow_mut();
-            let name = data.signals[signal].setup.label();
-            data.log
-                .push(format!("{name}: {function}: {}", error.text()));
+            log_error(shared, signal, function, &error);
             None
         }
     }
+}
+
+fn log_error(shared: &Shared, signal: usize, function: &str, error: &Throw) {
+    let mut data = shared.data.borrow_mut();
+    let name = data.signals[signal].setup.label();
+    data.log
+        .push(format!("{name}: {function}: {}", error.text()));
 }
 
 /// The links within [`PASS_REACH`] of the train, ahead and behind: how far each is from its

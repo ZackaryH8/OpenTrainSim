@@ -95,6 +95,8 @@ pub struct Lua {
     pub ex: Exec,
     names: Names,
     c_depth: usize,
+    /// What `c_depth` was when the running coroutine was resumed.
+    resumed_at: usize,
     current: Option<Rc<Coroutine>>,
     /// The threads that resumed the running one, outermost (main thread) first, each with its
     /// stack. The running thread's own stack is `ex`.
@@ -184,6 +186,7 @@ impl Lua {
             ex: Exec::default(),
             names,
             c_depth: 0,
+            resumed_at: 0,
             current: None,
             parents: vec![],
             out: Box::new(|s| println!("{s}")),

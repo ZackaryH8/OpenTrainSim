@@ -19,6 +19,12 @@ impl Lua {
         self.current.clone()
     }
 
+    /// Whether a native function that is running may return [`Throw::Yield`]: a coroutine called
+    /// it, with no other native call in between.
+    pub fn can_yield(&self) -> bool {
+        self.current.is_some() && self.c_depth == self.resumed_at + 1
+    }
+
     /// Resume `co`. Ok = values yielded or returned; Err = the error that killed it.
     pub fn resume(&mut self, co: &Rc<Coroutine>, args: Vec<Value>) -> Result<Vec<Value>, Value> {
         {
@@ -41,6 +47,7 @@ impl Lua {
         self.current = Some(co.clone());
         co.st.borrow_mut().status = CoStatus::Running;
         self.c_depth += 1;
+        let resumed_at = std::mem::replace(&mut self.resumed_at, self.c_depth);
 
         let (started, entry, pending) = {
             let st = co.st.borrow();
@@ -70,6 +77,7 @@ impl Lua {
             }
         })();
 
+        self.resumed_at = resumed_at;
         self.c_depth -= 1;
         let out = match result {
             Ok(v) => {
