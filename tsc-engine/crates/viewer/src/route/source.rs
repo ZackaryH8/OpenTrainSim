@@ -62,6 +62,16 @@ impl Source {
         let placed = placed
             .inspect_err(|error| eprintln!("{error}"))
             .unwrap_or_default();
+        let global = self.global.get_or_init(|| {
+            let global = self.route.global_scenery();
+            by_tile(
+                global
+                    .inspect_err(|error| eprintln!("{error}"))
+                    .unwrap_or_default(),
+            )
+        });
+        let global = global.get(&tile).map(Vec::as_slice).unwrap_or_default();
+        let global = not_among(&placed, global);
         let trackside = self.trackside.get_or_init(|| self.read_trackside());
         let texts = &trackside.texts;
         let trackside = trackside.tiles.get(&tile).into_iter().flatten();
@@ -70,7 +80,7 @@ impl Source {
         let mut lights = Vec::new();
         let added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
         let added = added.get(&tile).cloned().unwrap_or_default();
-        for entity in placed.iter().chain(&added).chain(trackside) {
+        for entity in placed.iter().chain(global).chain(&added).chain(trackside) {
             let object = self.loader.object(entity);
             objects.extend(match (object, texts.get(&entity.id)) {
                 (Some(object), Some((primary, secondary))) => {
@@ -463,13 +473,7 @@ impl Source {
                 _ => None,
             });
         let junctions = network.junctions.into_iter().flat_map(|j| j.entities);
-        let mut tiles = HashMap::<_, Vec<_>>::new();
-        for entity in without_copies(items.chain(junctions)) {
-            if let Some(placement) = entity.placement {
-                let tile = placement.position.tile;
-                tiles.entry(tile).or_default().push(entity);
-            }
-        }
+        let tiles = by_tile(without_copies(items.chain(junctions)));
         Trackside { tiles, texts }
     }
 
@@ -482,6 +486,25 @@ impl Source {
         lock(&self.mixes).retain(|&tile, _| keep(tile));
         self.loader.forget_unused();
     }
+}
+
+/// Those of the route's `global` objects that are not in the file of their tile as well.
+fn not_among<'a>(placed: &[Entity], global: &'a [Entity]) -> impl Iterator<Item = &'a Entity> {
+    global
+        .iter()
+        .filter(|one| one.id.is_null() || placed.iter().all(|other| other.id != one.id))
+}
+
+/// The objects by the tile they stand on, without those that stand nowhere.
+fn by_tile(entities: impl IntoIterator<Item = Entity>) -> HashMap<Tile, Vec<Entity>> {
+    let mut tiles = HashMap::<_, Vec<_>>::new();
+    for entity in entities {
+        if let Some(placement) = entity.placement {
+            let tile = placement.position.tile;
+            tiles.entry(tile).or_default().push(entity);
+        }
+    }
+    tiles
 }
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -568,4 +591,49 @@ pub(super) fn is_within(tile: Tile, here: Tile, tiles: f64) -> bool {
 pub(super) fn distance_squared(a: Tile, b: Tile) -> i64 {
     let axis = |i: usize| i64::from(a[i] - b[i]).pow(2);
     axis(0) + axis(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use world::{Placement, Position};
+
+    fn object(id: u64, tile: Option<Tile>) -> Entity {
+        Entity {
+            id: Guid([id, 0]),
+            name: String::new(),
+            blueprint: None,
+            reskin: None,
+            placement: tile.map(|tile| Placement {
+                position: Position {
+                    tile,
+                    offset: [1.0, 2.0],
+                },
+                height: 0.0,
+                axes: [[0.0; 3]; 3],
+                scale: [1.0; 3],
+            }),
+            child_matrices: Vec::new(),
+            saved_light: None,
+        }
+    }
+
+    #[test]
+    fn global_objects_join_the_tile_they_stand_on_once() {
+        let here = Some([-28, 75]);
+        let global = by_tile([
+            object(1, here),
+            object(2, here),
+            object(0, here),
+            object(3, Some([9, 47])),
+            object(4, None),
+        ]);
+        assert_eq!(global.len(), 2);
+        let placed = [object(2, here), object(0, here)];
+        let ids: Vec<_> = not_among(&placed, &global[&[-28, 75]])
+            .map(|one| one.id.0[0])
+            .collect();
+        // Null ids are all different objects.
+        assert_eq!(ids, [1, 0]);
+    }
 }

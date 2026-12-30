@@ -561,6 +561,8 @@ struct Source {
     style: GroundStyle,
     loader: Loader,
     lamps: lamps::Kit,
+    /// The scenery the route keeps apart from its tiles, by the tile it stands on.
+    global: OnceLock<HashMap<Tile, Vec<Entity>>>,
     /// What stands beside the track.
     trackside: OnceLock<Trackside>,
     /// The ribbons of the track network, by id.
@@ -609,6 +611,7 @@ impl RouteView {
             style,
             loader: Loader::new(library.clone(), renderer.uploader().clone()),
             lamps: lamps::Kit::new(library.clone(), renderer.uploader().clone()),
+            global: OnceLock::new(),
             trackside: OnceLock::new(),
             ribbons: OnceLock::new(),
             junctions: OnceLock::new(),
