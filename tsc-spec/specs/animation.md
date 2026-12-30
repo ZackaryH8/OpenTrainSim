@@ -11,6 +11,13 @@ File format: `formats/ban.md`.
 - Cab elements with a non-empty `AnimationName`: lever, notched lever, irregular notched lever, push button,
   `GeometryOutput`, `GeometrySlaveOutput`.
 
+## Junction levers
+`cAnimObjectRender` never plays by itself. A lever's blueprint (`cAnimProceduralSceneryBlueprint`) is moved by its
+junction pattern (`vf34`): it sets the animation named by the track rules' `sPatternEntityDesc.AnimID` (`Switch`) to a
+ratio of its length; of two `AnimSet` entries with one id the last wins. With `b` the blade value (0..1, 1 at rest):
+turnout and single slip `b` when the state is not 0, else `1−b`; double slip `b` when the state is above 1, else `1−b`;
+three-way rests at 0.5 (straight), 0 (left), 1 (right), each half taking the whole transition time.
+
 ## Lua (cAnimObjectRender)
 - `AddTime(name, dt)`, `AddAnimTime` (alias), `SetTime(name, t)`: clamp time to [0, length]; return the overshoot
   (positive past the end, negative before the start, 0 inside). Not the time remaining.
