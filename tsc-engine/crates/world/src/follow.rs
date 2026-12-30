@@ -2,15 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Cant, Curve, End, Guid, JunctionSave, Network, SavedState, point_at};
+use crate::{Cant, Curve, End, Guid, IdMap, JunctionSave, Network, SavedState, point_at};
 
 /// Which ribbon comes next at each end of each ribbon.
 #[derive(Debug, Clone, Default)]
 pub struct TrackGraph {
-    lengths: HashMap<Guid, f32>,
-    joins: HashMap<(Guid, End), Join>,
+    lengths: IdMap<Guid, f32>,
+    joins: IdMap<(Guid, End), Join>,
     /// The ribbon ends on a node where more than two ribbons meet, and which place that is.
-    branching: HashMap<(Guid, End), usize>,
+    branching: IdMap<(Guid, End), usize>,
     /// Per junction, the state of its points (spec `track.md`, G03).
     states: Vec<u8>,
     /// Per junction, how many states it has. 0 for kinds that are not decoded.
@@ -20,7 +20,7 @@ pub struct TrackGraph {
     /// Per junction of a turnout or three-way, the ribbon each state leads to from the toe.
     branches: Vec<Vec<Guid>>,
     /// The ribbons trains are only routed one way over: whether that is towards the finish.
-    one_way: HashMap<Guid, bool>,
+    one_way: IdMap<Guid, bool>,
     /// The banked ribbons.
     pub(crate) cants: HashMap<Guid, Cant>,
 }
@@ -72,11 +72,11 @@ fn rule(kind: &str, node_index: i32, connections: usize) -> Option<Rule> {
 impl TrackGraph {
     pub fn new(network: &Network) -> Self {
         let lengths = network.ribbons.iter().map(|r| (r.id, r.length)).collect();
-        let mut joins: HashMap<(Guid, End), Join> = HashMap::new();
+        let mut joins: IdMap<(Guid, End), Join> = IdMap::default();
         let count = network.junctions.len();
         let mut state_counts = vec![0u8; count];
         let mut branches = vec![Vec::new(); count];
-        let mut branching = HashMap::new();
+        let mut branching = IdMap::default();
         for (number, node) in network.nodes.iter().enumerate() {
             if node.connections.len() > 2 {
                 let place = node

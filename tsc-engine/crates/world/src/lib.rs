@@ -17,6 +17,8 @@ mod crossing;
 mod error;
 mod follow;
 mod ground;
+mod hash;
+pub use hash::{IdHasher, IdMap};
 mod input_mapper;
 mod junction;
 mod map_blueprint;

@@ -1,9 +1,7 @@
 //! Where the signal links are on the track, and the walk from one place to the next of them
 //! (spec: `signalling.md`, "Track walk").
 
-use std::collections::HashMap;
-
-use world::{End, Guid, TrackFollower, TrackGraph};
+use world::{End, Guid, IdMap, TrackFollower, TrackGraph};
 
 /// One link of one signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -27,7 +25,7 @@ struct Entry {
 /// The links along every ribbon.
 #[derive(Debug, Default)]
 pub struct Links {
-    ribbons: HashMap<Guid, Vec<Entry>>,
+    ribbons: IdMap<Guid, Vec<Entry>>,
 }
 
 /// A link met on a walk.
