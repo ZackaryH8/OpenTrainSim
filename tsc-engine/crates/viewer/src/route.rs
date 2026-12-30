@@ -762,6 +762,7 @@ impl RouteView {
         }
     }
 
+    /// Brightness and contrast, as the settings page gives them.
     pub fn set_levels(&mut self, levels: [u32; 2]) {
         self.surroundings.set_levels(levels);
     }
