@@ -40,9 +40,10 @@ const WHEEL: [f64; 2] = [1.25, 0.8];
 /// Seconds in which half of the speed of a map held still is gone.
 const HELD_HALF_LIFE: f64 = 0.7;
 /// Pixels a second the map loses, each second, once let go. The game moves it by its speed each
-/// frame, whatever its length; here a frame is a 60th of a second.
+/// frame, whatever its length; here a frame is a 60th of a second, worked out in such steps
+/// whatever the frame rate, so that the map goes the same way at any of them.
 const LET_GO_LOSS: f64 = 100.0;
-const FRAMES: f64 = 60.0;
+const TICK: f64 = 1.0 / 60.0;
 
 /// A vehicle of a train.
 #[derive(Debug, Clone, Copy)]
@@ -143,6 +144,8 @@ struct Drag {
     last: [f64; 2],
     /// Pixels a frame.
     speed: [f64; 2],
+    /// Seconds passed since the last frame's step of the momentum, not yet worked out.
+    owed: f64,
 }
 
 pub struct RouteMap {
@@ -287,16 +290,23 @@ impl RouteMap {
             tasks::refresh(&mut self.rows, timetable.progress());
         }
         let speed = self.drag.speed[0].hypot(self.drag.speed[1]);
-        if speed > 0.0 {
-            let slower = if self.drag.moved {
-                let slower = speed * 0.5_f64.powf(seconds / HELD_HALF_LIFE);
-                if slower < 0.5 { 0.0 } else { slower }
-            } else {
-                let frames = seconds * FRAMES;
-                self.view.pan(self.drag.speed.map(|speed| speed * frames));
-                (speed - LET_GO_LOSS * seconds).max(0.0)
-            };
+        if speed > 0.0 && self.drag.moved {
+            let slower = speed * 0.5_f64.powf(seconds / HELD_HALF_LIFE);
+            let slower = if slower < 0.5 { 0.0 } else { slower };
             self.drag.speed = self.drag.speed.map(|part| part * slower / speed);
+        } else if speed > 0.0 {
+            // Whole frames of a 60th of a second, so that the map goes the same way at any frame rate.
+            self.drag.owed += seconds;
+            while self.drag.owed >= TICK - 1e-9 && self.drag.speed != [0.0; 2] {
+                self.drag.owed -= TICK;
+                let speed = self.drag.speed[0].hypot(self.drag.speed[1]);
+                self.view.pan(self.drag.speed);
+                let slower = (speed - LET_GO_LOSS * TICK).max(0.0);
+                self.drag.speed = self.drag.speed.map(|part| part * slower / speed);
+            }
+            if self.drag.speed == [0.0; 2] {
+                self.drag.owed = 0.0;
+            }
         }
         if self.follow
             && let Some(train) = live.train()
@@ -350,6 +360,7 @@ impl RouteMap {
         if !self.drag.left && !self.drag.right {
             self.drag.last = self.pointer;
             self.drag.speed = [0.0; 2];
+            self.drag.owed = 0.0;
         }
         match click {
             Click::Left => self.drag.left = true,
