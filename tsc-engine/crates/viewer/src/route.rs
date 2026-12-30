@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use render::{
-    Batch, Camera, GpuModel, Ground, GroundPictures, GroundPoint, GroundTile, GroundTileData,
-    GroundTileLayer, NodePose, PickMesh, Placement, Renderer, Scene,
+    Batch, Camera, Detail, GpuModel, Ground, GroundPictures, GroundPoint, GroundTile,
+    GroundTileData, GroundTileLayer, NodePose, PickMesh, Placement, Renderer, Scene,
 };
 use script::TrackProfile;
 use world::{
@@ -540,6 +540,17 @@ pub(crate) fn named_texture_set(
             })
             .collect(),
     )
+}
+
+/// The detail of the game's view distance setting that sees about as far as `distance` metres: its
+/// scenery is there for 1 to 2 km, and for 2 to 3 at the highest.
+fn detail_at(distance: f64) -> Detail {
+    match distance {
+        ..1000.0 => Detail::Low,
+        ..2000.0 => Detail::Medium,
+        ..3000.0 => Detail::High,
+        _ => Detail::Highest,
+    }
 }
 
 fn route_metric(route: &Route) -> bool {
@@ -1272,6 +1283,7 @@ impl RouteView {
         }
         self.surroundings.prepare_sky(&self.library, renderer);
         renderer.set_environment(self.surroundings.environment());
+        renderer.set_detail(detail_at(self.distance));
         let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
         let crowd_poses = self.crowd.poses();
         let mut batches: Vec<_> = self

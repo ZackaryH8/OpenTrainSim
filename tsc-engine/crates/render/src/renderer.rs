@@ -13,6 +13,7 @@ use glam::Mat4;
 
 use crate::camera::{Camera, View};
 use crate::clusters;
+use crate::detail::Detail;
 use crate::ground::{Ground, GroundTile};
 use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
@@ -131,6 +132,7 @@ pub struct Renderer {
     environment: Environment,
     instances: wgpu::Buffer,
     antialiasing: Antialiasing,
+    detail: Detail,
     /// The most samples for each pixel the GPU can take.
     most_samples: u32,
     post: Post,
@@ -239,6 +241,7 @@ impl Renderer {
             sampler,
             environment: Environment::default(),
             antialiasing,
+            detail: Detail::default(),
             most_samples,
             post,
             targets: None,
@@ -294,6 +297,11 @@ impl Renderer {
                 antialiasing.samples,
             );
         }
+    }
+
+    /// How far away models keep their detail from now on.
+    pub fn set_detail(&mut self, detail: Detail) {
+        self.detail = detail;
     }
 
     /// Samples for each pixel of the scene.
@@ -374,7 +382,8 @@ impl Renderer {
         time: f64,
         scene: &Scene,
     ) {
-        let seen = View::new(camera, size.0 as f32 / size.1 as f32);
+        let mut seen = View::new(camera, size.0 as f32 / size.1 as f32);
+        seen.detail = self.detail.scale(camera.fov);
         let limit = self.device().limits().max_texture_dimension_2d;
         let drawn = self.antialiasing.scene_size(size, limit);
         let surroundings = &self.environment;

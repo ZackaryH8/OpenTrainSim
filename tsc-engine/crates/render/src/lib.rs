@@ -6,6 +6,7 @@
 
 mod camera;
 mod clusters;
+mod detail;
 mod ground;
 mod lamp;
 mod levels;
@@ -19,6 +20,7 @@ mod stages;
 mod texture;
 
 pub use camera::Camera;
+pub use detail::Detail;
 pub use ground::{
     Ground, GroundPictures, GroundPoint, GroundTile, GroundTileData, GroundTileLayer,
 };

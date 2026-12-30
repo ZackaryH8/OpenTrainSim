@@ -77,6 +77,9 @@ Asked for by the user: 2026-12-21. Status: implemented in `crates/viewer/src/ui`
   stay. Nothing else is checked (no signals, no interlocking).
 - **Levels of detail** of swept sections are chosen for squares of 256 m, never less detailed than at
   the section's own distances.
+- **Levels of detail of models** go by the game's own rule (geopcdx.md), whose four view distance settings are picked
+  by ours in kilometres: under 1, under 2, under 3, and 3 or more for the highest. How far scenery is there is ours too:
+  the game keeps 4 by 4 tiles round the camera, or 6 by 6 at the highest.
 
 ## Ground levels
 - **Per pixel, not per texture.** The original mixes the ground layers into 8 moving textures and draws

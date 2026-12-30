@@ -91,7 +91,7 @@ impl Loader {
             self.texture(folder, texture)
         });
         let part = Part {
-            model: Arc::new(gpu),
+            model: Arc::new(gpu.with_plain_detail()),
             surfaces: Arc::new(PickMesh::new(model)),
             // Track, road and lofts are hit whatever their blueprints say.
             pickable: true,

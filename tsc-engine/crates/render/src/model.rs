@@ -440,7 +440,7 @@ pub(crate) struct GpuDraw {
     spread: f32,
 }
 
-/// Limits to the distance at which something shows.
+/// Limits to the depth in the picture at which something shows.
 #[derive(Clone)]
 struct Lod {
     /// In the model's space.
@@ -463,6 +463,8 @@ pub struct GpuModel {
     visible_to: f32,
     /// Nothing was left out for lack of room.
     whole: bool,
+    /// Its levels of detail go by [`View::detail`].
+    scaled: bool,
     /// The generation of the pipelines among which all of its own are.
     pub(crate) prepared: AtomicU32,
 }
@@ -588,7 +590,7 @@ impl GpuModel {
                         .iter()
                         .map(|range| Lod {
                             point: in_model(range.point, range.transform),
-                            further_than: range.further_than.unwrap_or(-1.0),
+                            further_than: range.further_than.unwrap_or(f32::NEG_INFINITY),
                             nearer_than: range.nearer_than,
                         })
                         .collect(),
@@ -610,7 +612,17 @@ impl GpuModel {
             centre,
             radius,
             whole: check.is_whole(uploader),
+            scaled: true,
             prepared: AtomicU32::default(),
+        }
+    }
+
+    /// This model with its detail picked by the plain depth, whatever the view, as for track: its
+    /// levels are cut to fit that.
+    pub fn with_plain_detail(self) -> Self {
+        Self {
+            scaled: false,
+            ..self
         }
     }
 
@@ -648,6 +660,7 @@ impl GpuModel {
             centre: self.centre,
             radius: self.radius,
             whole: self.whole && check.is_whole(uploader),
+            scaled: self.scaled,
             prepared: AtomicU32::default(),
         }
     }
@@ -684,26 +697,33 @@ impl GpuModel {
         let stretch = stretch.max(axes.z_axis.length_squared()).sqrt();
         let (centre, radius) = (offset + axes * self.centre, self.radius * stretch);
         // The points that distances are measured from can be anywhere in the model.
-        let reach = self.visible_to + 2.0 * radius;
-        (centre.length_squared() <= reach * reach && view.sees(centre, radius)).then(|| {
+        let reach = self.visible_to / self.detail(view) + 2.0 * radius;
+        (centre.dot(view.ahead) <= reach && view.sees(centre, radius)).then(|| {
             let matrix = Mat4::from_mat3_translation(axes, offset);
             (centre.length() - radius, matrix)
         })
     }
 
-    /// `place` is a matrix from [`place`](Self::place).
+    /// `place` is a matrix from [`place`](Self::place). Detail goes by how deep in the picture
+    /// something is and not by how far away, so turning the camera can change it, as in the game
+    /// (`cHcSGNodeLODSelector::Draw` 0x180769B80).
     pub(crate) fn shows(
         &self,
         draw: &GpuDraw,
         place: &Mat4,
+        view: &View,
         pose: Option<&NodePose>,
         night: bool,
     ) -> bool {
         self.nodes.is_visible(draw.node, pose, night)
             && draw.lod.iter().all(|range| {
-                let distance = place.transform_point3(range.point).length();
-                distance <= range.nearer_than && distance > range.further_than
+                let depth = place.transform_point3(range.point).dot(view.ahead) * self.detail(view);
+                depth <= range.nearer_than && depth > range.further_than
             })
+    }
+
+    fn detail(&self, view: &View) -> f32 {
+        if self.scaled { view.detail } else { 1.0 }
     }
 
     /// Distance from the camera, for sorting.

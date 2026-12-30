@@ -42,8 +42,11 @@ Nested nodes through `Child`:
 | `cHcGeometryNode`, `cHcGeometryNodeSameState` | draws primitive sets with one transform |
 
 **LOD selector** (IDA). With n distances in its controller:
-1. Of the first n children only one is drawn: the first whose distance limit is at least the
-   camera's distance from `Point`. Past the last limit none is.
+1. Of the first n children only one is drawn: the first whose limit is at least `z · k`. Past the last
+   limit none is. `z` is the depth of `Point` along the view direction, not its distance (a flag for the
+   distance exists, but nothing sets it). `k = f · fov / 75°`, with the horizontal field of view, zoom
+   included, and `f` by the option `DetailViewDistance` (26): 0 → 1.33, 1 → 1.1, 2 → 0.85, 3 → 0.6. The option
+   `DetailObjectLOD` (29) is only stored in the scenery manager (+0x90) and has no reader.
 2. Children after the first n are always drawn. Attached parts (doors, bogie detail) sit there,
    usually with a selector of their own, so they do not depend on the parent's range.
 
@@ -123,6 +126,8 @@ case, to a [.TgPcDx](tgpcdx.md). The bracketed number is not part of the file na
 | Rule | Function | Address | What is there |
 |---|---|---|---|
 | LOD selector | `cHcSGNodeLODSelector::Draw` | `0x180769b80` | one of the first n children, then all the rest |
+| LOD selector 1 | `cHcGeometry::vf2` | `0x18075D1F0` | sets `k` for a model, context +0x148 |
+| LOD selector 1 | `cGraphicsEngine::SetViewDistance` | `0x180908010` | option 26 to +0x210; far plane 4 km, 10 km at 3 |
 | LOD selector 1 | `cHcGeometryLODController::PickLevel` | `0x180762760` | distance to level, −1 past the end |
 | Blending | `cHcExplicitStateMaterial::ApplyState` | `0x180772710` | render states per alpha mode |
 | Blending | `cHcEffectMaterialDx::ApplyState` | `0x180775c80` | the same for effects |

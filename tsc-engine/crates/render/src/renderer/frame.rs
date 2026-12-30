@@ -43,7 +43,7 @@ pub(super) fn plan<'a>(
     near.sort_by(|a, b| a.1[0].0.total_cmp(&b.1[0].0));
     // A draw in one copy, if it shows.
     let instance = |model: &GpuModel, draw: &GpuDraw, (_, place, pose): &Copy| {
-        if !model.shows(draw, place, *pose, night) {
+        if !model.shows(draw, place, view, *pose, night) {
             return None;
         }
         let matrix = place * model.nodes().node_matrix(draw.node, *pose);
