@@ -82,6 +82,8 @@ impl Lua {
                 Ok(v)
             }
             Err(Throw::Error(e)) => {
+                // the frames kept so far belong to the coroutine's stack, not the caller's
+                self.clear_traceback();
                 co.st.borrow_mut().status = CoStatus::Dead;
                 Err(e)
             }

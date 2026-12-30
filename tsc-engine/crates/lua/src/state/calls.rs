@@ -129,6 +129,9 @@ impl Lua {
         if self.c_depth >= MAX_C_DEPTH {
             return Err(self.rt_error("C stack overflow"));
         }
+        if self.c_depth == 0 {
+            self.trace = None;
+        }
         let mut f = f;
         for _ in 0..8 {
             match &f {
@@ -155,6 +158,9 @@ impl Lua {
                     return match r {
                         Ok(()) => Ok(self.ex.stack[top..self.ex.ret_top].to_vec()),
                         Err(e) => {
+                            if matches!(e, Throw::Error(_)) {
+                                self.record_trace(depth);
+                            }
                             self.ex.frames.truncate(depth);
                             self.close_upvals(top);
                             Err(match e {

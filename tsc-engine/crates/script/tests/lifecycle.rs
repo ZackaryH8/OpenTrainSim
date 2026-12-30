@@ -212,6 +212,29 @@ fn a_script_error_does_not_disable_the_script() {
 }
 
 #[test]
+fn a_script_error_logs_its_traceback_under_the_message() {
+    let mut r = rig(&[]);
+    let src =
+        "function Initialise() Call('BeginUpdate') end\nfunction Update(dt)\n  error('boom')\nend";
+    r.host
+        .load(
+            "e.lua",
+            src.as_bytes(),
+            ScriptKind::Engine,
+            Some(obj(&vehicle())),
+        )
+        .unwrap();
+    r.host.frame(0.016);
+    let log = r.host.take_log();
+    let entry = log.iter().find(|l| l.contains("boom")).unwrap();
+    assert!(entry.lines().next().unwrap().ends_with("boom"), "{entry}");
+    assert!(
+        entry.contains("\n  ") && entry.contains("in function <"),
+        "{entry}"
+    );
+}
+
+#[test]
 fn a_top_level_error_destroys_the_script() {
     let mut r = rig(&[]);
     let src = "ran = 1 function Initialise() inited = 1 Call('BeginUpdate') end function Update(dt) updated = 1 end error('top') ";

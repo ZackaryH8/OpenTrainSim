@@ -147,7 +147,10 @@ pub fn open(l: &mut Lua) {
                 r.insert(0, Value::Bool(true));
                 r
             }
-            Err(Throw::Error(e)) => vec![Value::Bool(false), e],
+            Err(Throw::Error(e)) => {
+                l.clear_traceback();
+                vec![Value::Bool(false), e]
+            }
             Err(y) => return Err(y),
         })
     });
@@ -160,6 +163,7 @@ pub fn open(l: &mut Lua) {
                 r
             }
             Err(Throw::Error(e)) => {
+                l.clear_traceback();
                 let mut r = l.call(h, vec![e])?;
                 r.insert(0, Value::Bool(false));
                 r
