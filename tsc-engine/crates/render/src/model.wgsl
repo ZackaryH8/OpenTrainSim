@@ -295,7 +295,8 @@ fn stage_coordinates(in: VertexOut, source: u32, moves: bool) -> vec2f {
             if source == 9u {
                 direction = reflect(normalize(in.position), direction);
             }
-            uv = vec2f(dot(direction, frame.camera_right), dot(direction, frame.camera_up));
+            // The game's texture matrix for generated coordinates: halved and moved to the middle.
+            uv = 0.5 * vec2f(dot(direction, frame.camera_right), dot(direction, frame.camera_up)) + 0.5;
         }
     }
     if moves {

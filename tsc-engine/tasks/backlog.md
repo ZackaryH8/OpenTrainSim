@@ -15,8 +15,8 @@
 - Controls: linked levers (rule 12)
 - Rendering: characters in rest pose, no rain on cab glass
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
-  still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"). Generated
-  coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game
+  still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement") or, under a Z sorter,
+  keeps the named shader (done here only where its first pass blends). Not compared with the running game
 - Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
   `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
   not checked). `../tsc-spec/specs/cab-input.md` rule 3
@@ -41,8 +41,6 @@
 - Vehicle lights (lights.md rule 2): `CastShadow` shadows missing. Head and tail lights not yet seen lit in the viewer
   (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
 - Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)
-- Named shaders (formats/shaders.md, Q110): generated coordinates need scale 0.5 and offset 0.5 (`render/src/stages.rs`);
-  unblended materials take the first pass's `AlphaOp`
 - Game menus: what is left is in `tasks/E43.md`
 - `ActivateEntity`: hides models and stops `Update`, but leaves the entity's lights, sounds and emitters as they were.
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
