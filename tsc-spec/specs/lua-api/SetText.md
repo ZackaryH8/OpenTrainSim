@@ -41,11 +41,12 @@ Subsystem: (tbd)
 
 ## Edge cases
 - A character with no entry in the texture set leaves that texture unchanged.
-- **Nothing written.** A scenery model with a primary named texture set starts with its text marked changed (the
-  constructor sets the dword at `+0xA8` to `0x10001`, so the flag byte `+0xAA` is 1), and both texts empty. Its first
-  render applies `""` to both sets, so every `primarydigits_C` and `secondarydigits_C` group is hidden: an unwritten
-  number plate is blank, not the model's own placeholder digits. A model whose primary texture set fails to load
-  collects no digits nodes and is left as modelled.
+- **Nothing written.** A model with a named texture set starts with the text `"0"` for both sets and marked changed
+  (the last calls of the constructor, 0x1808E48D0, assign `+0x2B0` and `+0x2B8`; the flag byte `+0xAA` starts at 1).
+  Its first render applies them: of each set's digits groups only `primarydigits_1` and `secondarydigits_1` show, with
+  the texture for `0` in slot 0. So an unwritten number plate shows a single 0 if it has a group for one digit, else
+  nothing, and never the model's own placeholder digits. Only `SetText` and `StoreText` change the texts later. A
+  model for which neither texture set loads collects no digits nodes and is left as modelled.
 
 ## Evidence
 Confidence: static analysis
@@ -56,7 +57,7 @@ Confidence: static analysis
   `cAnimObjectRender::vf3_o56`) applies it only while that flag is set (character order, node choice, missing entries), matching slots by name suffix
   through `sub_1809F1100`; `cSceneryRender::SetupTextNodes`
   (1808EA5C0, from `cSceneryRender::vf20`) loads the texture sets and finds the
-  `primarydigits_1..32`/`secondarydigits_1..32` nodes; the constructor (1808E4900) starts the flag at 1.
+  `primarydigits_1..32`/`secondarydigits_1..32` nodes; the constructor (1808E48D0) starts the flag at 1 and both texts at `"0"`.
 - AP Class 365 script `c365-numbers.lua` and its number decal model; viewer pictures of all four
   cars of a unit show the numbers the script computes.
 

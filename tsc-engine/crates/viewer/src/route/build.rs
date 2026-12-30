@@ -360,8 +360,6 @@ impl Builder<'_> {
         for child in &mut text_models {
             if !child.plain {
                 self.garage.expect(&child.path, &child.digits);
-                child.model = Some(self.garage.open_still(&child.path));
-                continue;
             }
             // Posed before the first update, which carries what the scripts showed and hid.
             child.model = self.garage.open(&child.path, self.now, self.renderer);

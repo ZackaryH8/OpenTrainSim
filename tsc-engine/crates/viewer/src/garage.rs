@@ -191,16 +191,6 @@ impl Garage {
         stored
     }
 
-    /// The model of a file whose nodes never move. It is read when it is wanted.
-    pub fn open_still(&mut self, path: &Path) -> Rc<Stored> {
-        if let Some(Some(known)) = self.known.get(path) {
-            return known.clone();
-        }
-        let stored = self.store(path, None, State::Away, false);
-        self.known.insert(path.to_owned(), Some(stored.clone()));
-        stored
-    }
-
     /// Takes in a model that was changed after it was read. It stays on the GPU.
     pub fn keep(&mut self, path: &Path, lettered: Lettered) -> Rc<Stored> {
         let nodes = lettered.model().nodes().clone();
