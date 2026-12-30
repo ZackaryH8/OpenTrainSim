@@ -19,6 +19,10 @@ impl RouteView {
         weather: Option<&str>,
     ) -> Result<()> {
         let scenario = world::Scenario::open(folder)?;
+        let library = self.source.loader.library();
+        for pack in &scenario.properties.products {
+            library.use_pack(&pack.provider, &pack.product);
+        }
         for tile in self.source.add_scenery(&scenario) {
             // Read again with what the scenario has there.
             self.scenery_tiles.remove(&tile);
@@ -112,6 +116,7 @@ impl RouteView {
             return;
         };
         scenario.began = self.clock;
+        train.seat_all(consist, &scenario.others);
         if let Some(driver) = consist.and_then(|consist| consist.driver.as_ref()) {
             driver.service.any().clone_into(&mut train.stock.service);
         }

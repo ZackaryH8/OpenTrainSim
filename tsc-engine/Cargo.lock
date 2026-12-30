@@ -2198,6 +2198,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "passengers"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "world",
+]
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3279,6 +3287,7 @@ dependencies = [
  "environment",
  "glam",
  "image",
+ "passengers",
  "physics",
  "png",
  "pollster 1.0.3",

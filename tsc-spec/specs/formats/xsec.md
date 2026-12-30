@@ -34,6 +34,11 @@ Both rules are inferred from the data, not yet observed in game.
 a strip going from right to left (across falling) faces up. Flat fences (`SP202D/Lofts/Walls`) have
 an outline for each side, `…_Right_Plane` and `…_Left_Plane`, in exactly the same place.
 
+**Holes.** The loft shaders with `Trans` in their name, and `LoftPostDPPTexDiffSpec`, test the alpha of the texture
+(greater than 127; read in `dev/Shaders/*.fx`). None of them sets a blend state. Those with
+`Alpha` in their name blend by it instead (source alpha), without a test. The rest do neither. `LoftPostDPPTexDiffSpec` is for thin things such as wires: the overhead line of Hamburg - Hannover
+(`HH_Catenary01`) is a flat panel 1 m high with the messenger wire and droppers painted on it.
+
 ## Curve subdivision
 The network builder samples a ribbon so that no chord is more than **0.007 m** from the curve
 (constant at 0x1816582AC, passed by `Network::cNetworkBuilder::GetRibbonLoftOrRenderSections`

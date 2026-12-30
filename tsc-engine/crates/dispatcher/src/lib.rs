@@ -5,6 +5,7 @@
 //! `profile` how fast it can go, `holds` the track it keeps other trains off, and `train` how one
 //! gets along. [`Dispatcher`] has them all and decides who goes first.
 
+mod booking;
 mod calls;
 mod course;
 mod dispatcher;
@@ -13,12 +14,12 @@ mod portal;
 mod profile;
 mod train;
 
-pub use calls::{Call, Job, Place, Service, calls, loading_time, standing_time, starts_in};
+pub use calls::{Call, Job, Place, Service, call, calls, loading_time, standing_time, starts_in};
 pub use course::{LinkSpeed, SignalSpeed};
-pub use dispatcher::{Dispatcher, Player, Progress, Seen, Track};
+pub use dispatcher::{Dispatcher, Journey, Player, Progress, Seen, Track};
 pub use portal::{out_after, way_out};
 pub use profile::{Hauled, Performance};
-pub use train::{Motion, State};
+pub use train::{Boarding, Motion, State};
 
 /// A stretch of a ribbon: metres from its start, the lower first.
 pub type Stretch = (world::Guid, f32, f32);

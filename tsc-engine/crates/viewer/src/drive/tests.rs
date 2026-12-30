@@ -65,23 +65,54 @@ fn mapper_xml(name: &str, entries: &[[&str; 5]]) -> String {
 #[test]
 fn a_mapper_is_found_by_the_name_inside_it() {
     let root = std::env::temp_dir().join(format!("viewer-mapper-{}", std::process::id()));
-    let pack = root.join("Maker/Pack/RailVehicles/Unit");
-    let mappers = pack.join("Common/InputMappers");
-    std::fs::create_dir_all(&mappers).unwrap();
-    std::fs::write(mappers.join("other.bin"), mapper_xml("Other", &[])).unwrap();
-    std::fs::write(mappers.join("unit.bin"), mapper_xml("Unit_Keys", &[])).unwrap();
+    let write = |path: &str, name: &str, control: &str| {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let entry = ["Key_A", "NoShift", "ButtonDown", "ToggleControl", control];
+        std::fs::write(file, mapper_xml(name, &[entry])).unwrap();
+    };
+    write("Maker/Pack/Common/InputMappers/unit.bin", "Unit", "unit");
+    // In a folder of any name, however deep.
+    write("Maker/Pack/a/b/c/d/e/f/g/h/Unit keys.bin", "Loose", "loose");
+    // Another provider's, which is in use or not.
+    write("alpha/Used/m.bin", "Shared", "alpha");
+    write("Beta/Used/n/m.bin", "Shared", "beta");
+    write("Aaa/Unused/m.bin", "Shared", "unused");
+    write("Aaa/Unused/PreLoad/m.bin", "Ready", "ready");
+    write("Kuju/RailSimulatorCore/x/m.bin", "Default_Expert", "core");
+    // With the language behind the name.
+    write("Beta/Used/n/o.bin", "Both", "any");
+    write("Beta/Used/n/p.bin", "Both_en", "english");
+    // The first blueprint of a later pack wins.
+    write("alpha/Used/n.bin", "Quirk", "alpha");
+    write("Beta/Used/a.bin", "Quirk", "beta");
+
     let library = Library::new(&root);
-    let blueprint = pack.join("Liveries/Blue/unit_cab.bin");
+    library.use_pack_of(&root.join("Maker/Pack/Liveries/Blue/unit_cab.bin"));
+    library.use_pack("Beta", "used");
+    library.use_pack("Alpha", "Used");
     let find = |name: &str| {
         let names = [String::new(), String::new(), name.to_owned()];
-        find_mapper(&library, &blueprint, &names).map(|mapper| mapper.name)
+        find_mapper(&library, &names).map(|mapper| mapper.entries[0].control.clone())
     };
-    let found = (find("Unit_Keys"), find("other"), find("Missing"));
+    let names = [
+        "Unit", "Loose", "Shared", "Ready", "", "Both", "Quirk", "unit", "Missing",
+    ];
+    let found = names.map(find);
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(found.0.as_deref(), Some("Unit_Keys"));
-    // By its file's name, whatever the case.
-    assert_eq!(found.1.as_deref(), Some("Other"));
-    assert_eq!(found.2, None);
+    let expected = [
+        Some("unit"),
+        Some("loose"),
+        Some("alpha"),
+        Some("ready"),
+        Some("core"),
+        Some("english"),
+        Some("beta"),
+        // The case of the name counts, and the file's name does not.
+        None,
+        None,
+    ];
+    assert_eq!(found.each_ref().map(Option::as_deref), expected);
 }
 
 /// A button that springs back does so with the entry for the modifiers held.
