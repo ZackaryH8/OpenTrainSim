@@ -9,6 +9,7 @@ pub(super) use suspension::{Held, Ride};
 
 mod drawn;
 pub(super) use drawn::Drawn;
+use drawn::to_vehicle;
 
 /// What makes a stretch of track uneven.
 #[derive(Clone, Copy)]
@@ -443,10 +444,13 @@ impl Stock {
                 let Some(model) = child.lettered.clone().or_else(plain) else {
                     continue;
                 };
-                let offset = place.axes * child.matrix.w_axis.truncate();
+                let nodes = car.model.as_ref().and_then(|model| model.nodes());
+                let nodes = nodes.map(|nodes| (&**nodes, car.pose.as_ref()));
+                let to_car = to_vehicle(child.matrix, child.parent_node.as_deref(), nodes);
+                let offset = place.axes * to_car.w_axis.truncate();
                 let placement = Placement {
                     position: place.position + DVec3::from(offset),
-                    axes: place.axes * Mat3::from_mat4(child.matrix),
+                    axes: place.axes * Mat3::from_mat4(to_car),
                 };
                 drawn.add(model, placement, child.pose.as_ref());
             }

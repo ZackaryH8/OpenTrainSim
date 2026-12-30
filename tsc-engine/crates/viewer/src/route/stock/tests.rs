@@ -133,3 +133,39 @@ fn placing_cars_again_leaves_them_drawn_between_steps() {
     }));
     assert!((now.position.z - drawn.position.z - 0.2).abs() < 1e-6);
 }
+
+#[test]
+fn a_child_stands_on_the_node_its_blueprint_names() {
+    let shift = |x| Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+    let node = |name: &str, parent, x| assets::Transform {
+        name: name.to_owned(),
+        parent,
+        local: shift(x).to_cols_array(),
+    };
+    let nodes = render::Nodes::new(&assets::Model {
+        materials: vec![],
+        transforms: vec![node("body", None, 1.0), node("Seat", Some(0), 7.0)],
+        vertex_buffers: vec![],
+        indices: vec![],
+        draws: vec![],
+        min: [0.0; 3],
+        max: [0.0; 3],
+    });
+    let at = |name, pose| to_vehicle(shift(0.5), name, Some((&nodes, pose))).w_axis.x;
+    assert_eq!(at(Some("seat"), None), 8.5);
+    assert_eq!(at(Some("missing"), None), 0.5);
+    assert_eq!(at(None, None), 0.5);
+    assert_eq!(to_vehicle(shift(0.5), Some("seat"), None), shift(0.5));
+
+    // It goes along when the node moves.
+    let mut pose = nodes.rest_pose();
+    nodes.pose_node(
+        &mut pose,
+        "seat",
+        Some(Vec3::new(2.0, 0.0, 0.0)),
+        None,
+        None,
+    );
+    nodes.solve(&mut pose);
+    assert_eq!(at(Some("seat"), Some(&pose)), 3.5);
+}
