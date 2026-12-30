@@ -259,7 +259,7 @@ impl View {
                     let modifiers = self.modifiers();
                     if let Some(arrow) = arrow(key) {
                         self.rig.release(arrow);
-                    } else if camera_key(key, false).is_none()
+                    } else if camera_key(key, modifiers.shift, modifiers.control).is_none()
                         && let Some(drive) = self.content.drive_mut()
                     {
                         drive.key_up(key, modifiers);

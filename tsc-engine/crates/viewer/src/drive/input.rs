@@ -117,6 +117,15 @@ pub(super) fn button_name(key: KeyCode) -> Option<String> {
             KeyCode::BracketRight => "Key_Right_Bracket",
             KeyCode::Space => "Key_Space",
             KeyCode::Backspace => "Key_Backspace",
+            KeyCode::Home => "Key_Home",
+            KeyCode::End => "Key_End",
+            KeyCode::Delete => "Key_Delete",
+            KeyCode::PageUp => "Key_PageUp",
+            KeyCode::PageDown => "Key_PageDown",
+            KeyCode::Minus => "Key_Minus",
+            KeyCode::Equal => "Key_Equals",
+            KeyCode::NumpadAdd => "NumPad_Add",
+            KeyCode::NumpadSubtract => "NumPad_Subtract",
             KeyCode::NumpadEnter => "NumPad_Enter",
             KeyCode::F7 => "Key_F7",
             KeyCode::F8 => "Key_F8",
@@ -124,4 +133,21 @@ pub(super) fn button_name(key: KeyCode) -> Option<String> {
         }
         .to_owned(),
     )
+}
+
+#[cfg(test)]
+mod key_name_tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_beside_the_letters_have_the_mappers_names() {
+        for (key, name) in [
+            (KeyCode::End, "Key_End"),
+            (KeyCode::Delete, "Key_Delete"),
+            (KeyCode::PageDown, "Key_PageDown"),
+            (KeyCode::NumpadAdd, "NumPad_Add"),
+        ] {
+            assert_eq!(button_name(key).as_deref(), Some(name));
+        }
+    }
 }
