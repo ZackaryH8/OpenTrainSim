@@ -21,6 +21,9 @@ pub(super) struct Component {
     pub offset: Vec3,
     pub place: SoundPlace,
     pub proxy: Option<ProxyId>,
+    /// The `SetParameter` calls up to this one are past: the proxy has had them, or there was
+    /// none to take them.
+    pub heard: u64,
 }
 
 impl Component {
@@ -98,6 +101,7 @@ fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Co
                 offset: Vec3::new(x, y, z),
                 place: sound.place,
                 proxy: None,
+                heard: 0,
             })
         })
         .collect()

@@ -136,8 +136,11 @@ pub struct VehicleObject {
     /// Controls a script has given a value other than 0 (`SetControlValue` /
     /// `SetControlTargetValue`), so the host can tell which levers a script drives.
     pub driven_by_script: HashSet<String>,
-    /// Parameters set on sound components (`SetParameter`), by child and name.
-    pub sound_parameters: HashMap<(String, String), f32>,
+    /// The last `SetParameter` on each sound component, by child and name: the value and which
+    /// call it was, counted by `sound_calls`.
+    pub sound_parameters: HashMap<(String, String), (f32, u64)>,
+    /// How many `SetParameter` calls have been made on the vehicle's sounds.
+    pub sound_calls: u64,
     /// Switched off with `ActivateEntity`: not drawn, and its scripts are not updated.
     pub inactive: bool,
     /// `CheckOverspeed` has put the emergency brake on. Whoever scores the drive takes it back.
@@ -168,6 +171,7 @@ impl VehicleObject {
             origin: [0.0; 2],
             driven_by_script: HashSet::new(),
             sound_parameters: HashMap::new(),
+            sound_calls: 0,
             inactive: false,
             stopped_for_speed: false,
             events: Vec::new(),
@@ -197,6 +201,13 @@ impl VehicleObject {
         self.wipers.extend(wipers);
         archive.table("failures", &mut self.failures);
         archive.table("power-proportion", &mut self.power_proportion);
+    }
+
+    /// `SetParameter` on the sound component of the child called `child`.
+    pub fn set_sound_parameter(&mut self, child: String, name: String, value: f32) {
+        self.sound_calls += 1;
+        self.sound_parameters
+            .insert((child, name), (value, self.sound_calls));
     }
 
     /// Whether the player may move this control right now.
