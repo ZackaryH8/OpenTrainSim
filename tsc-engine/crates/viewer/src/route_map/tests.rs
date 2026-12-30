@@ -171,6 +171,32 @@ fn a_drag_is_not_a_click_and_the_map_runs_on() {
 }
 
 #[test]
+fn the_map_goes_on_the_same_way_at_any_frame_rate() {
+    // One second after the release, at `frames` frames of `seconds` each.
+    let run = |frames: usize, seconds: f64| {
+        let mut centre = [0.0; 2];
+        opened(|map, live| {
+            map.point(FREE, SIZE);
+            map.press(Click::Left, SIZE, live);
+            for step in 1..=10 {
+                map.point([FREE[0] + f64::from(step) * 10.0, FREE[1]], SIZE);
+            }
+            assert_eq!(map.release(Click::Left, false, SIZE, live), None);
+            for _ in 0..frames {
+                map.update(seconds, live, SIZE);
+            }
+            centre = map.view.centre();
+        });
+        centre
+    };
+    let sixty = run(60, 1.0 / 60.0);
+    for (frames, seconds) in [(30, 1.0 / 30.0), (50, 1.0 / 50.0), (144, 1.0 / 144.0)] {
+        let other = run(frames, seconds);
+        assert!((other[0] - sixty[0]).abs() < 1e-3 && (other[1] - sixty[1]).abs() < 1e-3);
+    }
+}
+
+#[test]
 fn a_right_click_and_the_back_button_close_it() {
     opened(|map, live| {
         assert_eq!(click(map, live, Click::Right, false), Some(Reply::Close));
