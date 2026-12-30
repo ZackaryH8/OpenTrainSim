@@ -30,6 +30,9 @@ fn a_new_control_with_a_lever_runs_in_to_its_default() {
         let proposed = set.propose(0.01).into_iter();
         proposed.map(|(name, _)| name).collect()
     };
+    // The first update only sends them off.
+    assert!(told(&mut set).is_empty());
+    assert!(set.moving("Lamp") && set.moving("Brake"));
     // The scripts hear of a lever that is at its default already, and of no other control.
     assert_eq!(told(&mut set), ["Lamp", "Brake"]);
     run(&mut set, 1.1);
@@ -43,6 +46,7 @@ fn a_new_control_with_a_lever_runs_in_to_its_default() {
 fn a_control_put_somewhere_first_is_told_once_and_stays() {
     let mut set = ControlSet::new(vec![plain("Other", 0.5)]);
     set.set_value("Other", 0.25);
+    assert!(set.propose(0.01).is_empty());
     assert_eq!(set.propose(0.01), [("Other".to_owned(), 0.25)]);
     run(&mut set, 1.0);
     assert_eq!(set.value("Other"), Some(0.25));
