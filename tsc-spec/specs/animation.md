@@ -40,10 +40,25 @@ Showing or hiding a node affects its own mesh only, not its children's: the game
 unlit DRA cap `DRAbutton` is a child of the lit `DRAon`, which is hidden while the DRA is off.
 
 ## Wheels
-Bogie blueprint (`cBogeyBlueprint`) `Axle {Radius, NodeId}`. Each frame the axle node is turned about its own
-X axis by `distance / Radius` (`cAxle::vf18` builds the rotation with `Matrix::RotationX`, applied to the node's
-current matrix, so the angle accumulates). The bogie's own `Geometry` node is yawed by `cBogey::ApplyYawToNode` (not implemented;
-the angle comes from the bogie pose, consist.md rule 9). Bogie `Animation`/`AnimationId` are only set on steam bogies.
+Bogie blueprint (`cBogeyBlueprint`) `Axle {Radius, NodeId}`. Each update the axle node is turned about its own
+X axis by `distance / Radius × factor` (`cAxle::RotateWheel` builds the rotation with `Matrix::RotationX`, applied to
+the node's current matrix, so the angle accumulates). The bogie's own `Geometry` node is yawed by
+`cBogey::ApplyYawToNode` (not implemented; the angle comes from the bogie pose, consist.md rule 9). Bogie
+`Animation`/`AnimationId` are only set on steam bogies.
+
+`distance` is signed in the vehicle's own facing, so a flipped vehicle's wheels turn the opposite way to those of
+the others in its train: the same sign as its movement (consist.md rule 11). Two paths supply it:
+
+- **Physics** (`cConsist::SyncGeometriesToPhysicsConsist`): `m` is the bogie's new world position minus its old
+  one, with the vertical part dropped. For each axle, `distance = m · f̂`, where `f̂` is the unit facing of the
+  axle's track follower (the track tangent, reversed if the follower faces against the ribbon). Nothing turns
+  when `|m| ≤ 0.001 m` in that update. `factor` is a per-axle float from the physics consist. It looks like a
+  wheel slip ratio (guess; its writer is not traced).
+- **Timetable movement** (`Network::cPathFollower::moveConsist`): the train's distance is negated if the lead
+  vehicle is flipped, then negated again for each vehicle that is flipped. `factor = 1`.
+
+That the axle followers face the same way as their vehicle is inferred from `moveConsist` giving them the
+vehicle's signed distance; where their facing is set up is not traced.
 
 ## IDA references
 | Name | Address |
@@ -55,7 +70,17 @@ the angle comes from the bogie pose, consist.md rule 9). Bogie `Animation`/`Anim
 | `cVisibilityObjectHandler::Update` | 0x180bb3780 |
 | `IsExteriorAnimEnabled` | 0x180bb2c30 |
 | `cAnimSceneryRender` | 0x1808f16f0 |
-| `cAxle::vf18` | 0x180c57100 |
+| `cAxle::RotateWheel` | 0x180c57100 |
+| `cAxle::vf19` (distance from `m`, then `RotateWheel`) | 0x180c56f50 |
+| `cBogey::vf42` (every axle, given distance) | 0x180c50900 |
+| `cBogey::vf40` (physics pose, works out `m`) | 0x180c4fcc0 |
+| `cBogey::RollAxlesByMovement` | 0x180c50580 |
+| `cRailVehicle::RotateBogieWheels` (timetable path) | 0x180c0a9f0 |
+| `cRailVehicle::SetBogeyPoseFromPhysics` | 0x180c0a890 |
+| `cConsist::SyncGeometriesToPhysicsConsist`: factor array at +0xC8 of the physics state | 0x180c305c0 |
+| `Network::cPathFollower::moveConsist` | 0x18086a3d0 |
+| `cRailVehicle::GetFlipped` (byte +0x15C) | 0x180c04e40 |
+| `cNetworkFollower::vf12` (follower facing) | 0x180b270f0 |
 | `cBogey::ApplyYawToNode` | 0x180c50400 |
 | `Matrix::RotationX` | 0x18079f120 |
 | `LoadAnimationFile` | 0x181138630 |
@@ -74,7 +99,8 @@ row-vector one is its transpose, so the turn that is applied is the **inverse** 
 engine's conjugate `(-x, -y, -z, w)` is right (Q38); no other flip is involved.
 
 ## Open questions
-- Wheel spin sign for cars facing backwards, and whether the rotation is applied before or after the node's rest rotation (engine: after).
+- Whether the wheel rotation is applied before or after the node's rest rotation (engine: after).
+- What writes the per-axle wheel `factor`, and where an axle follower's facing is set.
 - Coupling animations (`cCouplingTypeBlueprint.Anim`) not wired.
 
 ## Wiper mask texture (from the shipped `WiperMotion.exe`)

@@ -167,17 +167,19 @@ impl Animator {
         }
     }
 
-    /// Moves everything on by `seconds` for a player at `level`.
+    /// Moves everything on by `seconds` for a player at `level`. `moved` is how far the consist
+    /// ran; a `flipped` vehicle faces the other way, so its wheels turn the other way for it.
     pub fn step(
         &mut self,
         seconds: f32,
         moved: f64,
+        flipped: bool,
         level: Difficulty,
         object: &mut VehicleObject,
     ) -> Update {
         let mut update = Update::default();
         if moved != 0.0 {
-            self.run += moved;
+            self.run += if flipped { -moved } else { moved };
             update.spins = self
                 .wheels
                 .iter()
@@ -405,5 +407,51 @@ mod tests {
         assert_eq!(reference_output(&reference, 0.0), 0.0);
         assert_eq!(reference_output(&reference, 0.75), 5.0);
         assert_eq!(reference_output(&reference, 2.0), 10.0);
+    }
+
+    fn one_wheel() -> (Animator, VehicleObject) {
+        let animator = Animator {
+            exterior: Vec::new(),
+            cab: Vec::new(),
+            visibility: Vec::new(),
+            nodes: HashMap::new(),
+            part_nodes: HashMap::new(),
+            off: false,
+            parts_off: HashSet::new(),
+            wheels: vec![("wheel".to_owned(), 0.5)],
+            references: Vec::new(),
+            run: 0.0,
+        };
+        (animator, VehicleObject::new(ControlSet::new(Vec::new())))
+    }
+
+    #[test]
+    fn a_flipped_vehicles_wheels_turn_the_other_way() {
+        // One metre on a 0.5 m wheel is 2 radians of turn for a car facing the way the train runs.
+        let (mut facing, mut object) = one_wheel();
+        let forwards = facing.step(0.1, 1.0, false, Difficulty::Expert, &mut object);
+        assert!(
+            (forwards.spins[0].1 - 2.0).abs() < 1e-4,
+            "{:?}",
+            forwards.spins
+        );
+
+        let (mut turned, mut object) = one_wheel();
+        let backwards = turned.step(0.1, 1.0, true, Difficulty::Expert, &mut object);
+        assert!(
+            (backwards.spins[0].1 + 2.0).abs() < 1e-4,
+            "{:?}",
+            backwards.spins
+        );
+    }
+
+    #[test]
+    fn turning_a_vehicle_round_mid_run_does_not_jump_its_wheels() {
+        let (mut animator, mut object) = one_wheel();
+        let before = animator.step(0.1, 1.0, false, Difficulty::Expert, &mut object);
+        // Turned round, the same wheel runs back over the same metre to where it started.
+        let after = animator.step(0.1, 1.0, true, Difficulty::Expert, &mut object);
+        assert!((before.spins[0].1 - 2.0).abs() < 1e-4, "{:?}", before.spins);
+        assert!(after.spins[0].1.abs() < 1e-4, "{:?}", after.spins);
     }
 }

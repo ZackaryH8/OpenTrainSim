@@ -813,7 +813,9 @@ impl Drive {
         let mut step = |train, fleet: &mut [Unit], moved| {
             for (index, unit) in fleet.iter_mut().enumerate() {
                 let object = &mut unit.object.borrow_mut();
-                let update = unit.animator.step(seconds, moved, LEVEL, object);
+                let update = unit
+                    .animator
+                    .step(seconds, moved, unit.flipped, LEVEL, object);
                 if !update.is_empty() {
                     self.updates.push((train, index, update));
                 }
