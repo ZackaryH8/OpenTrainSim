@@ -28,7 +28,7 @@ impl Timetable {
         })
     }
 
-    fn marker(&self, target: &Target) -> Marker {
+    pub fn marker(&self, target: &Target) -> Marker {
         let marker = self.setting.markers.get(&target.entity);
         marker.copied().unwrap_or_default()
     }

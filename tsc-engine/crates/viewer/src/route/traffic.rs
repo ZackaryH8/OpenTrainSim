@@ -92,6 +92,7 @@ impl RouteView {
         let (Some(scenario), Some(train)) = (&self.scenario, &mut self.train) else {
             return;
         };
+        train.guide.tasked = self.task.is_some() && !scenario.free_roam;
         train.guide.lines = line_uses(&train.graph, &train.properties, &train.rules);
         let mut dispatcher = Dispatcher::new(Track {
             lines: train.guide.lines.clone(),
@@ -294,6 +295,8 @@ impl Train {
             under: self.stock.spans(rails),
             ahead,
             way: way.to_vec(),
+            journey: self.journey(),
+            undecided: self.guide.is_undecided(),
             vehicles: self
                 .drive
                 .as_ref()

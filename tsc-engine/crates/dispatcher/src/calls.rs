@@ -149,37 +149,43 @@ pub fn calls(driver: &Driver, find: impl Fn(&str) -> Option<Place>) -> Vec<Call>
     let count = targets.len();
     let made = targets.into_iter().enumerate();
     let made = made.filter_map(|(at, (kind, target))| {
-        let place = find(&target.entity)?;
-        let portal = place.portal && at + 1 == count;
-        let stands = !matches!(kind, None | Some(InstructionKind::StopAt));
-        let speed = if portal {
-            INTO_PORTAL
-        } else if stands {
-            0.0
-        } else {
-            target.min_speed.max(0) as f32 * MPH
-        };
-        let stay = if kind == Some(InstructionKind::PickUpPassengers) {
-            loading_time(target, place.wait)
-        } else {
-            standing_time(target, place.wait, place.plain_length)
-        };
-        Some(Call {
-            stretches: place.stretches,
-            waypoint: target.waypoint && !portal,
-            speed,
-            stay,
-            earliest: f64::from(target.earliest_departure),
-            performance: match target.performance {
-                percent @ 1..=100 => percent as f32 / 100.0,
-                _ => 1.0,
-            },
-            reversing: target.reversing,
-            portal,
-            job: Job::of(target).filter(|_| kind == Some(InstructionKind::ConsistOperations)),
-        })
+        let mut place = find(&target.entity)?;
+        place.portal &= at + 1 == count;
+        Some(call(kind, target, place))
     });
     made.collect()
+}
+
+/// What a train does at a target of an instruction of this `kind`, or at its destination.
+pub fn call(kind: Option<InstructionKind>, target: &Target, place: Place) -> Call {
+    let portal = place.portal;
+    let stands = !matches!(kind, None | Some(InstructionKind::StopAt));
+    let speed = if portal {
+        INTO_PORTAL
+    } else if stands {
+        0.0
+    } else {
+        target.min_speed.max(0) as f32 * MPH
+    };
+    let stay = if kind == Some(InstructionKind::PickUpPassengers) {
+        loading_time(target, place.wait)
+    } else {
+        standing_time(target, place.wait, place.plain_length)
+    };
+    Call {
+        stretches: place.stretches,
+        waypoint: target.waypoint && !portal,
+        speed,
+        stay,
+        earliest: f64::from(target.earliest_departure),
+        performance: match target.performance {
+            percent @ 1..=100 => percent as f32 / 100.0,
+            _ => 1.0,
+        },
+        reversing: target.reversing,
+        portal,
+        job: Job::of(target).filter(|_| kind == Some(InstructionKind::ConsistOperations)),
+    }
 }
 
 #[cfg(test)]

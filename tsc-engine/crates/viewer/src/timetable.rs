@@ -444,14 +444,15 @@ impl Timetable {
     }
 
     /// The targets still to go to, in the order they are worked on, then the driver's destination.
-    pub fn places_left(&self) -> impl Iterator<Item = &Target> {
+    /// With the kind of the instruction of each.
+    pub fn places_left(&self) -> impl Iterator<Item = (Option<InstructionKind>, &Target)> {
         let targets = self.order().flat_map(|index| {
-            let targets = self.instructions[index].targets.iter();
-            let left = targets.zip(&self.results[index]);
-            left.filter(|(_, result)| result.is_none())
+            let instruction = &self.instructions[index];
+            let left = instruction.targets.iter().zip(&self.results[index]);
+            let left = left.filter(|(_, result)| result.is_none());
+            left.map(|(target, _)| (Some(instruction.kind), target))
         });
-        let targets = targets.map(|(target, _)| target);
-        targets.chain(&self.setting.destination)
+        targets.chain(self.setting.destination.iter().map(|target| (None, target)))
     }
 
     /// Whether this target is still to do.
