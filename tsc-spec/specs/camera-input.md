@@ -131,7 +131,7 @@ Start and reset: `D = 15 m`, `θ = 0.5 rad`, `φ = 0.3 rad`, zoom speed `v = 7 m
    * Up: if `D > 3`, `D −= k·v·dt`. Down: if `D < 100`, `D += k·v·dt`. Either way while `v < 25`, `v += 7.5·dt`. Releasing
      Up or Down sets `v = 7`.
    * Left: `θ += 0.5·k·dt`. Right: `θ −= 0.5·k·dt`.
-   * With Ctrl: Left / Right look at the neighbouring vehicle instead; Up / Down tilt, `φ ±= 0.5·k·dt` (not clamped).
+   * With Ctrl: Left / Right look at the neighbouring vehicle instead (towards / away from the key 2 end, item 7); Up / Down tilt, `φ ±= 0.5·k·dt` (not clamped).
 4. `θ`, `φ` are smoothed with `h = 50 ms`.
 5. Look-at point `T` = target vehicle origin + `(0, CollisionCentreY, 0)`. Heading `h` = its forward, flattened. The view
    frame is the heading rotated about Y by `θ`, then about X by `φ` (positive looks down). Camera `C = T − D·forward`.
@@ -139,7 +139,11 @@ Start and reset: `D = 15 m`, `θ = 0.5 rad`, `φ = 0.3 rad`, zoom speed `v = 7 m
    also across the box and 0 to 6 m above the origin, the camera rises to origin + 6 m. Otherwise it stays at least 1 m
    above the terrain (and above scenery, query not read). After a lift, `D = min(max(|C − T|, D), D_max)`, `φ` becomes
    `atan2(C_y − T_y, D)` when that differs by more than 0.001, and the camera is placed again.
-7. Target: key 2 takes the front vehicle, key 3 the rear one. A switch blends `T` and heading over 0.5 s, both taken
+7. Target: the consist is a list of vehicles. Key 2 takes its first and key 3 its last, but the other way round when
+   the consist has a driver and the driven vehicle is flipped (`cExternalCameraUpdate` 0x180980430 reads the flipped
+   byte, `cRailVehicle` +0x15C, of the vehicle at `cConsist` +0x190; its callers are the key handler 0x18097E140, the
+   two places that set the camera up and the Ctrl+Left / Right stepping, which is reversed the same way). So key 2 shows
+   the end the driven vehicle's front points to, whatever the direction of travel or the reverser. A switch blends `T` and heading over 0.5 s, both taken
    from the two vehicles where they are now; if the new view would face away from the old one (the new vehicle faces the
    other way), `θ` gains π at the end of the blend. A separate `θ`, `φ` is remembered for each end: leaving the front or
    rear vehicle saves them, and coming to one sets them at once, before the blend, which still adds π to them.

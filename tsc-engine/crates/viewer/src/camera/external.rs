@@ -13,6 +13,7 @@ const ZOOM_SPEED: f32 = 7.0;
 /// Seconds to blend to another vehicle.
 const SWITCH: f32 = 0.5;
 
+/// An end of the train's list of vehicles; which key shows which is up to the player's vehicle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Front = 0,
@@ -98,7 +99,10 @@ impl External {
     pub fn aim(&mut self, end: End, vehicles: usize) {
         let mut remembered = false;
         if end != self.end {
-            self.kept[self.end as usize] = Some((self.yaw, self.pitch));
+            // Only an end that has been looked at has angles to remember.
+            if self.target.is_some() {
+                self.kept[self.end as usize] = Some((self.yaw, self.pitch));
+            }
             if let Some((yaw, pitch)) = self.kept[end as usize] {
                 (self.yaw, self.pitch) = (yaw, pitch);
                 (self.shown_yaw, self.shown_pitch) = (yaw, pitch);
@@ -355,6 +359,15 @@ mod tests {
         assert_eq!((camera.target, camera.yaw), (Some(0), 1.5));
         camera.aim(End::Rear, 3);
         assert_eq!(camera.yaw, 2.5);
+    }
+
+    #[test]
+    fn an_end_never_looked_at_has_no_angles_of_its_own() {
+        let mut camera = External::default();
+        camera.aim(End::Rear, 3);
+        camera.look(1.0, 0.0);
+        camera.aim(End::Front, 3);
+        assert_eq!((camera.target, camera.yaw), (Some(0), 1.5));
     }
 
     #[test]
