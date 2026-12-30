@@ -181,6 +181,14 @@ Wherever `IncreaseControlStart/Stop`, `DecreaseControlStart/Stop` and `ToggleCon
    0x180884940). The modifiers are those held at that moment, for a release as for a press: a button that springs
    back with `ButtonUp` + `DecreaseControlStart` on Shift+P needs Shift still held.
 
+4. Keys follow the keyboard layout: the window procedure turns each key message's Windows virtual-key code into the key
+   code that mappers use (`cInputModule::GetDIKeyCode` 0x1806dd340, called from `Window_QueueInputMessage` 0x1805d5f90),
+   so `Key_Z` is the key that types Z, also on a German keyboard. Numpad digits count as the number keys.
+
+## Wheelslip
+*Static* (IDA). `cConsist::SyncGeometriesToPhysicsConsist` sets each vehicle's `Wheelslip` control from its axles' slip,
+starting at 1: 1 means no slip.
+
 ## Power the physics reads
 *Static* (IDA, `GetRegulatorFraction` 0x180bec980 and the functions around it). The engine never splits
 `ThrottleAndBrake`; only a vehicle's script does (the Class 166 and 375 write `Regulator` and `TrainBrakeControl`).

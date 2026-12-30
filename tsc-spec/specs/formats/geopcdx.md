@@ -55,6 +55,9 @@ model takes the vertices from the mesh's own space to the model. That space can 
 in centimetres, with a scale of about 0.01 in these matrices only. At rest all matrices in a list are the same (all 613
 skinned models of one install; 349 of them are not the identity).
 
+*Static* (IDA): `cHcGeometryNodeSameStateSkinned::Draw` (0x18076d7b0) sets each palette entry to the listed node's current
+matrix, with no inverse bind matrix, and blends in the fixed-function pipeline.
+
 `PrimaryTransformID` is left out when it is 0 (IDA). `TransformID` can be −1 for none.
 
 A **primitive set** gives type (triangle list or strip), primitive count, first

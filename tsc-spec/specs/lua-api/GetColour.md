@@ -22,7 +22,8 @@ Subsystem: (tbd)
 | 3 | number | - | b |
 
 ## Behaviour
-(tbd)
+Returns the light component's stored colour unscaled: the blueprint's (or the saved instance's, see
+[lights.md](../lights.md)) until `SetColour` (IDA `cPointLightComponent::Lua_GetColour` 0x1809bd380, field +0x68).
 
 ## Timing
 (tbd)

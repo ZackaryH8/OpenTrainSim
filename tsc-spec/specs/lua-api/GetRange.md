@@ -20,7 +20,8 @@ Subsystem: (tbd)
 | 1 | number | m | light range |
 
 ## Behaviour
-(tbd)
+Returns the light component's stored range: the blueprint's `Radius` (or the saved instance's, see
+[lights.md](../lights.md)) until `SetRange` (IDA `cPointLightComponent::Lua_GetRange` 0x1809bd950, field +0x64).
 
 ## Timing
 (tbd)

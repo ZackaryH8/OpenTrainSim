@@ -36,6 +36,9 @@ parent's (`cAnimObjectRender::vf7` 0x1808ede60 finds the node, `vf6` 0x1808edbe0
 has one; 12 vehicle children do, 11 of them `Sparks` on `panto_3`, and no script asks for their place. (Another install has more:
 the drivers of the Pegnitztalbahn BR612, on `driver_point`.)
 
+On an animated model the node is the first whose name starts with `ParentNodeName`, ignoring case (IDA `sub_181139A30`,
+`sub_18075DD60`); on a plain one the whole name must match.
+
 A container makes its children in blueprint order (`cEntityContainer::vf8` 0x1806f2d00). It makes none whose blueprint is
 not found, nor one of a blueprint the container is itself in. `StaticChildrenMatrix` is numbered by the children made, not
 by the blueprint's entries.
