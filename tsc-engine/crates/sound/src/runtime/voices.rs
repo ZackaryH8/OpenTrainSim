@@ -62,7 +62,9 @@ impl SoundSystem {
             if instance.importance < importance {
                 return None;
             }
-            self.instances.remove(lowest);
+            let mut lost = self.instances.remove(lowest);
+            lost.voice.cut();
+            self.fading.push(lost);
         }
         let id = instance.id;
         self.next_instance += 1;
@@ -107,7 +109,8 @@ impl SoundSystem {
     }
 
     pub(super) fn update_instances(&mut self) {
-        self.instances.retain(|i| !i.voice.finished());
+        let gone = self.instances.extract_if(.., |i| i.voice.finished());
+        self.fading.extend(gone.filter(|i| i.voice.fading()));
         let mut instances = std::mem::take(&mut self.instances);
         for i in &mut instances {
             self.refresh(i, false);
@@ -259,7 +262,7 @@ impl SoundSystem {
         let rate = self.config.sample_rate as f32;
         self.wet.clear();
         self.wet.resize(out.len() / 2, 0.0);
-        for i in &mut self.instances {
+        for i in self.instances.iter_mut().chain(&mut self.fading) {
             i.voice.mix_fx(
                 out,
                 Some(&mut self.wet),
@@ -270,6 +273,7 @@ impl SoundSystem {
                 i.send,
             );
         }
+        self.fading.retain(|i| i.voice.fading());
         if let Some(reverb) = &mut self.reverb {
             for (n, w) in self.wet.iter().enumerate() {
                 let y = reverb.tick(*w);
@@ -277,6 +281,7 @@ impl SoundSystem {
                 out[n * 2 + 1] += y[1];
             }
         }
+        self.limiter.process(out, rate);
     }
 }
 

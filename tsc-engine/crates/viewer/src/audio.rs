@@ -241,12 +241,12 @@ impl Audio {
     }
 
     /// Brings the sound up to date with the driven train as it is heard from the camera, and sends it
-    /// out. `cab` is the vehicle whose cab or carriage the camera is in, and `vehicles` are front to back,
-    /// each with its right, up and forward in the world.
+    /// out. `inside` is the vehicle whose cab (`true`) or passenger view (`false`) the camera is
+    /// in, and `vehicles` are front to back, each with its right, up and forward in the world.
     pub fn listen(
         &mut self,
         camera: &render::Camera,
-        cab: Option<usize>,
+        inside: Option<(usize, bool)>,
         vehicles: &[(&VehicleObject, Mat3)],
     ) {
         let to = |v: glam::Vec3| v.to_array();
@@ -260,9 +260,10 @@ impl Audio {
                 forward: to(camera.forward()),
             },
         );
-        self.desk.system.set_in_cab(cab.is_some());
+        self.desk.system.set_in_cab(inside.is_some());
         let desk = &mut self.desk;
-        self.own.update(desk, camera, cab, self.seconds, vehicles);
+        self.own
+            .update(desk, camera, inside, self.seconds, vehicles);
         let seconds = std::mem::take(&mut self.seconds);
         self.placed
             .update(&mut self.desk.system, camera.position, seconds);

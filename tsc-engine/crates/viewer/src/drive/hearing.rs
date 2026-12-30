@@ -75,8 +75,9 @@ impl Drive {
                 audio.hear(sound, camera, vehicles);
             });
         }
-        let cab = inside.map(|(vehicle, _)| vehicle);
-        seen(&self.fleet, |vehicles| audio.listen(camera, cab, vehicles));
+        seen(&self.fleet, |vehicles| {
+            audio.listen(camera, inside, vehicles)
+        });
     }
 
     /// Tells the scripts whether the camera is near their train (`GetIsNearCamera`).

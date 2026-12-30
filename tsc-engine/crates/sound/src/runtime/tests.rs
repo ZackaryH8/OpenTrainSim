@@ -295,6 +295,41 @@ fn groups_stop_the_oldest() {
     }
 }
 
+/// What a view change does: every sound of a vehicle goes at once.
+#[test]
+fn a_removed_proxy_does_not_click() {
+    let mut c = control();
+    c.loops.push(Loop {
+        name: "l".into(),
+        play_state: PlayState::BOTH,
+        sound: Some(0),
+        chain: None,
+        controller: "X".into(),
+        condition: Condition::ValueInRange,
+        start: 0.0,
+        end: 1.0,
+        gate_time: 0.0,
+        group: None,
+    });
+    let (mut s, id) = system(c);
+    s.set_controller(id, "X", 0.5);
+    s.update(0.01);
+    let mut before = vec![0.0; 960];
+    s.render(&mut before);
+    s.remove_proxy(id);
+    s.update(0.01);
+    assert_eq!(s.stats().instances, 0);
+    let mut after = vec![0.0; 960];
+    s.render(&mut after);
+    let mut last = before[958];
+    assert!(last > 0.2);
+    for frame in after.chunks(2) {
+        assert!((frame[0] - last).abs() < 0.01, "{last} to {}", frame[0]);
+        last = frame[0];
+    }
+    assert_eq!(last, 0.0);
+}
+
 #[test]
 fn far_proxies_sleep() {
     let mut c = control();

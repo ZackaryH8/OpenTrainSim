@@ -194,8 +194,7 @@ impl VehicleObject {
             ChildKind::Emitter => self.emitters.entry(name).or_default().call(func, a),
             ChildKind::Light => self.lights.entry(name).or_default().call(func, a),
             ChildKind::Sound => {
-                self.sound_parameters
-                    .insert((name, text(a, 0)?), num(a, 1)?);
+                self.set_sound_parameter(name, text(a, 0)?, num(a, 1)?);
                 Some(vec![])
             }
             ChildKind::Model => None,

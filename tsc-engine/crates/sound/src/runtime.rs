@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::dav::Sample;
 use crate::efx::{LowPass, Occlusion, Reverb, ReverbUnit};
-use crate::mixer::{Gains, Voice};
+use crate::mixer::{Gains, Limiter, Voice};
 use crate::proxy::{
     Condition, GroupAction, ModifierKind, PlayState, ProxyControl, Revision, Sound, SoundKind,
     Trigger,
@@ -182,6 +182,9 @@ pub struct SoundSystem {
     wet: Vec<f32>,
     proxies: Vec<Option<Proxy>>,
     instances: Vec<Instance>,
+    /// What was cut and is still fading out. It counts as gone.
+    fading: Vec<Instance>,
+    limiter: Limiter,
     next_instance: u64,
 }
 
@@ -213,6 +216,8 @@ impl SoundSystem {
             wet: Vec::new(),
             proxies: Vec::new(),
             instances: Vec::new(),
+            fading: Vec::new(),
+            limiter: Limiter::default(),
             next_instance: 1,
         }
     }

@@ -110,6 +110,8 @@ impl TrainSound {
             for component in &mut car.components {
                 if let Some(proxy) = component.proxy.take() {
                     desk.stop(proxy, index, &component.name);
+                    // The game keeps this proxy and what it was told: the next one is told it all.
+                    component.heard = 0;
                 }
             }
         }
@@ -198,14 +200,14 @@ impl TrainSound {
         });
     }
 
-    /// Brings it up to date after `seconds`, as heard from the camera. `cab` is the vehicle whose
-    /// cab or carriage the camera is in, and `vehicles` are front to back, each with its right,
-    /// up and forward in the world.
+    /// Brings it up to date after `seconds`, as heard from the camera. `inside` is the vehicle
+    /// whose cab (`true`) or passenger view (`false`) the camera is in, and `vehicles` are front
+    /// to back, each with its right, up and forward in the world.
     pub(super) fn update(
         &mut self,
         desk: &mut Desk,
         camera: &render::Camera,
-        cab: Option<usize>,
+        inside: Option<(usize, bool)>,
         seconds: f32,
         vehicles: &[(&VehicleObject, Mat3)],
     ) {
@@ -336,9 +338,21 @@ impl TrainSound {
             let tile = |metres: f64| (metres / 1024.0).floor();
             let near = (tile(position.x) - tile(camera.position.x)).abs() <= 3.0
                 && (tile(position.z) - tile(camera.position.z)).abs() <= 3.0;
-            let in_this_cab = cab == Some(index);
+            // The camera's place in this vehicle, if it is in it at all.
+            let seat = inside
+                .filter(|&(vehicle, _)| vehicle == index)
+                .map(|(_, is_cab)| {
+                    if is_cab {
+                        SoundPlace::Cab
+                    } else {
+                        SoundPlace::Passenger
+                    }
+                });
             for component in &mut car.components {
-                if !(car.switched_on && component.hears(in_this_cab)) {
+                // `SetParameter` acts on the proxy there is at that moment, once: a proxy made
+                // later does not get it (spec: sound.md, "Where controllers come from").
+                let heard = std::mem::replace(&mut component.heard, object.sound_calls);
+                if !(car.switched_on && component.hears(seat)) {
                     if let Some(proxy) = component.proxy.take() {
                         desk.stop(proxy, index, &component.name);
                     }
@@ -359,7 +373,7 @@ impl TrainSound {
                 desk.system.set_enabled(proxy, near);
                 // IDA `cSoundComponent::update` 0x180d1cae0: a Cab or Passenger sound of the
                 // vehicle the camera is in is heard at the camera.
-                let at_camera = in_this_cab
+                let at_camera = seat.is_some()
                     && matches!(component.place, SoundPlace::Cab | SoundPlace::Passenger);
                 let position = if at_camera {
                     Vec3::ZERO
@@ -386,7 +400,9 @@ impl TrainSound {
                     }
                 }
                 // `SetParameter` is a call on one child: only that sound component's proxy gets it.
-                for (name, value) in parameters_for(&object.sound_parameters, &component.child) {
+                for (name, value) in
+                    parameters_for(&object.sound_parameters, &component.child, heard)
+                {
                     desk.system.set_controller(proxy, name, value);
                 }
                 if car.speed.abs() > 0.01 {
@@ -418,30 +434,194 @@ impl TrainSound {
     }
 }
 
-/// What scripts set with `SetParameter` on the child called `child`, and on no other.
+/// What scripts set with `SetParameter` on the child called `child`, and on no other, in calls
+/// after call number `after`.
 fn parameters_for<'a>(
-    all: &'a std::collections::HashMap<(String, String), f32>,
+    all: &'a std::collections::HashMap<(String, String), (f32, u64)>,
     child: &'a str,
+    after: u64,
 ) -> impl Iterator<Item = (&'a str, f32)> {
     all.iter()
-        .filter(move |((owner, _), _)| owner == child)
-        .map(|((_, name), &value)| (name.as_str(), value))
+        .filter(move |((owner, _), (_, call))| owner == child && *call > after)
+        .map(|((_, name), &(value, _))| (name.as_str(), value))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Arc;
 
-    use super::parameters_for;
+    use controls::ControlSet;
+    use glam::{DVec3, Mat3, Vec3};
+    use script::VehicleObject;
+    use sound::{
+        Config, Oneshot, PlayState, ProxyControl, Revision, Sample, SampleSource, Sound, SoundKind,
+        SoundSystem, Trigger,
+    };
+    use world::SoundPlace;
+
+    use super::super::cars::Car;
+    use super::super::parts::Component;
+    use super::{Desk, TrainSound, Under, parameters_for};
+    use crate::consist_sound::Joints;
+
+    struct Tone;
+
+    impl SampleSource for Tone {
+        fn load(&self, _: &str) -> Option<Arc<Sample>> {
+            Some(Arc::new(Sample {
+                rate: 1000,
+                channels: 1,
+                data: vec![1000; 10_000],
+                loop_points: None,
+            }))
+        }
+    }
+
+    /// A cab sound that chimes each time `Chime` changes, on a train of one vehicle.
+    fn chiming_train() -> TrainSound {
+        let control = ProxyControl {
+            revision: Revision::Version2,
+            activation_distance: 100.0,
+            sounds: vec![Sound {
+                name: "chime".into(),
+                kind: SoundKind::Single,
+                looped: false,
+                priority: 50,
+                volume: 1.0,
+                volume_variation: 0.0,
+                pitch: 1.0,
+                pitch_variation: 0.0,
+                start_distance: 50.0,
+                end_distance: f32::MAX,
+                group: None,
+                samples: vec![(1.0, "chime.dav".into())],
+            }],
+            oneshots: vec![Oneshot {
+                name: "chime".into(),
+                play_state: PlayState::INSIDE_ONLY,
+                sound: Some(0),
+                chain: None,
+                controller: "Chime".into(),
+                trigger: Trigger::ValueIsChanging,
+                value: 1.0,
+                gate_time: 0.0,
+                group: None,
+            }],
+            ..ProxyControl::default()
+        };
+        let car = Car {
+            components: vec![Component {
+                name: "cab".into(),
+                child: "CabSound".into(),
+                control: Arc::new(control),
+                offset: Vec3::ZERO,
+                place: SoundPlace::Cab,
+                proxy: None,
+                heard: 0,
+            }],
+            speed: 0.0,
+            flipped: false,
+            switched_on: false,
+            engine: true,
+            disabled: false,
+            length: 20.0,
+            behind: 10.0,
+            coupling: None,
+            animations: Vec::new(),
+            previous: None,
+        };
+        TrainSound {
+            cars: vec![car],
+            bogies: Vec::new(),
+            joint: None,
+            bogie_places: Vec::new(),
+            joints: Joints::default(),
+            under: Under::default(),
+            speed: 0.0,
+            last_speed: 0.0,
+            manned: true,
+        }
+    }
+
+    /// One frame of sound, in the cab or outside it; how many chimes are playing after it.
+    fn frame(
+        train: &mut TrainSound,
+        desk: &mut Desk,
+        object: &VehicleObject,
+        in_cab: bool,
+    ) -> usize {
+        let camera = render::Camera {
+            position: DVec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            fov: 1.0,
+        };
+        let inside = in_cab.then_some((0, true));
+        desk.system.set_in_cab(in_cab);
+        train.update(desk, &camera, inside, 0.1, &[(object, Mat3::IDENTITY)]);
+        desk.system.update(0.1);
+        desk.system.playing().len()
+    }
+
+    fn chime(object: &mut VehicleObject, value: f32) {
+        object.set_sound_parameter("CabSound".into(), "Chime".into(), value);
+    }
+
+    #[test]
+    fn a_train_heard_again_keeps_what_its_scripts_said() {
+        let mut train = chiming_train();
+        train.cars[0].components[0].place = SoundPlace::RailVehicle;
+        let mut desk = Desk {
+            system: SoundSystem::new(Config::default(), Box::new(Tone)),
+            unset: None,
+        };
+        let mut object = VehicleObject::new(ControlSet::new(Vec::new()));
+        chime(&mut object, 1.0);
+        frame(&mut train, &mut desk, &object, false);
+        train.silence(&mut desk);
+        frame(&mut train, &mut desk, &object, false);
+        let proxy = train.cars[0].components[0].proxy.expect("it runs again");
+        assert_eq!(desk.system.controller(proxy, "Chime"), Some(1.0));
+    }
+
+    #[test]
+    fn coming_back_to_the_cab_does_not_repeat_what_a_script_said_before() {
+        let mut train = chiming_train();
+        let mut desk = Desk {
+            system: SoundSystem::new(Config::default(), Box::new(Tone)),
+            unset: None,
+        };
+        let mut object = VehicleObject::new(ControlSet::new(Vec::new()));
+        assert_eq!(frame(&mut train, &mut desk, &object, true), 0);
+        chime(&mut object, 1.0);
+        assert_eq!(frame(&mut train, &mut desk, &object, true), 1);
+
+        frame(&mut train, &mut desk, &object, false);
+        assert_eq!(frame(&mut train, &mut desk, &object, true), 0);
+
+        // Said while there is no proxy: lost.
+        frame(&mut train, &mut desk, &object, false);
+        chime(&mut object, 0.0);
+        chime(&mut object, 1.0);
+        frame(&mut train, &mut desk, &object, false);
+        assert_eq!(frame(&mut train, &mut desk, &object, true), 0);
+
+        // Said again after coming back: heard, though the value is the old one.
+        chime(&mut object, 1.0);
+        assert_eq!(frame(&mut train, &mut desk, &object, true), 1);
+    }
 
     #[test]
     fn a_parameter_goes_only_to_the_child_it_was_set_on() {
         let all = HashMap::from([
-            (("Horn".to_owned(), "Pitch".to_owned()), 0.5),
-            (("Bell".to_owned(), "Pitch".to_owned()), 0.9),
+            (("Horn".to_owned(), "Pitch".to_owned()), (0.5, 1)),
+            (("Bell".to_owned(), "Pitch".to_owned()), (0.9, 2)),
         ]);
-        let horn: Vec<_> = parameters_for(&all, "Horn").collect();
+        let horn: Vec<_> = parameters_for(&all, "Horn", 0).collect();
         assert_eq!(horn, [("Pitch", 0.5)]);
-        assert_eq!(parameters_for(&all, "Engine").count(), 0);
+        assert_eq!(parameters_for(&all, "Engine", 0).count(), 0);
+        assert_eq!(parameters_for(&all, "Horn", 1).count(), 0);
     }
 }
