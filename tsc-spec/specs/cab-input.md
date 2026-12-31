@@ -37,7 +37,7 @@ Per cab element (blueprint `cControlContainerBlueprint::cInterior*`, listed in
 | 2 | `MoveRightLeft` | drag; moving left raises the value |
 | 3 | `MoveUpDown` | drag; moving up raises the value (see rule 7) |
 | 4 | `MoveDownUp` | drag; moving down raises the value |
-| 5 | `PushButton` | click toggles the control |
+| 5 | `PushButton` | press toggles the control; on release one with `AutoRelease` springs back |
 | 6 | `PushAndHoldButton` | held: goes to the maximum; released: goes back to the minimum |
 
 ## Outputs
@@ -99,6 +99,7 @@ Cursor files (`kWin::cGameCursor::cGameCursor`): index 0 is the Windows arrow; 1
    - 5 (`PushButton`): the control is toggled exactly as by the toggle key (controls.md rule 11a):
      target = maximum if the target equals the minimum, else minimum. The value then moves at
      `DigitalInputSensitivity` and passes through `OnControlValueChange` (controls.md rules 4, 6).
+     It is held like the others (+0x2A0 is set for every type, +0x2B1 for types 5 and 6), so rule 12 applies to it.
    - 6 (`PushAndHoldButton`): the element is grabbed, and the target is set to the control's maximum
      with the movement flag raised.
 8. If a node matched some element's pick name, the click belongs to the cab, even if no control
@@ -130,6 +131,8 @@ Cursor files (`kWin::cGameCursor::cGameCursor`): index 0 is the Windows arrow; 1
     - The control gets the normal stop action (`cEngineSimCabControls::StopControl`, controls.md
       rules 9-11): a lever that rests in notches moves to the nearest notch at
       `DigitalInputSensitivity`, through `OnControlValueChange`. Other levers stay where they are.
+    - `PushButton`: the stop action is all: with `AutoRelease` it goes back to its minimum, so every click presses it
+      again; without, it goes on to where the press sent it (controls.md rule 11).
     - `PushAndHoldButton`: after the stop action, the target is set to the control's minimum and the
       movement flag raised, so it springs back whatever its `AutoRelease` setting.
     - Release with nothing grabbed does nothing.

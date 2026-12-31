@@ -67,7 +67,8 @@ Settings of each control, from the vehicle blueprint:
     included) puts the control it drives in its place, the last such link winning, even if that one has no notches. The value
     is still the lever's own, and so are the minimum and maximum of even notches (*static*, 0x180c41c50).
 10. A notched lever that does not rest in notches stops where it is (*static*). So does a lever without notches.
-11. A button that springs back moves to its minimum at speed `s`.
+11. A button that springs back moves to its minimum at speed `s`. A push button that does not goes on moving to its target:
+    the stop action leaves it alone (0x180c40e73). The first push button among the control's elements decides.
 
 Confirmed in IDA (`cControlContainer::IncreaseControlStop` / `DecreaseControlStop`, vtable +216 / +232, call `cEngineSimCabControls::StopControl`; the three controllers `cEngineSimController_StopGo` / `_Intermediate` / `_Expert` share one `cEngineSimController::StopControl`): on a stop action the notch chooser `cEngineSimCabControls::GetCurrentNotch` answers "no notch rule" (the lever stops where it is, rule 10), "no notch found" (a spring-back element then sends the target to the minimum, rule 11, else the lever stops), or a notch value, which becomes the target (rules 9, 4). Evenly spaced notches use `k = floor(p·(N-1) + 0.5)`. The listed-notch scan walks the list in order and keeps the earlier notch on a tie.
 

@@ -171,6 +171,7 @@ pub(super) fn read_lever(element: View) -> Option<Lever> {
         speed: element.find_f32("DigitalInputSensitivity").unwrap_or(0.0),
         notches,
         rest_in_notch: is_true("RestInNotchedPosition"),
+        button: element.class() == "cControlContainerBlueprint::cInteriorPushButton",
         auto_release: is_true("AutoRelease"),
     })
 }
