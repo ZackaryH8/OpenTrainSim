@@ -127,7 +127,7 @@ fn lampshine(position: vec3f, normal: vec3f, view: vec3f, exponent: f32, reachin
 }
 
 // What the back fill and the light from below add, without deferred mode. Only models take them.
-// ASSUMPTION(Q126): the near ground takes one light, as the distant terrain does.
+// ASSUMPTION(Q144): the near ground takes one light, as the distant terrain does.
 fn fill_light(normal: vec3f) -> vec3f {
     return saturate(dot(normal, frame.fill_directions[0])) * frame.fill_colours[0]
         + saturate(dot(normal, frame.fill_directions[1])) * frame.fill_colours[1];

@@ -1,6 +1,6 @@
 //! Weather going through its events.
 
-use world::{RAIN, WeatherEvent};
+use world::{RAIN, SilverLiningTransition, WeatherEvent};
 
 use super::*;
 
@@ -117,11 +117,117 @@ fn silver_lining_has_its_own_fog() {
     assert!(foggy.fog_takes_ambient);
 }
 
+/// A layer that lets `rate` mm an hour of `kind` fall.
+fn falling(kind: i32, wet_snow: bool, rate: f32) -> CloudLayer {
+    CloudLayer {
+        precipitation: Some(kind),
+        wet_snow,
+        precipitation_rate: rate,
+        ..CloudLayer::default()
+    }
+}
+
+#[test]
+fn what_falls_shortens_the_view() {
+    let end = |layers: &[CloudLayer]| Falls::of(layers.iter().map(|layer| (layer, 1.0))).fog_end();
+    let rain = |rate| falling(PRECIPITATION_RAIN, false, rate);
+    // The library's 2.1 km of sight in 15 mm an hour, 1.36 km in 30.
+    assert!((end(&[rain(15.0)]) - 700.3).abs() < 1.0);
+    assert!((end(&[rain(30.0)]) - 452.5).abs() < 1.0);
+    assert_eq!(end(&[rain(90.0)]), end(&[rain(30.0)]));
+    assert_eq!(end(&[rain(0.0)]), 20_000.0);
+    assert_eq!(end(&[]), 20_000.0);
+    let sleet = falling(PRECIPITATION_SLEET, false, 15.0);
+    assert_eq!(end(std::slice::from_ref(&sleet)), end(&[rain(15.0)]));
+    // 159 m of sight in 5 mm of dry snow an hour.
+    let snow = |wet| falling(PRECIPITATION_SNOW, wet, 5.0);
+    assert!((end(&[snow(false)]) - 52.9).abs() < 0.1);
+    assert!((end(&[snow(true)]) - 448.1).abs() < 0.5);
+    // Different ones add up, the later of the same counts.
+    assert!((end(&[rain(15.0), sleet]) - 350.1).abs() < 1.0);
+    assert_eq!(end(&[rain(30.0), rain(15.0)]), end(&[rain(15.0)]));
+}
+
+#[test]
+fn the_nearest_layer_makes_the_fog_of_a_change() {
+    let layer = |rate, base_altitude| CloudLayer {
+        base_altitude,
+        ..falling(PRECIPITATION_RAIN, false, rate)
+    };
+    let kind = |name: &str, rate, base| SilverLiningType {
+        name: name.to_owned(),
+        layers: vec![layer(rate, base)],
+        ..SilverLiningType::default()
+    };
+    let end = |first: &str, second: &str, passed, heights: [f32; 2], camera| {
+        let mut types = vec![
+            kind("light", 6.0, heights[0]),
+            kind("heavy", 30.0, heights[1]),
+        ];
+        types.sort_by_key(|kind| kind.name != first);
+        let other = types.iter().find(|kind| kind.name == second).unwrap();
+        let change = SilverLiningTransition {
+            name: other.name.clone(),
+            time: 10.0,
+            duration: 10.0,
+        };
+        let weather = SilverLiningWeather {
+            types,
+            transitions: vec![change],
+            ..SilverLiningWeather::default()
+        };
+        silver_lining(&weather, passed, Fog::default(), camera)
+            .fog
+            .end
+    };
+    let of = |rate, faded_in| {
+        let layer = falling(PRECIPITATION_RAIN, false, rate);
+        Falls::of([(&layer, faded_in)].into_iter()).fog_end()
+    };
+    // Equally high: the later in the file.
+    let level = [1000.0; 2];
+    assert_eq!(end("light", "heavy", 5.0, level, 0.0), of(6.0, 1.0));
+    assert_eq!(end("light", "heavy", 15.0, level, 0.0), of(30.0, 0.5));
+    assert_eq!(end("heavy", "light", 15.0, level, 0.0), of(6.0, 0.5));
+    assert_eq!(end("heavy", "light", 30.0, level, 0.0), of(6.0, 1.0));
+    // Otherwise the lower from below and the higher from above, wherever it is in the file.
+    let apart = [1000.0, 2000.0];
+    for (first, second) in [("light", "heavy"), ("heavy", "light")] {
+        assert_eq!(end(first, second, 15.0, apart, 0.0), of(6.0, 0.5));
+        assert_eq!(end(first, second, 15.0, apart, 2500.0), of(30.0, 0.5));
+    }
+}
+
+#[test]
+fn nothing_falls_above_the_clouds() {
+    let kind = SilverLiningType {
+        precipitation_density: 1.0,
+        layers: vec![CloudLayer {
+            base_altitude: 2000.0,
+            thickness: 500.0,
+            ..falling(PRECIPITATION_RAIN, false, 30.0)
+        }],
+        ..SilverLiningType::default()
+    };
+    let weather = SilverLiningWeather {
+        types: vec![kind],
+        ..SilverLiningWeather::default()
+    };
+    let amount =
+        |camera| silver_lining(&weather, 1.0, Fog::default(), camera).precipitation_density;
+    assert_eq!(amount(1500.0), 1.0);
+    assert_eq!(amount(2100.0), 0.0);
+}
+
 #[test]
 fn silver_lining_changes_after_its_time() {
     let kind = |name: &str, density| SilverLiningType {
         name: name.to_owned(),
         precipitation_density: density,
+        layers: vec![CloudLayer {
+            base_altitude: 1000.0,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     let weather = WeatherBlueprint::SilverLining(SilverLiningWeather {
@@ -165,4 +271,30 @@ fn a_saved_chain_goes_on_where_it_was() {
         assert_eq!(density(&mut first, minute), density(&mut second, minute));
     }
     assert_eq!(second.running.as_ref().map(|r| r.chain), Some(1));
+}
+
+#[test]
+fn a_shelter_stops_what_falls() {
+    let kind = SilverLiningType {
+        precipitation_density: 1.0,
+        layers: vec![CloudLayer {
+            base_altitude: 2000.0,
+            ..falling(PRECIPITATION_RAIN, false, 30.0)
+        }],
+        ..SilverLiningType::default()
+    };
+    let weather = WeatherBlueprint::SilverLining(SilverLiningWeather {
+        types: vec![kind],
+        ..SilverLiningWeather::default()
+    });
+    let mut weather = WeatherController::new(weather, WeatherExtension::default(), 0.0);
+    weather.update(0.0, SKY);
+    assert_eq!(weather.update(2.0, SKY).precipitation_density, 1.0);
+    weather.look_from(0.0, true);
+    let inside = weather.update(2.5, SKY);
+    assert_eq!(inside.precipitation_density, 0.5);
+    // The fog stays.
+    assert_eq!(inside.falls.rain, 30.0);
+    weather.look_from(0.0, false);
+    assert_eq!(weather.update(3.0, SKY).precipitation_density, 1.0);
 }

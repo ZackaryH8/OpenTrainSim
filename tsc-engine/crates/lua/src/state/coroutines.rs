@@ -30,7 +30,7 @@ impl Lua {
             }
         }
         if self.c_depth >= MAX_C_DEPTH {
-            return Err(Value::str("C stack overflow"));
+            return Err(Value::str(C_STACK_OVERFLOW));
         }
         let prev = self.current.take();
         if let Some(p) = &prev {
@@ -41,13 +41,14 @@ impl Lua {
         self.current = Some(co.clone());
         co.st.borrow_mut().status = CoStatus::Running;
         self.c_depth += 1;
+        let caller_calls = self.switch_state(self.open_calls.in_coroutine());
 
         let (started, entry, pending) = {
             let st = co.st.borrow();
             (st.started, st.entry.clone(), st.pending)
         };
         co.st.borrow_mut().started = true;
-        let result: LResult<Vec<Value>> = (|| {
+        let result: LResult<Vec<Value>> = stacker::maybe_grow(LEAST_STACK, MORE_STACK, || {
             if !started {
                 match &entry {
                     Value::Func(cl) => {
@@ -60,7 +61,7 @@ impl Lua {
                         self.execute(0)?;
                         Ok(self.ex.stack[0..self.ex.ret_top].to_vec())
                     }
-                    other => self.call(other.clone(), args),
+                    other => self.call_uncounted(other.clone(), args),
                 }
             } else {
                 let (func, nres) = pending.unwrap_or((0, -1));
@@ -68,8 +69,9 @@ impl Lua {
                 self.execute(0)?;
                 Ok(self.ex.stack[0..self.ex.ret_top].to_vec())
             }
-        })();
+        });
 
+        self.open_calls = caller_calls;
         self.c_depth -= 1;
         let out = match result {
             Ok(v) => {

@@ -2,7 +2,6 @@
 
 use glam::Vec3;
 
-use crate::precipitation::Precipitation;
 use crate::sky::Sky;
 
 /// A light that comes from one direction everywhere.
@@ -31,8 +30,6 @@ pub struct Environment {
     pub night: bool,
     /// What shows of the sky, once [`Renderer::set_sky_model`] has given it a shape.
     pub sky: Option<Sky>,
-    /// The rain or snow falling.
-    pub precipitation: Option<Precipitation>,
 }
 
 impl Default for Environment {
@@ -50,7 +47,6 @@ impl Default for Environment {
             fog_density: 0.0,
             night: false,
             sky: None,
-            precipitation: None,
         }
     }
 }

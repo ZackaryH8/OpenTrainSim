@@ -15,11 +15,14 @@ use world::{BlueprintId, Guid, SoundPlace};
 
 use crate::placed_sound::{Cycle, PlacedSounds};
 pub use cars::AudioVehicle;
+use crowd::CrowdSound;
+pub use crowd::PlatformCrowd;
 use parts::Controls;
 use samples::Samples;
 pub use train::{TrainSound, Under};
 
 mod cars;
+mod crowd;
 mod dialogue;
 mod parts;
 mod samples;
@@ -59,6 +62,8 @@ pub struct Audio {
     own: TrainSound,
     /// The sounds by the line.
     placed: PlacedSounds,
+    /// The people on the nearest platform.
+    crowd: CrowdSound,
     /// What has been read of sounds so far.
     controls: Controls,
     /// What the scenario's script plays.
@@ -123,6 +128,7 @@ impl Audio {
             },
             own,
             placed: PlacedSounds::default(),
+            crowd: CrowdSound::default(),
             controls,
             dialogue: Vec::new(),
             seconds: 0.0,
@@ -198,9 +204,21 @@ impl Audio {
             .retain(&mut self.desk.system, |tile| tile.is_none_or(&keep));
     }
 
+    /// Lets the people of a platform be heard, or none.
+    pub fn set_crowd(&mut self, library: &Library, crowd: Option<PlatformCrowd>) {
+        let controls = &mut self.controls;
+        let load = |name: &str| controls.load(library, name);
+        self.crowd.set(&mut self.desk.system, crowd, load);
+    }
+
     /// What the script of `object` has told its sounds.
     pub fn tell_object(&mut self, object: Guid, look: &Look) {
         self.placed.tell(object, &look.sounds, &look.inactive);
+    }
+
+    /// Which sounds by the line the scripts of their objects have switched off.
+    pub fn switch_objects(&mut self, is_off: impl Fn(Guid, &[usize]) -> bool) {
+        self.placed.switch(is_off);
     }
 
     /// The volume of everything and of ambient sounds, 0 to 1.
@@ -267,6 +285,7 @@ impl Audio {
         let seconds = std::mem::take(&mut self.seconds);
         self.placed
             .update(&mut self.desk.system, camera.position, seconds);
+        self.crowd.update(&mut self.desk.system, camera.position);
         self.desk.system.update(seconds);
         self.start_lines();
         let rate = f64::from(self.desk.system.config().sample_rate);

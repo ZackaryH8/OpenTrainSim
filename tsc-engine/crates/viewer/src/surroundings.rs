@@ -5,8 +5,8 @@ use environment::{
     CloudDrift, Conditions, Levels, Lighting, WeatherController, is_night, light, sky_fog,
     stand_in_weather,
 };
-use glam::Vec3;
-use render::{Environment, Light, Renderer, Sky};
+use glam::{DVec3, Vec3};
+use render::{Camera, Environment, Light, Precipitation, Renderer, Sky};
 use saves::Archive;
 use world::{
     BlueprintId, RouteProperties, ScenarioProperties, SkyBlueprint, WeatherBlueprint,
@@ -16,11 +16,23 @@ use world::{
 mod dome;
 mod precipitation;
 
+pub use precipitation::Shelter;
+
 /// The core set's blueprints, used where a route or scenario names none.
 const CORE: &str = "Kuju/RailSimulatorCore";
 
 /// Spring, summer, autumn and winter.
 const SUMMER: usize = 1;
+
+/// The number of a scenario's `SEASON_...`: 0 spring, 1 summer, 2 autumn, 3 winter.
+pub fn season_of(name: &str) -> i32 {
+    match name {
+        "SEASON_SPRING" => 0,
+        "SEASON_AUTUMN" => 2,
+        "SEASON_WINTER" => 3,
+        _ => SUMMER as i32,
+    }
+}
 
 pub struct Surroundings {
     skies: [Option<BlueprintId>; 4],
@@ -35,6 +47,9 @@ pub struct Surroundings {
     /// How the wind has turned the cloud layers.
     drift: CloudDrift,
     falling: precipitation::Falling,
+    /// The volumes near the camera that keep rain and snow out, and whether it is in one.
+    shelters: Vec<Shelter>,
+    sheltered: bool,
     /// The game's "Deferred Mode": lit by the sun or moon alone, and by lamps.
     deferred: bool,
     /// The sky model and pictures the renderer was last given.
@@ -84,6 +99,8 @@ impl Surroundings {
             levels: Levels::default(),
             drift: CloudDrift::default(),
             falling: Default::default(),
+            shelters: Vec::new(),
+            sheltered: false,
             deferred: true,
             given: None,
         };
@@ -93,12 +110,7 @@ impl Surroundings {
 
     /// Takes the season and weather of a scenario, which starts now.
     pub fn start_scenario(&mut self, library: &Library, scenario: &ScenarioProperties) {
-        self.season = match scenario.season.as_str() {
-            "SEASON_SPRING" => 0,
-            "SEASON_AUTUMN" => 2,
-            "SEASON_WINTER" => 3,
-            _ => SUMMER,
-        };
+        self.season = season_of(&scenario.season) as usize;
         self.load(
             library,
             scenario.weather.as_ref(),
@@ -161,22 +173,29 @@ impl Surroundings {
             .update(self.time, sky_fog(&self.sky, self.time));
     }
 
+    /// Tells where the camera is, and the volumes round it that keep rain and snow out.
+    pub fn look_from(&mut self, eye: DVec3, shelters: Vec<Shelter>) {
+        self.sheltered = shelters.iter().any(|shelter| shelter.contains(eye));
+        self.shelters = shelters;
+        self.weather.look_from(eye.y as f32, self.sheltered);
+    }
+
     /// Lets the wind turn the clouds, and rain or snow fall, for `seconds`.
     pub fn drift(&mut self, seconds: f32) {
         let Conditions {
             wind_direction,
-            wind_speed,
+            cloud_turn,
             ..
         } = self.conditions;
-        self.drift.advance(seconds, wind_direction, wind_speed);
-        self.falling.advance(seconds, &self.conditions);
+        self.drift.advance(seconds, wind_direction, cloud_turn);
+        self.falling.advance(seconds);
     }
 
     /// Gives the renderer the dome this sky is drawn on, if it has not got it.
     pub fn prepare_sky(&mut self, library: &Library, renderer: &mut Renderer) {
-        let key = dome::key(&self.sky);
+        let key = dome::key(&self.sky, self.season());
         if self.given.as_ref() != Some(&key) {
-            dome::load(library, &self.sky, renderer);
+            dome::load(library, &self.sky, self.season(), renderer);
             self.given = Some(key);
         }
     }
@@ -186,8 +205,16 @@ impl Surroundings {
         let texture = self
             .conditions
             .look
-            .map_or("", |look| self.weather.particle_texture(look.texture));
-        self.falling.prepare(library, renderer, texture);
+            .and_then(|look| look.texture)
+            .map_or("", |kind| self.weather.particle_texture(kind));
+        self.falling
+            .prepare(library, renderer, &self.conditions, texture);
+    }
+
+    /// The rain or snow round `camera`. Call it once a frame.
+    pub fn precipitation(&mut self, camera: &Camera) -> Option<Precipitation> {
+        self.falling
+            .frame(&self.conditions, camera, &self.shelters, self.sheltered)
     }
 
     /// Saves how far the weather and the clouds have got, or puts it back.
@@ -263,7 +290,12 @@ impl Surroundings {
         let depth = fog.end - fog.start;
         // Only fog that ends within a kilometre reaches into the sky.
         let near = ((1000.0 - fog.end) / 1000.0).clamp(0.0, 1.0);
-        let in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
+        let mut in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
+        if self.conditions.silver_lining && !self.conditions.fog_takes_ambient {
+            // The library's fog leaves the sky alone and has the colour of the sky at the horizon.
+            in_sky = 0.0;
+            fog.colour = dome.lower_sky;
+        }
         // In deferred mode the distant haze takes its colour from the sky; only thick fog shows
         // the weather's.
         if self.deferred && !self.conditions.silver_lining {
@@ -290,11 +322,6 @@ impl Surroundings {
             fog_density: if depth > 0.0 { 1.0 / depth } else { 0.0 },
             night: is_night(&self.sky, self.time),
             sky: Some(self.sky_of(&dome, in_sky)),
-            // A legacy weather without a picture draws nothing.
-            precipitation: self
-                .falling
-                .now(&self.conditions)
-                .filter(|_| self.conditions.look.is_none() || self.falling.has_picture()),
         }
     }
 

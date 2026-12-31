@@ -19,9 +19,9 @@ use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
 use crate::model::{
     GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, Mesh, NodePose, PipelineKey, Placement, Shape,
-    Stage, layouts,
+    Stage, layouts, pose_bones,
 };
-use crate::precipitation::{Particles, Shelter};
+use crate::precipitation::{Particles, Precipitation};
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
 
@@ -90,8 +90,7 @@ pub struct Scene<'a> {
     /// Lights that shine from one place. The nearest few light the frame.
     pub lamps: &'a [Lamp],
     pub flares: &'a [Flare<'a>],
-    /// Where no rain or snow is drawn.
-    pub shelter: Option<Shelter>,
+    pub precipitation: Option<&'a Precipitation>,
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -111,15 +110,20 @@ pub(crate) struct Target<'a> {
 struct Instance {
     /// From its node to the space around the camera.
     matrix: Mat4,
-    /// 1 if any lamp reaches it, otherwise 0.
+    /// 1 if any lamp reaches it, otherwise 0; and from the ninth bit how far it is faded out, 0 to
+    /// 255.
     lamplit: u32,
-    _padding: [u32; 3],
+    /// Where its bones begin in the list, if it is skinned.
+    first_bone: u32,
+    _padding: [u32; 2],
 }
 
 /// One draw call.
 struct Call<'a> {
     model: &'a GpuModel,
     draw: &'a GpuDraw,
+    /// That of the draw, or its faded form.
+    key: PipelineKey,
     instances: std::ops::Range<u32>,
 }
 
@@ -132,6 +136,7 @@ pub struct Renderer {
     /// What shiny surfaces reflect.
     reflection: wgpu::TextureView,
     lamp_list: wgpu::Buffer,
+    bones: wgpu::Buffer,
     sampler: wgpu::Sampler,
     flares: Flares,
     particles: Particles,
@@ -185,7 +190,7 @@ impl Renderer {
             has_dynamic_offset: false,
             min_binding_size: None,
         };
-        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list]);
+        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list, list]);
         let material_layout = layout(&device, "material", &[uniform, image, image, image, image]);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -217,6 +222,7 @@ impl Renderer {
         );
         let post = Post::new(&device, format);
         let lamp_list = lamp_list_buffer(&device, 4096);
+        let bones = bone_buffer(&device, 256);
         let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
         let frame_bind_group = frame_bind_group(
             &device,
@@ -225,6 +231,7 @@ impl Renderer {
             &sampler,
             &stand_in,
             &lamp_list,
+            &bones,
         );
         let flares = Flares::new(
             &device,
@@ -248,6 +255,7 @@ impl Renderer {
             frame_bind_group,
             reflection: stand_in,
             lamp_list,
+            bones,
             sampler,
             environment: Environment::default(),
             antialiasing,
@@ -269,6 +277,7 @@ impl Renderer {
         self.targets = None;
         self.instances = instance_buffer(self.device(), 1024);
         self.lamp_list = lamp_list_buffer(self.device(), 4096);
+        self.bones = bone_buffer(self.device(), 256);
         self.bind_frame();
     }
 
@@ -345,7 +354,7 @@ impl Renderer {
         self.sky_meshes = Some(meshes);
     }
 
-    /// The picture of precipitation's [`Shape::Picture`](crate::Shape::Picture).
+    /// The picture that the drops of rain or snow are parts of.
     pub fn set_precipitation_picture(&mut self, picture: Option<&assets::Texture>) {
         let picture = picture.and_then(|picture| self.uploader.texture(picture));
         self.particles.set_picture(picture);
@@ -365,6 +374,7 @@ impl Renderer {
             &self.sampler,
             &self.reflection,
             &self.lamp_list,
+            &self.bones,
         );
     }
 
@@ -424,7 +434,7 @@ impl Renderer {
             }; 2],
         );
         // The game divides the sum of the lights in use by 1.33 times their number.
-        // ASSUMPTION(Q126): without deferred mode, the three that object shaders take are in use.
+        // Without deferred mode those are the three that object shaders take.
         let lights = if surroundings.fill.is_some() {
             3.0
         } else {
@@ -463,6 +473,7 @@ impl Renderer {
             calls,
             solid,
             instances,
+            bones,
             lamp_list,
         } = plan(
             &seen,
@@ -470,6 +481,10 @@ impl Renderer {
             self.environment.night,
             &lamps[..lamp_count as usize],
         );
+        // Few models ever fade, so theirs are made when one first does.
+        for call in calls.iter().filter(|call| call.key.faded) {
+            self.uploader.pipelines.prepare(call.key);
+        }
         let triangles =
             |call: &Call| call.instances.len() * call.draw.range.index_count as usize / 3;
         self.counts = FrameCounts {
@@ -483,6 +498,12 @@ impl Renderer {
         }
         self.queue()
             .write_buffer(&self.lamp_list, 0, bytemuck::cast_slice(&lamp_list));
+        if size_of_val(bones.as_slice()) as u64 > self.bones.size() {
+            self.bones = bone_buffer(self.device(), bones.len().next_power_of_two());
+            self.bind_frame();
+        }
+        self.queue()
+            .write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
         let needed = size_of_val(instances.as_slice()) as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(self.device(), instances.len().next_power_of_two());
@@ -494,15 +515,7 @@ impl Renderer {
         self.flares
             .upload(&self.uploader.device, &self.uploader.queue, &flares.quads);
 
-        let rain = self.environment.precipitation.filter(|rain| rain.count > 0);
-        if let Some(rain) = &rain {
-            self.particles.upload(
-                &self.uploader,
-                rain,
-                camera.position,
-                scene.shelter.as_ref(),
-            );
-        }
+        self.particles.upload(&self.uploader, scene.precipitation);
 
         if self
             .targets
@@ -573,9 +586,7 @@ impl Renderer {
                 self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
             self.draw_calls(&mut pass, &calls[solid..], time);
-            if let Some(rain) = &rain {
-                self.particles.draw(&mut pass, rain.count);
-            }
+            self.particles.draw(&mut pass);
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
         }
@@ -601,20 +612,21 @@ impl Renderer {
         for Call {
             model,
             draw,
+            key,
             instances,
         } in calls
         {
-            let same = pipeline_set.filter(|(key, _)| *key == draw.key);
+            let same = pipeline_set.filter(|(set, _)| set == key);
             let pipeline = same
                 .map(|(_, pipeline)| pipeline)
-                .or_else(|| pipelines.get(&(self.samples(), draw.key)));
+                .or_else(|| pipelines.get(&(self.samples(), *key)));
             let (Some(pipeline), Some(material)) = (pipeline, &model.materials[draw.material])
             else {
                 continue;
             };
             if same.is_none() {
                 pass.set_pipeline(pipeline);
-                pipeline_set = Some((draw.key, pipeline));
+                pipeline_set = Some((*key, pipeline));
             }
             let group = material.at(time);
             if !group_set.is_some_and(|set| std::ptr::eq(set, group)) {
@@ -623,9 +635,9 @@ impl Renderer {
             }
             // Which of its buffers are used goes by the key.
             let mesh = &*model.mesh;
-            if !mesh_set.is_some_and(|(set, key)| std::ptr::eq(set, mesh) && key == draw.key) {
-                mesh.set(pass, &draw.key, &self.uploader.nothing);
-                mesh_set = Some((mesh, draw.key));
+            if !mesh_set.is_some_and(|(set, of)| std::ptr::eq(set, mesh) && of == *key) {
+                mesh.set(pass, key, &self.uploader.nothing);
+                mesh_set = Some((mesh, *key));
             }
             let range = draw.range;
             let indices = range.first_index..range.first_index + range.index_count;

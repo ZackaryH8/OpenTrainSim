@@ -8,9 +8,10 @@ mod look;
 mod stand_in;
 mod weather;
 
-pub use drift::CloudDrift;
+pub use drift::{CloudDrift, TurnRate};
 pub use look::Look;
 pub use stand_in::stand_in_weather;
+pub use weather::Falls;
 
 pub use lighting::{Levels, Light, Lighting, colours_at, is_night, light, sky_fog};
 pub use weather::{Conditions, WeatherController};

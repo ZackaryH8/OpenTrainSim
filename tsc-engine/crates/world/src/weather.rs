@@ -393,7 +393,7 @@ mod tests {
             panic!("not a pattern");
         };
         let snow = &pattern.looks[PRECIPITATION_SNOW as usize];
-        assert_eq!(snow.size, [0.5, 2.0]);
+        assert_eq!(snow.offset, [0.0, 0.0, 0.5, 2.0]);
         assert_eq!((snow.alpha, snow.streak), ([1.0, 0.0], 3.0));
         assert!(snow.texture.ends_with("[00]flake"));
         assert_eq!(

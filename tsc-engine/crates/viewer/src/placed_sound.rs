@@ -99,6 +99,13 @@ impl PlacedSounds {
         }
     }
 
+    /// Switches off those whose part its object's script has switched off, and on the others.
+    pub fn switch(&mut self, is_off: impl Fn(Guid, &[usize]) -> bool) {
+        for placed in &mut self.0 {
+            placed.on = !is_off(placed.object, &placed.part);
+        }
+    }
+
     /// Tells the sound system where they are from the camera and what they have been told,
     /// `seconds` after the last time. The system's update comes after.
     pub fn update(&mut self, system: &mut SoundSystem, camera: DVec3, seconds: f32) {
@@ -106,6 +113,13 @@ impl PlacedSounds {
         for placed in &mut self.0 {
             if let Some(cycle) = &mut placed.cycle {
                 cycle.time = (cycle.time + seconds) % cycle.length;
+            }
+            // One switched off is stopped, and starts anew when it is on again.
+            if !placed.on {
+                if let Some(proxy) = placed.proxy.take() {
+                    system.remove_proxy(proxy);
+                }
+                continue;
             }
             // Silent more than three tiles from the camera's, as a vehicle's are.
             let near = (tile(placed.position.x) - tile(camera.x)).abs() <= 3.0
@@ -119,7 +133,7 @@ impl PlacedSounds {
                 system.set_group_mask(proxy, 7);
                 proxy
             });
-            system.set_enabled(proxy, near && placed.on);
+            system.set_enabled(proxy, near);
             system.set_source(
                 proxy,
                 SourceState {
@@ -204,6 +218,11 @@ mod tests {
         assert!(ringing(&mut sounds, 4990.0));
         sounds.tell(object, &bell(0.0), &none);
         assert!(!ringing(&mut sounds, 4990.0));
+        sounds.tell(object, &bell(1.0), &none);
+        sounds.switch(|of, part| of == object && part == [0]);
+        assert!(!ringing(&mut sounds, 4990.0));
+        sounds.switch(|_, _| false);
+        assert!(ringing(&mut sounds, 4990.0));
     }
 
     #[test]

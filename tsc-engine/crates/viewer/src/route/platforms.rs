@@ -72,28 +72,46 @@ impl Train {
         let lofts = source.lofts_round(&points);
         let mut kinds = HashMap::new();
         let mut side = |(own, point): (Guid, PathPoint)| {
-            let at = [point.position[0], point.position[2]];
-            let ahead = point.direction;
-            let tracks = self.shapes.iter().filter(|(id, _)| **id != own);
-            let tracks: Vec<f64> = tracks
-                .flat_map(|(_, (curves, _))| crossings(at, ahead, curves))
-                .map(|(right, _)| right)
-                .collect();
-            let mut found = Vec::new();
-            for loft in &lofts {
-                for (right, along) in crossings(at, ahead, &loft.curves) {
-                    if is_platform(loft, along, library, &mut kinds) {
-                        found.push(right);
-                    }
-                }
-            }
-            let right = platform_beside(&found, &tracks)?;
-            let [east, north] = ahead.map(f64::from);
-            Some([at[0] + north * right, at[1] - east * right])
+            let curves = lofts.iter().map(|loft| &loft.curves[..]);
+            let is_one =
+                |which: usize, along| is_platform(&lofts[which], along, library, &mut kinds);
+            Some(self.platform_beside(own, &point, curves, is_one)?.1)
         };
         places
             .into_iter()
             .map(|place| place.and_then(&mut side))
             .collect()
+    }
+
+    /// Which of the `lofts` is the platform beside a `point` of the track `own`, and a point on it, X
+    /// and Z. `is_one` tells whether a loft is a platform so many metres from its start.
+    pub(super) fn platform_beside<'a>(
+        &self,
+        own: Guid,
+        point: &PathPoint,
+        lofts: impl Iterator<Item = &'a [Curve]>,
+        mut is_one: impl FnMut(usize, f32) -> bool,
+    ) -> Option<(usize, [f64; 2])> {
+        let at = [point.position[0], point.position[2]];
+        let ahead = point.direction;
+        let mut found = Vec::new();
+        for (which, curves) in lofts.enumerate() {
+            let crossed = crossings(at, ahead, curves).into_iter();
+            let crossed = crossed.filter(|(_, along)| is_one(which, *along));
+            found.extend(crossed.map(|(right, _)| (right, which)));
+        }
+        if found.is_empty() {
+            return None;
+        }
+        let tracks = self.shapes.iter().filter(|(id, _)| **id != own);
+        let tracks: Vec<f64> = tracks
+            .flat_map(|(_, (curves, _))| crossings(at, ahead, curves))
+            .map(|(right, _)| right)
+            .collect();
+        let sides: Vec<f64> = found.iter().map(|(right, _)| *right).collect();
+        let right = platform_beside(&sides, &tracks)?;
+        let (_, which) = found.into_iter().find(|(side, _)| *side == right)?;
+        let [east, north] = ahead.map(f64::from);
+        Some((which, [at[0] + north * right, at[1] - east * right]))
     }
 }

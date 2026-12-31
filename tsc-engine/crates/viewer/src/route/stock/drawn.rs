@@ -6,14 +6,15 @@ use super::*;
 type Copies<'a> = (Arc<GpuModel>, Vec<Placement>, Vec<Option<&'a NodePose>>);
 
 /// From a child of a vehicle to the vehicle. `matrix` counts from the node called `parent_node` of
-/// the vehicle's model, where that is now, or from the vehicle itself if there is none.
+/// the vehicle's model ([`render::Nodes::find_parent`]), where that is now, or from the vehicle itself if there is none.
 pub(super) fn to_vehicle(
     matrix: Mat4,
     parent_node: Option<&str>,
+    animated: bool,
     vehicle: Option<(&render::Nodes, Option<&NodePose>)>,
 ) -> Mat4 {
     let on_node = parent_node.zip(vehicle).and_then(|(name, (nodes, pose))| {
-        let node = nodes.find_node(name)?;
+        let node = nodes.find_parent(name, animated)?;
         Some(nodes.node_matrix(Some(node), pose) * matrix)
     });
     on_node.unwrap_or(matrix)

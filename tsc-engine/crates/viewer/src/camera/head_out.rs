@@ -27,6 +27,15 @@ impl HeadOut {
         };
     }
 
+    pub fn is_left(&self) -> bool {
+        self.left
+    }
+
+    /// Leans out of this side.
+    pub fn go_to(&mut self, left: bool) {
+        self.pressed(if left { Arrow::Left } else { Arrow::Right });
+    }
+
     pub fn pressed(&mut self, arrow: Arrow) {
         match arrow {
             Arrow::Left if !self.left => (self.left, self.yaw) = (true, 0.0),

@@ -1,8 +1,8 @@
 //! The pipeline that draws the particles.
 
-use glam::DVec3;
+use bytemuck::Zeroable;
 
-use super::{Precipitation, Shelter, Uniform, uniform};
+use super::{Drop, GpuKind, MAX_KINDS, Precipitation};
 use crate::renderer::{DEPTH_FORMAT, Uploader, layout, multisample_state};
 use crate::texture::GpuTexture;
 
@@ -10,7 +10,10 @@ use crate::texture::GpuTexture;
 pub(crate) struct Particles {
     pipeline: wgpu::RenderPipeline,
     group_layout: wgpu::BindGroupLayout,
-    uniform: wgpu::Buffer,
+    kinds: wgpu::Buffer,
+    /// Room for the drops, and how many there are.
+    drops: Option<wgpu::Buffer>,
+    count: u32,
     group: Option<wgpu::BindGroup>,
     picture: Option<GpuTexture>,
 }
@@ -61,7 +64,11 @@ impl Particles {
                 module: &shader,
                 entry_point: Some("vertex"),
                 compilation_options: Default::default(),
-                buffers: &[],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Drop>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32],
+                })],
             },
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -85,22 +92,24 @@ impl Particles {
             multiview_mask: None,
             cache: None,
         });
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        let kinds = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("precipitation"),
-            size: size_of::<Uniform>() as u64,
+            size: (size_of::<GpuKind>() * MAX_KINDS) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         Self {
             pipeline,
             group_layout,
-            uniform,
+            kinds,
+            drops: None,
+            count: 0,
             group: None,
             picture: None,
         }
     }
 
-    /// The picture of [`super::Shape::Picture`].
+    /// The picture the drops are parts of.
     pub fn set_picture(&mut self, picture: Option<GpuTexture>) {
         self.picture = picture;
         self.group = None;
@@ -110,18 +119,32 @@ impl Particles {
         self.picture.clone()
     }
 
-    /// Takes the frame's values.
-    pub fn upload(
-        &mut self,
-        uploader: &Uploader,
-        rain: &Precipitation,
-        eye: DVec3,
-        shelter: Option<&Shelter>,
-    ) {
-        let values = uniform(rain, eye, shelter);
-        uploader
-            .queue
-            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&values));
+    /// Takes the frame's drops.
+    pub fn upload(&mut self, uploader: &Uploader, rain: Option<&Precipitation>) {
+        let drops = rain.map_or(&[][..], |rain| &rain.drops);
+        self.count = drops.len() as u32;
+        let Some(rain) = rain.filter(|_| !drops.is_empty()) else {
+            return;
+        };
+        let mut kinds = [GpuKind::zeroed(); MAX_KINDS];
+        for (kind, given) in kinds.iter_mut().zip(&rain.kinds) {
+            *kind = given.into();
+        }
+        let queue = &uploader.queue;
+        queue.write_buffer(&self.kinds, 0, bytemuck::bytes_of(&kinds));
+        let bytes: &[u8] = bytemuck::cast_slice(drops);
+        let needed = bytes.len() as u64;
+        let buffer = self.drops.take().filter(|had| had.size() >= needed);
+        let buffer = buffer.unwrap_or_else(|| {
+            uploader.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("drops"),
+                size: needed.next_power_of_two(),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        queue.write_buffer(&buffer, 0, bytes);
+        self.drops = Some(buffer);
         if self.group.is_none() {
             let picture = self.picture.as_ref().unwrap_or(&uploader.white);
             self.group = Some(
@@ -133,7 +156,7 @@ impl Particles {
                         entries: &[
                             wgpu::BindGroupEntry {
                                 binding: 0,
-                                resource: self.uniform.as_entire_binding(),
+                                resource: self.kinds.as_entire_binding(),
                             },
                             wgpu::BindGroupEntry {
                                 binding: 1,
@@ -145,13 +168,17 @@ impl Particles {
         }
     }
 
-    /// Draws `count` particles into the pass of the scene, which has the frame bound.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass, count: u32) {
-        let Some(group) = &self.group else {
+    /// Draws them into the pass of the scene, which has the frame bound.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass) {
+        let (Some(group), Some(drops)) = (&self.group, &self.drops) else {
             return;
         };
+        if self.count == 0 {
+            return;
+        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, group, &[]);
-        pass.draw(0..6, 0..count);
+        pass.set_vertex_buffer(0, drops.slice(..));
+        pass.draw(0..6, 0..self.count);
     }
 }

@@ -1,12 +1,16 @@
 //! The game's `Assets` folder: finding files whatever the case of their names.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::{Archive, Pak, Phrases};
+
+mod packs;
+
+pub use packs::Pack;
 
 /// The game's `Assets` folder. Finds files whatever the case of their names, and remembers what
 /// is in each folder, so files added later may not be found.
@@ -20,6 +24,8 @@ pub struct Library {
     phrases: OnceLock<Option<Phrases>>,
     archives: Mutex<HashMap<PathBuf, Arc<Vec<Archive>>>>,
     paks: Mutex<HashMap<String, Option<Arc<Pak>>>>,
+    /// The provider and product, in lowercase, of the packs in use.
+    used: Mutex<BTreeSet<(String, String)>>,
 }
 
 /// Names in a folder by their lowercase form, each list in name order.
@@ -34,6 +40,7 @@ impl Library {
             phrases: OnceLock::new(),
             archives: Mutex::default(),
             paks: Mutex::default(),
+            used: Mutex::default(),
         }
     }
 
@@ -76,15 +83,8 @@ impl Library {
 
     /// What is in the folder with a path relative to `Assets`, in the order of lowercase names.
     pub fn list(&self, path: &str) -> Vec<PathBuf> {
-        let Some(parts) = parts(path) else {
-            return Vec::new();
-        };
-        let mut folders = vec![self.root.clone()];
-        for part in parts {
-            folders = self.matching(&folders, part);
-        }
         let mut found = BTreeMap::new();
-        for folder in &folders {
+        for folder in &self.folders_at(path) {
             for (lower, names) in self.folder(folder).iter() {
                 if let Some(name) = names.first() {
                     found
@@ -94,6 +94,17 @@ impl Library {
             }
         }
         found.into_values().collect()
+    }
+
+    /// The folders with a path relative to `Assets`: more than one if their names differ in case.
+    fn folders_at(&self, path: &str) -> Vec<PathBuf> {
+        let Some(parts) = parts(path) else {
+            return Vec::new();
+        };
+        let root = vec![self.root.clone()];
+        parts
+            .into_iter()
+            .fold(root, |folders, part| self.matching(&folders, part))
     }
 
     /// Everything called `name`, ignoring case, in any of the folders.
@@ -171,12 +182,15 @@ impl Library {
     ///
     /// The cache is used only for a blueprint whose loose file was written at the time the cache
     /// records, so the answer is always what the file itself holds.
+    ///
+    /// The product is in use from then on: see [`packs`](Self::packs).
     pub fn read_blueprint(
         &self,
         provider: &str,
         product: &str,
         path: &str,
     ) -> Option<io::Result<Vec<u8>>> {
+        self.use_pack(provider, product);
         let stem = strip_ending(path, ".xml").or(strip_ending(path, ".bin"));
         let stem = parts(stem.unwrap_or(path))?.join("/");
         let full = format!("{provider}/{product}/{stem}");
@@ -343,9 +357,62 @@ pub(crate) fn split_texture(name: &str) -> (&str, &str) {
     (folder, stem)
 }
 
+/// The file `find` gives for a texture name in `season` (0 spring, 1 summer, 2 autumn, 3 winter).
+/// The number in brackets, hexadecimal, says for which seasons the texture has a variant: 1, 2, 4
+/// and 8 in that order. Its name ends in `_sp`, `_su`, `_au` or `_wi`
+/// (spec: `formats/tgpcdx.md`). If there is no such file, it is the plain one.
+pub fn find_in_season(
+    name: &str,
+    season: i32,
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let variant = name_in_season(name, season);
+    variant.and_then(|name| find(&name)).or_else(|| find(name))
+}
+
+fn name_in_season(name: &str, season: i32) -> Option<String> {
+    let season = usize::try_from(season).ok()?;
+    let ending = ["_sp", "_su", "_au", "_wi"].get(season)?;
+    let start = name.rfind(['\\', '/']).map_or(0, |at| at + 1);
+    let (number, _) = name[start..].strip_prefix('[')?.split_once(']')?;
+    let digits = number.chars().map_while(|digit| digit.to_digit(16));
+    // The game counts in 16 bits.
+    let mask = digits.fold(0_u16, |mask, digit| mask << 4 | digit as u16);
+    let (folder, file) = split_texture(name);
+    let (stem, rest) = file.split_at(file.rfind('.').unwrap_or(file.len()));
+    (mask & 1 << season != 0).then(|| format!("{folder}/{stem}{ending}{rest}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textures_have_variants_for_the_seasons() {
+        let assets = std::env::temp_dir().join(format!("season-{}", std::process::id()));
+        let folder = assets.join("RSC/Line/textures");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["Roof", "roof_WI", "Roof_au", "Wall"] {
+            std::fs::write(folder.join(format!("{name}.TgPcDx")), name).unwrap();
+        }
+        let library = Library::new(&assets);
+        let shown = |name: &str, season: i32| {
+            let find = |name: &str| library.find_texture(r"RSC\Line\models", name);
+            let file = find_in_season(&format!(r"..\textures\{name}"), season, find);
+            std::fs::read_to_string(file.unwrap()).unwrap()
+        };
+        assert_eq!(shown("[08]Roof", 3), "roof_WI");
+        assert_eq!(shown("[0C]Roof", 3), "roof_WI");
+        assert_eq!(shown("[0c]Roof", 2), "Roof_au");
+        // The number does not have the season, though the file is there.
+        assert_eq!(shown("[08]Roof", 2), "Roof");
+        assert_eq!(shown("[00]Roof", 3), "Roof");
+        assert_eq!(shown("Roof", 3), "Roof");
+        // It has, but the file is missing.
+        assert_eq!(shown("[08]Wall", 3), "Wall");
+        assert_eq!(shown("[0f]Roof", -1), "Roof");
+        std::fs::remove_dir_all(&assets).unwrap();
+    }
 
     #[test]
     #[ignore = "needs the game (RAILWORKS_DIR)"]

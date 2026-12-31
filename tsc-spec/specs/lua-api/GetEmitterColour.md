@@ -22,7 +22,10 @@ Subsystem: (tbd)
 | 4 | number | - | a |
 
 ## Behaviour
-(tbd)
+*Static* (IDA, `Lua_GetEmitterColour` 0x180b51480). Returns the emitter's tint, which
+`SetEmitterColour` sets (alpha 1 if it is left out). It starts as 1, 1, 1, 1 (the emitter's
+constructor) and is not read from the blueprint: the particle colours there (`_HcInitialColor`,
+`_HcMidColor`, `_HcFinalColor`) are kept apart from it.
 
 ## Timing
 (tbd)
@@ -31,10 +34,12 @@ Subsystem: (tbd)
 (tbd)
 
 ## Evidence
-Confidence: doc
+Confidence: static
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Particle emitter child (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+- Not traced live.
+- The same constructor leaves the emitter active (`GetEmitterActive` true) before any script
+  call; the engine starts it inactive, and this is not checked against the running game.

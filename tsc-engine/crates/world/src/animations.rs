@@ -73,27 +73,12 @@ pub struct VisibilityObject {
     pub difficulty: Difficulty,
 }
 
-/// A lever that moves other controls (`cInteriorMultiRefLever`): while its value is within
-/// `minimum` to `maximum`, the control it refers to is set to the matching point between
-/// `output_at_min` and `output_at_max`; outside the range it is held at the nearer end.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ControlReference {
-    /// The lever's own control.
-    pub control: String,
-    pub reference: String,
-    pub minimum: f32,
-    pub maximum: f32,
-    pub output_at_min: f32,
-    pub output_at_max: f32,
-}
-
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VehicleAnimations {
     pub named: Vec<NamedAnimation>,
     pub exterior: Vec<ExteriorAnimation>,
     pub cab: Vec<CabAnimation>,
     pub visibility: Vec<VisibilityObject>,
-    pub references: Vec<ControlReference>,
 }
 
 /// Reads the animation lists of a vehicle (`vehicle` is the blueprint, `container` its
@@ -154,21 +139,6 @@ pub(crate) fn read(vehicle: View, container: Option<View>) -> VehicleAnimations 
                     });
                 }
                 class => {
-                    if class == "cControlContainerBlueprint::cInteriorMultiRefLever" {
-                        for reference in element.objects("ControlReference") {
-                            result.references.push(ControlReference {
-                                control: control.to_owned(),
-                                reference: reference
-                                    .find_text("ReferenceName")
-                                    .unwrap_or_default()
-                                    .to_owned(),
-                                minimum: reference.find_f32("MinimumValue").unwrap_or(0.0),
-                                maximum: reference.find_f32("MaximumValue").unwrap_or(1.0),
-                                output_at_min: reference.find_f32("OutputAtMin").unwrap_or(0.0),
-                                output_at_max: reference.find_f32("OutputAtMax").unwrap_or(1.0),
-                            });
-                        }
-                    }
                     // Levers, buttons and the geometry outputs all carry a cab animation.
                     let path = text("AnimationName");
                     if class.starts_with("cControlContainerBlueprint::cInterior")

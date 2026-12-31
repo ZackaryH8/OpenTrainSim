@@ -9,19 +9,23 @@
 - Track drawing: third rail runs through junctions unchanged; not yet
   compared with the running game; no point levers or motors beside the track
 - Animation: coupling animations, look at animated scenery and cab clips
-- Cameras (camera-input.md): joystick cycle, cinematic / derailment / untethered, extra cab viewpoints, scenery lift of the outside camera, `SwitchToNextFrontCab`, script `ActivateCamera`
+- Cameras (camera-input.md): `CycleCamera` is built (`Rig::cycle`) but has no joystick input to call it. Missing:
+  derailment and untethered cameras (spec says nothing about what they do), scenery lift of the outside camera (query
+  not read), `SwitchToNextFrontCab` / `RearCab` (spec does not say which vehicle, or whether driving moves with it)
 - Trains: `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
 - Diesel: start-up, field diverts; the geared model (Class 166) has assumed shift thresholds and gear units, and the flat unit power ignores the RPM curve (Q17, Q31)
-- Controls: linked levers (rule 12)
-- Rendering: characters in rest pose, no rain on cab glass
+- Rendering: no rain on cab glass
 - Named shaders (`dev/StandardShaders.shaders`): blended older materials follow their texture stages; solid ones are
-  still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"). Generated
-  coordinates and first-pass blending answered (Q110), see the named-shaders item below. Not compared with the running game
-- Cab mouse pick: doesn't read `NONCOLLIDABLE` materials / `StartNoncollidable` (materials and named objects) or a
-  `cHcSGCollisionNode` collision mesh, which replaces the drawn one. No installed loose-file cab has either (`.ap` cabs
-  not checked). `../tsc-spec/specs/cab-input.md` rule 3
-- Environment (`environment.md`): no lightning or location events. Weather extension blueprints:
-  none installed loose, parser untried on a real one
+  still drawn by name, where the game replaces them by vertex format (shaders.md "Replacement"); animated ones and
+  those under a Z sorter keep the named shader. Not compared with the running game
+- Cab mouse pick: doesn't read a `cHcSGCollisionNode` collision mesh, which replaces the drawn one. `CollisionRoot` holds
+  no node in any of the 153861 readable installed models, loose or in `.ap` (6 unreadable), so what a filled one looks
+  like is unknown. Clicks also reach models added right on the vehicle, which the game never tests (made for `tasks/E48.md`).
+  `../tsc-spec/specs/cab-input.md` rule 3
+- Passenger view: children of children that are only seen from inside are not drawn (`text_geometry`); the cab has them
+- Environment (`environment.md`): no lightning or location events. Weather extension blueprints: none installed loose, parser
+  untried on a real one. The cloud layers' turn is saved, which the original was not found to do. Occlusion volumes keep rain
+  and snow out but do not darken (`lights.md`); a chain's own rain look is not blended in (`BlendEventWeather` 0x1809AFFF0 not read)
 - Light without Deferred Mode (rule 8, `--forward-lighting` only, not on the settings page): the near ground still takes
   one light (the original's slot count was not traced); highlights, cloud layers and headlight glare as in deferred mode
   (not specified). Not compared with the running game
@@ -35,22 +39,21 @@
   8 × 8 blocks of 8192 m; spec terrain.md "Distant terrain texture") and `DistantPatches` meshes are not read, because no installed
   route has them to test with; beyond 1.45 km the ground fades to `DistantTerrainColour`. The quality options (512-texel levels, 2 detail levels) are not offered;
   forward-lit `ModT1Detail` (detail added after lighting) is not used. Look at the ballast and grass close up by hand.
-- Route map (`../tsc-spec/specs/route-map.md`): not drawn, because the engine has none yet: dispatcher
-  search paths and reversing points. No joystick axes or pad shortcuts. Arial and Verdana are the built-in Liberation Sans. Momentum after a drag
-  is worked out in 60ths of a second, so it is the same at any frame rate; the original moves the map its speed each frame
-  (spec 14), so it goes further at a low frame rate
+- Route map (`../tsc-spec/specs/route-map.md`): no joystick axes or pad shortcuts (the spec has no rule for them and the
+  engine reads no such device). Arial and Verdana are the built-in Liberation Sans. Momentum after a drag is worked out
+  in 60ths of a second, so it is the same at any frame rate; the original moves the map its speed each frame (spec 14),
+  so it goes further at a low frame rate. Not yet compared with the running game
 - Vehicle lights (lights.md rule 2): `CastShadow` shadows missing. Head and tail lights not yet seen lit in the viewer
   (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
-- Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)
-- Named shaders (formats/shaders.md, Q110): generated coordinates need scale 0.5 and offset 0.5 (`render/src/stages.rs`);
-  unblended materials take the first pass's `AlphaOp`
+- Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above the layers (done)
 - Game menus: what is left is in `tasks/E43.md`
-- `ActivateEntity`: hides models and stops `Update`, but leaves the entity's lights, sounds and emitters as they were.
+- `ActivateEntity`: does not switch particle emitters (not drawn yet) or a vehicle's bogie and coupling sounds
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
   one. Level crossings: no road traffic; a resumed save does not call `SetState` (Q89)
 - GPU memory (`viewer/src/budget.rs`, `gauge.rs`): tried with made-up limits and refusals on an Intel laptop, not on a
   card of its own that is really full. If wgpu cannot even make its copy buffers, it loses the GPU, and the drive with it
 - Start of a scenario: some 1200 signal scripts call `ActivateNode` 230 000 times a frame for the first ten frames
   (160 ms each on the laptop). The calls are the scripts' own; only a faster Lua call path would help
-- Road junctions (`2_lane_tar_t.xml` and the like, a few hundred on `00000001…`) are models, not outlines, and are not
-  drawn: gaps where roads meet. Models along sections (track.md) not yet compared with the running game
+- Turntables and traversers (`cTurntablePattern`, `cTraverserPattern`) have a model of their own in `REntity` (bin-route.md) that
+  is not drawn; they also turn
+- Models along sections (track.md) not yet compared with the running game
