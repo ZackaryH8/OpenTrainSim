@@ -4,12 +4,16 @@ use glam::{Vec2, Vec3};
 
 use super::{AT, CELLS, Ground, GroundPoint, Vertex, indices, vertices};
 
+/// The south-west and north-east corner of all holes of a tile, in metres from its own.
+pub(super) type HoleBounds = [[f32; 2]; 2];
+
 /// The ground of a tile with holes in it, which is too different from the other tiles' to share
 /// their triangles.
 pub struct GroundCut {
     pub(super) vertices: Vec<Vertex>,
     /// The triangles of every level of detail.
     pub(super) levels: Vec<Vec<u32>>,
+    pub(super) bounds: HoleBounds,
 }
 
 /// A corner of a piece of ground.
@@ -43,11 +47,18 @@ impl GroundCut {
             return None;
         }
         let mut vertices = vertices(points);
-        // ASSUMPTION(Q148): holes are there at every distance.
         let levels = (0..Ground::LEVELS)
             .map(|level| cut(&mut vertices, &indices(1 << level), &holes))
             .collect();
-        Some(Self { vertices, levels })
+        let (low, high) = holes
+            .iter()
+            .map(bounds)
+            .reduce(|(low, high), (from, to)| (low.min(from), high.max(to)))?;
+        Some(Self {
+            vertices,
+            levels,
+            bounds: [low, high].map(|at| (at * super::SPACING).to_array()),
+        })
     }
 }
 
@@ -285,6 +296,25 @@ mod tests {
         for corner in added.iter().map(Corner::of) {
             assert!((corner.height - corner.at.x - 2.0 * corner.at.y).abs() < 0.02);
         }
+    }
+
+    #[test]
+    fn only_holes_near_the_camera_are_cut() {
+        let hole = hole([500.0, 300.0], [40.0, 20.0], 0.0);
+        let bounds = GroundCut::new(&points(), &[hole]).unwrap().bounds;
+        assert_eq!(bounds, [[480.0, 290.0], [520.0, 310.0]]);
+        let near = |east, north| super::super::is_near(&bounds, [east, north]);
+        assert!(near(500.0, 300.0) && near(-1430.0, 2220.0));
+        assert!(!near(-1450.0, 300.0) && !near(500.0, 2240.0));
+    }
+
+    #[test]
+    fn what_is_drawn_without_holes_comes_first() {
+        let plain = vertices(&points());
+        let hole = hole([500.0, 300.0], [88.0, 31.0], 0.4);
+        let cut = GroundCut::new(&points(), &[hole]).unwrap();
+        let bytes = bytemuck::cast_slice::<_, u8>(&plain);
+        assert!(bytemuck::cast_slice::<_, u8>(&cut.vertices).starts_with(bytes));
     }
 
     #[test]

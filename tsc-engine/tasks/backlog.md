@@ -37,7 +37,7 @@
 - Per-object values saved in scenery tiles beyond position, child matrices and lights: render `DetailLevel` / `Global`,
   decal sizes, `Palette0..2Index` (18 IDA field tables have `Saved`, most render ones; string 0x18121BAB4), one
   unidentified table with `Colour`/`Width`/`Height`/`Fade…Percent` (`Saved` at +0x54, entry 0x18164FC70). Check another route for palettes
-- Water (`../tsc-spec/specs/water.md`): only the sky is mirrored, as at the original's level 2. Scenery in the mirror (levels 3 to 5),
+- Water (`../tsc-spec/specs/water.md`): the ground and the sky are mirrored, as at the original's level 2. Scenery in the mirror and larger pictures (levels 3 to 5), lamps on the mirrored ground,
   the setting `DetailWater` and its flat look are missing. Rivers that are lofts (`WaterFlow.fx`) and models with
   `WaterScenery.fx` have not been checked
 - Holes in the ground (`../tsc-spec/specs/terrain.md`): `Source::height` does not know them, so cameras and lines of sight still

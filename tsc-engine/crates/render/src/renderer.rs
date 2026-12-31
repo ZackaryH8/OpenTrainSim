@@ -113,6 +113,8 @@ pub(crate) struct Target<'a> {
     pub shader: &'a str,
     pub vertex: &'a str,
     pub fragment: &'a str,
+    /// For each pixel.
+    pub samples: u32,
     /// For the groups after the frame's.
     pub layouts: &'a [&'a wgpu::BindGroupLayout],
     pub buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
@@ -749,10 +751,16 @@ impl Renderer {
         };
 
         let mut encoder = self.device().create_command_encoder(&Default::default());
-        if water && self.waters.mirrors() {
-            let camera = water::mirrored(camera);
+        if let Some(height) = self.waters.mirror_height().filter(|_| water) {
+            let camera = water::mirrored(camera, height);
+            let view = View::new(&camera, size.0 as f32 / size.1 as f32);
+            let (eye_tile, eye) = tile_of(camera.position);
             let uniform = FrameUniform {
-                view_projection: View::new(&camera, size.0 as f32 / size.1 as f32).matrix,
+                view_projection: view.matrix,
+                // Which lamps reach where is only known for the camera itself.
+                lamp_count: 0,
+                eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
+                eye: pad(eye.to_array()),
                 camera_right: camera.right().extend(0.0).to_array(),
                 camera_up: camera.up().extend(0.0).to_array(),
                 ..uniform
@@ -760,7 +768,12 @@ impl Renderer {
             self.queue()
                 .write_buffer(&self.mirror_uniform, 0, bytemuck::bytes_of(&uniform));
             let frame = &self.mirror_bind_group;
-            self.waters.draw_sky(&mut encoder, frame, background, sky);
+            self.waters
+                .draw_mirrors(&mut encoder, frame, background, sky, |pass| {
+                    if let Some((ground, tiles)) = scene.ground {
+                        ground.draw(self, pass, &view, tiles.iter().copied(), Some(height));
+                    }
+                });
         }
         {
             let first = if water { Part::Solid } else { Part::Whole };
@@ -769,7 +782,7 @@ impl Renderer {
             // on it and come after.
             self.draw_calls(&mut pass, &calls[..solid], time);
             if let Some((ground, tiles)) = scene.ground {
-                ground.draw(self, &mut pass, &seen, tiles.iter().copied());
+                ground.draw(self, &mut pass, &seen, tiles.iter().copied(), None);
             }
             // Before anything see-through, which leaves no depth to keep the sky off it.
             if let Some((meshes, sky)) = sky {

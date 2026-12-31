@@ -1,8 +1,8 @@
-//! The water's pipelines, the picture of the sky in it, and its draws.
+//! The water's pipelines, the pictures of what it mirrors, and its draws.
 
 use glam::DVec3;
 
-use super::{Surface, Water, Waves, in_view};
+use super::{Seen, Surface, Water, Waves, in_view};
 use crate::camera::{Camera, View};
 use crate::renderer::{DEPTH_FORMAT, Uploader, layout, multisample_state, picture};
 use crate::sky::{Sky, SkyMeshes, SkyPipelines};
@@ -25,14 +25,17 @@ pub(crate) struct Waters {
     /// How many there are this frame, and how many of them, the first, mirror the sky.
     count: u32,
     mirrors: u32,
+    /// How high the mirror with the ground in it is, if any mirrors the sky.
+    height: Option<f64>,
     /// Made when there is water to see for the first time, and again for another size.
     pictures: Option<Pictures>,
 }
 
 struct Pictures {
-    /// The sky in the water, half as wide and high as the scene.
-    sky: wgpu::TextureView,
-    depth: wgpu::TextureView,
+    /// The sky in the water, and its depths, which are not used.
+    sky: [wgpu::TextureView; 2],
+    /// The ground and the sky, and the depths.
+    ground: [wgpu::TextureView; 2],
     group: wgpu::BindGroup,
 }
 
@@ -58,6 +61,10 @@ fn surface_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 }
 
 impl Waters {
+    /// Pixels across the picture of the ground and the sky in the water, at the original's level 2,
+    /// however large the screen is. That of the sky alone is half as wide.
+    const MIRROR: u32 = 256;
+
     /// `samples` is the number of samples of each pixel of the scene.
     pub fn new(
         device: &wgpu::Device,
@@ -87,6 +94,7 @@ impl Waters {
                     view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: samples > 1,
                 },
+                image,
             ],
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -125,7 +133,7 @@ impl Waters {
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array![
                             0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3,
-                            4 => Float32
+                            4 => Float32, 5 => Float32
                         ],
                     })],
                 },
@@ -175,6 +183,7 @@ impl Waters {
             surfaces: surface_buffer(device, 16),
             count: 0,
             mirrors: 0,
+            height: None,
             pictures: None,
         }
     }
@@ -202,8 +211,13 @@ impl Waters {
         waters: &[Water],
         time: f64,
     ) -> bool {
-        let (surfaces, mirrors) = in_view(view, waters);
+        let Seen {
+            surfaces,
+            mirrors,
+            height,
+        } = in_view(view, waters);
         (self.count, self.mirrors) = (surfaces.len() as u32, mirrors);
+        self.height = height;
         if surfaces.is_empty() {
             return false;
         }
@@ -218,9 +232,9 @@ impl Waters {
         true
     }
 
-    /// Whether any in view mirrors the sky.
-    pub fn mirrors(&self) -> bool {
-        self.mirrors > 0
+    /// How high the mirror with the ground in it is. `None` if no water in view mirrors the sky.
+    pub fn mirror_height(&self) -> Option<f64> {
+        self.height
     }
 
     /// Makes the pictures for a scene with these depths, if there are none.
@@ -234,8 +248,12 @@ impl Waters {
             return;
         }
         let scene = scene_depth.texture();
-        let size = [scene.width(), scene.height()].map(|side| side.div_ceil(2));
-        let sky = picture(device, size.into(), format, 1);
+        let high = Self::MIRROR * scene.height() / scene.width().max(1);
+        let make = |parts: u32| {
+            let size = [Self::MIRROR, high].map(|side| (side / parts).max(1));
+            [format, DEPTH_FORMAT].map(|format| picture(device, size.into(), format, 1))
+        };
+        let (ground, sky) = (make(1), make(2));
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
         let view = wgpu::BindingResource::TextureView;
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -244,60 +262,36 @@ impl Waters {
             entries: &[
                 entry(0, self.waves.as_entire_binding()),
                 entry(1, view(&self.wave_picture.0)),
-                entry(2, view(&sky)),
+                entry(2, view(&sky[0])),
                 entry(3, view(scene_depth)),
+                entry(4, view(&ground[0])),
             ],
         });
-        self.pictures = Some(Pictures {
-            depth: picture(device, size.into(), DEPTH_FORMAT, 1),
-            sky,
-            group,
-        });
+        self.pictures = Some(Pictures { sky, ground, group });
     }
 
-    /// Draws the sky that the water mirrors. `frame` is that of the [mirrored](super::mirrored)
-    /// camera.
-    pub fn draw_sky(
+    /// Draws what the water mirrors: the sky alone, and with what `draw_ground` draws in front.
+    /// `frame` is that of the [mirrored](super::mirrored) camera.
+    pub fn draw_mirrors(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &wgpu::BindGroup,
         background: wgpu::Color,
         sky: Option<(&SkyMeshes, &Sky)>,
+        draw_ground: impl FnOnce(&mut wgpu::RenderPass),
     ) {
         let Some(pictures) = &self.pictures else {
             return;
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("sky in water"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &pictures.sky,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(background),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            // The sky's pipelines want one, though nothing hides the sky here.
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &pictures.depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0),
-                    store: wgpu::StoreOp::Discard,
-                }),
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_bind_group(0, frame, &[]);
-        if let Some((meshes, sky)) = sky {
-            self.sky.draw(&mut pass, meshes, sky);
-        }
+        let draw_sky = |pass: &mut wgpu::RenderPass| {
+            if let Some((meshes, sky)) = sky {
+                self.sky.draw(pass, meshes, sky);
+            }
+        };
+        draw_sky(&mut begin(encoder, &pictures.sky, frame, background));
+        let mut pass = begin(encoder, &pictures.ground, frame, background);
+        draw_ground(&mut pass);
+        draw_sky(&mut pass);
     }
 
     /// Draws the water into a pass that has the frame bound and cannot change the depths.
@@ -324,6 +318,43 @@ impl Waters {
         pass.set_pipeline(&self.depth);
         pass.draw(0..6, 0..self.count);
     }
+}
+
+/// Starts a picture of what the water mirrors, and its depths.
+fn begin<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    [colour, depth]: &[wgpu::TextureView; 2],
+    frame: &wgpu::BindGroup,
+    background: wgpu::Color,
+) -> wgpu::RenderPass<'a> {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("mirror in water"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: colour,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(background),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0),
+                store: wgpu::StoreOp::Discard,
+            }),
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_bind_group(0, frame, &[]);
+    pass
 }
 
 #[cfg(test)]

@@ -144,12 +144,13 @@ Nothing about it is in the height or mix tiles. The builder places a "TunnelHole
    meets a hole triangle is split along the hole's edges, and the pieces whose middle is inside are left out. So the edge
    is exact and does not follow the 8 m cells. New corners lie on the old triangle and keep its slopes.
 4. Only the ground is cut: scenery, track, roads, lofts, decals and water in the hole stay.
-5. A hole that is selected in the editor is not cut but shown with the texture `TunnelHole`.
+5. **Only the near ground is cut.** The far ground (beyond 15 by 15 patches round the camera, about 1.9 km each way) is
+   another mesh, 1024 m a patch and 2.5 m lower, which is drawn whole.
+6. A hole that is selected in the editor is not cut but shown with the texture `TunnelHole`.
 
 A hole reaches onto neighbouring tiles; the largest one seen is 413 m long.
 
 ## Open questions
-- Q148: whether the ground beyond the 20 by 20 patches is cut.
 - Which diagonal splits a cell into triangles.
 - The baked `tile_XX_YY` pictures of the distant atlas: their file type (`.TgPcDx` through the texture library, as the batch file suggests), the meaning of `XX_YY`, and the `DistantPatches` meshes. No installed route has either.
 - `BeginDraw` sets stage 2 to scale 2.0 once per frame; the level draws replace it with 0.24.
@@ -176,8 +177,9 @@ A hole reaches onto neighbouring tiles; the largest one seen is 413 m long.
 | Levels, sizes | `cLandscapeTextureManager::Init` | `0x180a6cbb0` | 8 levels, 4096 m at the widest |
 | Hole 1: corners | base of `cTunnelComponent` | `0x1809e8b50` | the same as for water; the matrix is `cPosOri::vf24_o40` (`0x1808fa7b0`), without the scale |
 | Hole 1: unset size | `cTunnelComponent` | `0x180994290` | width +0xC8, length +0xCC |
-| Holes 1, 5: hands the corners over | `cTunnelComponent` | `0x180994ff0` | two triangles, or the editor's texture |
+| Holes 1, 6: hands the corners over | `cTunnelComponent` | `0x180994ff0` | two triangles, or the editor's texture |
 | Holes, list | `cTunnelRenderer::addTunnel` | `0x18094eaa0` | number of points is a multiple of 3 |
 | Hole 2: triangles without height | `cTunnelRenderer` | `0x18094fd40` | called for those not yet cut (`0x18094ea00`) |
 | Hole 3: cut | near terrain | `0x180927930` | patches of 256 m; splits a triangle with `0x18092b710` |
+| Hole 5: near and far ground | `cTerrainManager` | `0x1809223a0` | patches at +88 (cut) and +3288 (whole) |
 | Holes, grid of cells | `cTunnelRenderer` | `0x18094f8b0`, `0x1809500e0` | 0.125 per metre; keeps the grass away ("Flora", rule 8) |

@@ -24,6 +24,10 @@ struct Levels {
     centres: array<vec4f, 4>,
     // Where in the detail picture the camera is, as a fraction of its repeat.
     detail_phase: vec2f,
+    // The finest level that is drawn.
+    first: u32,
+    // How high the ground begins in its image in water, relative to the camera.
+    floor: f32,
     // What the widest level fades to.
     distant: vec3f,
 }
@@ -34,6 +38,8 @@ struct Levels {
 
 const CELLS = 128u;
 const SPACING = 8.0;
+// How far to each side of the camera there is ground in its image in water, in metres.
+const MIRRORED = 1408.0;
 // Holes in the ground can end inside a cell.
 const CELL_PARTS = 256.0;
 // Pixels along a side of a picture.
@@ -149,8 +155,7 @@ fn level_colour(level: u32, cell: vec2u, inside: vec2f, choice: u32, across: vec
     return colour;
 }
 
-@fragment
-fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
+fn ground_colour(in: GroundOut) -> vec4f {
     let across = dpdx(in.at);
     let down = dpdy(in.at);
     let cell = min(vec2u(max(in.at, vec2f(0.0))), vec2u(CELLS - 1u));
@@ -163,7 +168,7 @@ fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
     // From the finest level out, until one hides the rest.
     var colour = vec3f(0.0);
     var left = 1.0;
-    for (var level = 0u; level < LEVELS && left > 0.0; level++) {
+    for (var level = levels.first; level < LEVELS && left > 0.0; level++) {
         let alpha = level_alpha(level, in.position.xz);
         if alpha <= 0.0 {
             continue;
@@ -183,4 +188,19 @@ fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
     }
     let lit = diffuse(colour, normalize(in.normal), 1.0, in.position, lamps);
     return vec4f(fogged(lit, in.position), 1.0);
+}
+
+@fragment
+fn fragment_ground(in: GroundOut) -> @location(0) vec4f {
+    return ground_colour(in);
+}
+
+// The ground as water mirrors it: without what lies below the surface.
+@fragment
+fn fragment_mirrored(in: GroundOut) -> @location(0) vec4f {
+    let across = abs(in.position.xz);
+    if in.position.y < levels.floor || max(across.x, across.y) > MIRRORED {
+        discard;
+    }
+    return ground_colour(in);
 }
