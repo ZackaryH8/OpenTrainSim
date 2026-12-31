@@ -44,6 +44,9 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
   game shows them with SilverLining off (`environment.md` rule 10 and "The sky dome"): the substitute legacy
   weather for the archetype and the hour at load gives the cloud layers and the dome colours' darkening. The
   lights, wind, precipitation and fog stay those described above.
+- **Cloud motion (2026-12-31):** that dome has no height to move at, so its layers turn as fast, and the way, that makes the clouds
+  overhead go by like the library's lowest layer (`silverlining.md`, "Cloud motion"). The storm layer can only roll north or south, as in
+  the original's dome. Without a layer the library shows no clouds, and the stand-in's stay still. `RW_…` weathers keep the original's rule.
 - **Fog colour (2026-12-31):** the fog of rain, sleet and snow and the 20 km haze take the horizon's colour, as in the original
   (`silverlining.md`, "Fog"), but of the sky we show, and the same in every direction.
 

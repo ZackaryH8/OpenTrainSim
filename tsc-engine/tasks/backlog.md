@@ -43,7 +43,7 @@
   so it goes further at a low frame rate. Not yet compared with the running game
 - Vehicle lights (lights.md rule 2): `CastShadow` shadows missing. Head and tail lights not yet seen lit in the viewer
   (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
-- Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above 1000 m (inferred height)
+- Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above the layers (done)
 - Game menus: what is left is in `tasks/E43.md`
 - `ActivateEntity`: does not switch particle emitters (not drawn yet) or a vehicle's bogie and coupling sounds
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has

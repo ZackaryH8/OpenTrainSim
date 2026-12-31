@@ -1164,6 +1164,7 @@ impl RouteView {
 
     fn load(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
         self.seen_from = Some(camera.position);
+        self.surroundings.look_from(camera.position.y as f32);
         self.wake_trains(camera.position, wait);
         self.origin.follow([camera.position.x, camera.position.z]);
         if let Some(train) = &mut self.train {

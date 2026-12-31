@@ -91,8 +91,9 @@ towards the target by the frame step per second, one unit per second, and never 
   `SetWeatherType` calls `Update` with 0. Whether `Update` runs while paused is UNKNOWN.
 - Inside test: all shipped layers are infinite (`IsInfinite=eTrue`) and every precipitating one is stratus. For those there
   is no horizontal test: the layer must be enabled and the camera lower than the per-camera value at +0x168, with no lower
-  bound. HYPOTHESIS: that value is 1000 m whatever `BaseAltitude` says (the only writer found is the `CloudLayerTcsUserData`
-  constructor; `SetBaseAltitude` writes +0x118). Test: `SL_Stormy` (base 2000) with the camera between 1000 and 2000 m.
+  bound. CONFIRMED: that value is the layer's `BaseAltitude` (`CloudLayer::vf61` `0x181076230` copies it there from +0x118 for each
+  camera; the 1000 m of the `CloudLayerTcsUserData` constructor is only a default). `CreateCloudLayer` never reads
+  `RelativeToCameraAltitude`: heights are the world's.
 - Other layer types need altitude below that value plus the thickness, and the camera inside the footprint of the layer and
   of one cloud; no shipped precipitating layer is one.
 - Class numbers of the factory (0x18107BA40): 0 cirrocumulus, 2 cirrus, 3 stratus, 4 cumulus mediocris, 5 cumulus
@@ -104,6 +105,20 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
 2. Precipitation target chosen at the transition **start** by the rule above, then a one-unit-per-second ramp. (Earlier engine versions blended it over `TransitionTime`; that was wrong.)
 3. Darkening constant 0.5; speed constant 1.
 4. The blueprint's cloud layers, wind altitude range, crepuscular effect, time-zone and audio override and near-clip adjustment are parsed and kept; the library-facing ones are not used because there is no cloud renderer yet.
+
+## Cloud motion
+CONFIRMED in code (static reading, 2026-12-30), not compared with the running game:
+- `Update` hands the library one wind volume (`0x181067dc0`): the type's `WindMinAltitude`, `WindMaxAltitude`, `WindSpeed` and
+  `WindDirection` as they are, only blended. The library converts the direction from degrees.
+- The wind at an altitude (`0x1810671d0`) is that of the first volume with min ≤ altitude < max, else 0.
+- Once per library update (`0x181070ea0`, call at `0x181070fa8`) every layer is moved in a straight line (`0x181066c90`):
+  distance = (wind at the layer's base altitude + the layer's own velocity) · dt, with dt the milliseconds since the last update · 0.001.
+  The library's unit is the metre, so `WindSpeed` is in **metres a second**, and a layer h metres up goes by overhead at v / h radians a second.
+- Its horizontal components before the change to the world's axes are −sin(direction) and +cos(direction). The legacy dome's
+  clouds go towards +sin. So a SilverLining direction is where the wind comes **from** (SUPPORTED: the sign of the axis is derived from the
+  set-up of the camera, not seen; Q143). Legacy clouds go to (+sin, −cos) in (x, z), these to (−sin, +cos).
+- Infinite cirrus and cirrocumulus layers do not visibly move (`CreateCloudLayer` clears layer +0x51 for them).
+- The core files have winds of 2 to 25; the legacy `RW_*` files 0 to 3.5, mostly 0 or 0.3.
 
 ## Rendering
 - CONFIRMED (location only): the library draws the sky box (`sky-box-size 100000`, resolution 40, Preetham/Hosek gamma keys), the sun and moon (`sun-width-degrees`,
@@ -131,9 +146,10 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
     5 mm/h of dry snow (`SL_Snowing`): 159 m, fog end 53 m.
   - Together (`0x181084800`): the densities of rain, sleet and snow are **added**. There is one object for each of the three (dry and wet snow share one),
     and each layer that is seen sets its density anew (`SilverLining::CloudLayer::vf45` `0x1810764c0`), so of two layers with the same kind the last counts.
-    Order: the layers seen (`0x1810a5e80`) sorted by `CloudLayerCompare` (`0x1810d5430`), farthest from the camera in height first. The height compared is the
-    per-camera value +0x168, which nothing found changes from its constructor's; so below the clouds infinite layers are equal and keep the order they were
-    made in, which is the file's: all types' layers are made at load. While two types change over, the one later in the file counts (SUPPORTED: equal heights).
+    Order: the layers seen (`0x1810a5e80`) sorted by `CloudLayerCompare` (`0x1810d5430`), farthest from the camera in height first: the smaller of the distances
+    to the layer's `BaseAltitude` (the per-camera value +0x168) and to its top. So the nearest layer counts, from below the lowest. Those equally far keep the
+    order they were made in, which is the file's: all types' layers are made at load. An infinite stratus layer makes this fog wherever the camera is
+    (`0x181077540`).
   - Fade (`SilverLining::CloudLayer::vf44` `0x181079c60`): linear over the change; a layer that has faded out is no longer seen.
   - Colour: the library's haze colour (`0x1810a6410`), set in `0x181070af0` from `0x1810963b0`: the sky's colour at the horizon, averaged across the field of view.
     The case without fog (`0x18106d5e0`) uses the same function.
