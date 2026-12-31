@@ -65,3 +65,11 @@
 - Turntables and traversers (`cTurntablePattern`, `cTraverserPattern`) have a model of their own in `REntity` (bin-route.md) that
   is not drawn; they also turn
 - Models along sections (track.md) not yet compared with the running game
+- Sound (from E40; `../tsc-spec/specs/sound.md`, `sound-train.md`): not done are derailment, loose wagons (they roll silently), the
+  brake, slip, impact and cargo controllers (Q59), feeding `ControlType` (its values are in Q58) and the game's voice allocation and HRTF. Not researched:
+  `cAudioTrackState::update` junction flags, the consist sources' proxies and `D`, volume banks. `device.rs` (Windows, macOS) has never been run
+- AI trains (from E47; `../tsc-spec/specs/ai-traffic.md`): beyond 1.5 km an AP Class 365's scripts are not loaded, so its head and tail
+  lamps all show at once at night. The original has no such limit; loading scripts out to the full view distance could cost frame
+  rate on busy routes. Portal starts and picking up the player's train (Q123) only ran by hack, as no installed scenario has them;
+  after such a join the player has no controls and cannot save
+- Passengers (from E51; `../tsc-spec/specs/passengers.md`): the `show_passengers` command, and people in saved games (platforms fill again)
