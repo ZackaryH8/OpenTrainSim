@@ -244,7 +244,12 @@ impl Surroundings {
         let depth = fog.end - fog.start;
         // Only fog that ends within a kilometre reaches into the sky.
         let near = ((1000.0 - fog.end) / 1000.0).clamp(0.0, 1.0);
-        let in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
+        let mut in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
+        if self.conditions.silver_lining && !self.conditions.fog_takes_ambient {
+            // The library's fog leaves the sky alone and has the colour of the sky at the horizon.
+            in_sky = 0.0;
+            fog.colour = dome.lower_sky;
+        }
         // The distant haze takes its colour from the sky; only thick fog shows the weather's.
         if !self.conditions.silver_lining {
             let sky = sky_fog(&self.sky, self.time).colour;

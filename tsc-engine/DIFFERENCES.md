@@ -37,13 +37,15 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
 - **Original:** with a SilverLining weather the sun, moon and ambient colours and the sun's and
   moon's directions come from the library's atmosphere model, which also draws the sky and clouds.
 - **Engine:** the sky blueprint's colours and directions, with cloud darkening `c` = 0.5. The fog
-  has the original's distances (Q71), but without an override its colour is the sky blueprint's. Superseded in part (2026-12-23): the library's integration is now specified in
+  has the original's distances (Q71). Superseded in part (2026-12-23): the library's integration is now specified in
   `silverlining.md`; precipitation follows the original's target and ramp. Only the colour model and
   clouds are still a stand-in, until their equations are read.
 - **Sky (2026-12-27):** in place of the library's sky we draw the game's own dome, clouds, sun and moon as the
   game shows them with SilverLining off (`environment.md` rule 10 and "The sky dome"): the substitute legacy
   weather for the archetype and the hour at load gives the cloud layers and the dome colours' darkening. The
   lights, wind, precipitation and fog stay those described above.
+- **Fog colour (2026-12-31):** the fog of rain, sleet and snow and the 20 km haze take the horizon's colour, as in the original
+  (`silverlining.md`, "Fog"), but of the sky we show, and the same in every direction.
 
 ## D03 Own front end and HUD
 

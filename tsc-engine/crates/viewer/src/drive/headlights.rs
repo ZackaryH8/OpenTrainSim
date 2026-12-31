@@ -50,24 +50,25 @@ pub fn node(name: &str) -> Option<(usize, u8)> {
 /// Which lamp nodes of a vehicle's own model show.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LampNodes {
-    channels: Channels,
+    pub channels: Channels,
     /// What scripts have set since the channels last had their way, by node.
     scripted: HashMap<String, bool>,
 }
 
 impl LampNodes {
     /// Takes the lamp nodes a script has just set out of `nodes`, and returns how the lamps are if
-    /// that is not as in `last`. `held` lamps are set by their channels every frame, others only
-    /// when a channel changes, so that a script's setting lasts until then.
+    /// that is not as in `last`. With `anew` they are set by their channels, whatever scripts did
+    /// before: every frame for a train the dispatcher holds, for others when any light of the
+    /// train is asked for, so that a script's setting lasts until then.
     pub fn follow(
         last: Option<&Self>,
         channels: Channels,
-        held: bool,
+        anew: bool,
         nodes: &mut HashMap<String, bool>,
     ) -> Option<Self> {
         let written = nodes.extract_if(|name, _| node(name).is_some());
         let mut now = match last {
-            Some(last) if !held && last.channels == channels => last.clone(),
+            Some(last) if !anew && last.channels == channels => last.clone(),
             _ => Self {
                 channels,
                 scripted: HashMap::new(),

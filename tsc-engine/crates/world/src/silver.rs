@@ -38,7 +38,7 @@ impl CloudType {
 }
 
 /// `cSLCloudLayer`: one layer of a weather type. Only what the game hands the library.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CloudLayer {
     /// A layer that covers the whole sky; the others are boxes at `longitude`, `latitude`.
     pub infinite: bool,
@@ -58,6 +58,8 @@ pub struct CloudLayer {
     pub initial_growth_iterations: i32,
     /// `None` for `eNone`; otherwise `PRECIPITATION_*` as the weather controller numbers them.
     pub precipitation: Option<i32>,
+    /// The snow is `eWetSnow`, which weighs more and falls faster.
+    pub wet_snow: bool,
     /// Per hour as the files have it; 30 is the heaviest the game tells apart.
     pub precipitation_rate: f32,
 }
@@ -86,6 +88,7 @@ impl CloudLayer {
                 Some("eSleet") => Some(PRECIPITATION_SLEET),
                 _ => None,
             },
+            wet_snow: layer.find_text("PrecipitationType") == Some("eWetSnow"),
             precipitation_rate: number("PrecipitationRate"),
         }
     }
@@ -133,6 +136,7 @@ mod tests {
             enable_growth: false,
             initial_growth_iterations: 0,
             precipitation,
+            wet_snow: false,
             precipitation_rate: rate,
         }
     }

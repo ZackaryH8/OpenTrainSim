@@ -130,7 +130,11 @@ impl<'a> View<'a> {
 
     /// Newer fields are absent from older files, where they count as false.
     pub fn flag(self, field: &str) -> bool {
-        lookup::boolean(self.element, field).unwrap_or(false)
+        self.find_flag(field).unwrap_or(false)
+    }
+
+    pub fn find_flag(self, field: &str) -> Option<bool> {
+        lookup::boolean(self.element, field)
     }
 
     pub fn find_text(self, field: &str) -> Option<&'a str> {

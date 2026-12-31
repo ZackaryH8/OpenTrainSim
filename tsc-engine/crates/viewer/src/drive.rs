@@ -937,13 +937,22 @@ impl Drive {
     /// Shows and hides the lamp nodes of every vehicle's model, also of trains whose scripts are
     /// not loaded, and notes what that changed.
     fn show_lamp_nodes(&mut self) {
-        let mut step = |train, fleet: &mut [Unit], lamps: Option<&[_]>, held| {
-            for (index, unit) in fleet.iter_mut().enumerate() {
+        let mut step = |train, fleet: &mut [Unit], lamps: Option<&[headlights::Channels]>, held| {
+            let of = |index| {
                 let channels = lamps.and_then(|cars| cars.get(index)).copied();
+                channels.unwrap_or_default()
+            };
+            // A new request sets the lamps of the whole train, also where they stay the same.
+            let asked = fleet.iter().enumerate().any(|(index, unit)| {
+                let last = unit.lamps.as_ref();
+                last.is_none_or(|last| last.channels != of(index))
+            });
+            for (index, unit) in fleet.iter_mut().enumerate() {
+                let channels = of(index);
                 let nodes = &mut unit.object.borrow_mut().nodes;
                 let last = unit.lamps.as_ref();
-                let channels = channels.unwrap_or_default();
-                let Some(lamps) = headlights::LampNodes::follow(last, channels, held, nodes) else {
+                let anew = held || asked;
+                let Some(lamps) = headlights::LampNodes::follow(last, channels, anew, nodes) else {
                     continue;
                 };
                 unit.lamps = Some(lamps.clone());
