@@ -21,7 +21,7 @@ pub use directed::{Stop, Subject};
 use external::{End, External};
 use free::Free;
 use head_out::HeadOut;
-use outside::{Coupling, Trackside, Yard};
+use outside::{Coupling, Trackside, Yard, turned};
 use seat::Seat;
 
 /// The game's base horizontal field of view, 75 degrees in radians (spec: camera-input, lens
@@ -50,10 +50,10 @@ const DOWN: f32 = -(FRAC_PI_2 - 0.001);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Cab,
-    /// Outside, on the front of the train.
+    /// Outside, on the front of the train as the player's vehicle faces.
     Front,
     HeadOut,
-    /// Outside, on the rear of the train.
+    /// Outside, on the rear of the train as the player's vehicle faces.
     Rear,
     Trackside,
     Passenger,
@@ -162,7 +162,12 @@ pub enum Arrow {
 #[derive(Debug, Clone, Copy)]
 enum Input {
     Select(View),
-    Press { arrow: Arrow, ctrl: bool },
+    Press {
+        arrow: Arrow,
+        ctrl: bool,
+    },
+    /// Has the outside camera go round something.
+    Follow(Subject),
     Release(Arrow),
 }
 
@@ -434,6 +439,10 @@ impl Rig {
                 Input::Select(view) => self.switch(view, scene),
                 Input::Press { arrow, ctrl } => self.pressed(arrow, ctrl, scene),
                 Input::Release(arrow) => self.released(arrow),
+                Input::Follow(subject) => {
+                    let vehicles = scene.map_or(0, |scene| scene.vehicles.len());
+                    self.external.follow(subject, vehicles);
+                }
             }
         }
         if self.view == View::Placed {
@@ -513,8 +522,23 @@ impl Rig {
                     self.head_out.start(&camera);
                 }
             }
-            View::Front => self.external.aim(End::Front, scene.vehicles.len()),
-            View::Rear => self.external.aim(End::Rear, scene.vehicles.len()),
+            View::Front | View::Rear => {
+                // The front is the one of the player's vehicle, not of the train's list.
+                let end = if (view == View::Rear) != turned(scene, scene.driver) {
+                    End::Rear
+                } else {
+                    End::Front
+                };
+                // Only from one vehicle to another it goes smoothly.
+                let from_elsewhere = !matches!(self.view, View::Front | View::Rear);
+                if from_elsewhere {
+                    self.external.start(scene.driver);
+                }
+                self.external.aim(end, scene.vehicles.len());
+                if from_elsewhere {
+                    self.external.start(scene.driver);
+                }
+            }
             View::Trackside => self.trackside.start(),
             View::Coupling => self.coupling = Coupling::default(),
             View::Yard => self.yard = Yard::default(),
@@ -553,9 +577,6 @@ impl Rig {
                     .change_viewpoint(step, scene, |v| v.passenger.as_ref());
             }
             View::HeadOut => self.head_out.pressed(arrow),
-            View::Front | View::Rear if step != 0 && ctrl => {
-                self.external.step_target(step, scene.vehicles.len());
-            }
             View::Coupling => self.coupling.pressed(arrow, ctrl, scene),
             _ => {}
         }
@@ -701,6 +722,57 @@ pub(crate) mod test {
         rig.select(View::Rear);
         rig.update(0.0, Held::default(), Some(&scene(&train)));
         assert_eq!(rig.view(), View::Rear);
+    }
+
+    #[test]
+    fn keys_2_and_3_go_by_the_way_the_players_vehicle_faces() {
+        let turned = Mat3::from_rotation_y(std::f32::consts::PI);
+        for (driver, is_turned, backwards) in [0, 1, 2].into_iter().flat_map(|driver| {
+            [false, true].into_iter().flat_map(move |is_turned| {
+                [false, true].map(|backwards| (driver, is_turned, backwards))
+            })
+        }) {
+            let mut train = [0.0, -30.0, -60.0].map(|z| vehicle(z, Mat3::IDENTITY));
+            // One other vehicle turned as well, which must not matter.
+            train[(driver + 1) % 3].place.axes = turned;
+            if is_turned {
+                train[driver].place.axes = turned;
+            }
+            let mut scene = scene(&train);
+            scene.driver = driver;
+            scene.speed = if backwards { -10.0 } else { 10.0 };
+            let mut rig = start();
+            // The place along the train of what the camera goes round, 15 m away.
+            let seen = |rig: &mut Rig| {
+                rig.update(0.0, Held::default(), Some(&scene));
+                let camera = rig.update(1.0, Held::default(), Some(&scene));
+                (camera.position + camera.forward().as_dvec3() * 15.0).z
+            };
+            let (front, rear) = if is_turned {
+                (-60.0, 0.0)
+            } else {
+                (0.0, -60.0)
+            };
+            let case = (driver, is_turned, backwards);
+            for (view, z) in [(View::Front, front), (View::Rear, rear)].repeat(2) {
+                rig.select(view);
+                let got = seen(&mut rig);
+                assert!((got - z).abs() < 0.01, "{case:?} {view:?}: {got}");
+            }
+            // Ctrl+Right goes from the rear towards the front, Ctrl+Left back.
+            for left in [false, true] {
+                let held = Held {
+                    ctrl: true,
+                    left,
+                    right: !left,
+                    ..Held::default()
+                };
+                rig.update(0.5, held, Some(&scene));
+                let z = if left { rear } else { -30.0 };
+                let got = seen(&mut rig);
+                assert!((got - z).abs() < 0.01, "{case:?} {left}: {got}");
+            }
+        }
     }
 
     #[test]

@@ -126,15 +126,16 @@ In both views the eye rides a small rigid body in the vehicle's physics (`cPhysi
 
 ## External (`cExternalCameraUpdate`)
 Shipped blueprint `Cameras/ExternalCamera001`: `MinTargetDistance 3`, `MaxTargetDistance 100`, `FollowTargetMovement` true.
-Start and reset: `D = 15 m`, `θ = 0.5 rad`, `φ = 0.3 rad`, zoom speed `v = 7 m/s`.
+Start and reset: `D = 15 m`, `θ = 0.5 rad`, `φ = 0.3 rad`, zoom speed `v = 7.5 m/s`.
 
 1. Lens: `s = 0.9·(1 − z̃)² + 0.1`, `r = 0.5`/s.
 2. Mouse look: `θ += Δx·c·s`, `φ += Δy·c·s`, `φ` in [−1.31, 1.31].
 3. Keys, per frame, `k = 4` with fast, else 1:
    * Up: if `D > 3`, `D −= k·v·dt`. Down: if `D < 100`, `D += k·v·dt`. Either way while `v < 25`, `v += 7.5·dt`. Releasing
-     Up or Down sets `v = 7`.
+     Up or Down sets `v = 7.5` (0x180981430; reset 0x18097EA10).
    * Left: `θ += 0.5·k·dt`. Right: `θ −= 0.5·k·dt`.
-   * With Ctrl: Left / Right look at the neighbouring vehicle instead; Up / Down tilt, `φ ±= 0.5·k·dt` (not clamped).
+   * With Ctrl: Left / Right look at the neighbouring vehicle instead, Left **away from** the key 2 end (0x18097FE10), Right towards it (0x180980120; item 7), again and again
+     while held, each once the last blend is over (`ApplyMoveInput` 0x18097EB90); Up / Down tilt, `φ ±= 0.5·k·dt` (not clamped).
 4. `θ`, `φ` are smoothed with `h = 50 ms`.
 5. Look-at point `T` = target vehicle origin + `(0, CollisionCentreY, 0)`. Heading `h` = its forward, flattened. The view
    frame is the heading rotated about Y by `θ`, then about X by `φ` (positive looks down). Camera `C = T − D·forward`.
@@ -142,10 +143,17 @@ Start and reset: `D = 15 m`, `θ = 0.5 rad`, `φ = 0.3 rad`, zoom speed `v = 7 m
    also across the box and 0 to 6 m above the origin, the camera rises to origin + 6 m. Otherwise it stays at least 1 m
    above the terrain (and above scenery, query not read). After a lift, `D = min(max(|C − T|, D), D_max)`, `φ` becomes
    `atan2(C_y − T_y, D)` when that differs by more than 0.001, and the camera is placed again.
-7. Target: key 2 takes the front vehicle, key 3 the rear one. A switch blends `T` and heading over 0.5 s, both taken
+7. Target: the consist is a list of vehicles. Key 2 takes its first and key 3 its last, but the other way round when
+   the consist has a driver and the driven vehicle is flipped (`cExternalCameraUpdate` 0x180980430 reads the flipped
+   byte, `cRailVehicle` +0x15C, of the vehicle at `cConsist` +0x190; its callers are the key handler 0x18097E140, the
+   two places that set the camera up and the Ctrl+Left / Right stepping, which is reversed the same way). So key 2 shows
+   the end the driven vehicle's front points to, whatever the direction of travel or the reverser. A switch blends `T` and heading over 0.5 s, both taken
    from the two vehicles where they are now; if the new view would face away from the old one (the new vehicle faces the
    other way), `θ` gains π at the end of the blend. A separate `θ`, `φ` is remembered for each end: leaving the front or
    rear vehicle saves them, and coming to one sets them at once, before the blend, which still adds π to them.
+   That holds for every change of target, also with Ctrl (`cExternalCameraUpdate::vf11` 0x18097E460). Before the first one the target is the driven vehicle (`vf8`
+   0x18097E1E0), so if that is at an end, key 3 or 2 saves the start angles for it. Coming from another camera, keys 2 and 3 go to the vehicle at once (third argument of
+   `vf27`, from 0x18091A4D0 and 0x18091A850); only within this camera is there a blend. While one runs, they do nothing.
 
 ## Head out (`cHeadOutCameraUpdate`)
 Vehicle blueprint `HeadOutCameraBlueprint` → `cHeadOutCameraBlueprint`: `PrimarySide` (`Left` / `Right`),
