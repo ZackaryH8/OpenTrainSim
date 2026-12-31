@@ -3,16 +3,18 @@
 use glam::{DVec3, Vec3};
 use render::Camera;
 
+use super::outside::turned;
 use super::{BASE_FOV, Held, Lens, PITCH_LIMIT, Scene, Subject, Vehicle, smooth};
 
 /// `MinTargetDistance` and `MaxTargetDistance` of `ExternalCamera001`, metres.
 const MIN_DISTANCE: f32 = 3.0;
 const MAX_DISTANCE: f32 = 100.0;
 /// Metres per second the distance keys start at.
-const ZOOM_SPEED: f32 = 7.0;
+const ZOOM_SPEED: f32 = 7.5;
 /// Seconds to blend to another vehicle.
 const SWITCH: f32 = 0.5;
 
+/// An end of the train's list of vehicles; which key shows which is up to the player's vehicle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Front = 0,
@@ -50,7 +52,6 @@ pub struct External {
     distance: f32,
     zoom_speed: f32,
     pub lens: Lens,
-    end: End,
     /// The yaw and pitch last used on each end.
     kept: [Option<(f32, f32)>; 2],
     /// The vehicle looked at; `None` until the camera has been aimed.
@@ -70,7 +71,6 @@ impl Default for External {
             distance: 15.0,
             zoom_speed: ZOOM_SPEED,
             lens: Lens::default(),
-            end: End::Front,
             kept: [None; 2],
             target: None,
             place: None,
@@ -94,41 +94,38 @@ impl External {
         self.zoom_speed = ZOOM_SPEED;
     }
 
-    /// Looks at the vehicle at one end of a train of this many.
+    /// The camera comes into use. The first time it is on the player's vehicle.
+    pub fn start(&mut self, driver: usize) {
+        self.target.get_or_insert(driver);
+        (self.shown_yaw, self.shown_pitch) = (self.yaw, self.pitch);
+        self.switch = None;
+    }
+
+    /// Looks at the vehicle at one end of a train of this many, not while it goes to another.
     pub fn aim(&mut self, end: End, vehicles: usize) {
-        let mut remembered = false;
-        if end != self.end {
-            self.kept[self.end as usize] = Some((self.yaw, self.pitch));
-            if let Some((yaw, pitch)) = self.kept[end as usize] {
-                (self.yaw, self.pitch) = (yaw, pitch);
-                (self.shown_yaw, self.shown_pitch) = (yaw, pitch);
-                remembered = true;
-            }
-            self.end = end;
-        }
-        self.retarget(match end {
-            End::Front => 0,
-            End::Rear => vehicles.saturating_sub(1),
-        });
-        if remembered && let Some(switch) = &mut self.switch {
-            switch.turn = Turn::Remembered;
+        if self.switch.is_none() {
+            let next = match end {
+                End::Front => 0,
+                End::Rear => vehicles.saturating_sub(1),
+            };
+            self.retarget(next, vehicles);
         }
     }
 
     /// Looks at the next vehicle towards the front (-1) or the rear (1).
-    pub fn step_target(&mut self, by: isize, vehicles: usize) {
-        let Some(target) = self.target else { return };
-        self.retarget(
-            target
-                .saturating_add_signed(by)
-                .min(vehicles.saturating_sub(1)),
-        );
+    fn step_target(&mut self, by: isize, vehicles: usize) {
+        if self.switch.is_none()
+            && let Some(target) = self.target
+        {
+            let last = vehicles.saturating_sub(1);
+            self.retarget(target.saturating_add_signed(by).min(last), vehicles);
+        }
     }
 
     /// Goes round something a scenario points out.
-    pub fn follow(&mut self, subject: Subject) {
+    pub fn follow(&mut self, subject: Subject, vehicles: usize) {
         match subject {
-            Subject::Vehicle(index) => self.retarget(index),
+            Subject::Vehicle(index) => self.retarget(index, vehicles),
             Subject::Point(point) => {
                 self.blend();
                 self.place = Some(point);
@@ -136,13 +133,31 @@ impl External {
         }
     }
 
-    fn retarget(&mut self, next: usize) {
+    /// Goes to another vehicle. One at an end of the train keeps its angles for when the camera
+    /// comes back to it.
+    fn retarget(&mut self, next: usize, vehicles: usize) {
         if self.target == Some(next) && self.place.is_none() {
             return;
         }
+        let end = |vehicle: usize| match vehicle {
+            0 => Some(End::Front),
+            _ if vehicle + 1 == vehicles => Some(End::Rear),
+            _ => None,
+        };
         self.blend();
-        self.target = Some(next);
+        let old = self.target.replace(next).filter(|&old| old != next);
         self.place = None;
+        let Some(old) = old else { return };
+        if let Some(end) = end(old) {
+            self.kept[end as usize] = Some((self.yaw, self.pitch));
+        }
+        if let Some((yaw, pitch)) = end(next).and_then(|end| self.kept[end as usize]) {
+            (self.yaw, self.pitch) = (yaw, pitch);
+            (self.shown_yaw, self.shown_pitch) = (yaw, pitch);
+            if let Some(switch) = &mut self.switch {
+                switch.turn = Turn::Remembered;
+            }
+        }
     }
 
     /// Goes smoothly from what it looks at now to what it is about to be given.
@@ -157,6 +172,12 @@ impl External {
 
     pub fn update(&mut self, seconds: f32, held: Held, scene: &Scene) -> Option<Camera> {
         let target = *self.target.get_or_insert(scene.driver);
+        if held.ctrl && held.left != held.right {
+            // Left goes towards the rear as the player's vehicle faces, on and on while held.
+            let back = held.left != turned(scene, scene.driver);
+            self.step_target(if back { 1 } else { -1 }, scene.vehicles.len());
+        }
+        let target = self.target.unwrap_or(target);
         let at = |index: usize| {
             let vehicle = scene.vehicles.get(index);
             vehicle.or_else(|| scene.vehicles.last()).map(sight)
@@ -310,8 +331,8 @@ mod tests {
             ..Held::default()
         };
         run(&mut camera, 0.1, out, &train);
-        assert!((camera.distance - 15.7).abs() < 1e-4);
-        assert!((camera.zoom_speed - 7.75).abs() < 1e-4);
+        assert!((camera.distance - 15.75).abs() < 1e-4);
+        assert!((camera.zoom_speed - 8.25).abs() < 1e-4);
         for _ in 0..200 {
             run(&mut camera, 0.1, out, &train);
         }
@@ -343,18 +364,67 @@ mod tests {
         assert_eq!(lifted(DVec3::new(5.0, 3.0, -25.0), &scene(&cars)), None);
     }
 
+    /// On this vehicle of a train of three, at once.
+    fn aim(camera: &mut External, end: End) {
+        camera.aim(end, 3);
+        camera.switch = None;
+    }
+
     #[test]
     fn each_end_keeps_its_own_angles() {
         let mut camera = External::default();
-        camera.aim(End::Front, 3);
+        camera.start(0);
+        aim(&mut camera, End::Front);
         camera.look(1.0, 0.0);
-        camera.aim(End::Rear, 3);
+        aim(&mut camera, End::Rear);
         assert_eq!((camera.target, camera.yaw), (Some(2), 1.5));
         camera.look(1.0, 0.0);
-        camera.aim(End::Front, 3);
+        aim(&mut camera, End::Front);
         assert_eq!((camera.target, camera.yaw), (Some(0), 1.5));
-        camera.aim(End::Rear, 3);
-        assert_eq!(camera.yaw, 2.5);
+        // Leaving and coming to an end a vehicle at a time is the same.
+        camera.step_target(1, 3);
+        camera.switch = None;
+        camera.look(3.0, 0.0);
+        camera.step_target(1, 3);
+        assert_eq!((camera.target, camera.yaw), (Some(2), 2.5));
+    }
+
+    #[test]
+    fn the_first_look_is_from_the_players_vehicle() {
+        // In front: the start angles are the front's when the rear is looked at first.
+        let mut camera = External::default();
+        camera.start(0);
+        aim(&mut camera, End::Rear);
+        camera.look(1.0, 0.0);
+        aim(&mut camera, End::Front);
+        assert_eq!((camera.target, camera.yaw), (Some(0), 0.5));
+        // In the middle: the front has none of its own.
+        let mut camera = External::default();
+        camera.start(1);
+        aim(&mut camera, End::Rear);
+        camera.look(1.0, 0.0);
+        aim(&mut camera, End::Front);
+        assert_eq!((camera.target, camera.yaw), (Some(0), 1.5));
+    }
+
+    #[test]
+    fn another_vehicle_has_to_wait_for_the_last() {
+        let train = [0.0, -21.0, -42.0].map(|z| vehicle(z, Mat3::IDENTITY));
+        let mut camera = External::default();
+        let on = Held {
+            ctrl: true,
+            left: true,
+            ..Held::default()
+        };
+        run(&mut camera, 0.25, on, &train);
+        assert_eq!(camera.target, Some(1));
+        camera.aim(End::Front, 3);
+        assert_eq!(camera.target, Some(1));
+        run(&mut camera, 0.25, on, &train);
+        assert_eq!(camera.target, Some(1));
+        // Still held.
+        run(&mut camera, 0.25, on, &train);
+        assert_eq!(camera.target, Some(2));
     }
 
     #[test]
@@ -382,7 +452,7 @@ mod tests {
             ]
         };
         let mut camera = External::default();
-        camera.aim(End::Front, 2);
+        camera.start(0);
         let before = run(&mut camera, 0.0, Held::default(), &at(0.0));
         camera.aim(End::Rear, 2);
         // Halfway through, with the train 100 m further on.

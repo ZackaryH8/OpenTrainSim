@@ -31,6 +31,7 @@ pub(super) fn read_views(library: &Library, path: &Path) -> Views {
             })
             .map(|camera| camera.shifted(blueprint.collision_centre_x)),
         interior,
+        body: blueprint.body_view,
         head_out: file(&blueprint.head_out_camera)
             .and_then(|bytes| HeadOutCamera::read(&bytes).ok()),
     }
@@ -120,15 +121,14 @@ pub(super) fn read_track(
         .map(|ribbon| (ribbon.id, ribbon.properties))
         .collect();
     let rules = read_rules(&properties, library);
-    let metric = route_metric(route);
     let links = signals.signals.iter_mut().flat_map(|s| &mut s.links);
     for link in links {
-        let limit = link
-            .place
-            .and_then(|place| limit_at(&properties, &rules, &place, false));
-        link.track_raw = limit;
-        link.track_speed =
-            limit.map(|limit| limit as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 });
+        let limit = link.place.and_then(|place| {
+            let limit = limit_at(&properties, &rules, &place, false)?;
+            Some((limit, unit_at(&properties, &rules, &place)))
+        });
+        link.track_raw = limit.map(|(limit, _)| limit);
+        link.track_speed = limit.map(|(limit, unit)| limit as f32 * unit);
     }
     Ok((
         graph,

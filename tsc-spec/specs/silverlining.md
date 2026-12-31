@@ -75,7 +75,7 @@ Enum tables (CONFIRMED, game data):
 | `cSilverLiningWeather::Update` | `0x180a2ae00` | CONFIRMED. Runs the transitions; while a blend is active moves its elapsed by the frame step and sets wind = start + (target − start) × elapsed/length (all four values linearly; target from the type's file entry, or +0x88.. when none), pushes it to the library as a wind volume; resets the library's clock when 120 s from the game's; calls the library's per-frame update; then the precipitation ramp below. |
 | `GetPrecipitationDensity`, `GetPrecipitationType`, `GetPrecipitationSpeed`, `GetColourDarkening` | `0x180a2b940`, `…960`, `…950`, `…970` | CONFIRMED: +0x44, +0x3C, constant 1, constant 0.5. |
 | `GetSunColour`, `GetMoonColour`, `GetAmbientColour` | `0x180a2c700`, `0x180a2c830`, `0x180a2c5a0` | CONFIRMED: library colour (r, g, b), alpha 1; (1,1,1,1) when there is no library object. |
-| `SilverLining::Atmosphere::GetSunColor` | `0x18106e9e0` | CONFIRMED: reads the sky's cached sun colour (doubles at sky +0x608, scaled by sky +0xD20, through the library's colour-space object, then clamped), then, if the conditions' visibility value is above the atmosphere's threshold (+0x20), attenuates it through `0x18106f570` (cloud effect; unread). The ambient colour is the sky's cached value at +0x5E8, same clamp. |
+| `SilverLining::Atmosphere::GetSunColor` | `0x18106e9e0` | CONFIRMED: reads the sky's cached sun colour (doubles at sky +0x608, scaled by sky +0xD20, through the library's colour-space object, then clamped), then, if the conditions' visibility value is above the atmosphere's threshold (+0x20), blends it through `0x18106f570` towards the light in space (by the camera's height above the atmosphere; no effect of clouds). Clouds act earlier: see "Overcast". The ambient colour is the sky's cached value at +0x5E8, same clamp. |
 | `SilverLining::Sky::UpdateEphemeris` | `0x1810900d0` | CONFIRMED: when time or place changed, recomputes Julian centuries, sun and moon positions (`ComputeSunPosition` `0x18108f7f0`, `ComputeMoonPosition` `0x18108ea20`: low-precision series, moon distance 384400 km), and the sky's cube faces. |
 
 Precipitation selection (`SetWeatherType`, CONFIRMED): over the new type's layers in order, each layer with a precipitation type other than none has
@@ -91,8 +91,9 @@ towards the target by the frame step per second, one unit per second, and never 
   `SetWeatherType` calls `Update` with 0. Whether `Update` runs while paused is UNKNOWN.
 - Inside test: all shipped layers are infinite (`IsInfinite=eTrue`) and every precipitating one is stratus. For those there
   is no horizontal test: the layer must be enabled and the camera lower than the per-camera value at +0x168, with no lower
-  bound. HYPOTHESIS: that value is 1000 m whatever `BaseAltitude` says (the only writer found is the `CloudLayerTcsUserData`
-  constructor; `SetBaseAltitude` writes +0x118). Test: `SL_Stormy` (base 2000) with the camera between 1000 and 2000 m.
+  bound. CONFIRMED: that value is the layer's `BaseAltitude` (`CloudLayer::vf61` `0x181076230` copies it there from +0x118 for each
+  camera; the 1000 m of the `CloudLayerTcsUserData` constructor is only a default). `CreateCloudLayer` never reads
+  `RelativeToCameraAltitude`: heights are the world's.
 - Other layer types need altitude below that value plus the thickness, and the camera inside the footprint of the layer and
   of one cloud; no shipped precipitating layer is one.
 - Class numbers of the factory (0x18107BA40): 0 cirrocumulus, 2 cirrus, 3 stratus, 4 cumulus mediocris, 5 cumulus
@@ -114,7 +115,9 @@ CONFIRMED in code (static reading, 2026-12-30), not compared with the running ga
   distance = (wind at the layer's base altitude + the layer's own velocity) · dt, with dt the milliseconds since the last update · 0.001.
   The library's unit is the metre, so `WindSpeed` is in **metres a second**, and a layer h metres up goes by overhead at v / h radians a second.
 - Its horizontal components before the change to the world's axes are −sin(direction) and +cos(direction). The legacy dome's
-  clouds go towards +sin. HYPOTHESIS: a SilverLining direction is where the wind comes **from**. The engine does not use this yet (Q143).
+  clouds go towards +sin. So a SilverLining direction is where the wind comes **from** (SUPPORTED: the sign of the axis is derived from the
+  set-up of the camera, not seen; Q143). Legacy clouds go to (+sin, −cos) in (x, z), these to (−sin, +cos).
+- Infinite cirrus and cirrocumulus layers do not visibly move (`CreateCloudLayer` clears layer +0x51 for them).
 - The core files have winds of 2 to 25; the legacy `RW_*` files 0 to 3.5, mostly 0 or 0.3.
 
 ## Rendering
@@ -134,7 +137,34 @@ CONFIRMED in code (static reading, 2026-12-30), not compared with the running ga
   2. else, when the library reports fog of its own (`0x18106d320`, values from `0x18106d340`): end = 1 / its density, limited to 1–20000 m, and its colour.
   3. else 20000 m and a colour from the library (`0x18106d5e0`, taken to be the horizon's).
   With 20000 m the fog is 5% at 1 km and 10% at 2 km, so ordinary weather shows no visible haze; that agrees with the user's view of the game. `SL_Foggy` (override, 500 m) is foggy.
-  When the library reports fog is not known (`apply-fog-from-cloud-precipitation = yes` in `SilverLining.config` suggests rain and snow).
+  The library reports fog of its own when a layer lets something fall over the camera (CONFIRMED in code; `apply-fog-from-cloud-precipitation` and
+  `enable-precipitation-visibility-effects` are both `yes`). The layer hands on its rate × its fade (`0x1810764c0`; an infinite layer has no edge fade), at most
+  `…-max-intensity` = 30 mm/h. Density = 3.91 / visibility in metres / 1.3, set as the renderer's fog in the sky draw (`0x18106b0d0`) and kept as the reported state:
+  - Rain (`0x1810c5e50`): visibility = 11600 m · R^−0.63 · `rain-visibility-multiplier` (1). 15 mm/h (`SL_Raining`): 2106 m, fog end 700 m. 30 (`SL_Stormy`): 1361 m, 453 m.
+    Sleet (`0x1810cc2c0`): the same formula.
+  - Snow (`0x1810c8dd0`): visibility = 1.3 · k · 100 v / (R / 36000) · 0.01 m, dry k = 0.017 and v = 1 m/s, wet k = 0.072 and v = 2 m/s.
+    5 mm/h of dry snow (`SL_Snowing`): 159 m, fog end 53 m.
+  - Together (`0x181084800`): the densities of rain, sleet and snow are **added**. There is one object for each of the three (dry and wet snow share one),
+    and each layer that is seen sets its density anew (`SilverLining::CloudLayer::vf45` `0x1810764c0`), so of two layers with the same kind the last counts.
+    Order: the layers seen (`0x1810a5e80`) sorted by `CloudLayerCompare` (`0x1810d5430`), farthest from the camera in height first: the smaller of the distances
+    to the layer's `BaseAltitude` (the per-camera value +0x168) and to its top. So the nearest layer counts, from below the lowest. Those equally far keep the
+    order they were made in, which is the file's: all types' layers are made at load. An infinite stratus layer makes this fog wherever the camera is
+    (`0x181077540`).
+  - Fade (`SilverLining::CloudLayer::vf44` `0x181079c60`): linear over the change; a layer that has faded out is no longer seen.
+  - Colour: the library's haze colour (`0x1810a6410`), set in `0x181070af0` from `0x1810963b0`: the sky's colour at the horizon, averaged across the field of view.
+    The case without fog (`0x18106d5e0`) uses the same function.
+
+## Overcast
+CONFIRMED in code unless marked; not compared with a capture.
+- A stratus layer whose density is above `stratus-overcast-threshold` (0.5), seen from below its top, makes the sky overcast (`0x1810b0cd0`):
+  blend B = clamp01((top − camera height) / thickness) · fade · density; ambient transmission Ta = density · 0.2; direct Td = density · 0.1
+  (`stratus-light-transmission-ambient`, `-direct`). That is `SL_Overcast`, `SL_Raining`, `SL_Stormy` and `SL_Snowing`; `SL_Cloudy` has no stratus.
+- The luminances are scaled **before** tone mapping (`0x181093870`): direct · ((1 − B) + B · Td), scattered · ((1 − B) + B · Ta).
+- The tone mapper then adapts to the scattered light that is left (`0x181092c90`, `0x1810bf360`, divided by `brightness` 0.7), so the ambient
+  colour stays the same. The sun ends up half as strong against it, and is cut to at most 1 by its largest channel (`0x1810925a0`).
+- SUPPORTED: an evaluation of the library's sun model (SPECTRL2, `0x1810d1570`) outside the game gives a clear sun 5 to 8 times that limit with the sun
+  5° to 63° high, and 2.8 to 4 times under full overcast: both are cut to 1. So rain does **not** darken the colours the library gives by day, and dimming our
+  lights by 0.1 or 0.2 would be wrong. The library's own overcast sky is bright, unlike the dark dome of the stand-in weather.
 
 ## Unknowns
 - The atmosphere colour model (sun, moon, ambient) — location known, equations not read. The engine keeps the stand-in of DIFFERENCES D02.
@@ -146,7 +176,7 @@ CONFIRMED in code (static reading, 2026-12-30), not compared with the running ga
 2. Wind blends linearly over `TransitionTime` minutes (done in the engine's `silver_lining`).
 3. Darkening 0.5, precipitation speed 1.
 4. Parse every layer field (done); expose layers for a future renderer.
-5. Fog from the rules above, not from the sky blueprint (done, except the library's own fog).
+5. Fog from the rules above, not from the sky blueprint (done).
 
 ## Verification
 | Case | Expected (source) | State |

@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use glam::Mat3;
-use world::SilverLiningType;
+use world::{CloudLayer, CloudType, SilverLiningType};
 
 use crate::mix;
 
@@ -22,7 +22,7 @@ const fn overhead(radius: f32) -> f32 {
     (16.0 * radius) / (8.0 * (radius - 80.0))
 }
 
-/// How fast the wind turns the cloud layers, radians a second.
+/// How fast the wind turns the cloud layers, radians a second. Less than 0 turns them against it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TurnRate {
     /// The wispy and thick layers.
@@ -43,21 +43,28 @@ impl TurnRate {
     /// Of the dome that stands in for the clouds of a SilverLining weather. The library moves a
     /// cloud layer in a straight line by the wind at its altitude, in metres a second (spec:
     /// silverlining, "Cloud motion"), so the dome turns as fast as makes its clouds go by overhead
-    /// like that layer. The rule of the legacy dome would be far too fast: its weathers have winds
-    /// of 0 to 3.5, these of 2 to 25.
+    /// like the lowest layer. The rule of the legacy dome would be far too fast: its weathers have
+    /// winds of 0 to 3.5, these of 2 to 25. The library's clouds also go the other way for the same
+    /// direction (ASSUMPTION(Q143): read from its code, not seen).
     ///
-    /// ASSUMPTION(Q143): the lowest layer sets the pace, its `BaseAltitude` is its height above the
-    /// camera, and without a layer the stand-in's clouds stay where they are.
-    pub(crate) fn silver_lining(kind: &SilverLiningType) -> Self {
-        let heights = kind.layers.iter().map(|layer| layer.base_altitude);
-        let Some(height) = heights.filter(|&up| up > 0.0).min_by(f32::total_cmp) else {
+    /// `camera` is the camera's height, metres. Without a layer above it the stand-in's clouds stay
+    /// where they are.
+    pub(crate) fn silver_lining(kind: &SilverLiningType, camera: f32) -> Self {
+        // The library draws these two, when infinite, without moving them.
+        let moves = |layer: &&CloudLayer| {
+            let still = [CloudType::Cirrocumulus, CloudType::CirrusFibratus];
+            !(layer.infinite && still.contains(&layer.cloud_type))
+        };
+        let heights = kind.layers.iter().filter(moves);
+        let heights = heights.map(|layer| layer.base_altitude);
+        let Some(height) = heights.filter(|&up| up > camera).min_by(f32::total_cmp) else {
             return Self::default();
         };
         let [from, to] = kind.wind_altitude;
         if !(from..to).contains(&height) {
             return Self::default();
         }
-        let seen = kind.wind_speed / height;
+        let seen = -kind.wind_speed / (height - camera);
         Self {
             high: seen / WISPY_OVERHEAD,
             storm: seen / STORM_OVERHEAD,
@@ -168,22 +175,55 @@ mod tests {
     #[test]
     fn silver_lining_clouds_go_by_like_the_lowest_layer() {
         // 10 m/s at 1000 m.
-        let rate = TurnRate::silver_lining(&cloudy());
-        assert!((seen(94.0, rate.high) - 0.01).abs() < 1e-4);
-        assert!((seen(100.0, rate.storm) - 0.01).abs() < 1e-4);
+        let rate = TurnRate::silver_lining(&cloudy(), 0.0);
+        assert!((seen(94.0, rate.high) + 0.01).abs() < 1e-4);
+        assert!((seen(100.0, rate.storm) + 0.01).abs() < 1e-4);
+        // Twice as fast from half as far below.
+        let near = TurnRate::silver_lining(&cloudy(), 500.0);
+        assert!((near.high - 2.0 * rate.high).abs() < 1e-6);
         // The legacy rule would have them race by at 23 degrees a second.
         let legacy = TurnRate::legacy(10.0);
         assert!((seen(94.0, legacy.high).to_degrees() - 23.0).abs() < 0.5);
     }
 
     #[test]
+    fn silver_lining_clouds_go_against_the_legacy_way() {
+        for direction in [0.0_f32, 1.2, 3.1] {
+            let mut drift = CloudDrift::default();
+            drift.advance(1.0, direction, TurnRate::silver_lining(&cloudy(), 0.0));
+            let top = drift.high() * Vec3::Y;
+            let went = Vec3::new(top.x, 0.0, top.z).normalize();
+            let expected = Vec3::new(-direction.sin(), 0.0, direction.cos());
+            assert!(went.abs_diff_eq(expected, 1e-2), "{went} {expected}");
+        }
+        // With the shipped direction of 180 degrees the storm layer goes the same way.
+        let mut drift = CloudDrift::default();
+        drift.advance(
+            1.0,
+            std::f32::consts::PI,
+            TurnRate::silver_lining(&cloudy(), 0.0),
+        );
+        assert!((drift.high() * Vec3::Y).z < 0.0);
+        assert!((drift.storm() * Vec3::Y).z < 0.0);
+    }
+
+    #[test]
+    fn still_layers_do_not_set_the_pace() {
+        let mut kind = cloudy();
+        kind.layers[1].infinite = true;
+        kind.layers[1].cloud_type = CloudType::CirrusFibratus;
+        let rate = TurnRate::silver_lining(&kind, 0.0);
+        assert!((seen(94.0, rate.high) + 10.0 / 4200.0).abs() < 1e-4);
+    }
+
+    #[test]
     fn silver_lining_clouds_need_a_layer_in_the_wind() {
         let mut clear = cloudy();
         clear.layers.clear();
-        assert_eq!(TurnRate::silver_lining(&clear), TurnRate::default());
+        assert_eq!(TurnRate::silver_lining(&clear, 0.0), TurnRate::default());
         let mut above = cloudy();
         above.wind_altitude = [0.0, 500.0];
-        assert_eq!(TurnRate::silver_lining(&above), TurnRate::default());
+        assert_eq!(TurnRate::silver_lining(&above, 0.0), TurnRate::default());
     }
 
     #[test]

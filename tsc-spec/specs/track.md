@@ -263,7 +263,10 @@ Evidence: static analysis in IDA (2026-12-21); nothing traced.
    (`cDriver::vf25` 0x1808BFDE0 -> flag passed to `NetworkProperties::GetLineSpeedLimitLowest` 0x1811B9A80; the stretch
    holds primary at +0x3C and secondary at +0x40, the lowest value is returned). Values: see bin-scenario.md "Driver
    instruction targets".
-2. Both are in the unit of the track rules (`SpeedUnitValue`): mph (x 0.44704 to m/s) or km/h (x 1/3.6).
+2. Both are in the unit of the track rules (`SpeedUnitValue`) at that place: mph (x 0.44704 to m/s) or km/h (x 1/3.6).
+   **The HUD and the distance to the next stop** have one unit (`cDriverInterface` +0x208), read from the rules under the driven train's front when the HUD is made
+   (0x180DC0470): when the player gets a train to drive and when the HUD mode changes. It stays the same when the train crosses to other rules, and where there are none;
+   it begins as mph (0x180DBD010). Watching for speeding reads the unit under the train every time (`cErrorMonitor::MonitorSpeed` 0x180C85A90).
 2a. **The speed limit shown (HUD, `GetCurrentSpeedLimit`)** is the **lowest** limit (primary or secondary by rule 1) over the
    stretch of track under the whole train: `GetLineSpeedLimitLowest` takes the leading follower and the consist length
    (`cConsist::vf64` -> the physics consist's length) and returns the minimum. The same call is made by

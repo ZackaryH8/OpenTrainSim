@@ -21,6 +21,16 @@ const CORE: &str = "Kuju/RailSimulatorCore";
 /// Spring, summer, autumn and winter.
 const SUMMER: usize = 1;
 
+/// The number of a scenario's `SEASON_...`: 0 spring, 1 summer, 2 autumn, 3 winter.
+pub fn season_of(name: &str) -> i32 {
+    match name {
+        "SEASON_SPRING" => 0,
+        "SEASON_AUTUMN" => 2,
+        "SEASON_WINTER" => 3,
+        _ => SUMMER as i32,
+    }
+}
+
 pub struct Surroundings {
     skies: [Option<BlueprintId>; 4],
     route_weather: Option<BlueprintId>,
@@ -87,12 +97,7 @@ impl Surroundings {
 
     /// Takes the season and weather of a scenario, which starts now.
     pub fn start_scenario(&mut self, library: &Library, scenario: &ScenarioProperties) {
-        self.season = match scenario.season.as_str() {
-            "SEASON_SPRING" => 0,
-            "SEASON_AUTUMN" => 2,
-            "SEASON_WINTER" => 3,
-            _ => SUMMER,
-        };
+        self.season = season_of(&scenario.season) as usize;
         self.load(
             library,
             scenario.weather.as_ref(),
@@ -155,6 +160,11 @@ impl Surroundings {
             .update(self.time, sky_fog(&self.sky, self.time));
     }
 
+    /// Tells how high the camera is, metres.
+    pub fn look_from(&mut self, height: f32) {
+        self.weather.look_from(height);
+    }
+
     /// Lets the wind turn the clouds for `seconds`.
     pub fn drift(&mut self, seconds: f32) {
         let Conditions {
@@ -167,9 +177,9 @@ impl Surroundings {
 
     /// Gives the renderer the dome this sky is drawn on, if it has not got it.
     pub fn prepare_sky(&mut self, library: &Library, renderer: &mut Renderer) {
-        let key = dome::key(&self.sky);
+        let key = dome::key(&self.sky, self.season());
         if self.given.as_ref() != Some(&key) {
-            dome::load(library, &self.sky, renderer);
+            dome::load(library, &self.sky, self.season(), renderer);
             self.given = Some(key);
         }
     }
@@ -239,7 +249,12 @@ impl Surroundings {
         let depth = fog.end - fog.start;
         // Only fog that ends within a kilometre reaches into the sky.
         let near = ((1000.0 - fog.end) / 1000.0).clamp(0.0, 1.0);
-        let in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
+        let mut in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
+        if self.conditions.silver_lining && !self.conditions.fog_takes_ambient {
+            // The library's fog leaves the sky alone and has the colour of the sky at the horizon.
+            in_sky = 0.0;
+            fog.colour = dome.lower_sky;
+        }
         // The distant haze takes its colour from the sky; only thick fog shows the weather's.
         if !self.conditions.silver_lining {
             let sky = sky_fog(&self.sky, self.time).colour;

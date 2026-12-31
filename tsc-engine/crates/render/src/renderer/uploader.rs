@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll, Waker};
 
@@ -33,6 +33,8 @@ pub struct Uploader {
     room: Arc<Room>,
     /// The textures of files that something still uses, so that each is on the GPU once.
     pub(super) files: Arc<Mutex<HashMap<PathBuf, Weak<wgpu::TextureView>>>>,
+    /// Whose textures are wanted: 0 spring, 1 summer, 2 autumn, 3 winter.
+    season: Arc<AtomicI32>,
 }
 
 /// How much may go on the GPU, for all copies of an [`Uploader`].
@@ -100,6 +102,7 @@ impl Uploader {
             named_shaders: Arc::default(),
             room,
             files: Arc::default(),
+            season: Arc::new(AtomicI32::new(1)),
             device,
             queue,
         }
@@ -210,6 +213,16 @@ impl Uploader {
         let largest = self.largest_texture().min(squeezed);
         self.send(texture.mips.iter().map(|mip| mip.data.len()).sum());
         self.with_room(|| texture::upload(&self.device, &self.queue, texture, largest))
+    }
+
+    /// The season whose textures whoever loads files should choose.
+    pub fn season(&self) -> i32 {
+        self.season.load(Ordering::Relaxed)
+    }
+
+    /// Sets it for all copies of this uploader. What is already loaded stays as it is.
+    pub fn set_season(&self, season: i32) {
+        self.season.store(season, Ordering::Relaxed);
     }
 
     /// The texture of a file: the one already on the GPU if anything still uses it, or else what

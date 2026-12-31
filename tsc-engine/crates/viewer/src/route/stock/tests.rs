@@ -226,11 +226,21 @@ fn a_child_stands_on_the_node_its_blueprint_names() {
         min: [0.0; 3],
         max: [0.0; 3],
     });
-    let at = |name, pose| to_vehicle(shift(0.5), name, Some((&nodes, pose))).w_axis.x;
+    let at = |name, pose| {
+        to_vehicle(shift(0.5), name, false, Some((&nodes, pose)))
+            .w_axis
+            .x
+    };
     assert_eq!(at(Some("seat"), None), 8.5);
     assert_eq!(at(Some("missing"), None), 0.5);
     assert_eq!(at(None, None), 0.5);
-    assert_eq!(to_vehicle(shift(0.5), Some("seat"), None), shift(0.5));
+    // Only on an animated model is the start of the name enough.
+    let start = |animated| to_vehicle(shift(0.5), Some("SEA"), animated, Some((&nodes, None)));
+    assert_eq!([true, false].map(|of| start(of).w_axis.x), [8.5, 0.5]);
+    assert_eq!(
+        to_vehicle(shift(0.5), Some("seat"), false, None),
+        shift(0.5)
+    );
 
     // It goes along when the node moves.
     let mut pose = nodes.rest_pose();

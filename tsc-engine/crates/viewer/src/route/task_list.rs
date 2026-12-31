@@ -10,6 +10,14 @@ use crate::timetable::Stage;
 /// How far off a signal or points can be for their button to work, metres.
 const REACH: f32 = 250.0;
 
+/// The button to load this.
+fn filling_with(cargo: Option<Cargo>) -> Action {
+    match cargo {
+        Some(Cargo::Coal | Cargo::Diesel | Cargo::Water) => Action::Refuel,
+        _ => Action::LoadFreight,
+    }
+}
+
 impl RouteView {
     /// The scenario as the task list shows it. `None` without one.
     pub fn about(&self) -> Option<About<'_>> {
@@ -51,15 +59,24 @@ impl RouteView {
 
     /// The buttons beside the task list, from the top.
     pub fn offers(&mut self) -> Vec<Offer> {
-        // With nothing to do at this place, a train by an end can still be coupled to.
-        let coupling = self.can_couple().then_some(Offer {
-            action: Action::Couple,
-            enabled: true,
-        });
-        let mut offers = vec![self.task_offer().or(coupling).unwrap_or(Offer {
-            action: Action::Nothing,
-            enabled: false,
-        })];
+        let mut offers = Vec::from_iter(self.task_offer());
+        // Free roam also offers to load, and to couple to a train by an end.
+        if self.scenario.as_ref().is_none_or(|of| of.free_roam) {
+            offers.extend(self.roaming_load().map(|action| Offer {
+                action,
+                enabled: true,
+            }));
+            offers.extend(self.can_couple().then_some(Offer {
+                action: Action::Couple,
+                enabled: true,
+            }));
+        }
+        if offers.is_empty() {
+            offers.push(Offer {
+                action: Action::Nothing,
+                enabled: false,
+            });
+        }
         let Some(train) = &mut self.train else {
             return offers;
         };
@@ -85,13 +102,7 @@ impl RouteView {
         let action = match instruction.kind {
             InstructionKind::PickUpPassengers => Action::LoadPassengers,
             InstructionKind::PickUpFuelOrFreight if !target.picking_up => Action::Unload,
-            InstructionKind::PickUpFuelOrFreight => {
-                let places = &self.train.as_ref()?.chart.places;
-                match places.get(&target.entity).and_then(|place| place.cargo) {
-                    Some(Cargo::Coal | Cargo::Diesel | Cargo::Water) => Action::Refuel,
-                    _ => Action::LoadFreight,
-                }
-            }
+            InstructionKind::PickUpFuelOrFreight => filling_with(self.cargo_at(&target.entity)),
             InstructionKind::StopAt if !target.waypoint && target.min_speed == 0 => Action::Wait,
             InstructionKind::ConsistOperations => match target.operation.as_str() {
                 "AddToFront" | "AddToBack" => Action::Couple,
@@ -114,11 +125,47 @@ impl RouteView {
         })
     }
 
+    /// What the place a task names is there to load.
+    fn cargo_at(&self, place: &str) -> Option<Cargo> {
+        self.train.as_ref()?.chart.places.get(place)?.cargo
+    }
+
+    /// What can be loaded or unloaded where the train stands: at the first vehicle at a transfer
+    /// point that has something to do for it, or else at a platform.
+    fn roaming_load(&self) -> Option<Action> {
+        let (train, task) = (self.train.as_ref()?, self.task.as_ref()?);
+        let drive = train.drive.as_ref()?;
+        let mut under = train.loaders_over(&task.loaders).into_iter();
+        let served = under.find_map(|(vehicle, point)| {
+            let filling = drive.offered(vehicle, &point)?;
+            Some((point, filling))
+        });
+        match served {
+            Some((_, false)) => Some(Action::Unload),
+            // As in the game, the picture goes by the place of the driver's task, if there is one.
+            Some((point, true)) => Some(match task.timetable.current() {
+                Some((_, target, _)) => filling_with(self.cargo_at(&target.entity)),
+                None => filling_with(Some(point.cargo)),
+            }),
+            None => {
+                let beside = train.platforms_beside(&task.platforms, &self.source, &self.library);
+                let mut beside = beside.iter().enumerate();
+                beside
+                    .any(|(vehicle, side)| side.is_some() && drive.has_doors(vehicle))
+                    .then_some(Action::LoadPassengers)
+            }
+        }
+    }
+
     /// Does what a button of the task list says. Returns what to tell the player.
     pub fn act(&mut self, action: Action) -> Option<String> {
         match action {
-            Action::LoadPassengers | Action::LoadFreight | Action::Refuel | Action::Unload => {
+            Action::LoadPassengers => {
                 self.toggle_doors();
+                None
+            }
+            Action::LoadFreight | Action::Refuel | Action::Unload => {
+                self.transfer(action != Action::Unload);
                 None
             }
             Action::Pass { behind } => {
@@ -132,6 +179,19 @@ impl RouteView {
                 None
             }
             _ => None,
+        }
+    }
+
+    /// Fills the vehicles that stand at something that does that, or empties them.
+    fn transfer(&mut self, filling: bool) {
+        let (Some(train), Some(task)) = (&mut self.train, &self.task) else {
+            return;
+        };
+        let under = train.loaders_over(&task.loaders);
+        if let Some(drive) = &mut train.drive {
+            for (vehicle, point) in under {
+                drive.transfer(vehicle, &point, filling);
+            }
         }
     }
 

@@ -15,7 +15,8 @@ Finding the way and setting the points is in [dispatcher.md](dispatcher.md), the
 1. **AI trains are not simulated.** The dispatcher works out for each train a timetable of its whole way: when it comes to each
    point and how fast. The path follower then puts the train where that says it is now, and gives all its vehicles that speed.
    Forces, brakes, couplers and signals' aspects play no part. The player's train has a follower too, which only sets points.
-2. While driven, its head lights are lit at the end that goes first, and its tail lights at the other.
+2. While driven, its head lights are lit at the end that goes first, and its tail lights at the other
+   (which state, and how scripts mix in: [lights.md](lights.md), rule 2).
 
 ### Where it goes
 3. The way leads through the driver's targets in order, then to the final destination if that is not where the last target is.
@@ -107,7 +108,7 @@ Followers move every frame. Ways and timetables are made in steps spread over fr
 | Rule | Function | Address |
 |---|---|---|
 | 1 | `cPathFollower::Update`, `moveConsist`, `SetConsistVelocity` | 0x18087C3C0, 0x18087F760, 0x180880800 |
-| 2 | `cConsist::SetLightState` call in the headlight update | 0x180C39FF0 |
+| 2 | `cConsist::SetLightState`, called from `cPathFollower::Update` | 0x180C39FF0, 0x18087D801 |
 | 3, 7 | `cDriver::CreatePathRequest` | 0x1808B48D0 |
 | 4 | `cDriver::CreatePathRequest::cTargetEnumerator::VisitTarget` | 0x1808BBEB0 |
 | 5 | `cDriverInstructionTarget::AddDestinationsToList`, its `PropertyVisitor::Visit` | 0x1808A2040, 0x1808A5FB0 |

@@ -37,16 +37,18 @@ Agreed: 2026-12-21 (task E42). Status: implemented in `crates/environment`.
 - **Original:** with a SilverLining weather the sun, moon and ambient colours and the sun's and
   moon's directions come from the library's atmosphere model, which also draws the sky and clouds.
 - **Engine:** the sky blueprint's colours and directions, with cloud darkening `c` = 0.5. The fog
-  has the original's distances (Q71), but without an override its colour is the sky blueprint's. Superseded in part (2026-12-23): the library's integration is now specified in
+  has the original's distances (Q71). Superseded in part (2026-12-23): the library's integration is now specified in
   `silverlining.md`; precipitation follows the original's target and ramp. Only the colour model and
   clouds are still a stand-in, until their equations are read.
 - **Sky (2026-12-27):** in place of the library's sky we draw the game's own dome, clouds, sun and moon as the
   game shows them with SilverLining off (`environment.md` rule 10 and "The sky dome"): the substitute legacy
   weather for the archetype and the hour at load gives the cloud layers and the dome colours' darkening. The
   lights, wind, precipitation and fog stay those described above.
-- **Cloud motion (2026-12-30, not yet agreed):** the dome's layers do not turn by the legacy rule (0.003 rad a metre of wind),
-  which is made for winds of 0 to 3.5 and would race with a SilverLining weather's 2 to 25. They turn so that the clouds overhead go
-  by as fast as the library's lowest layer would (`silverlining.md`, "Cloud motion"; Q143). `RW_…` weathers keep the legacy rule.
+- **Cloud motion (2026-12-31):** that dome has no height to move at, so its layers turn as fast, and the way, that makes the clouds
+  overhead go by like the library's lowest layer (`silverlining.md`, "Cloud motion"). The storm layer can only roll north or south, as in
+  the original's dome. Without a layer the library shows no clouds, and the stand-in's stay still. `RW_…` weathers keep the original's rule.
+- **Fog colour (2026-12-31):** the fog of rain, sleet and snow and the 20 km haze take the horizon's colour, as in the original
+  (`silverlining.md`, "Fog"), but of the sky we show, and the same in every direction.
 
 ## D03 Own front end and HUD
 
@@ -146,6 +148,10 @@ Agreed: 2026-12-24, for speed. The picture is meant to stay the same; only the w
 - **No timetable ahead.** The original works out when each train is where for its whole way, and rests on that. Ours asks for the
   track to the next signal shortly before it would have to brake for want of it. Speeds, stops, departure times and
   who goes first follow the same rules, so times are the same where nobody waits, and may differ where trains do.
+- **Points ahead.** They are set for the train that uses them next, however far off, as in the original. When that is comes from
+  running each train ahead as if nothing held it up, renewed every 30 s, not from bookings that already allow for each other.
+  So that two trains cannot wait for each other for good, the player gets points from a train held up for a minute,
+  and a train held up for the player's gets them after five.
 - **Single lines.** Instead of planning around each other, a train is let in only as far as a signal where no other
   train still has to come the other way over the track it would stand on.
 - **A train held up** stops 10 m short of the signal.

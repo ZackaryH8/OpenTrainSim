@@ -67,7 +67,8 @@ on UV 1, the others have none.
 
 ## Replacement of older shaders (IDA)
 On loading, every `cHcExplicitStateMaterial` that is not under a `cHcSGNodeZSorter` gets an effect instead,
-chosen by vertex format and not by its shader name. `cHcAnimatedMaterial` is left alone.
+chosen by vertex format and not by its shader name. `cHcAnimatedMaterial` is left alone, wherever it is and whether
+or not anything of it moves. One use under a sorter is enough for a material to keep its shader.
 
 | FVF | Effect |
 |---|---|

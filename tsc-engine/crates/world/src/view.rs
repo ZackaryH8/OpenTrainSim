@@ -83,6 +83,11 @@ impl<'a> View<'a> {
         self.find(field).ok_or_else(|| self.missing(field))
     }
 
+    /// Whether there is a field of this name, whatever it holds.
+    pub fn has(self, field: &str) -> bool {
+        lookup::field(self.element, field).is_some()
+    }
+
     /// The objects in a list. An absent list is empty.
     pub fn objects(self, field: &str) -> impl Iterator<Item = Self> + use<'a> {
         lookup::list(self.element, field)
@@ -125,7 +130,11 @@ impl<'a> View<'a> {
 
     /// Newer fields are absent from older files, where they count as false.
     pub fn flag(self, field: &str) -> bool {
-        lookup::boolean(self.element, field).unwrap_or(false)
+        self.find_flag(field).unwrap_or(false)
+    }
+
+    pub fn find_flag(self, field: &str) -> Option<bool> {
+        lookup::boolean(self.element, field)
     }
 
     pub fn find_text(self, field: &str) -> Option<&'a str> {
