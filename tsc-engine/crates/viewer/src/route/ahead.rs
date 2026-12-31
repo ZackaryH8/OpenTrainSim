@@ -224,16 +224,52 @@ pub(super) fn marks_ahead(
                     marks.extend(signal(entity.id).map(|mark| (at, mark)));
                 }
             }
+            // The limit changes where the properties that set it begin and end, so each piece
+            // between those is looked at on its own, from its middle, and a change is marked
+            // where the piece starts. Sampling every SAMPLE metres alone misses a stretch shorter
+            // than that, and so shows it only on some of the frames.
+            let (low, high) = (a.min(b), a.max(b));
+            let mut cuts: Vec<f32> = properties
+                .get(&ribbon)
+                .into_iter()
+                .flatten()
+                .filter(|p| {
+                    matches!(
+                        p.kind,
+                        PropertyKind::SpeedLimit { .. } | PropertyKind::TrackRule(_)
+                    )
+                })
+                .flat_map(|p| [p.from, p.to])
+                .filter(|&at| low < at && at < high)
+                .collect();
+            cuts.sort_by(f32::total_cmp);
+            cuts.dedup();
+            if a > b {
+                cuts.reverse();
+            }
+            let mut from_at = a;
+            for to_at in cuts.into_iter().chain(std::iter::once(b)) {
+                if (to_at - from_at).abs() <= 0.0 {
+                    continue;
+                }
+                let middle = TrackFollower {
+                    ribbon,
+                    at: (from_at + to_at) / 2.0,
+                    forward,
+                };
+                let here = limit_at(properties, rules, &middle, secondary);
+                let at_distance = covered + (from_at - a).abs();
+                if here.is_some() && here != limit {
+                    marks.extend(here.map(|here| (at_distance, hud::Mark::Limit(here))));
+                    limit = here;
+                }
+                from_at = to_at;
+            }
             covered += (b - a).abs();
         }
         travelled += SAMPLE;
         if let Some(h) = height(&place) {
             profile.push((travelled, h));
-        }
-        let here = limit_at(properties, rules, &place, secondary);
-        if here.is_some() && here != limit {
-            marks.extend(here.map(|here| (travelled, hud::Mark::Limit(here))));
-            limit = here;
         }
     }
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -517,5 +553,76 @@ mod tests {
         };
         assert_eq!(seen(0.0, true), [105.0]);
         assert_eq!(seen(400.0, false), [95.0]);
+    }
+
+    #[test]
+    fn a_short_stretch_of_limit_is_seen_from_any_start() {
+        let ribbon = Guid([1, 0]);
+        let graph = TrackGraph::new(&world::Network {
+            ribbons: vec![world::Ribbon {
+                id: ribbon,
+                length: 1000.0,
+                heights: vec![],
+                properties: vec![],
+                curves: vec![],
+                superelevated: false,
+                one_way: None,
+                edits: 0,
+            }],
+            ..Default::default()
+        });
+        let limit = |from, to, primary| Property {
+            from,
+            to,
+            kind: PropertyKind::SpeedLimit {
+                primary,
+                secondary: 0,
+            },
+        };
+        // 130 along the ribbon, with a stretch of 135 only 0.57 m long in it.
+        let list = vec![
+            limit(0.0, 70.72, 130),
+            limit(70.72, 71.29, 135),
+            limit(71.29, 1000.0, 130),
+        ];
+        let properties = Properties::from([(ribbon, list)]);
+        // Wherever the train starts, the changes are where the stretch begins and ends: 10 m
+        // sampling used to find that stretch only on some of the starts.
+        for step in 0..=20 {
+            let start = step as f32 * 0.5;
+            let from = TrackFollower {
+                ribbon,
+                at: start,
+                forward: true,
+            };
+            let ahead = marks_ahead(
+                &graph,
+                &properties,
+                &Rules::new(),
+                from,
+                Some(130),
+                false,
+                200.0,
+                |_| None,
+                |_| None,
+            );
+            let seen: Vec<(f32, i32)> = ahead
+                .marks
+                .iter()
+                .filter_map(|(distance, mark)| match mark {
+                    hud::Mark::Limit(limit) => Some((start + distance, *limit)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(seen.len(), 2, "start {start}: {seen:?}");
+            assert!(
+                (seen[0].0 - 70.72).abs() < 1e-3 && seen[0].1 == 135,
+                "start {start}"
+            );
+            assert!(
+                (seen[1].0 - 71.29).abs() < 1e-3 && seen[1].1 == 130,
+                "start {start}"
+            );
+        }
     }
 }
