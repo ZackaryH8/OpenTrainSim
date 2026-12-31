@@ -143,7 +143,7 @@ impl Pen<'_> {
     }
 
     /// How wide a line of text is, pixels.
-    pub fn width(&mut self, (font, height): Face, text: &str) -> f32 {
+    pub fn width(&self, (font, height): Face, text: &str) -> f32 {
         let size = self.overlay.size_for_height(font, height);
         self.overlay.width_in(font, size, text)
     }
