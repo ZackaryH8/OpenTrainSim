@@ -569,6 +569,22 @@ impl Drive {
         }
     }
 
+    /// What a vehicle's scripts call: who draws a child needs it for [`script::child_key`].
+    pub fn children(&self, train: Option<usize>, vehicle: usize) -> Option<Rc<[script::Child]>> {
+        let unit = self.units(train).get(vehicle)?;
+        unit.object.borrow().children.clone()
+    }
+
+    /// Where a child of the driven train is on its vehicle now, if any there stands on a node.
+    /// `path` is as in [`script::Child`].
+    pub fn child_place(&self, vehicle: usize, path: &[usize]) -> Option<glam::Mat4> {
+        let object = self.units(None).get(vehicle)?.object.borrow();
+        let children = object.children.as_deref()?;
+        let index = children.iter().position(|child| child.path == path)?;
+        let matrix = object.follower.as_ref()?.matrix(index);
+        Some(glam::Mat4::from_cols_array_2d(&matrix))
+    }
+
     /// The latest `SetText` values sent by scripts, indexed by vehicle, child, and texture set.
     pub fn texts(&self, train: Option<usize>, vehicle: usize) -> HashMap<(String, i32), String> {
         self.units(train)

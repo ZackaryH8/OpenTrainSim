@@ -203,6 +203,23 @@ impl Nodes {
         self.matching(name).next().map(|(index, _)| index)
     }
 
+    /// The first node whose name starts with `prefix`, ignoring case.
+    fn find_node_starting(&self, prefix: &str) -> Option<usize> {
+        self.0.iter().position(|node| {
+            let start = node.name.as_bytes().get(..prefix.len());
+            start.is_some_and(|start| start.eq_ignore_ascii_case(prefix.as_bytes()))
+        })
+    }
+
+    /// The node a `ParentNodeName` means: on an `animated` model the first whose name starts so,
+    /// on a plain one the one of that name (spec: `lua-api/getNearPosition.md`).
+    pub fn find_parent(&self, name: &str, animated: bool) -> Option<usize> {
+        match animated {
+            true => self.find_node_starting(name),
+            false => self.find_node(name),
+        }
+    }
+
     /// Whether the model has a node with this name.
     pub fn has_node(&self, name: &str) -> bool {
         self.matching(name).next().is_some()

@@ -362,6 +362,9 @@ struct Views {
 struct CabPart {
     /// The name scripts address it by.
     name: String,
+    /// Which of the vehicle blueprint's children it is, as in [`script::Child`].
+    child: Vec<usize>,
+    /// From the part to the vehicle.
     matrix: Mat4,
     path: std::path::PathBuf,
     primary: HashMap<String, String>,
@@ -383,9 +386,13 @@ struct CabPart {
 #[derive(Clone)]
 struct TextModel {
     name: String,
+    /// Which of the vehicle blueprint's children it is.
+    index: usize,
     /// From the child to the vehicle, or to `parent_node` if the vehicle's model has it.
     matrix: Mat4,
     parent_node: Option<String>,
+    /// The vehicle's model is an animated one ([`render::Nodes::find_parent`]).
+    on_animated: bool,
     digits: HashMap<String, String>,
     text: Option<String>,
     /// Where its file is.

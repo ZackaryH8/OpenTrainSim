@@ -851,6 +851,7 @@ fn child(name: &str, kind: ChildKind, depth: usize, place: [f32; 3]) -> Child {
         name: name.to_owned(),
         kind,
         depth,
+        path: Vec::new(),
         place,
         light: None,
         emitter_rate: None,
@@ -1135,4 +1136,128 @@ fn a_script_of_a_deactivated_entity_is_not_updated() {
     activate(&v, 1.0);
     r.host.frame(0.02);
     assert_eq!(r.host.global(id, "n").to_num(), Some(1.0));
+}
+
+/// Children as a vehicle's blueprint would give them, each with its own place in it.
+fn held(list: Vec<Child>) -> Rc<[Child]> {
+    let placed = list.into_iter().enumerate();
+    placed
+        .map(|(index, child)| Child {
+            path: vec![index],
+            ..child
+        })
+        .collect()
+}
+
+#[test]
+fn a_call_by_name_leaves_the_later_twins_alone() {
+    let v = vehicle();
+    let children = held(vec![
+        child("Lamps", ChildKind::Model, 0, [0.0; 3]),
+        child("Lamps", ChildKind::Model, 0, [0.0; 3]),
+        child("Head", ChildKind::Light, 0, [0.0; 3]),
+        child("Head", ChildKind::Light, 0, [0.0; 3]),
+    ]);
+    let second = script::child_key(Some(&children), &[1], "Lamps").to_ascii_lowercase();
+    assert_ne!(second, "lamps");
+    assert_eq!(script::child_key(Some(&children), &[0], "Lamps"), "Lamps");
+    v.borrow_mut().children = Some(children);
+    // Only the second has this animation, so it is the one that answers.
+    let sweep = Arc::new(assets::Animation {
+        name: "sweep".into(),
+        duration: 2.0,
+        tracks: Vec::new(),
+    });
+    let mut part = script::ModelPart::default();
+    part.clips.add("sweep", sweep);
+    v.borrow_mut().parts.insert(second.clone(), part);
+
+    let on = [lua::Value::str("lamp"), lua::Value::Num(1.0)];
+    obj(&v).borrow_mut().call("Lamps", "ActivateNode", &on);
+    assert!(ask(&v, "Lamps", "SetTime", &[]).is_none());
+    let time = [lua::Value::str("sweep"), lua::Value::Num(1.0)];
+    assert!(
+        obj(&v)
+            .borrow_mut()
+            .call("Lamps", "SetTime", &time)
+            .is_some()
+    );
+    ask(&v, "Head", "Activate", &[1.0]);
+
+    let v = v.borrow();
+    assert_eq!(v.parts["lamps"].nodes.len(), 1);
+    assert!(v.parts[&second].nodes.is_empty());
+    assert_eq!(v.parts[&second].clips.time("sweep"), Some(1.0));
+    assert_eq!(v.lights.keys().collect::<Vec<_>>(), ["Head"]);
+}
+
+#[test]
+fn switching_off_leaves_a_twin_elsewhere_on() {
+    let v = vehicle();
+    let children = held(vec![
+        child("Frame", ChildKind::Model, 0, [0.0; 3]),
+        child("Sparks", ChildKind::Model, 1, [0.0; 3]),
+        child("Sparks", ChildKind::Model, 0, [0.0; 3]),
+    ]);
+    v.borrow_mut().children = Some(children);
+    ask(&v, "Frame", "ActivateEntity", &[0.0]);
+    let v = v.borrow();
+    assert!(v.parts["sparks"].inactive);
+    assert!(!v.parts.contains_key("sparks\u{1}1"));
+}
+
+/// Stands 3 metres above the node `arm`.
+struct OnArm(f32);
+
+impl script::Follower for OnArm {
+    fn settle(
+        &mut self,
+        _: &animation::Clips,
+        parts: &std::collections::HashMap<String, script::ModelPart>,
+    ) {
+        for pose in parts["arm"].clips.pending() {
+            self.0 = pose.translation.unwrap()[1];
+        }
+    }
+
+    fn matrix(&self, _: usize) -> [[f32; 4]; 4] {
+        [[0.0; 4], [0.0; 4], [0.0; 4], [0.0, 3.0 + self.0, 0.0, 1.0]]
+    }
+}
+
+#[test]
+fn a_child_that_has_moved_gives_its_new_place_on_that_vehicle_only() {
+    let children = held(vec![child(
+        "Sparks",
+        ChildKind::Emitter,
+        0,
+        [0.0, 3.0, 0.0],
+    )]);
+    let (first, second) = (vehicle(), vehicle());
+    first.borrow_mut().children = Some(children.clone());
+    second.borrow_mut().children = Some(children);
+    let mut arm = script::ModelPart::default();
+    let raise = assets::Animation {
+        name: "raise".into(),
+        duration: 1.0,
+        tracks: vec![assets::Track {
+            node: "arm".into(),
+            mirrored: false,
+            translations: vec![[0.0; 3], [0.0, 1.0, 0.0]],
+            rotations: Vec::new(),
+        }],
+    };
+    arm.clips.add("raise", Arc::new(raise));
+    first.borrow_mut().parts.insert("arm".into(), arm);
+    first.borrow_mut().follower = Some(Box::new(OnArm(0.0)));
+    first
+        .borrow_mut()
+        .parts
+        .get_mut("arm")
+        .unwrap()
+        .clips
+        .set_time("raise", 1.0);
+    let place = |v| ask(v, "Sparks", "getNearPosition", &[]);
+    assert_eq!(place(&first), Some(vec![0.0, 4.0, 0.0]));
+    assert_eq!(place(&second), Some(vec![0.0, 3.0, 0.0]));
 }

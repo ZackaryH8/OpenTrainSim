@@ -22,6 +22,9 @@ pub struct ObjectBlueprint {
     pub pickable: bool,
     /// The model is only seen from inside (`ViewType` `InternalView`).
     pub internal_view: bool,
+    /// It is drawn by `cAnimObjectRender` and has animations: its nodes are found by the start of
+    /// their names ([`Child::parent_node`]).
+    pub animated_model: bool,
     /// The model is seen from inside and outside (`ViewType` `AllViews`).
     pub all_views: bool,
     /// Set if the object is a point light, a spot light or a headlight.
@@ -244,6 +247,11 @@ impl ObjectBlueprint {
                     (!id.is_empty() && !path.is_empty()).then(|| (id.to_owned(), path.to_owned()))
                 })
                 .collect();
+            // The game makes the part that moves nodes only if there is an animation (0x1808edfc0).
+            let animated_model = parts().any(|part| {
+                part.class() == "cAnimObjectRenderBlueprint"
+                    && part.objects("AnimSet").next().is_some()
+            });
             let all_parts: Vec<View> = parts().collect();
             let light = LightSpec::read(&all_parts);
             let emission_rate = emission_rate(&all_parts);
@@ -274,6 +282,7 @@ impl ObjectBlueprint {
                 named_animations,
                 clock,
                 internal_view,
+                animated_model,
                 pickable,
                 all_views,
                 light,

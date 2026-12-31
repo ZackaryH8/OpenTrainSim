@@ -258,6 +258,11 @@ impl Animator {
             self.off = object.inactive;
             update.off = Some(self.off);
         }
+        object.clips.advance(seconds);
+        for part in object.parts.values_mut() {
+            part.clips.advance(seconds);
+        }
+        object.settle();
         for (name, part) in &mut object.parts {
             let mut changed = PartUpdate::default();
             for (node, shown) in &part.nodes {
@@ -278,14 +283,12 @@ impl Animator {
                     self.parts_off.remove(name);
                 }
             }
-            part.clips.advance(seconds);
             changed.poses.extend(part.clips.apply());
             if !changed.poses.is_empty() || !changed.shown.is_empty() || changed.off.is_some() {
                 changed.name.clone_from(name);
                 update.parts.push(changed);
             }
         }
-        object.clips.advance(seconds);
         update.poses.extend(object.clips.apply());
         update
     }
@@ -354,7 +357,7 @@ fn switch(pose: &mut render::NodePose, off: Option<bool>) {
     }
 }
 
-fn move_to(model: &Nodes, pose: &mut render::NodePose, changes: &[NodePose]) {
+pub(crate) fn move_to(model: &Nodes, pose: &mut render::NodePose, changes: &[NodePose]) {
     for change in changes {
         let scale = Vec3::splat(if change.mirrored { -1.0 } else { 1.0 });
         model.pose_node(

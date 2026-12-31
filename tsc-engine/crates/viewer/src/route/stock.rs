@@ -425,10 +425,12 @@ impl Stock {
         for (index, car) in self.cars.iter().enumerate() {
             let Some(place) = car.place else { continue };
             let scripted = drive.and_then(|drive| drive.lights(train, index));
+            let children = drive.and_then(|drive| drive.children(train, index));
             for mount in &car.lamps {
                 let state = scripted.as_ref().and_then(|lights| {
                     let name = mount.names.last()?;
-                    (lights.iter()).find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    let own = script::child_key(children.as_deref(), &mount.path, name);
+                    (lights.iter()).find(|(key, _)| key.eq_ignore_ascii_case(&own))
                 });
                 let state = state.map(|(_, state)| state);
                 // Only the vehicle's own children are head and tail lights.
@@ -489,7 +491,8 @@ impl Stock {
                 };
                 let nodes = car.model.as_ref().and_then(|model| model.nodes());
                 let nodes = nodes.map(|nodes| (&**nodes, car.pose.as_ref()));
-                let to_car = to_vehicle(child.matrix, child.parent_node.as_deref(), nodes);
+                let name = child.parent_node.as_deref();
+                let to_car = to_vehicle(child.matrix, name, child.on_animated, nodes);
                 let offset = place.axes * to_car.w_axis.truncate();
                 let placement = Placement {
                     position: place.position + DVec3::from(offset),

@@ -15,6 +15,8 @@ pub struct Child {
     pub kind: ChildKind,
     /// How many objects it is in, inside the vehicle.
     pub depth: usize,
+    /// Which entry of each blueprint's children leads to it, the vehicle's first.
+    pub path: Vec<usize>,
     /// From the vehicle's origin, along its own axes.
     pub place: [f32; 3],
     /// What the blueprint gives a light, which its getters answer until a script sets it.
@@ -32,6 +34,32 @@ pub struct LightDefaults {
     /// A spot light's `Phi` and `Theta` in degrees. `None` for a point light, which does not
     /// have the functions for them.
     pub cone: Option<[f32; 2]>,
+}
+
+/// What the state of the child at `index` is kept under: its name, and for a later child of the
+/// same name and kind (ignoring case) a number after it, as a call by name stops at the first
+/// that answers (spec: `lua-api/Call.md`).
+fn key_at(children: &[Child], index: usize) -> String {
+    let child = &children[index];
+    let before = children[..index]
+        .iter()
+        .filter(|other| other.kind == child.kind && other.name.eq_ignore_ascii_case(&child.name))
+        .count();
+    match before {
+        0 => child.name.clone(),
+        _ => format!("{}\u{1}{before}", child.name),
+    }
+}
+
+/// [`key_at`] for the child at `path`, for whoever draws or plays it. `name` if the vehicle's
+/// children are not known.
+pub fn child_key(children: Option<&[Child]>, path: &[usize], name: &str) -> String {
+    children
+        .and_then(|children| {
+            let index = children.iter().position(|child| child.path == path)?;
+            Some(key_at(children, index))
+        })
+        .unwrap_or_else(|| name.to_owned())
 }
 
 /// Which functions a child has.
@@ -111,8 +139,19 @@ pub struct ModelPart {
     pub inactive: bool,
 }
 
+/// Where a vehicle's children are while animations move the nodes that some stand on
+/// (spec: `lua-api/getNearPosition.md`). The game moves them as part of the change of animation,
+/// so a script finds them at the new place at once.
+pub trait Follower {
+    /// Takes in what has changed in the clips of the vehicle's own model and of its parts.
+    fn settle(&mut self, own: &animation::Clips, parts: &HashMap<String, ModelPart>);
+
+    /// From the child at this place in [`VehicleObject::children`] to the vehicle, by columns.
+    fn matrix(&self, child: usize) -> [[f32; 4]; 4];
+}
+
 impl VehicleObject {
-    /// The names of the children that a call of `func` to `target` tries, in order.
+    /// The keys of the children that a call of `func` to `target` tries, in order.
     fn reached(&self, target: &str, kind: Option<ChildKind>, func: &str) -> Vec<String> {
         let Some(children) = &self.children else {
             return (target != "*")
@@ -120,15 +159,30 @@ impl VehicleObject {
                 .into_iter()
                 .collect();
         };
-        children
-            .iter()
-            .filter(|child| target == "*" || child.name == target)
-            .filter(|child| kind.is_none_or(|kind| child.kind == kind))
-            .filter(|child| {
+        (children.iter().enumerate())
+            .filter(|(_, child)| target == "*" || child.name == target)
+            .filter(|(_, child)| kind.is_none_or(|kind| child.kind == kind))
+            .filter(|(_, child)| {
                 !func.ends_with("mbraAngle") || child.light.is_none_or(|light| light.cone.is_some())
             })
-            .map(|child| child.name.clone())
+            .map(|(index, _)| key_at(children, index))
             .collect()
+    }
+
+    /// The child of this kind whose state is kept under `key`.
+    fn child_with(&self, kind: ChildKind, key: &str) -> Option<&Child> {
+        let children = self.children.as_deref()?;
+        let index = (0..children.len())
+            .find(|&index| children[index].kind == kind && key_at(children, index) == key)?;
+        Some(&children[index])
+    }
+
+    /// Moves the children that stand on nodes to where the animations have those now. To be done
+    /// before what the animations changed is taken from them.
+    pub fn settle(&mut self) {
+        if let Some(follower) = &mut self.follower {
+            follower.settle(&self.clips, &self.parts);
+        }
     }
 
     /// `place`, along the vehicle's axes from its origin, as scripts are given positions
@@ -169,6 +223,8 @@ impl VehicleObject {
             }
             return;
         };
+        let all = children.as_deref().unwrap_or_default();
+        let first = all.len() - inside.len();
         let mut settled = None;
         for (index, child) in inside.iter().enumerate() {
             if index > 0 && base.is_some_and(|base| child.depth <= base) {
@@ -178,8 +234,10 @@ impl VehicleObject {
                 continue;
             }
             settled = None;
-            let part = (child.kind == ChildKind::Model)
-                .then(|| self.parts.entry(child.name.to_ascii_lowercase()));
+            let part = (child.kind == ChildKind::Model).then(|| {
+                let key = key_at(all, first + index);
+                self.parts.entry(key.to_ascii_lowercase())
+            });
             if let Some(part) = part.map(|part| part.or_default()) {
                 if part.inactive != active {
                     settled = Some(child.depth);
@@ -201,8 +259,14 @@ impl VehicleObject {
             let Some(children) = &self.children else {
                 return Some(self.near([0.0; 3]));
             };
-            let child = children.iter().find(|child| child.name == target)?;
-            return Some(self.near(child.place));
+            let index = children.iter().position(|child| child.name == target)?;
+            let at_rest = children[index].place;
+            self.settle();
+            let moved = self.follower.as_ref().map(|follower| {
+                let [x, y, z, _] = follower.matrix(index)[3];
+                [x, y, z]
+            });
+            return Some(self.near(moved.unwrap_or(at_rest)));
         }
         let Some(kind) = ChildKind::with(func) else {
             let models = self
@@ -213,11 +277,7 @@ impl VehicleObject {
         let name = self.reached(target, Some(kind), func).into_iter().next()?;
         match kind {
             ChildKind::Emitter => {
-                let children = self.children.as_deref();
-                let rate = children.into_iter().flatten().find_map(|child| {
-                    (child.kind == ChildKind::Emitter && child.name == name)
-                        .then_some(child.emitter_rate)
-                });
+                let rate = self.child_with(kind, &name).map(|child| child.emitter_rate);
                 let emitter = self.emitters.entry(name).or_insert_with(|| Emitter {
                     rate: rate.flatten().unwrap_or(0.0),
                     ..Emitter::default()
@@ -225,12 +285,7 @@ impl VehicleObject {
                 emitter.call(func, a)
             }
             ChildKind::Light => {
-                let defaults = self.children.as_ref().and_then(|children| {
-                    let light = children
-                        .iter()
-                        .find(|child| child.kind == ChildKind::Light && child.name == name);
-                    light.and_then(|child| child.light)
-                });
+                let defaults = self.child_with(kind, &name).and_then(|child| child.light);
                 self.lights.entry(name).or_default().call(func, a, defaults)
             }
             ChildKind::Sound => {

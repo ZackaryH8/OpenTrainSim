@@ -16,6 +16,7 @@ impl Train {
         self.write_texts(eye);
         let Some(drive) = &self.drive else { return };
         let texts = drive.texts(None, self.driver);
+        let children = drive.children(None, self.driver);
         for part in &mut self.cab_parts {
             // Without characters to write with, the model stays as it is.
             let mute = part.primary.is_empty() && part.secondary.is_empty();
@@ -23,9 +24,10 @@ impl Train {
                 let [primary, secondary] = crate::scenery::clock_texts(second);
                 [Some(primary), seconds.then_some(secondary)]
             } else {
+                let own = script::child_key(children.as_deref(), &part.child, &part.name);
                 [0, 1].map(|set| {
                     let written = texts.iter().find_map(|((name, at), text)| {
-                        (*at == set && name.eq_ignore_ascii_case(&part.name)).then(|| text.clone())
+                        (*at == set && name.eq_ignore_ascii_case(&own)).then(|| text.clone())
                     });
                     written.or_else(|| (!mute).then(|| UNWRITTEN.to_owned()))
                 })
@@ -62,7 +64,12 @@ impl Train {
         let near = near.map(|(index, other)| (Some(index), other));
         for (train, stock) in std::iter::once((None, &mut self.stock)).chain(near) {
             for (vehicle, car) in stock.cars.iter_mut().enumerate() {
-                car.write(&drive.texts(train, vehicle), &self.garage);
+                let children = drive.children(train, vehicle);
+                car.write(
+                    &drive.texts(train, vehicle),
+                    children.as_deref(),
+                    &self.garage,
+                );
             }
         }
     }
@@ -109,7 +116,12 @@ impl Train {
 
 impl TrainCar {
     /// Applies the text its scripts gave it, as far as its models are there.
-    fn write(&mut self, texts: &HashMap<(String, i32), String>, garage: &Garage) {
+    fn write(
+        &mut self,
+        texts: &HashMap<(String, i32), String>,
+        children: Option<&[script::Child]>,
+        garage: &Garage,
+    ) {
         let root = texts.get(&(String::new(), 0));
         let text = root.map_or(UNWRITTEN, String::as_str);
         if let Some(model) = &self.model
@@ -125,7 +137,8 @@ impl TrainCar {
             let (Some(model), false) = (&child.model, child.plain) else {
                 continue;
             };
-            let text = text_of(&child.name, texts).map_or(UNWRITTEN, String::as_str);
+            let name = script::child_key(children, &[child.index], &child.name);
+            let text = text_of(&name, texts).map_or(UNWRITTEN, String::as_str);
             garage.want(model);
             if child.text.as_deref() != Some(text)
                 && let Some(lettered) = garage.write(model, &[primary(text, &child.digits)])

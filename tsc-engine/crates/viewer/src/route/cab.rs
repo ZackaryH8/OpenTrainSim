@@ -29,7 +29,7 @@ pub(super) fn load_cab_parts(
                  child,
                  bytes,
                  part,
-                 nested,
+                 path: place,
              }| {
                 let (path, _) = library.find_model(part.geometry.as_deref()?)?;
                 let (model, source) = open_model(&path, &[], renderer)
@@ -40,7 +40,7 @@ pub(super) fn load_cab_parts(
                     let mut names = textures.map(|name| name.to_ascii_lowercase());
                     names.any(|name| name.contains("secondarynumber_"))
                 });
-                let mesh = (!nested).then(|| PickMesh::new(&source));
+                let mesh = (place.len() == 1).then(|| PickMesh::new(&source));
                 let blank = Lettered::new(model, source);
                 let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
                 let (primary, secondary) = (
@@ -50,6 +50,7 @@ pub(super) fn load_cab_parts(
                 crate::garage::learn(renderer.uploader(), &path, &blank, [&primary, &secondary]);
                 Some(CabPart {
                     name: child.name,
+                    child: place,
                     matrix: Mat4::from_cols_array(&child.matrix),
                     path,
                     primary,
@@ -78,8 +79,12 @@ pub(super) fn text_geometry(
         named_texture_set(library, blueprint_bytes, "PrimaryNamedTextureSet").unwrap_or_default();
     let text_models = object
         .into_iter()
-        .flat_map(|blueprint| blueprint.children)
-        .filter_map(|child| {
+        .flat_map(|blueprint| {
+            let animated = blueprint.animated_model;
+            let children = blueprint.children.into_iter().enumerate();
+            children.map(move |(index, child)| (index, child, animated))
+        })
+        .filter_map(|(index, child, on_animated)| {
             let child_bytes = library
                 .read_blueprint(
                     &child.blueprint.provider,
@@ -104,8 +109,10 @@ pub(super) fn text_geometry(
             let (path, _) = library.find_model(geometry)?;
             Some(TextModel {
                 name: child.name,
+                index,
                 matrix: Mat4::from_cols_array(&child.matrix),
                 parent_node: child.parent_node,
+                on_animated,
                 path,
                 digits,
                 text: None,
