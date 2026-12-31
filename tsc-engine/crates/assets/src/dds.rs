@@ -1,17 +1,28 @@
-//! A flat DXT1 picture in a `.dds` file, such as the game's `dev/textures/detaillow.dds`.
+//! A flat picture in a `.dds` file, DXT1 or with four bytes a pixel, such as the game's
+//! `dev/textures/detaillow.dds` and `dev/water.dds`.
 
 use crate::{Error, Image, PixelFormat, Texture};
 
 const HEADER: usize = 128;
 
-/// Reads a DXT1 picture with its mip levels. Cube maps have [`read_cube_map`](crate::read_cube_map).
+/// The masks of red, green, blue and alpha in a pixel of [`PixelFormat::Bgra8`].
+const BGRA: [u32; 4] = [0xff_0000, 0xff00, 0xff, 0xff00_0000];
+
+/// Reads a picture, DXT1 or with four bytes a pixel, with its mip levels. Cube maps have [`read_cube_map`](crate::read_cube_map).
 pub fn read_dds(bytes: &[u8]) -> Result<Texture, Error> {
     let header = bytes
         .get(..HEADER)
         .ok_or(Error::Inconsistent("DDS file is too short"))?;
     let word = |at: usize| u32::from_le_bytes(std::array::from_fn(|i| header[at + i]));
-    if &header[..4] != b"DDS " || &header[84..88] != b"DXT1" {
-        return Err(Error::Inconsistent("not a DXT1 DDS file"));
+    let format = if &header[84..88] == b"DXT1" {
+        PixelFormat::Dxt1
+    } else if word(84) == 0 && word(88) == 32 && [92, 96, 100, 104].map(word) == BGRA {
+        PixelFormat::Bgra8
+    } else {
+        return Err(Error::Inconsistent("not a DXT1 or BGRA DDS file"));
+    };
+    if &header[..4] != b"DDS " {
+        return Err(Error::Inconsistent("not a DDS file"));
     }
     let (height, width, count) = (word(12), word(16), word(28).max(1));
     // `DDSCAPS2_CUBEMAP` and `DDSCAPS2_VOLUME`.
@@ -25,7 +36,10 @@ pub fn read_dds(bytes: &[u8]) -> Result<Texture, Error> {
     let mut mips = Vec::new();
     for level in 0..count {
         let (w, h) = ((width >> level).max(1), (height >> level).max(1));
-        let size = w.div_ceil(4) as usize * h.div_ceil(4) as usize * 8;
+        let size = match format {
+            PixelFormat::Dxt1 => w.div_ceil(4) as usize * h.div_ceil(4) as usize * 8,
+            _ => w as usize * h as usize * 4,
+        };
         let Some(data) = bytes.get(at..at + size) else {
             // Levels that are missing at the end are left out.
             break;
@@ -43,10 +57,7 @@ pub fn read_dds(bytes: &[u8]) -> Result<Texture, Error> {
     if mips.is_empty() {
         return Err(Error::Inconsistent("DDS file is too short"));
     }
-    Ok(Texture {
-        format: PixelFormat::Dxt1,
-        mips,
-    })
+    Ok(Texture { format, mips })
 }
 
 #[cfg(test)]
@@ -75,6 +86,22 @@ mod tests {
             .collect();
         assert_eq!(sizes, [(8, 32), (4, 8), (2, 8), (1, 8)]);
         assert_eq!(texture.format, PixelFormat::Dxt1);
+    }
+
+    #[test]
+    fn reads_plain_pixels() {
+        let mut plain = file(4, 4, 3, 64 + 16 + 4);
+        plain[84..88].fill(0);
+        for (at, value) in [88, 92, 96, 100, 104]
+            .into_iter()
+            .zip([32].into_iter().chain(BGRA))
+        {
+            plain[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let texture = read_dds(&plain).unwrap();
+        assert_eq!(texture.format, PixelFormat::Bgra8);
+        let sizes: Vec<_> = texture.mips.iter().map(|m| m.data.len()).collect();
+        assert_eq!(sizes, [64, 16, 4]);
     }
 
     #[test]

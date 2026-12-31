@@ -112,7 +112,7 @@ A palette texture has `FloraIndex` and `FloraDensity` (0 where nothing grows), a
 6. **Look**: picture × brightness × global light colour (environment.md rule 42). Alpha is whole up to 30 m from the camera and gone at 80 m. Blended, the furthest
    blocks first, no fog. The `LOW` technique writes no depth.
 7. **Season**: the texture library's variants (formats/tgpcdx.md); nothing in winter.
-8. **Tunnels** (`cTunnelComponent`, a rectangle of `Width` by `Length` round its object) keep the blocks they reach into bare. The original fills its map of
+8. **Holes** ("Holes" below, rule 1; `cTunnelComponent`) keep the blocks they reach into bare. The original fills its map of
    blocks triangle by triangle; which it takes at the very edge was not worked out. Nothing else does: grass grows through track that lies on the ground.
 9. Only with option 28 `DetailProceduralFlora`. The engine has no such option and always grows it.
 
@@ -126,6 +126,29 @@ A palette texture has `FloraIndex` and `FloraDensity` (0 where nothing grows), a
 | 7 | season | `0x180971330`, `0x18083a6e0` |
 | 8 | `cTunnelRenderer::addTunnel`; map | `0x18094eaa0`, `0x18094f8b0`; rectangle `0x1809e8b50` |
 | 9 | option | `0x1805e6500` |
+
+## Holes
+Evidence: static analysis of `GameManagerVC64.dll`; the loose scenery tiles of the installed routes (74 routes have
+holes; no `GlobalScenery` or scenario among them does). Archives were not searched.
+
+A route cuts its ground open for underpasses, tunnel mouths and water that lies lower than the ground around it.
+Nothing about it is in the height or mix tiles. The builder places a "TunnelHole" (`cTunnelBlueprint`): a
+`cDynamicEntity` in the scenery tile with a `cTunnelComponent` (`Width`, `Length`) and a `cPosOri`, and no model.
+
+1. The hole is a rectangle centred on the object: half the width each way along the object's X, half the length along
+   its Z, as with [water](water.md). A width or length that was never set (the largest f32) makes it 5 m by 5 m (water: 10 m).
+   The `Scale` of its `cPosOri` does not count.
+2. It is seen as two triangles from straight above. **Its height does not count**, nor does that of the ground: whatever
+   ground is above or below the rectangle is gone.
+3. The ground mesh itself is cut. For each patch of 256 m (20 by 20 of them around the camera) every ground triangle that
+   meets a hole triangle is split along the hole's edges, and the pieces whose middle is inside are left out. So the edge
+   is exact and does not follow the 8 m cells. New corners lie on the old triangle and keep its slopes.
+4. Only the ground is cut: scenery, track, roads, lofts, decals and water in the hole stay.
+5. **Only the near ground is cut.** The far ground (beyond 15 by 15 patches round the camera, about 1.9 km each way) is
+   another mesh, 1024 m a patch and 2.5 m lower, which is drawn whole.
+6. A hole that is selected in the editor is not cut but shown with the texture `TunnelHole`.
+
+A hole reaches onto neighbouring tiles; the largest one seen is 413 m long.
 
 ## Open questions
 - Which diagonal splits a cell into triangles.
@@ -152,3 +175,11 @@ A palette texture has `FloraIndex` and `FloraDensity` (0 where nothing grows), a
 | Window of a level | `sLandscapeShell::UpdateWindow` | `0x180a7a950` | `& 0xFFFFFFF0` steps |
 | Shell textures | `sLandscapeShell::Create` | `0x180a7a780` | R5G6B5, 1–5 mips |
 | Levels, sizes | `cLandscapeTextureManager::Init` | `0x180a6cbb0` | 8 levels, 4096 m at the widest |
+| Hole 1: corners | base of `cTunnelComponent` | `0x1809e8b50` | the same as for water; the matrix is `cPosOri::vf24_o40` (`0x1808fa7b0`), without the scale |
+| Hole 1: unset size | `cTunnelComponent` | `0x180994290` | width +0xC8, length +0xCC |
+| Holes 1, 6: hands the corners over | `cTunnelComponent` | `0x180994ff0` | two triangles, or the editor's texture |
+| Holes, list | `cTunnelRenderer::addTunnel` | `0x18094eaa0` | number of points is a multiple of 3 |
+| Hole 2: triangles without height | `cTunnelRenderer` | `0x18094fd40` | called for those not yet cut (`0x18094ea00`) |
+| Hole 3: cut | near terrain | `0x180927930` | patches of 256 m; splits a triangle with `0x18092b710` |
+| Hole 5: near and far ground | `cTerrainManager` | `0x1809223a0` | patches at +88 (cut) and +3288 (whole) |
+| Holes, grid of cells | `cTunnelRenderer` | `0x18094f8b0`, `0x1809500e0` | 0.125 per metre; keeps the grass away ("Flora", rule 8) |

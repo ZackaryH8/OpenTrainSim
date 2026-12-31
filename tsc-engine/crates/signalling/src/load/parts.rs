@@ -230,6 +230,7 @@ mod tests {
             volume: None,
             tunnel: None,
             palettes: None,
+            water: None,
         };
         let mut spot = Spot {
             mount: Some((0, mount)),

@@ -35,15 +35,19 @@
   `ProjectedLight`), shadows, graphics option 37 (glare on or off), the lights of road vehicles and of cars not in the driven
   train's scripts' reach (they stay off until a script activates them), a cap of 256 lamps per frame (the original has none)
 - Per-object values saved in scenery tiles beyond position, child matrices and lights: render `DetailLevel` / `Global`,
-  water and decal sizes, `Palette0..2Index` (18 IDA field tables have `Saved`, most render ones; string 0x18121BAB4), one
+  decal sizes, `Palette0..2Index` (18 IDA field tables have `Saved`, most render ones; string 0x18121BAB4), one
   unidentified table with `Colour`/`Width`/`Height`/`Fade…Percent` (`Saved` at +0x54, entry 0x18164FC70). Check another route for palettes
+- Water (`../tsc-spec/specs/water.md`): the ground and the sky are mirrored, as at the original's level 2. Scenery in the mirror and larger pictures (levels 3 to 5), lamps on the mirrored ground,
+  the setting `DetailWater` and its flat look are missing. Rivers that are lofts (`WaterFlow.fx`) and models with
+  `WaterScenery.fx` have not been checked
+- Holes in the ground (`../tsc-spec/specs/terrain.md`): `Source::height` does not know them, so cameras and lines of sight still
+  go by the ground that was cut away
 - Ground levels (render `levels.rs`, `ground.wgsl`): the route's baked distant pictures (`Terrain/textures/tile_XX_YY`, atlas of
   8 × 8 blocks of 8192 m; spec terrain.md "Distant terrain texture") and `DistantPatches` meshes are not read, because no installed
   route has them to test with; beyond 1.45 km the ground fades to `DistantTerrainColour`. The quality options (512-texel levels, 2 detail levels) are not offered;
   forward-lit `ModT1Detail` (detail added after lighting) is not used. Look at the ballast and grass close up by hand.
 - Planted areas and grass (asset-blocks.md, terrain.md "Flora"): not seen with real data, as no installed route has either. The
-  option `DetailProceduralFlora` is not offered, trees cast no shadows, and a tunnel (`cTunnelComponent`) keeps grass away but
-  does not open the ground yet, as the original's tunnel renderer does
+  option `DetailProceduralFlora` is not offered, and trees cast no shadows
 - Route map (`../tsc-spec/specs/route-map.md`): no joystick axes or pad shortcuts (the spec has no rule for them and the
   engine reads no such device). Arial and Verdana are the built-in Liberation Sans. Momentum after a drag is worked out
   in 60ths of a second, so it is the same at any frame rate; the original moves the map its speed each frame (spec 14),

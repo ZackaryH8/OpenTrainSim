@@ -25,6 +25,7 @@ use crate::model::{
 use crate::precipitation::{Particles, Precipitation};
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
+use crate::water::{self, Water, Waters};
 
 mod environment;
 mod flares;
@@ -40,6 +41,7 @@ use frame::*;
 pub use grove::Grove;
 use pipelines::*;
 pub(crate) use pipelines::{layout, multisample_state};
+pub(crate) use post::picture;
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
 pub use still::Stills;
@@ -102,6 +104,7 @@ pub struct Scene<'a> {
     pub flares: &'a [Flare<'a>],
     pub precipitation: Option<&'a Precipitation>,
     pub meadow: Option<&'a Meadow>,
+    pub waters: &'a [Water],
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -110,6 +113,8 @@ pub(crate) struct Target<'a> {
     pub shader: &'a str,
     pub vertex: &'a str,
     pub fragment: &'a str,
+    /// For each pixel.
+    pub samples: u32,
     /// For the groups after the frame's.
     pub layouts: &'a [&'a wgpu::BindGroupLayout],
     pub buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
@@ -204,12 +209,48 @@ fn tile_of(position: DVec3) -> ([i32; 2], Vec3) {
     (tile.map(|at| at as i32), (position - corner).as_vec3())
 }
 
+/// What a pass draws of the scene. One does for everything unless there is water to see.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Whole,
+    /// What water lies in front of or above.
+    Solid,
+    Water,
+    /// What is see-through, over the water.
+    Rest,
+}
+
+impl Part {
+    fn is_last(self) -> bool {
+        matches!(self, Self::Whole | Self::Rest)
+    }
+
+    /// The first starts from `clear`, the others from what is there.
+    fn load<V>(self, clear: V) -> wgpu::LoadOp<V> {
+        match self {
+            Self::Whole | Self::Solid => wgpu::LoadOp::Clear(clear),
+            Self::Water | Self::Rest => wgpu::LoadOp::Load,
+        }
+    }
+}
+
+fn keep(kept: bool) -> wgpu::StoreOp {
+    if kept {
+        wgpu::StoreOp::Store
+    } else {
+        wgpu::StoreOp::Discard
+    }
+}
+
 pub struct Renderer {
     uploader: Uploader,
     format: wgpu::TextureFormat,
     frame_layout: wgpu::BindGroupLayout,
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    /// The same for the camera's image in the water.
+    mirror_uniform: wgpu::Buffer,
+    mirror_bind_group: wgpu::BindGroup,
     /// What shiny surfaces reflect.
     reflection: wgpu::TextureView,
     lamp_list: wgpu::Buffer,
@@ -218,6 +259,7 @@ pub struct Renderer {
     flares: Flares,
     particles: Particles,
     flora: Flora,
+    waters: Waters,
     sky_pipelines: SkyPipelines,
     sky_meshes: Option<SkyMeshes>,
     environment: Environment,
@@ -276,11 +318,13 @@ impl Renderer {
             immediate_size: 0,
         });
 
-        let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame"),
-            size: size_of::<FrameUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let [frame_uniform, mirror_uniform] = ["frame", "mirrored frame"].map(|label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size_of::<FrameUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -302,15 +346,18 @@ impl Renderer {
         let lamp_list = lamp_list_buffer(&device, 4096);
         let bones = bone_buffer(&device, 256);
         let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
-        let frame_bind_group = frame_bind_group(
-            &device,
-            &frame_layout,
-            &frame_uniform,
-            &sampler,
-            &stand_in,
-            &lamp_list,
-            &bones,
-        );
+        let [frame_bind_group, mirror_bind_group] =
+            [&frame_uniform, &mirror_uniform].map(|uniform| {
+                frame_bind_group(
+                    &device,
+                    &frame_layout,
+                    uniform,
+                    &sampler,
+                    &stand_in,
+                    &lamp_list,
+                    &bones,
+                )
+            });
         let flares = Flares::new(
             &device,
             format,
@@ -321,10 +368,12 @@ impl Renderer {
         let sky_pipelines = SkyPipelines::new(&device, format, &frame_layout, antialiasing.samples);
         let particles = Particles::new(&device, format, &frame_layout, antialiasing.samples);
         let flora = Flora::new(&device, format, &frame_layout, antialiasing.samples);
+        let waters = Waters::new(&device, &queue, format, &frame_layout, antialiasing.samples);
         Self {
             flares,
             particles,
             flora,
+            waters,
             sky_pipelines,
             sky_meshes: None,
             instances: instance_buffer(&device, 1024),
@@ -333,6 +382,8 @@ impl Renderer {
             frame_layout,
             frame_uniform,
             frame_bind_group,
+            mirror_uniform,
+            mirror_bind_group,
             reflection: stand_in,
             lamp_list,
             bones,
@@ -405,6 +456,15 @@ impl Renderer {
                 antialiasing.samples,
             );
             self.flora.set_picture(picture);
+            let waves = self.waters.waves();
+            self.waters = Waters::new(
+                &self.uploader.device,
+                &self.uploader.queue,
+                self.format,
+                &self.frame_layout,
+                antialiasing.samples,
+            );
+            self.waters.set_waves(waves);
             self.sky_pipelines = SkyPipelines::new(
                 &self.uploader.device,
                 self.format,
@@ -453,6 +513,13 @@ impl Renderer {
         self.flora.set_picture(picture);
     }
 
+    /// The normals of the waves on water, with up in the green channel. Without them it is still.
+    pub fn set_waves(&mut self, picture: &assets::Texture) {
+        if let Some(picture) = self.uploader.texture(picture) {
+            self.waters.set_waves(picture);
+        }
+    }
+
     /// The picture that shiny surfaces reflect.
     pub fn set_reflection(&mut self, map: &assets::CubeMap) {
         self.reflection = texture::cube(self.device(), self.queue(), map);
@@ -460,15 +527,18 @@ impl Renderer {
     }
 
     fn bind_frame(&mut self) {
-        self.frame_bind_group = frame_bind_group(
-            self.device(),
-            &self.frame_layout,
-            &self.frame_uniform,
-            &self.sampler,
-            &self.reflection,
-            &self.lamp_list,
-            &self.bones,
-        );
+        [self.frame_bind_group, self.mirror_bind_group] =
+            [&self.frame_uniform, &self.mirror_uniform].map(|uniform| {
+                frame_bind_group(
+                    self.device(),
+                    &self.frame_layout,
+                    uniform,
+                    &self.sampler,
+                    &self.reflection,
+                    &self.lamp_list,
+                    &self.bones,
+                )
+            });
     }
 
     /// The format of the views that are drawn to.
@@ -625,47 +695,50 @@ impl Renderer {
                 .post
                 .targets(self.device(), self.format, self.antialiasing, size);
             self.targets = Some(targets);
+            self.waters.forget_pictures();
         }
         let sky = self.sky_meshes.as_ref().zip(self.environment.sky.as_ref());
         if let Some((meshes, sky)) = sky {
             meshes.upload(&self.uploader.queue, sky);
         }
+        let water = (self.waters).upload(&self.uploader, &seen, scene.waters, time);
         let Some(targets) = &self.targets else {
             return;
         };
+        if water {
+            let device = &self.uploader.device;
+            self.waters
+                .prepare(device, self.format, &targets.depth_read);
+        }
         let scene_view = targets.scene.as_ref().unwrap_or(view);
-        let (colour, resolve_target, store) = match &targets.colour {
-            Some(colour) => (colour, Some(scene_view), wgpu::StoreOp::Discard),
-            None => (scene_view, None, wgpu::StoreOp::Store),
+        let (colour, resolve_target) = match &targets.colour {
+            Some(colour) => (colour, Some(scene_view)),
+            None => (scene_view, None),
         };
-
-        let mut encoder = self.device().create_command_encoder(&Default::default());
-        {
+        // The ghosts of lens flares read the depths afterwards.
+        let depths_kept = !flares.ghosts.is_empty();
+        let begin = |encoder: &mut wgpu::CommandEncoder, part: Part| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: colour,
                     depth_slice: None,
-                    resolve_target,
+                    resolve_target: resolve_target.filter(|_| part.is_last()),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(background),
-                        store,
+                        load: part.load(background),
+                        store: keep(!part.is_last() || resolve_target.is_none()),
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        // The ghosts of lens flares read it afterwards.
-                        store: if flares.ghosts.is_empty() {
-                            wgpu::StoreOp::Discard
-                        } else {
-                            wgpu::StoreOp::Store
-                        },
+                    // Water reads them, so they cannot be changed.
+                    depth_ops: (part != Part::Water).then(|| wgpu::Operations {
+                        load: part.load(0.0),
+                        store: keep(!part.is_last() || depths_kept),
                     }),
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0),
-                        store: wgpu::StoreOp::Discard,
+                    stencil_ops: (part != Part::Water).then(|| wgpu::Operations {
+                        load: part.load(0),
+                        store: keep(!part.is_last()),
                     }),
                 }),
                 timestamp_writes: None,
@@ -674,17 +747,54 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
             pass.set_stencil_reference(UNLIT_MARK);
+            pass.forget_lifetime()
+        };
+
+        let mut encoder = self.device().create_command_encoder(&Default::default());
+        if let Some(height) = self.waters.mirror_height().filter(|_| water) {
+            let camera = water::mirrored(camera, height);
+            let view = View::new(&camera, size.0 as f32 / size.1 as f32);
+            let (eye_tile, eye) = tile_of(camera.position);
+            let uniform = FrameUniform {
+                view_projection: view.matrix,
+                // Which lamps reach where is only known for the camera itself.
+                lamp_count: 0,
+                eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
+                eye: pad(eye.to_array()),
+                camera_right: camera.right().extend(0.0).to_array(),
+                camera_up: camera.up().extend(0.0).to_array(),
+                ..uniform
+            };
+            self.queue()
+                .write_buffer(&self.mirror_uniform, 0, bytemuck::bytes_of(&uniform));
+            let frame = &self.mirror_bind_group;
+            self.waters
+                .draw_mirrors(&mut encoder, frame, background, sky, |pass| {
+                    if let Some((ground, tiles)) = scene.ground {
+                        ground.draw(self, pass, &view, tiles.iter().copied(), Some(height));
+                    }
+                });
+        }
+        {
+            let first = if water { Part::Solid } else { Part::Whole };
+            let mut pass = begin(&mut encoder, first);
             // The ground costs the most for each pixel, so what hides it comes first. Decals lie
             // on it and come after.
             self.draw_calls(&mut pass, &calls[..solid], time);
             if let Some((ground, tiles)) = scene.ground {
-                ground.draw(self, &mut pass, &seen, tiles.iter().copied());
+                ground.draw(self, &mut pass, &seen, tiles.iter().copied(), None);
             }
             // Before anything see-through, which leaves no depth to keep the sky off it.
             if let Some((meshes, sky)) = sky {
                 self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
             self.draw_calls(&mut pass, &calls[solid..over_ground], time);
+            if water {
+                drop(pass);
+                self.waters.draw(&mut begin(&mut encoder, Part::Water));
+                pass = begin(&mut encoder, Part::Rest);
+                self.waters.draw_depth(&mut pass);
+            }
             // ASSUMPTION(Q145): it leaves no depth and goes under all that is sorted.
             self.flora.draw(&mut pass);
             self.draw_calls(&mut pass, &calls[over_ground..], time);
