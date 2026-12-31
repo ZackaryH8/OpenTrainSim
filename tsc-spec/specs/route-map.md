@@ -66,7 +66,7 @@ On black, from the bottom; in a layer lines come before pictures, and those befo
      The ways themselves are not drawn in play: `c2DMap::drawSearchPaths` 0x18099DAB0 serves the scenario editor's timetable view only.
 
 ### Signals
-9. The pro state decides if it is not −1, else the basic one. `SignalDescriptor` pictures:
+9. Only link 0 of a `Stopping` signal is drawn ([signalling.md](signalling.md), "Which signals the player is shown"). The pro state decides if it is not −1, else the basic one. `SignalDescriptor` pictures:
 
 | Pro state | Mode 0 | Mode not 0, current mode 0 | Current mode not 0 |
 |---|---|---|---|

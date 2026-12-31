@@ -243,9 +243,12 @@ impl Signals {
     }
 
     /// What the signal that is this object last gave the route map (basic and pro state), and
-    /// its control mode.
+    /// its control mode. `None` for one the map does not show.
     pub fn on_map(&self, object: Guid) -> Option<OnMap> {
         let number = *self.numbers.get(&object)?;
+        if !self.is_stopping(object) {
+            return None;
+        }
         let (state, pro_state, _) = self.sim.map_states(number)?;
         Some(OnMap {
             state,
@@ -309,5 +312,35 @@ pub fn train_at<'a>(
         trail,
         speed,
         class,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use signalling::Setup;
+
+    #[test]
+    fn only_signals_trains_stop_at_are_on_the_map() {
+        let setup = |id, stopping| Setup {
+            guid: Guid([id, 0]),
+            stopping,
+            control_mode: 1,
+            ..Setup::default()
+        };
+        let setups = Setups {
+            signals: vec![setup(1, true), setup(2, false)],
+            junctions: Vec::new(),
+            sounds: Vec::new(),
+        };
+        let graph = TrackGraph::new(&world::Network::default());
+        let library = Arc::new(Library::new("no such folder"));
+        let signals = Signals::start(setups, graph, Vec::new(), &library, None, &[], true);
+        let [signal, board, unknown] = [1, 2, 3].map(|id| Guid([id, 0]));
+        assert!(signals.is_stopping(signal));
+        assert!(!signals.is_stopping(board));
+        assert!(signals.is_stopping(unknown));
+        assert_eq!(signals.on_map(signal).map(|on_map| on_map.mode), Some(1));
+        assert_eq!(signals.on_map(board), None);
     }
 }
