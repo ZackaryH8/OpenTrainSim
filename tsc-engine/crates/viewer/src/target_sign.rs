@@ -267,8 +267,8 @@ mod tests {
         assert_eq!(rows, ["GOAL", "35.65 km"]);
         assert!((across - 2.0 * MARGIN * 24.0_f32.hypot(40.0)).abs() < 1e-3);
         // Broken where the disc gets smallest.
-        let (rows, across) = lay_out("Suining Platform2", "62.14 km", 24.0, width);
-        assert_eq!(rows, ["Suining", "Platform2", "62.14 km"]);
+        let (rows, across) = lay_out("Harbour Platform2", "62.14 km", 24.0, width);
+        assert_eq!(rows, ["Harbour", "Platform2", "62.14 km"]);
         assert!((across - 2.0 * MARGIN * 36.0_f32.hypot(40.0)).abs() < 1e-3);
         for (row, text) in rows.iter().enumerate() {
             let top = 24.0 * (row as f32 - 1.5);
