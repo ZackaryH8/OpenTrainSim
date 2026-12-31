@@ -15,22 +15,23 @@ export const meta = () =>
   );
 
 /** When the two lists below were last checked against the engine’s task notes. Change it with them. */
-const CHECKED = { iso: "2026-12-28", text: "28 December 2026" };
+const CHECKED = { iso: "2026-12-31", text: "31 December 2026" };
 
 const WORKS: [string, ReactNode][] = [
-  ["Routes", "Track, scenery, signals, level crossings and overhead wires, read from your installed game."],
+  ["Routes", "Track, scenery, water, signals, level crossings and overhead wires, read from your installed game."],
   ["Diesel and electric trains", "Driven with the keyboard, or with the mouse on the controls in the cab. The train’s own scripts run."],
   ["Scenarios", "Briefings, timed stops, saving and carrying on later. The other trains in a scenario run too, though that is new and hasn’t had much testing."],
   ["Coupling", "Join and split trains with the mouse, a key or the task list."],
+  ["Weather and people", "Rain, sleet and snow fall, and passengers wait on platforms and sit in carriages."],
   ["Views", "Cab, passenger, outside, trackside, overhead and free cameras, and a full-screen route map."],
 ];
 
 const MISSING: [string, ReactNode][] = [
   ["Steam locomotives", "Not supported. The menu leaves them out."],
-  ["Rain and snow", "The weather changes the sky and light, but nothing falls."],
+  ["Weather effects", "No rain on the cab windows and no lightning."],
   ["Sound on Windows and macOS", "It is built in, but has not been tried on either."],
   ["macOS", "There are builds, but nobody has tried one on a Mac yet."],
-  ["Clicking the on-screen display", "Most of it only shows information. Use the keys or the cab."],
+  ["Clicking the on-screen display", "The mouse works its levers, and most buttons in the classic style. Some buttons still do nothing, and this is new and untried."],
   ["Speed", "The aim is to run faster than the original. We haven’t published any measurements yet, so don’t count on it."],
 ];
 
