@@ -73,7 +73,10 @@ fields from the brake blueprint's +96 getter (`MaxSystemPressure` for the train 
 ## The lever layer: control value → handle state → lever fraction (`0x180bfa210`, `0x180bf9670`)
 
 1. Read the control named by `CabControlName`: its notch identifier and the position `p` inside the notch
-   (controls.md, "Notch state").
+   (controls.md, "Notch state"). It need not be the lever the driver moves: a vehicle may name a
+   virtual control that its script sets, and leave its `TrainBrakeControl` to be read only by the script.
+   `EmergencyBrake` and `EmergencyStopReset` go to the named control too. One the vehicle lacks seems to read as state 0,
+   `p` = 0 (0x180bfa210, 0x180bf8530, 0x180bf9350).
 2. Look the identifier up in this table; not found gives state 0 (and the name is kept for diagnostics):
    0 Direct, 1 MaxQuickRelease, 2 HoldLapped, 3 Hold, 4 SelfLapped, 5 NeutralHandleOff, 6 MinimalReduction,
    7 FullService, 8 Suppression, 9 Emergency, 10 GraduatedQuickRelease, 11 Release, 12 ReleaseLapped, 13 EPApply,

@@ -521,6 +521,11 @@ impl Drive {
         RefMut::map(self.vehicle.borrow_mut(), |vehicle| &mut vehicle.controls)
     }
 
+    /// Where the driven vehicle's levers are, as its engine and brakes read them.
+    fn levers(&self) -> Controls {
+        Controls::read(&self.controls(), self.consist.cars.get(self.driver))
+    }
+
     /// The model of the cab's inside, if the vehicle has one that is installed.
     pub fn cab_model(&self) -> Option<&Path> {
         self.cab_model.as_deref()
@@ -689,7 +694,7 @@ impl Drive {
         self.apply_to_consist();
         self.apply_hand_brakes();
         self.apply_brake_failures();
-        let levers = Controls::read(&self.controls());
+        let levers = self.levers();
         let throttle = levers.throttle.clamp(0.0, 1.0);
         let moved = match &self.bogie_slopes {
             Some(slopes) => self.consist.advance_by_bogie(seconds, levers, slopes),

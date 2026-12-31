@@ -79,19 +79,13 @@ impl Drive {
     /// and `EmergencyStopReset` buttons, and power cancelling the dynamic brake while the loco
     /// brake is on (IDA 0x180bfcda0, 0x180bff7b0).
     pub(super) fn work_brake_controls(&mut self) {
+        let car = self.consist.cars.get(self.driver);
+        let train_brake = car.map_or(physics::TRAIN_BRAKE_CONTROL, Car::train_brake_control);
+        let loco_brake = car.map_or(physics::LOCO_BRAKE_CONTROL, Car::loco_brake_control);
         let mut object = self.vehicle.borrow_mut();
         let controls = &mut object.controls;
         if controls.value("EmergencyBrake").is_some_and(|v| v > 0.0) {
-            for name in ["TrainBrakeControl", "CombinedThrottleBrake"] {
-                let target = controls.setting(name).and_then(|setting| {
-                    EMERGENCY_NOTCHES
-                        .iter()
-                        .find_map(|notch| setting.notch_value(notch, 1.0))
-                });
-                if let Some(target) = target {
-                    controls.set_value(name, target);
-                }
-            }
+            brake_hardest(controls, train_brake);
         }
         if controls
             .value("EmergencyStopReset")
@@ -100,11 +94,11 @@ impl Drive {
             controls.set_value("EmergencyStopReset", 0.0);
             if !controls.set_combined_throttle(0.0) {
                 controls.set_value("Regulator", 0.0);
-                controls.set_value("TrainBrakeControl", 0.0);
+                controls.set_value(train_brake, 0.0);
             }
         }
         let throttle = controls.throttle_fraction();
-        let loco_brake = controls.value("EngineBrakeControl").unwrap_or(0.0);
+        let loco_brake = controls.value(loco_brake).unwrap_or(0.0);
         let diesel = self
             .consist
             .cars
@@ -161,6 +155,20 @@ impl Drive {
                 }
                 unit.object.borrow_mut().controls.apply(name, value);
             }
+        }
+    }
+}
+
+/// Moves the control of the train brake, and the combined lever, to its emergency notch.
+pub(super) fn brake_hardest(controls: &mut ControlSet, train_brake: &str) {
+    for name in [train_brake, "CombinedThrottleBrake"] {
+        let target = controls.setting(name).and_then(|setting| {
+            EMERGENCY_NOTCHES
+                .iter()
+                .find_map(|notch| setting.notch_value(notch, 1.0))
+        });
+        if let Some(target) = target {
+            controls.set_value(name, target);
         }
     }
 }
@@ -266,6 +274,7 @@ pub(super) fn brake_gear(
             compressor_rate: air.compressor_power_rating,
         });
         gear = gear.with_valve(handle, reservoir, system);
+        gear.control = Some(control.cab_control.clone());
     }
     Some(gear)
 }

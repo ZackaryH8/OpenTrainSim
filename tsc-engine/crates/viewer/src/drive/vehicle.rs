@@ -173,12 +173,7 @@ pub(super) fn open_car(
         brake: physics::DEFAULT_BRAKE,
         brake_gear: None,
         loco_gear: None,
-        // A loco brake lever nobody drives sits at its default.
-        loco_lever: vehicle
-            .controls
-            .iter()
-            .find(|setting| setting.name == "EngineBrakeControl")
-            .map(|setting| controls::read_brake_lever(setting, setting.limit(setting.default))),
+        loco_lever: None,
         dynamic_brake: None,
         power_cut: None,
         anti_slip_pressure: 0.0,
@@ -318,6 +313,12 @@ pub(super) fn open_car(
             }
         }
     }
+    // A loco brake lever nobody drives sits at its default.
+    car.loco_lever = vehicle
+        .controls
+        .iter()
+        .find(|setting| setting.name == car.loco_brake_control())
+        .map(|setting| controls::read_brake_lever(setting, setting.limit(setting.default)));
     Ok((car, vehicle, sim_script, stores, dials))
 }
 

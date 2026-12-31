@@ -693,6 +693,42 @@ fn a_vacuum_brake_works_in_psi_with_the_rates_as_written() {
     assert_eq!(valve.handle.control.full_service_drop, 10.0);
 }
 
+#[test]
+fn a_brake_is_worked_by_the_control_its_blueprint_names() {
+    let blueprint = world::AirBrakeBlueprint {
+        max_system_pressure: 70.0,
+        control: Some(world::BrakeControlBlueprint {
+            cab_control: "HiddenBrake".to_owned(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let control = |valves| {
+        let gear = super::brakes::brake_gear(Some(&blueprint), None, None, valves).unwrap();
+        gear.control
+    };
+    assert_eq!(control(true).as_deref(), Some("HiddenBrake"));
+    assert_eq!(control(false), None);
+}
+
+#[test]
+fn the_emergency_brake_moves_the_control_of_the_train_brake() {
+    let setting = |name: &str, notches: &[(&str, f32)]| {
+        let mut setting = controls::Setting::new(name, 0.0, 1.0, 0.0);
+        let notches = notches.iter();
+        setting.identifiers = notches.map(|&(name, at)| (name.to_owned(), at)).collect();
+        setting
+    };
+    let mut set = ControlSet::new(vec![
+        setting("TrainBrakeControl", &[("Fill", 0.0), ("Middle", 0.5)]),
+        setting("HiddenBrake", &[("Release", 0.0), ("Emergency", 1.0)]),
+    ]);
+    set.set_value("TrainBrakeControl", 0.5);
+    super::brakes::brake_hardest(&mut set, "HiddenBrake");
+    assert_eq!(set.value("HiddenBrake"), Some(1.0));
+    assert_eq!(set.value("TrainBrakeControl"), Some(0.5));
+}
+
 /// Needs the game's files.
 #[test]
 #[ignore = "needs the game's files"]
