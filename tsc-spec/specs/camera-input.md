@@ -21,7 +21,11 @@ Keys from `Kuju/RailSimulatorCore/InputMappers/Drive Mode.xml`:
 | joystick button 9 | `CycleCamera` | see below |
 | Ctrl+= / Ctrl+- | `SwitchToNextFrontCab` / `RearCab` | cab of another vehicle of the train |
 
-Cycle order: external → cab → head out (first side) → head out (other side) → free → passenger → coupling → external.
+Cycle order (0x18091C150): external front → cab → head out left → head out right → free → passenger → coupling → external front. The left side is
+first whatever `PrimarySide` says. Without a cab it goes on to head out, without a passenger view to coupling; without a head-out camera it
+**stays where it is**, so the ring ends in the cab. From the rear, trackside, yard and derailment cameras it does nothing. A placed (cinematic) camera has no type of
+its own (`SetCamera` 0x180918F60), so it goes by the view before that; from one over head out nothing happens. The timer of a timed view ends only
+when another camera is taken (0x18091E4B0).
 A camera the train has no blueprint for is passed over. A derailment camera also exists; the game selects it itself.
 The number keys select; keys that drive the train work in every camera.
 
