@@ -161,6 +161,15 @@ say). A stiffness of 0 locks roll and pitch. Roll and pitch drives (and yaw) are
 the bogies nothing holds it up, and it rests against one stop, the side gravity and the curve push it to, tipping over
 when that changes. That and the jolts moving the pivots are the body's motion; vertical movement is only the track's.
 
+**Twisted bogies.** *Measured 2026-12-31 with the game's own `PhysXCore64.dll` (2.8.4) in a test program: the joints as
+`buildJoints` sets them, a 36.6 t body, bogies fixed to moving supports instead of standing on wheels. Not the running game.*
+Cant follows curvature, so where it runs in over less than the bogie spacing, the bogies are twisted by more than the play
+and both stops push. The body then moves smoothly and settles between them; it is never thrown from one to the other.
+- One bogie at 0.05 rad, the other level: it rests at 0.028 (front one tilted) or 0.023 (rear one), so about midway. With
+  bogies that cannot give at all it is 0.038 or 0.012: the joint made first wins, whatever the springs (8e5 to 8e9, or uneven).
+- A twist that builds up over 5 steps turns the body at most 0.005 rad a step, a step or two behind the bogies.
+- The roll drives hold a body leaning by 0.001 rad for many seconds; it only creeps towards its stop.
+
 ## Ride quality (the jolts)
 
 *Static (IDA, 2026-12-28).* Only the physics path has it: `cPhysicalConsist::SetWheelSupportFromTrack` moves each axle's
@@ -379,7 +388,7 @@ Readers differ in which speed they take.
 **Suspension.** Bogies stand on their axles as rule 9 (they sit tight on the supports); the car's roll is solved alone
 (`physics`, `sway.rs`), driven by the pivots' sideways acceleration and the bogies' roll, and blended between steps.
 Both bogies' stops are solved together: where a cant runs in over less than the bogie spacing they are further apart than
-the play, and a body stopped by one at a time jumps between them (Q124: midway is assumed, not seen in the game).
+the play, and a body stopped by one at a time jumps between them. We put it midway (see "Twisted bogies").
 Left out: the 1 mm along, pitch play, the couplers' pull on the bodies, cargo in the friction.
 
 The engine has no rigid-body physics, so build E10 on rule 9 (the game's own non-physics path): put a track follower at each

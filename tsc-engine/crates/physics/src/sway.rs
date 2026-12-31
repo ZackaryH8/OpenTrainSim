@@ -101,11 +101,11 @@ impl Roll {
     }
 }
 
-// ASSUMPTION(Q124): between two stops that both push, the body hangs midway.
 /// The rate at the end of a step of a body that would go on as `free`, with the springs of both
 /// bogies' limits as they are at that end. The two are solved as one: on a twisted track the
-/// bogies can be further apart than the play, and then the body hangs between two stops that both
-/// push. Solved in turns, or only once it is past them, it is thrown from one to the other.
+/// bogies can be further apart than the play, and then the body hangs midway between two stops that
+/// both push, as in the game to within 0.003 rad. Solved in turns, or only once it is past them,
+/// it is thrown from one to the other.
 fn held(body: &Body, supports: [Support; 2], free: Roll) -> f32 {
     let [stiffness, damping] = [body.stiffness, body.damping].map(f64::from);
     // What a spring takes off the rate for each rad/s, and for each radian the body is past.
