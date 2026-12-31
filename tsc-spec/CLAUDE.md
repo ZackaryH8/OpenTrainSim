@@ -33,6 +33,11 @@ Specs exist to get Rust written: prefer work that unblocks the engine, and answe
 - After each item: update the spec and INDEX.md. In TODO.md replace the item with what is left
   (two lines at most), or delete it. No dated log.
 
+## Checking a finding by running it
+
+The `tsc-oracle` MCP server (`tools/oracle/`) runs functions of `GameManagerVC64.dll` under Wine
+without the game. Use it to confirm a formula or an edge case read in IDA before writing it down.
+
 ## Layout
 
 ```
@@ -44,6 +49,7 @@ specs/lua-api/<Fn>.md  one file per public Lua API function (copy _TEMPLATE.md)
 traces/            binary hook logs (*.otst, gitignored); format in traces/README.md
 tools/hook/        trace hook for the running game (see its README)
 tools/drive/       launches and drives the game remotely (see its README)
+tools/oracle/      MCP server that runs the game DLL's functions by IDA address (see its README)
 tools/probe/       Lua probe added to a stock train (install.sh, install.sh remove)
 tools/tq/          Rust CLI: summaries of traces (counts, arg ranges, call order)
 tools/ap-install/  installs AP (InstallShield) pack .exes into RailWorks without a working installer: `ap-install <exe-or-dir>`

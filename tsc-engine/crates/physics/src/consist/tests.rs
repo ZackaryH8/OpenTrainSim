@@ -345,6 +345,20 @@ fn loco(diesel: Diesel) -> Consist {
 }
 
 #[test]
+fn diesel_force_with_no_time_to_build_up_still_creeps() {
+    let mut instant = diesel(true, false);
+    instant.time_to_max_force = 0.0;
+    let mut train = loco(instant);
+    train.step(FULL, &[]);
+    let one = train.effort();
+    for _ in 0..59 {
+        train.step(FULL, &[]);
+    }
+    // A sixtieth of what is left each step: about 1/60, then 1 - 1/e of the way in a second.
+    assert!(one > 0.0 && one < 0.02 && train.effort() > 30.0 * one);
+}
+
+#[test]
 fn diesel_force_builds_up_and_follows_the_throttle_curve() {
     let mut train = loco(diesel(false, true));
     // Half throttle caps the force at 17.5 kN, reached within a second.

@@ -14,6 +14,7 @@ traces/*
 *.bin
 
 tools/tq/target/
+tools/oracle/target/
 tools/hook/target/
 # Contains internal layouts of the game
 tools/hook/selftest/

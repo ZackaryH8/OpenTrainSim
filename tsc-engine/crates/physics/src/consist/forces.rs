@@ -40,10 +40,14 @@ impl Consist {
             let mut wanted = car.pull(own_speed, throttle);
             if let Some((max_force, time)) = engine.ramp() {
                 // Rising force builds up no faster than `MaxForce` per `TimeToGetToMaxForce`.
+                // With no time the game takes `dt` of what is left, each step.
                 let built = &mut self.built[index];
-                let rise =
-                    NEWTONS_PER_POUND_FORCE * max_force * STEP as f32 / time.max(f32::EPSILON);
-                *built = if wanted > *built {
+                let rise = if time > 0.0 {
+                    NEWTONS_PER_POUND_FORCE * max_force * STEP as f32 / time
+                } else {
+                    (wanted - *built) * STEP as f32
+                };
+                *built = if wanted > *built && max_force > 0.0 {
                     wanted.min(*built + rise)
                 } else {
                     wanted

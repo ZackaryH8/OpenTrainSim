@@ -81,24 +81,30 @@ Settings come from the engine simulation blueprint. Checked with the Class 375, 
    (*static*).
 
 ## Traction: diesel-electric vehicles
-Read from IDA, not traced (`cEngineSimDieselElectric::calcTractiveForce`, `cEngineSimDieselOrElectricBase::limitAndRampForce`).
+Read from IDA (`cEngineSimDieselElectric::calcTractiveForce`, `cEngineSimDieselOrElectricBase::limitAndRampForce`,
+`cDieselPowerUnit::updateRpmAndPower`). Rules 2 and 3 were run on the game's code with `tools/oracle`; no capture.
 
 1. Demand force (kN): `F = min(P / |v|, curve(2.25 · |v|))`, `P` the sum of what the power units deliver (kW), `curve` the
    `TractiveForceVSpeed` table. With no field-divert stages the curve is used as it stands; with stages, each unit whose
    threshold lies above `2.25 · |v|` shares the power instead (not studied). If `P < 1` the force is 0.
    `F` is then multiplied by the drive direction (see "Which way a vehicle faces"), and is 0 when `Reverser` is 0.
-2. Power of one unit: with `HasThyristorControl` off, the unit's RPM follows the throttle (idle RPM + throttle · (max - idle))
-   and `P_unit` is a fixed function of RPM: `0.7457 · MaxPower[hp] · 1.25 · (1.4x - 0.6x²)` with `x` the RPM fraction.
-   With thyristor control the RPM is chosen so that the unit delivers the demanded force: demand `= throttle · 4.4482 · MaxForce`,
-   power wanted `= demand · |v|` (at `|v| < 2 m/s` a speed-independent figure instead). So with thyristor control the throttle
-   scales the force limit (`MaxForce`) rather than the curve: `F ≈ min(throttle · 4.4482 · MaxForce, curve, P/|v|)`, not
-   `throttle · curve`. RPM moves towards its target at a bounded rate per second, so power lags the lever.
-   An electric power unit delivers nothing below a speed threshold of its own blueprint (field at +104; unit not studied further).
+2. Each unit's RPM and power. `rate` is `MaxRpmChangePerSecond`, `MaxPower` (hp) the **engine** blueprint's:
+   - RPM target without thyristor control: `idle + throttle · (max - idle)`.
+   - With it: `min(max, idle + (max - idle) · P_want / (0.7457 · MaxPower))`, `P_want = |v| · throttle · 4.4482 · MaxForce`
+     kW. Below 2 m/s instead `P_want = throttle · MaxForce / u · 0.7457 · MaxPowerAtRail`, `u` a unit blueprint
+     field at +0x4C (not identified). So with thyristor control the throttle scales the force limit, not the curve.
+   - RPM moves by `min(|target - rpm|, rate) · dt`: at `rate` while far off, then closing on the target.
+   - `x = (rpm - idle) / (max - idle) · PowerProportion` (`PowerProportion` is set to 1), and
+     `P_unit = 0.7457 · MaxPower · 1.25 · (1.4x - 0.6x²)` kW: `0.7457 · MaxPower` at full RPM. `P` of rule 1 adds
+     this up over the units. `MaxPowerAtRail` is not used except in the figure below 2 m/s.
+   - A diesel-electric unit below its `ActivationSpeed` gets a target of 0 and is not updated.
 3. Then the limits and the ramp, applied to the signed force (`limitAndRampForce`):
    - with `HasThyristorControl`: clamp to `±4.4482 · MaxForce`;
-   - without it: clamp to `±TractiveEffortVThrottle(100 · throttle)`;
+   - without it: clamp to `±TractiveEffortVThrottle(100 · throttle)` (an empty curve gives 0; a value of -1
+     means no clamp);
    - the force may grow in magnitude from 0 (or in its own direction) by no more than `4.4482 · MaxForce / TimeToGetToMaxForce`
-     per second; reductions and sign changes are immediate.
+     per second; reductions and sign changes are immediate. With a time of 0 or less a step grows it by
+     `(new - last) · dt`, so it still builds up, over about a second.
 4. Electric rules 4 and 5 also apply.
 5. There is no separate "start-up" model for force, but `cEngineSimDiesel::updateStartupProcess` runs the start sequence
    (engine state 2 = running); out of fuel the unit sets the state to 3 and delivers nothing. Fuel use:
@@ -326,7 +332,7 @@ Build and address rules: CLAUDE.md, "Spec content rules".
 | Speedometer | `cEngineSimDieselOrElectricBase::setDialValues` | `0x180bfccd0` | `Ammeter` from the motor current |
 | Diesel traction | `cEngineSimDieselElectric::calcTractiveForce` | `0x180c01190` | `min(P/\|v\|, curve)`, 0 under 1 kW |
 | Diesel traction | `cEngineSimDieselOrElectricBase::limitAndRampForce` | `0x180bfc770` | thyristor/throttle clamp, ramp by `TimeToGetToMaxForce` |
-| Diesel traction | `cDieselPowerUnit::vf1` | `0x180bfeed0` | RPM target and unit power (thyristor branch at blueprint +156) |
+| Diesel traction | `cDieselPowerUnit::updateRpmAndPower` | `0x180bfeed0` | RPM target and unit power (thyristor branch at blueprint +156) |
 | Geared/hydraulic | `cEngineSimDieselGeared::calcTractiveForce`, `cDieselGearedPowerUnit::calcGearForce`, `cDieselGearedPowerUnit::updateGearSelection` | `0x180c024f0`, `0x180c01b70`, `0x180c019b0` | gear model; shared with `cEngineSimDieselHydraulic` |
 | Facing | `cRailVehicle::GetFlipped` / `SetFlipped` / `ToggleFlipped`, `cEngineSimLocoBase::getDriveDirection` | `0x180c04e40`, `0x180c04e50`, `0x180c04e60`, `0x180beeb30` | flipped byte at +0x15C; reverser sign |
 | Bogie pose | `cBogey::CalculateWorldPosition` | `0x180c50b70` | returns at once for a bogie with fewer than 2 axles |
