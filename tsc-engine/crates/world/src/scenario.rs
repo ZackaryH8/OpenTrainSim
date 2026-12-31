@@ -191,6 +191,8 @@ pub struct Driver {
     pub vehicles: Vec<String>,
     pub destination: Option<Target>,
     pub instructions: Vec<Instruction>,
+    /// The train starts with nobody seated in it (`UnloadedAtStart`).
+    pub unloaded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +222,8 @@ pub struct Instruction {
     /// Seconds since midnight. 0 if not set.
     pub arrive: i32,
     pub depart: i32,
+    /// The train is empty after this passenger stop (`UnloadPassengers`).
+    pub unloads: bool,
 }
 
 impl Instruction {

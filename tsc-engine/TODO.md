@@ -4,6 +4,7 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 
 ## Open
 
+- **E51** Passengers on platforms and in carriages: built from IDA, with sound; left are checks in the window. [notes](tasks/E51.md)
 - **E50** Suspension: built from IDA; left is a capture from the game to compare with. [notes](tasks/E50.md)
 - **E47** Moving AI trains: they run, are heard and do coupling jobs; left are checks in the window. [notes](tasks/E47.md)
 - **E43** The game's own menus (`menu-ui/`): every screen. [notes](tasks/E43.md)

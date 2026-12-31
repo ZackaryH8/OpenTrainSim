@@ -144,6 +144,7 @@ pub(super) fn read_driver(driver: View) -> Result<Driver, Error> {
             .flat_map(|container| container.objects("DriverInstruction"))
             .map(read_instruction)
             .collect::<Result<_, _>>()?,
+        unloaded: driver.flag("UnloadedAtStart"),
     })
 }
 
@@ -186,6 +187,7 @@ pub(super) fn read_instruction(instruction: View) -> Result<Instruction, Error> 
         stops_train: instruction.flag("TriggerTrainStop"),
         arrive: read_time(instruction, "ArriveTime")?,
         depart: read_time(instruction, "DepartTime")?,
+        unloads: instruction.flag("UnloadPassengers"),
     })
 }
 

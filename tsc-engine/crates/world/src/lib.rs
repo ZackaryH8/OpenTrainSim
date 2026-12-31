@@ -9,7 +9,9 @@ mod animations;
 mod banking;
 mod cargo;
 mod install;
-pub use install::{detect_install_dir, find_game_in, install_dir, is_game_dir, set_install_dir};
+pub use install::{
+    detect_install_dir, find_game_in, game_language, install_dir, is_game_dir, set_install_dir,
+};
 mod blueprint;
 mod cab;
 mod consist_blueprint;
@@ -24,6 +26,7 @@ mod junction;
 mod map_blueprint;
 mod metadata;
 mod network;
+mod passengers;
 mod path;
 mod platform;
 mod projection;
@@ -44,8 +47,7 @@ mod weather;
 
 mod lan;
 pub use animations::{
-    AnimStyle, CabAnimation, ControlReference, ExteriorAnimation, NamedAnimation,
-    VehicleAnimations, VisibilityObject,
+    AnimStyle, CabAnimation, ExteriorAnimation, NamedAnimation, VehicleAnimations, VisibilityObject,
 };
 pub use banking::Cant;
 pub use blueprint::{
@@ -72,6 +74,10 @@ pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
 };
+pub use passengers::{
+    CollisionBox, DensityBand, Doorway, Gate, PlatformCharacter, PlatformCharacters,
+    PlatformDescriptor, PlatformPeople, PointRow, Solid,
+};
 pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
     point_at, signed_curvature_at, spaced_points, stretch,
@@ -86,7 +92,7 @@ pub use scenario::{
     read_junction_saves, read_network_changes,
 };
 pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
-pub use silver::{CloudLayer, CloudType, precipitation_target, rain_rate};
+pub use silver::{CloudLayer, CloudType, precipitation_target};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours, SkySprite};
 pub use tile::{GroundLayer, GroundMix, Terrain, read_ground_mix, read_scenery, read_terrain};
 pub use track_rules::{LineType, TrackRules};
@@ -95,7 +101,7 @@ pub use types::{
     Position, SavedLight, TILE_SIZE,
 };
 pub use vehicle::{
-    AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
+    AirBrakeBlueprint, AirSystemBlueprint, Axle, BodyView, Bogie, BogieBlueprint, BrakeBlueprints,
     BrakeControlBlueprint, CabCamera, Compatibility, CouplingBlueprint, CouplingConnection,
     CouplingEnd, CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint,
     FuelUse, HeadOutCamera, Joint, PowerUnit, Sway, Traction, VehicleBlueprint, VehicleCard,

@@ -43,6 +43,7 @@ impl Train {
             signals.frame(seconds, &train, self.drive.as_mut(), stretch);
             if let Some(drive) = &mut self.drive {
                 signals.crossing_looks(|object, look| drive.tell_object(object, look));
+                drive.switch_objects(|object, part| signals.is_off(object, part));
             }
         }
     }
@@ -213,13 +214,11 @@ impl Train {
 
     /// Puts what the animations and controls changed on the models of the cars and the cab.
     pub(super) fn move_nodes(&mut self) {
-        // Before the scripts' own changes, which hold over a change of channel in the same frame.
-        self.stock.light_nodes(self.drive.as_ref(), None);
-        for (index, other) in self.others.iter_mut().enumerate() {
-            other.light_nodes(self.drive.as_ref(), Some(index));
-        }
         let Some(drive) = &mut self.drive else { return };
         for (train, vehicle, update) in drive.take_updates() {
+            let children = drive.children(train, vehicle);
+            let key =
+                |path: &[usize], name: &str| script::child_key(children.as_deref(), path, name);
             let stock = match train {
                 None => Some(&mut self.stock),
                 Some(other) => self.others.get_mut(other),
@@ -231,12 +230,13 @@ impl Train {
                 let pose = car.pose.get_or_insert_with(|| nodes.rest_pose());
                 animate::apply(nodes, pose, &update);
             }
-            for child in car.text_models.iter_mut().filter(|child| child.plain) {
+            for child in &mut car.text_models {
                 let Some(nodes) = child.model.as_ref().and_then(|model| model.nodes()) else {
                     continue;
                 };
                 let pose = child.pose.get_or_insert_with(|| nodes.rest_pose());
-                animate::apply_child(nodes, pose, &child.name, &update);
+                let name = key(&[child.index], &child.name);
+                animate::apply_child(nodes, pose, &name, &update);
             }
             if train.is_some() || vehicle != self.driver {
                 continue;
@@ -246,7 +246,13 @@ impl Train {
                 animate::apply_cab(cab.nodes(), pose, &update);
             }
             for part in &mut self.cab_parts {
-                animate::apply_part(part.model.nodes(), &mut part.pose, &part.name, &update);
+                let name = key(&part.child, &part.name);
+                animate::apply_part(part.model.nodes(), &mut part.pose, &name, &update);
+            }
+        }
+        for part in &mut self.cab_parts {
+            if let Some(place) = drive.child_place(self.driver, &part.child) {
+                part.matrix = place;
             }
         }
     }

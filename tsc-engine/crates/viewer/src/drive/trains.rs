@@ -15,12 +15,14 @@ pub(super) struct Other {
     pub fleet: Vec<Unit>,
     /// Its scripts are loaded.
     pub awake: bool,
+    /// For how many more frames its scripts are told that it stands: see [`Drive::wake`].
+    pub settling: u8,
     /// Metres it rolled since its wheels were last turned.
     pub moved: f64,
     /// How it goes with the computer driving it.
     pub able: Performance,
-    /// Each vehicle's head and tail lights, and whether the front leads, while it is driven.
-    pub lit: Option<(bool, Vec<headlights::Channels>)>,
+    /// Its head and tail lights, once it has set off.
+    pub lit: Option<headlights::Driven>,
     /// It has a driver, though it may not have set off yet.
     pub manned: bool,
     /// Its speed at the last step, for the gauges.
@@ -31,11 +33,15 @@ pub(super) struct Other {
 
 impl Other {
     /// Gives its scripts the speed of each vehicle.
-    fn tell_speeds(&self) {
+    pub fn tell_speeds(&self) {
         for (index, unit) in self.fleet.iter().enumerate() {
             let facing = if unit.flipped { -1.0 } else { 1.0 };
             let state = &mut unit.object.borrow_mut().state;
-            state.speed = self.consist.car_speed(index) as f32 * facing;
+            state.speed = if self.settling > 0 {
+                0.0
+            } else {
+                self.consist.car_speed(index) as f32 * facing
+            };
         }
     }
 }
@@ -182,6 +188,7 @@ impl Drive {
             fleet,
             able,
             awake: false,
+            settling: 0,
             moved: 0.0,
             lit: None,
             manned: false,
@@ -200,6 +207,11 @@ impl Drive {
 
     /// Loads the scripts of a train that has come into view. Their looks (numbers, loads) are the
     /// work of their scripts.
+    ///
+    /// The game loads them with the scenario, while every train stands. Scripts count on that: the
+    /// first update of the controls moves them all to their defaults, whatever a script did before
+    /// (spec: `controls.md`, rule 3a), so the AP Class 365 that is loaded on the move would never
+    /// get its tail lamps off. It is told that it stands until that is over.
     pub fn wake(&mut self, other: usize) {
         let Some(train) = self.others.get_mut(other).filter(|train| !train.awake) else {
             return;
@@ -211,6 +223,9 @@ impl Drive {
         }
         if self.resumed {
             self.host.resume_vehicles(&objects(&train.fleet));
+        } else {
+            train.settling = 2;
+            train.tell_speeds();
         }
         self.show_log();
     }
@@ -304,17 +319,42 @@ impl Drive {
         let Some(train) = self.others.get_mut(other) else {
             return;
         };
-        if train.lit.as_ref().map(|lit| lit.0) == leading {
+        if train.lit.as_ref().map(|lit| lit.front) == leading {
+            if let Some(lit) = &mut train.lit {
+                lit.held = true;
+            }
             return;
         }
         train.lit = leading.map(|front| {
             let flipped: Vec<_> = train.fleet.iter().map(|unit| unit.flipped).collect();
+            let maximum = |unit: &Unit| unit.object.borrow().controls.maximum("Headlights");
+            // ASSUMPTION(Q126): its driver sits in the first vehicle with the control.
+            let maximum = if front {
+                train.fleet.iter().find_map(maximum)
+            } else {
+                train.fleet.iter().rev().find_map(maximum)
+            };
+            // An engine without the control counts as one that does not go to 2.
+            let engine = train.consist.cars.iter().any(|car| car.engine.is_some());
             let request = headlights::Request::Driving {
                 forward: front != flipped.first().copied().unwrap_or(false),
-                state: 0,
+                state: headlights::driven_state(maximum.or(engine.then_some(0.0))),
             };
-            (front, request.channels(&flipped, 0))
+            headlights::Driven {
+                front,
+                channels: request.channels(&flipped, 0),
+                held: true,
+            }
         });
+    }
+
+    /// The computer has no way to go on by for a train: its lights stay as they are, and are left
+    /// to its scripts.
+    pub fn leave_lights(&mut self, other: usize) {
+        let train = self.others.get_mut(other);
+        if let Some(lit) = train.and_then(|train| train.lit.as_mut()) {
+            lit.held = false;
+        }
     }
 
     /// Stops a train at the end of the track.
@@ -450,6 +490,7 @@ impl Drive {
             consist,
             fleet,
             awake: true,
+            settling: 0,
             moved: 0.0,
             manned: false,
             last_speed: 0.0,

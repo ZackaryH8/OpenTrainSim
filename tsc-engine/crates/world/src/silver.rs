@@ -38,7 +38,7 @@ impl CloudType {
 }
 
 /// `cSLCloudLayer`: one layer of a weather type. Only what the game hands the library.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CloudLayer {
     /// A layer that covers the whole sky; the others are boxes at `longitude`, `latitude`.
     pub infinite: bool,
@@ -58,6 +58,8 @@ pub struct CloudLayer {
     pub initial_growth_iterations: i32,
     /// `None` for `eNone`; otherwise `PRECIPITATION_*` as the weather controller numbers them.
     pub precipitation: Option<i32>,
+    /// The snow is `eWetSnow`, which weighs more and falls faster.
+    pub wet_snow: bool,
     /// Per hour as the files have it; 30 is the heaviest the game tells apart.
     pub precipitation_rate: f32,
 }
@@ -86,6 +88,7 @@ impl CloudLayer {
                 Some("eSleet") => Some(PRECIPITATION_SLEET),
                 _ => None,
             },
+            wet_snow: layer.find_text("PrecipitationType") == Some("eWetSnow"),
             precipitation_rate: number("PrecipitationRate"),
         }
     }
@@ -112,14 +115,6 @@ pub fn precipitation_target(layers: &[CloudLayer]) -> (i32, f32) {
     (kind, strength)
 }
 
-/// The rain the library makes its fog from, mm an hour. A later layer's replaces an earlier one's.
-pub fn rain_rate(layers: &[CloudLayer]) -> f32 {
-    layers
-        .iter()
-        .rfind(|layer| layer.precipitation == Some(PRECIPITATION_RAIN))
-        .map_or(0.0, |layer| layer.precipitation_rate)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +136,7 @@ mod tests {
             enable_growth: false,
             initial_growth_iterations: 0,
             precipitation,
+            wet_snow: false,
             precipitation_rate: rate,
         }
     }
@@ -168,17 +164,6 @@ mod tests {
             layer(layers[0].precipitation, 30.0),
         ];
         assert_eq!(precipitation_target(&layers), (PRECIPITATION_SNOW, 1.0));
-    }
-
-    #[test]
-    fn only_rain_makes_the_rain_rate() {
-        let layers = [
-            layer(Some(PRECIPITATION_RAIN), 6.0),
-            layer(Some(PRECIPITATION_RAIN), 15.0),
-            layer(Some(PRECIPITATION_SNOW), 45.0),
-        ];
-        assert_eq!(rain_rate(&layers), 15.0);
-        assert_eq!(rain_rate(&layers[2..]), 0.0);
     }
 
     #[test]

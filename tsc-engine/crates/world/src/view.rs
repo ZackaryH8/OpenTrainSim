@@ -83,6 +83,11 @@ impl<'a> View<'a> {
         self.find(field).ok_or_else(|| self.missing(field))
     }
 
+    /// Whether there is a field of this name, whatever it holds.
+    pub fn has(self, field: &str) -> bool {
+        lookup::field(self.element, field).is_some()
+    }
+
     /// The objects in a list. An absent list is empty.
     pub fn objects(self, field: &str) -> impl Iterator<Item = Self> + use<'a> {
         lookup::list(self.element, field)

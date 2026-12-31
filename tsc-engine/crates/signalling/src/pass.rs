@@ -109,12 +109,14 @@ impl Signalling {
 
     /// The next signal ahead of `from` for its way, and its state.
     fn next_head(&mut self, from: TrackFollower, reach: f32) -> Option<(usize, i32)> {
-        let heads: Vec<usize> = self
-            .links_ahead(from, reach)
-            .into_iter()
-            .filter(|found| found.same_way && found.id.link == 0)
-            .map(|found| found.id.signal)
-            .collect();
+        let heads: Vec<usize> = {
+            let data = self.shared.data.borrow();
+            let mut walk = data.links.walk(from, reach).heeding_points();
+            std::iter::from_fn(|| walk.next(&data.links, &data.graph))
+                .filter(|found| found.same_way && found.id.link == 0)
+                .map(|found| found.id.signal)
+                .collect()
+        };
         // Signals with nothing to say, such as AWS ramps, are passed over.
         heads
             .into_iter()

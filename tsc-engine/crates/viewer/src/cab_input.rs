@@ -224,6 +224,8 @@ mod tests {
     #[test]
     fn letting_go_of_a_lever_settles_it_in_a_notch() {
         let (mut input, mut vehicle) = (input(Movement::UpDown), vehicle());
+        vehicle.controls.set_value("Throttle", 0.0);
+        vehicle.controls.update(0.05);
         // A movement under way stops when the lever is grabbed.
         vehicle.controls.set_target("Throttle", 1.0);
         input.press(Some("throttle"), [0.5; 2], &mut vehicle);

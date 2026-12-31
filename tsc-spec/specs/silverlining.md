@@ -128,8 +128,15 @@ CONFIRMED and implemented (`crates/environment/src/weather.rs`, `crates/world/sr
   - Rain (`0x1810c5e50`): visibility = 11600 m · R^−0.63 · `rain-visibility-multiplier` (1). 15 mm/h (`SL_Raining`): 2106 m, fog end 700 m. 30 (`SL_Stormy`): 1361 m, 453 m.
     Sleet (`0x1810cc2c0`): the same formula.
   - Snow (`0x1810c8dd0`): visibility = 1.3 · k · 100 v / (R / 36000) · 0.01 m, dry k = 0.017 and v = 1 m/s, wet k = 0.072 and v = 2 m/s.
-    5 mm/h of dry snow (`SL_Snowing`): 159 m, fog end 53 m. Not in the engine yet (Q115).
-  - Colour: the library's haze colour (`0x1810a6410`); where that comes from is not read.
+    5 mm/h of dry snow (`SL_Snowing`): 159 m, fog end 53 m.
+  - Together (`0x181084800`): the densities of rain, sleet and snow are **added**. There is one object for each of the three (dry and wet snow share one),
+    and each layer that is seen sets its density anew (`SilverLining::CloudLayer::vf45` `0x1810764c0`), so of two layers with the same kind the last counts.
+    Order: the layers seen (`0x1810a5e80`) sorted by `CloudLayerCompare` (`0x1810d5430`), farthest from the camera in height first. The height compared is the
+    per-camera value +0x168, which nothing found changes from its constructor's; so below the clouds infinite layers are equal and keep the order they were
+    made in, which is the file's: all types' layers are made at load. While two types change over, the one later in the file counts (SUPPORTED: equal heights).
+  - Fade (`SilverLining::CloudLayer::vf44` `0x181079c60`): linear over the change; a layer that has faded out is no longer seen.
+  - Colour: the library's haze colour (`0x1810a6410`), set in `0x181070af0` from `0x1810963b0`: the sky's colour at the horizon, averaged across the field of view.
+    The case without fog (`0x18106d5e0`) uses the same function.
 
 ## Overcast
 CONFIRMED in code unless marked; not compared with a capture.
@@ -153,7 +160,7 @@ CONFIRMED in code unless marked; not compared with a capture.
 2. Wind blends linearly over `TransitionTime` minutes (done in the engine's `silver_lining`).
 3. Darkening 0.5, precipitation speed 1.
 4. Parse every layer field (done); expose layers for a future renderer.
-5. Fog from the rules above, not from the sky blueprint (done, except the library's fog of snow and sleet).
+5. Fog from the rules above, not from the sky blueprint (done).
 
 ## Verification
 | Case | Expected (source) | State |

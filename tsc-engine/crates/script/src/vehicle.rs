@@ -16,7 +16,9 @@ use crate::object::{Callback, Event, Object};
 use crate::track::{NextLimit, SignalsNear, TrackProfile};
 
 mod children;
-pub use children::{Child, ChildKind, Emitter, Light, LightDefaults, ModelPart};
+pub use children::{
+    Child, ChildKind, Emitter, Follower, Light, LightDefaults, ModelPart, child_key,
+};
 
 /// What the simulation tells a vehicle's scripts. Set it every frame.
 #[derive(Clone, Debug, Default)]
@@ -41,6 +43,8 @@ pub struct VehicleState {
     pub has_key: bool,
     pub in_tunnel: bool,
     pub near_camera: bool,
+    /// By the time of day, for the lights that follow it.
+    pub night: bool,
     /// m/s; `None` when no limit applies.
     pub track_speed_limit: Option<f32>,
     pub signal_speed_limit: Option<f32>,
@@ -107,15 +111,13 @@ pub struct VehicleObject {
     locked: HashSet<String>,
     /// Node visibility set by `ActivateNode` (absent = never set).
     pub nodes: HashMap<String, bool>,
-    /// Those `ActivateNode` has set again since the renderer last looked, changed or not.
-    pub nodes_written: HashSet<String>,
     /// `SetText` per child model and texture set (0 = primary, 1 = secondary).
     pub texts: HashMap<(String, i32), String>,
     /// The animations of the vehicle's model, which scripts move (`AddTime`, `SetTime`, `Reset`
     /// and, on scenario objects, `PlayAnim` and the rest).
     pub clips: animation::Clips,
-    /// The children that have their own nodes and animations, by name in lower case. Whoever
-    /// draws them adds them before the scripts start.
+    /// The children that have their own nodes and animations, by [`child_key`] in lower case.
+    /// Whoever draws them adds them before the scripts start.
     pub parts: HashMap<String, ModelPart>,
     pub emitters: HashMap<String, Emitter>,
     pub lights: HashMap<String, Light>,
@@ -129,6 +131,8 @@ pub struct VehicleObject {
     /// What the vehicle holds, each child before what is in it. `None` if not known, and then
     /// every name is taken to exist and to have the function called.
     pub children: Option<Rc<[Child]>>,
+    /// Where they are, if any stands on a node. Else each is always at its [`Child::place`].
+    pub follower: Option<Box<dyn Follower>>,
     /// Where its model's origin is, metres from the route's origin: X, height, Z.
     pub position: [f64; 3],
     /// Its right, up and forward.
@@ -145,6 +149,8 @@ pub struct VehicleObject {
     pub sound_calls: u64,
     /// Switched off with `ActivateEntity`: not drawn, and its scripts are not updated.
     pub inactive: bool,
+    /// The children switched off with it, by their places in `children`.
+    switched_off: HashSet<usize>,
     /// `CheckOverspeed` has put the emergency brake on. Whoever scores the drive takes it back.
     pub stopped_for_speed: bool,
     events: Vec<Event>,
@@ -157,7 +163,6 @@ impl VehicleObject {
             state: VehicleState::default(),
             locked: HashSet::new(),
             nodes: HashMap::new(),
-            nodes_written: HashSet::new(),
             texts: HashMap::new(),
             clips: animation::Clips::default(),
             parts: HashMap::new(),
@@ -169,6 +174,7 @@ impl VehicleObject {
             power_proportion: HashMap::new(),
             rv_number: String::new(),
             children: None,
+            follower: None,
             position: [0.0; 3],
             axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             origin: [0.0; 2],
@@ -176,11 +182,21 @@ impl VehicleObject {
             sound_parameters: HashMap::new(),
             sound_calls: 0,
             inactive: false,
+            switched_off: HashSet::new(),
             stopped_for_speed: false,
             events: Vec::new(),
         }
     }
 
+    /// Gives the vehicle its running number and writes it on the vehicle, as the game pushes it
+    /// to `PrimaryText` (spec: consist, `SetRVNumber`). A later `SetText` replaces the writing,
+    /// not the number.
+    pub fn set_rv_number(&mut self, number: String) {
+        self.texts.insert((String::new(), 0), number.clone());
+        self.rv_number = number;
+    }
+
+    /// A reference to share with the script host.
     pub fn into_ref(self) -> Rc<RefCell<VehicleObject>> {
         Rc::new(RefCell::new(self))
     }
@@ -215,7 +231,7 @@ impl VehicleObject {
 
     /// Whether the player may move this control right now.
     pub fn player_may_use(&self, name: &str) -> bool {
-        !self.locked.contains(name)
+        !self.locked.contains(name) && !self.controls.taken(name)
     }
 
     fn control(&self, a: &[Value]) -> Option<String> {
@@ -328,7 +344,7 @@ impl VehicleObject {
             }
             "GetRVNumber" => vec![s(&self.rv_number)],
             "SetRVNumber" => {
-                self.rv_number = text(a, 0)?;
+                self.set_rv_number(text(a, 0)?);
                 vec![]
             }
             // The second result is the signal limit and only comes with component 1; with no limit
@@ -445,12 +461,9 @@ impl Object for VehicleObject {
         r.map(Ok)
     }
 
-    fn frame(&mut self, dt: f64) -> Vec<Callback> {
-        self.controls
-            .propose(dt)
-            .into_iter()
-            .map(|(name, value)| changed(&name, value))
-            .collect()
+    fn frame(&mut self, dt: f64, at: usize) -> Option<Vec<Callback>> {
+        let steps = self.controls.propose_one(at, dt)?.into_iter();
+        Some(steps.map(|(name, value)| changed(&name, value)).collect())
     }
 
     fn restored(&self) -> Vec<(Callback, bool)> {
@@ -475,5 +488,32 @@ impl Object for VehicleObject {
 
     fn drain_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_running_number_is_written_until_a_script_writes_over_it() {
+        let mut vehicle = VehicleObject::new(ControlSet::new(Vec::new()));
+        let root = (String::new(), 0);
+        let call = |vehicle: &mut VehicleObject, func: &str, args: &[Value]| {
+            vehicle.call("", func, args).unwrap().unwrap()
+        };
+
+        vehicle.set_rv_number("1111120".to_owned());
+        assert_eq!(vehicle.texts[&root], "1111120");
+
+        call(&mut vehicle, "SetText", &[s("120"), n(0.0)]);
+        assert_eq!(vehicle.texts[&root], "120");
+        let got = call(&mut vehicle, "GetRVNumber", &[]);
+        assert_eq!(text(&got, 0).as_deref(), Some("1111120"));
+
+        call(&mut vehicle, "SetRVNumber", &[s("1111139")]);
+        assert_eq!(vehicle.texts[&root], "1111139");
+        let got = call(&mut vehicle, "GetRVNumber", &[]);
+        assert_eq!(text(&got, 0).as_deref(), Some("1111139"));
     }
 }

@@ -480,7 +480,7 @@ impl Source {
             .into_values()
             .flatten()
             .filter_map(|property| match property.kind {
-                PropertyKind::Item { entity, .. } => Some(entity),
+                PropertyKind::Item { entity, .. } => Some(*entity),
                 _ => None,
             });
         let junctions = network.junctions.into_iter().flat_map(|j| j.entities);
@@ -569,7 +569,12 @@ pub(super) fn ground_style(library: &Library, id: Option<&BlueprintId>) -> Resul
     }
 }
 
-pub(super) fn ground_pictures(library: &Library, style: &GroundStyle) -> Vec<GroundPictures> {
+/// The palette's pictures in `season`: 0 spring, 1 summer, 2 autumn, 3 winter.
+pub(super) fn ground_pictures(
+    library: &Library,
+    style: &GroundStyle,
+    season: i32,
+) -> Vec<GroundPictures> {
     let load = |name: &str| {
         read_texture(library, name)
             .inspect_err(|error| eprintln!("texture {name}: {error}"))
@@ -579,12 +584,13 @@ pub(super) fn ground_pictures(library: &Library, style: &GroundStyle) -> Vec<Gro
         .textures
         .iter()
         .map(|texture| {
+            let name = texture.name_in(season);
             if texture.wang {
                 ('A'..='H')
-                    .map(|letter| load(&format!("{}_{letter}", texture.name)))
+                    .map(|letter| load(&format!("{name}_{letter}")))
                     .collect()
             } else {
-                vec![load(&texture.name)]
+                vec![load(name)]
             }
         })
         .collect()
@@ -630,6 +636,7 @@ mod tests {
             }),
             child_matrices: Vec::new(),
             saved_light: None,
+            volume: None,
         }
     }
 

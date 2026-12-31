@@ -425,3 +425,32 @@ fn reads_a_diesel_engine() {
         }
     );
 }
+
+#[test]
+fn reads_from_where_the_model_is_seen() {
+    let seen = |view: &str| {
+        let xml = format!(
+            r#"<cBlueprintLoader {HEADER}><Blueprint><cEngineBlueprint>
+            <RailVehicleComponent><cEngineComponentBlueprint>
+              <Mass d:type="sFloat32">1</Mass>
+              <DragCoefficient d:type="sFloat32">1</DragCoefficient>
+              <RollingFrictionCoefficient d:type="sFloat32">1</RollingFrictionCoefficient>
+            </cEngineComponentBlueprint></RailVehicleComponent>
+            <RenderComponent><cAnimObjectRenderBlueprint>
+              {view}
+            </cAnimObjectRenderBlueprint></RenderComponent>
+            </cEngineBlueprint></Blueprint></cBlueprintLoader>"#
+        );
+        let vehicle = VehicleBlueprint::read(xml.as_bytes()).unwrap();
+        [true, false].map(|inside| vehicle.body_view.drawn(inside))
+    };
+    for (view, drawn) in [
+        ("AllViews", [true, true]),
+        ("InternalView", [true, false]),
+        ("ExternalView", [false, true]),
+    ] {
+        let field = format!(r#"<ViewType d:type="cDeltaString">{view}</ViewType>"#);
+        assert_eq!(seen(&field), drawn, "{view}");
+    }
+    assert_eq!(seen(""), [false, true]);
+}

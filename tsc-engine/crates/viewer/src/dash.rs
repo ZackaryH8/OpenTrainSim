@@ -123,7 +123,7 @@ fn full_bar(size: (u32, u32), scale: f32) -> ([f32; 2], f32) {
 
 /// Where the bar is, as [`full_bar`], and how wide in layout units. `None` if it is off.
 pub fn bar(size: (u32, u32), scale: f32, mode: Mode) -> Option<([f32; 2], f32, f32)> {
-    const MINIMAL: f32 = 300.0;
+    const MINIMAL: f32 = 510.0;
     match mode {
         Mode::Off => None,
         Mode::Full => {
@@ -228,41 +228,15 @@ pub fn draw(
         .map_or_else(|| "-".to_owned(), |limit| limit.to_string());
     pen.middle(158.0, 37.0, 21.0, PANEL, &limit);
 
+    let reading = &situation.reading;
+    controls(&mut pen, reading);
     let (next_limit, next_signal) = ahead(situation);
     if !full {
         if let Some((at, limit)) = next_limit {
-            pen.text(198.0, 26.0, 13.0, DIM, &format!("Limit {limit}"));
-            pen.bold(198.0, 46.0, 18.0, TEXT, &distance(at, situation.metric));
+            pen.text(424.0, 26.0, 13.0, DIM, &format!("Limit {limit}"));
+            pen.bold(424.0, 46.0, 18.0, TEXT, &distance(at, situation.metric));
         }
         return;
-    }
-
-    let reading = &situation.reading;
-    let frames = [[198.0, 50.0], [316.0, 98.0], [254.0, 50.0]];
-    for ([left, wide], _) in frames
-        .into_iter()
-        .zip(reading.pointed_out)
-        .filter(|(_, pointed_out)| *pointed_out)
-    {
-        pen.card([left - 2.0, 4.0, wide + 4.0, 90.0], ACCENT);
-        pen.card([left, 6.0, wide, 86.0], PANEL);
-    }
-    lever(&mut pen, POWER, "Power", reading.power);
-    lever(&mut pen, BRAKE, "Brake", reading.brake);
-
-    pen.text(322.0, 10.0, 12.0, DIM, "Reverser");
-    let at = if reading.reverser > 0.0 {
-        0
-    } else if reading.reverser < 0.0 {
-        2
-    } else {
-        1
-    };
-    for (index, name) in (0u8..).zip(["F", "N", "R"]) {
-        let button @ [x, ..] = direction(index);
-        let chosen = index == at;
-        pen.card(button, if chosen { ACCENT } else { TRACK });
-        pen.middle(x + 13.5, 37.0, 15.0, if chosen { PANEL } else { DIM }, name);
     }
 
     let mut gauges = vec![
@@ -314,6 +288,44 @@ pub fn draw(
     line_ahead(&mut pen, wide, situation);
 }
 
+/// The power and brake levers and the reverser, in both bars.
+fn controls(pen: &mut Pen, reading: &hud::Reading) {
+    let frames = [[198.0, 50.0], [316.0, 98.0], [254.0, 50.0]];
+    for ([left, wide], _) in frames
+        .into_iter()
+        .zip(reading.pointed_out)
+        .filter(|(_, pointed_out)| *pointed_out)
+    {
+        pen.card([left - 2.0, 4.0, wide + 4.0, 90.0], ACCENT);
+        pen.card([left, 6.0, wide, 86.0], PANEL);
+    }
+    let readout = |index| (reading.label(index), reading.colour(index));
+    lever(pen, POWER, "Power", reading.power, readout(0));
+    lever(pen, BRAKE, "Brake", reading.brake, readout(2));
+
+    let name = reading.notches[1].as_ref().map(|notch| notch.name.as_str());
+    let caption = name.unwrap_or("Reverser");
+    let size = hud::fitted(12.0, pen.width(12.0, caption), 94.0);
+    if let Some(colour) = reading.colour(1) {
+        let wide = pen.width(size, caption);
+        pen.card([319.0, 9.0, wide + 6.0, 16.0], colour);
+    }
+    pen.text(322.0, 10.0, size, DIM, caption);
+    let at = if reading.reverser > 0.0 {
+        0
+    } else if reading.reverser < 0.0 {
+        2
+    } else {
+        1
+    };
+    for (index, name) in (0u8..).zip(["F", "N", "R"]) {
+        let button @ [x, ..] = direction(index);
+        let chosen = index == at;
+        pen.card(button, if chosen { ACCENT } else { TRACK });
+        pen.middle(x + 13.5, 37.0, 15.0, if chosen { PANEL } else { DIM }, name);
+    }
+}
+
 fn gradient(percent: f32) -> String {
     if percent.abs() < 0.05 {
         "Level".to_owned()
@@ -324,7 +336,13 @@ fn gradient(percent: f32) -> String {
 }
 
 /// A lever as an upright bar, filled from zero towards where it stands.
-fn lever(pen: &mut Pen, x: f32, name: &str, lever: Option<Lever>) {
+fn lever(
+    pen: &mut Pen,
+    x: f32,
+    name: &str,
+    lever: Option<Lever>,
+    (label, behind): (String, Option<Colour>),
+) {
     pen.text(x, 10.0, 12.0, DIM, name);
     let [top, tall] = LEVER;
     pen.card([x + 8.0, top, 18.0, tall], TRACK);
@@ -339,8 +357,11 @@ fn lever(pen: &mut Pen, x: f32, name: &str, lever: Option<Lever>) {
         let colour = if lever.value < 0.0 { BAD } else { ACCENT };
         pen.card([x + 8.0, zero.min(now), 18.0, (zero - now).abs()], colour);
     }
-    let percent = format!("{:.0}%", lever.percent());
-    pen.middle(x + 17.0, 77.0, 13.0, TEXT, &percent);
+    let size = hud::fitted(13.0, pen.width(13.0, &label), 54.0);
+    if let Some(colour) = behind {
+        pen.card([x - 11.0, 75.0, 56.0, 17.0], colour);
+    }
+    pen.middle(x + 17.0, 77.0, size, TEXT, &label);
 }
 
 /// The track profile as in the game: the train at the left, its leading end after it,
