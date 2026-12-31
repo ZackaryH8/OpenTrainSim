@@ -35,8 +35,11 @@
   `ProjectedLight`), shadows, graphics option 37 (glare on or off), the lights of road vehicles and of cars not in the driven
   train's scripts' reach (they stay off until a script activates them), a cap of 256 lamps per frame (the original has none)
 - Per-object values saved in scenery tiles beyond position, child matrices and lights: render `DetailLevel` / `Global`,
-  water and decal sizes, `Palette0..2Index` (18 IDA field tables have `Saved`, most render ones; string 0x18121BAB4), one
+  decal sizes, `Palette0..2Index` (18 IDA field tables have `Saved`, most render ones; string 0x18121BAB4), one
   unidentified table with `Colour`/`Width`/`Height`/`Fade…Percent` (`Saved` at +0x54, entry 0x18164FC70). Check another route for palettes
+- Water (`../tsc-spec/specs/water.md`): only the sky is mirrored, as at the original's level 2. Scenery in the mirror (levels 3 to 5),
+  the setting `DetailWater` and its flat look are missing. Rivers that are lofts (`WaterFlow.fx`) and models with
+  `WaterScenery.fx` have not been checked
 - Ground levels (render `levels.rs`, `ground.wgsl`): the route's baked distant pictures (`Terrain/textures/tile_XX_YY`, atlas of
   8 × 8 blocks of 8192 m; spec terrain.md "Distant terrain texture") and `DistantPatches` meshes are not read, because no installed
   route has them to test with; beyond 1.45 km the ground fades to `DistantTerrainColour`. The quality options (512-texel levels, 2 detail levels) are not offered;

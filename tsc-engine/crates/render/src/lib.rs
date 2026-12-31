@@ -20,6 +20,7 @@ mod renderer;
 mod sky;
 mod stages;
 mod texture;
+mod water;
 
 pub use camera::Camera;
 pub use detail::Detail;
@@ -39,3 +40,4 @@ pub use renderer::{
 };
 pub use sky::{Sky, SkySprite};
 pub use texture::GpuTexture;
+pub use water::Water;

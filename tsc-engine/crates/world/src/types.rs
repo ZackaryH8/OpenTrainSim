@@ -3,6 +3,7 @@ use std::fmt;
 use crate::Error;
 use crate::Planting;
 use crate::view::View;
+use crate::water::{Water, saved_water};
 
 /// The side of a tile in metres.
 pub const TILE_SIZE: f32 = 1024.0;
@@ -207,6 +208,8 @@ pub struct Entity {
     pub tunnel: Option<[f32; 2]>,
     /// Which rows of its three palettes the object's own model has its colours from.
     pub palettes: Option<[u8; 3]>,
+    /// Set if it is a stretch of water; empty inside if the route saved no size for it.
+    pub water: Option<Option<Water>>,
 }
 
 /// The adjustments of an object's children, or nothing if none of them does anything.
@@ -253,6 +256,7 @@ impl Entity {
                 .find(|component| component.class() == "cTunnelComponent")
                 .and_then(|tunnel| Some([tunnel.find_f32("Width")?, tunnel.find_f32("Length")?])),
             palettes: view.objects("Component").find_map(saved_palettes),
+            water: saved_water(view),
         })
     }
 }

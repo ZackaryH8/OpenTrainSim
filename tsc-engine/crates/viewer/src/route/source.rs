@@ -81,6 +81,7 @@ impl Source {
         let mut lights = Vec::new();
         let mut shelters = Vec::new();
         let mut groves = Vec::new();
+        let mut waters = Vec::new();
         // Not locked any longer than this, so that other threads can load their tiles.
         let added = lock(&self.added).get(&tile).cloned().unwrap_or_default();
         let own = placed.iter().chain(global).chain(&added);
@@ -98,6 +99,7 @@ impl Source {
             sounds.extend(self.loader.sounds(entity));
             lights.extend(self.lamps.placed(entity));
             shelters.extend(self.shelter(entity));
+            waters.extend(self.water(entity));
         }
         let (graph, junctions) = self.junctions();
         let levers = objects
@@ -115,6 +117,7 @@ impl Source {
             lamps: lights,
             shelters,
             groves,
+            waters,
         }
     }
 
@@ -135,6 +138,28 @@ impl Source {
             centre: DVec3::new(x, placement.height.into(), z),
             axes: Mat3::from_cols_array_2d(&placement.axes) * scale,
             half: Vec3::from(size) / 2.0,
+        })
+    }
+
+    /// The stretch of water that an object is, if it is one.
+    fn water(&self, entity: &Entity) -> Option<Water> {
+        let saved = entity.water?;
+        let (id, placement) = (entity.blueprint.as_ref()?, entity.placement?);
+        let blueprint = *lock(&self.waters).entry(id.clone()).or_insert_with(|| {
+            let library = self.loader.library();
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
+            bytes.and_then(|bytes| WaterBlueprint::read(&bytes.ok()?).ok()?)
+        });
+        let world::Water { size, look } = blueprint?.placed(saved);
+        let [x, z] = placement.position.metres();
+        // Its scale does not count.
+        let [side_x, _, side_z] = placement.axes.map(Vec3::from);
+        Some(Water {
+            centre: DVec3::new(x, placement.height.into(), z),
+            sides: [side_x * size[0] / 2.0, side_z * size[1] / 2.0],
+            colour: look.colour,
+            murk_depth: look.murk_depth,
+            reflects: blueprint?.reflects,
         })
     }
 
@@ -680,6 +705,7 @@ mod tests {
             volume: None,
             tunnel: None,
             palettes: None,
+            water: None,
         }
     }
 
