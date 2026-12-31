@@ -30,7 +30,7 @@ use world::{
 };
 
 use crate::animate::{Animator, Update};
-use crate::audio::{Audio, AudioVehicle, TrainSound, Under};
+use crate::audio::{Audio, AudioVehicle, PlatformCrowd, TrainSound, Under};
 use crate::cab_input::CabInput;
 use crate::coupler::read_coupling;
 use crate::hud::{Lever, Reading};
@@ -55,7 +55,7 @@ mod unit;
 mod vehicle;
 use brakes::*;
 use cargo::*;
-pub(crate) use children::cab_children;
+pub(crate) use children::{CabChild, cab_children};
 use children::{Children, children_of};
 pub use conduct::Around;
 use conduct::{Cause, Conduct};
@@ -261,8 +261,8 @@ impl Drive {
         Some(std::cell::Ref::map(object, |object| &object.lights))
     }
 
-    /// Whether `ActivateEntity` has switched off what is at `path` on a vehicle.
-    pub fn is_off(&self, train: Option<usize>, car: usize, path: &[String]) -> bool {
+    /// Whether `ActivateEntity` has switched off the child at `path` on a vehicle.
+    pub fn is_off(&self, train: Option<usize>, car: usize, path: &[usize]) -> bool {
         let unit = self.units(train).get(car);
         unit.is_some_and(|unit| unit.object.borrow().is_off(path))
     }
@@ -274,7 +274,7 @@ impl Drive {
             None => Some(&self.channels),
             Some(other) => {
                 let lit = self.others.get(other).and_then(|other| other.lit.as_ref());
-                lit.map(|(_, channels)| channels)
+                lit.map(|lit| &lit.channels)
             }
         };
         let channels = channels.and_then(|channels| channels.get(car));
@@ -297,8 +297,12 @@ impl Drive {
         for unit in &self.fleet {
             for (name, light) in &mut unit.object.borrow_mut().lights {
                 let named = headlights::named(&name.to_lowercase()).is_some();
-                if changed && named && !light.written {
+                // Switched on again with the vehicle, they go by the control as before. A change
+                // reaches one that is switched off too.
+                let again = std::mem::take(&mut light.with_vehicle);
+                if (changed || again) && named && !light.written {
                     light.active = None;
+                    light.awake |= changed;
                 }
                 light.written = false;
             }
@@ -347,7 +351,10 @@ impl Drive {
         let mut consist = opener.consist(vehicles)?;
         consist.driver = driver;
         let blueprint = opener.open(&driven.blueprint)?.blueprint.clone();
-        let mapper = find_mapper(library, &driven.blueprint, &blueprint.mappers);
+        for vehicle in vehicles {
+            library.use_pack_of(&vehicle.blueprint);
+        }
+        let mapper = find_mapper(library, &blueprint.mappers);
         println!(
             "keys: {}",
             mapper
@@ -572,6 +579,22 @@ impl Drive {
         }
     }
 
+    /// What a vehicle's scripts call: who draws a child needs it for [`script::child_key`].
+    pub fn children(&self, train: Option<usize>, vehicle: usize) -> Option<Rc<[script::Child]>> {
+        let unit = self.units(train).get(vehicle)?;
+        unit.object.borrow().children.clone()
+    }
+
+    /// Where a child of the driven train is on its vehicle now, if any there stands on a node.
+    /// `path` is as in [`script::Child`].
+    pub fn child_place(&self, vehicle: usize, path: &[usize]) -> Option<glam::Mat4> {
+        let object = self.units(None).get(vehicle)?.object.borrow();
+        let children = object.children.as_deref()?;
+        let index = children.iter().position(|child| child.path == path)?;
+        let matrix = object.follower.as_ref()?.matrix(index);
+        Some(glam::Mat4::from_cols_array_2d(&matrix))
+    }
+
     /// The latest `SetText` values sent by scripts, indexed by vehicle, child, and texture set.
     pub fn texts(&self, train: Option<usize>, vehicle: usize) -> HashMap<(String, i32), String> {
         self.units(train)
@@ -593,6 +616,14 @@ impl Drive {
     /// Whether the driver's vehicle faces the rear of the train.
     pub fn driver_turned(&self) -> bool {
         self.fleet.get(self.driver).is_some_and(|unit| unit.flipped)
+    }
+
+    /// Tells every vehicle whether it is night, for its lights.
+    pub fn set_night(&mut self, night: bool) {
+        let others = self.others.iter().flat_map(|other| &other.fleet);
+        for unit in self.fleet.iter().chain(others) {
+            unit.object.borrow_mut().state.night = night;
+        }
     }
 
     /// Tells the scripts and the sounds the time of day (seconds), the season and the weather.
@@ -635,6 +666,10 @@ impl Drive {
         self.tell_scripts(slope);
         self.host.frame(seconds);
         self.show_log();
+        for other in self.others.iter_mut().filter(|other| other.settling > 0) {
+            other.settling -= 1;
+            other.tell_speeds();
+        }
         // The host moves the levers of every vehicle that has a script of any kind. The engine
         // reads `Regulator` or `CombinedThrottleBrake` and nothing else: a lever that only a
         // script turns into power (`ThrottleAndBrake`) gives none without one.
@@ -646,6 +681,7 @@ impl Drive {
         }
         self.update_aws(seconds);
         self.update_headlights();
+        self.hold_headlights();
         self.work_brake_controls();
         let (fuel, moved) = self.work_stores(seconds as f32);
         self.conduct.fuel += fuel;
@@ -724,6 +760,13 @@ impl Drive {
     pub fn keep_sound_tiles(&mut self, keep: impl Fn([i32; 2]) -> bool) {
         if let Some(audio) = &mut self.audio {
             audio.keep_tiles(keep);
+        }
+    }
+
+    /// Lets the people of a platform be heard, or none.
+    pub fn set_crowd(&mut self, library: &Library, crowd: Option<PlatformCrowd>) {
+        if let Some(audio) = &mut self.audio {
+            audio.set_crowd(library, crowd);
         }
     }
 
@@ -871,8 +914,58 @@ impl Drive {
         self.line = Some((profile, places));
     }
 
+    /// Takes the named lights of trains the computer drives back from their scripts, except those
+    /// a script has just set, and on any train those switched on again with their vehicle.
+    fn hold_headlights(&mut self) {
+        for other in &self.others {
+            let held = other.lit.as_ref().is_some_and(|lit| lit.held);
+            for unit in &other.fleet {
+                for (name, light) in &mut unit.object.borrow_mut().lights {
+                    let again = std::mem::take(&mut light.with_vehicle);
+                    let named = headlights::named(&name.to_lowercase()).is_some();
+                    if (held || again) && named && !light.written {
+                        light.active = None;
+                    }
+                    if held {
+                        light.written = false;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Shows and hides the lamp nodes of every vehicle's model, also of trains whose scripts are
+    /// not loaded, and notes what that changed.
+    fn show_lamp_nodes(&mut self) {
+        let mut step = |train, fleet: &mut [Unit], lamps: Option<&[_]>, held| {
+            for (index, unit) in fleet.iter_mut().enumerate() {
+                let channels = lamps.and_then(|cars| cars.get(index)).copied();
+                let nodes = &mut unit.object.borrow_mut().nodes;
+                let last = unit.lamps.as_ref();
+                let channels = channels.unwrap_or_default();
+                let Some(lamps) = headlights::LampNodes::follow(last, channels, held, nodes) else {
+                    continue;
+                };
+                unit.lamps = Some(lamps.clone());
+                let update = Update {
+                    lamps: Some(lamps),
+                    ..Update::default()
+                };
+                self.updates.push((train, index, update));
+            }
+        };
+        step(None, &mut self.fleet, Some(&self.channels), false);
+        for (other, train) in self.others.iter_mut().enumerate() {
+            let lit = train.lit.as_ref();
+            let held = lit.is_some_and(|lit| lit.held);
+            let channels = lit.map(|lit| &lit.channels[..]);
+            step(Some(other), &mut train.fleet, channels, held);
+        }
+    }
+
     /// Moves every vehicle's animations on, and notes what that changed.
     fn animate(&mut self, seconds: f32, moved: f64) {
+        self.show_lamp_nodes();
         let mut step = |train, fleet: &mut [Unit], moved| {
             for (index, unit) in fleet.iter_mut().enumerate() {
                 let object = &mut unit.object.borrow_mut();

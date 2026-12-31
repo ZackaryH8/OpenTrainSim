@@ -52,11 +52,11 @@ impl Loader {
             .as_deref()
             .filter(|_| contains(&bytes, b"PrimaryNamedTextureSet"))
             .map(|name| Arc::new((name.to_owned(), bytes.clone())));
-        // Until something writes on it, the game shows the empty text: every digits group hidden
-        // (IDA: the scenery constructor starts its text-changed flag set, cSceneryRender::ApplyText).
+        // Until something writes on it, the game shows "0" with both sets: only the groups for one
+        // digit (IDA: the scenery constructor starts with those texts and its text-changed flag set).
         let own = match (own, &own_text, &clock) {
             (Some((_, pick)), Some(source), None) => match self.text_face(source) {
-                Some(face) => Some((Arc::new(self.write(&face, "", "")), pick)),
+                Some(face) => Some((Arc::new(self.write(&face, UNWRITTEN, UNWRITTEN)), pick)),
                 None => self.model(&source.0),
             },
             (own, ..) => own,

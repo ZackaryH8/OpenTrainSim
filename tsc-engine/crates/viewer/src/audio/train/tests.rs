@@ -62,6 +62,7 @@ fn chiming_train() -> TrainSound {
         components: vec![Component {
             name: "cab".into(),
             child: "CabSound".into(),
+            index: 0,
             control: Arc::new(control),
             offset: Vec3::ZERO,
             place: SoundPlace::Cab,
@@ -168,8 +169,10 @@ fn a_sound_switched_off_is_stopped_and_starts_again() {
         name: "CabSound".into(),
         kind: ChildKind::Sound,
         depth: 0,
+        path: vec![0],
         place: [0.0; 3],
         light: None,
+        emitter_rate: None,
     };
     object.children = Some([sound].into());
     let mut switched = |object: &mut VehicleObject, to: f32| {

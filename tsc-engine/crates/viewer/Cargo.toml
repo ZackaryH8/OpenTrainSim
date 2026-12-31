@@ -16,6 +16,7 @@ controls = { version = "0.1.0", path = "../controls" }
 dispatcher = { version = "0.1.0", path = "../dispatcher" }
 environment = { version = "0.1.0", path = "../environment" }
 glam = "0.34.3"
+passengers = { version = "0.1.0", path = "../passengers" }
 physics = { version = "0.1.0", path = "../physics" }
 png = "0.18.1"
 rfd = "0.15"

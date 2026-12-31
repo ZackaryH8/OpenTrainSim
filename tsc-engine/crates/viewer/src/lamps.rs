@@ -16,6 +16,8 @@ pub struct MountData {
     /// The same way down, by each child's place among those its object makes: what signal
     /// scripts' `ActivateEntity` goes by.
     pub slots: Vec<usize>,
+    /// Which entry of each blueprint's children leads to it, as in [`script::Child`].
+    pub path: Vec<usize>,
     /// From the light to the object that holds it.
     pub to_object: Mat4,
     pub spec: LightSpec,
@@ -113,6 +115,7 @@ impl Kit {
             mounts.push(Arc::new(MountData {
                 names: Vec::new(),
                 slots: Vec::new(),
+                path: Vec::new(),
                 to_object: Mat4::IDENTITY,
                 spec,
                 art,
@@ -121,7 +124,7 @@ impl Kit {
             }));
         }
         let mut made = 0;
-        for child in &blueprint.children {
+        for (index, child) in blueprint.children.iter().enumerate() {
             let id = &child.blueprint;
             // A blueprint that holds itself would wait for itself for ever.
             if depth == 0
@@ -142,9 +145,12 @@ impl Kit {
                 names.extend(inner.names.iter().cloned());
                 let mut slots = vec![slot];
                 slots.extend(&inner.slots);
+                let mut path = vec![index];
+                path.extend(&inner.path);
                 mounts.push(Arc::new(MountData {
                     names,
                     slots,
+                    path,
                     to_object: to_parent * inner.to_object,
                     spec: inner.spec.clone(),
                     art: inner.art.clone(),
@@ -284,19 +290,20 @@ fn anim_colours(texture: &assets::Texture) -> Option<Vec<[f32; 3]>> {
 
 impl Placed {
     /// Adds what it lights, if it is on and could reach anything near `eye`. `darkness` is 0
-    /// by day and 1 at night.
+    /// by day and 1 at night. `held` is whether it is on for a light that no longer follows that.
     pub fn add<'a>(
         &'a self,
         eye: DVec3,
         darkness: f32,
+        held: Option<bool>,
         seconds: f64,
         lamps: &mut Vec<Lamp>,
         flares: &mut Vec<Flare<'a>>,
     ) {
-        let strength = if self.mount.spec.day_night {
-            darkness
-        } else {
-            1.0
+        let strength = match held {
+            _ if !self.mount.spec.day_night => 1.0,
+            Some(lit) => f32::from(u8::from(lit)),
+            None => darkness,
         };
         let saved = self.saved.unwrap_or_default();
         let lit = Lit {
@@ -385,6 +392,7 @@ mod tests {
         MountData {
             names: vec!["headlight".into()],
             slots: vec![0],
+            path: vec![0],
             to_object,
             spec: LightSpec {
                 shape,

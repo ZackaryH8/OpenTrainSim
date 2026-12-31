@@ -40,7 +40,7 @@ impl Timetable {
         let current = (index, at) == (self.current, self.target);
         let (action, doing) = match instruction.kind {
             InstructionKind::PickUpPassengers => {
-                let left = (self.loading_time() - self.waited).max(0.0);
+                let left = (self.loads_for - self.waited).max(0.0);
                 let loading = current && self.stage == Stage::Loading;
                 let doing = match doors {
                     _ if loading && left > 0.0 => format!("Loading: {left:.0} s"),

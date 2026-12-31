@@ -204,6 +204,18 @@ impl Signals {
         })
     }
 
+    /// Whether a night light at `slots` of this object is on, if it has been switched off and on
+    /// again and so no longer follows the night.
+    pub fn held(&self, object: Guid, slots: &[usize]) -> Option<bool> {
+        let &number = self.numbers.get(&object)?;
+        self.sim
+            .look(number, |look| look.relit.get(slots).copied())?
+    }
+
+    pub fn set_night(&mut self, night: bool) {
+        self.sim.set_night(night);
+    }
+
     /// Gives `tell` the level crossings' objects and what their scripts have made of them.
     pub fn crossing_looks(&self, mut tell: impl FnMut(Guid, &Look)) {
         for &(number, object) in &self.crossings {

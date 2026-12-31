@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::signal::SignalData;
 use crate::view::{View, read, read_records};
-use crate::{BlueprintId, Entity, Error, Guid, LocalisedText, Position};
+use crate::{BlueprintId, Entity, Error, Guid, LocalisedText, PlatformDescriptor, Position};
 
 /// Track, roads or lofts, as ribbons joined by nodes.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -107,7 +107,7 @@ pub enum PropertyKind {
     Item {
         /// The class in the file without its ending, such as `Signal`.
         class: String,
-        entity: Entity,
+        entity: Box<Entity>,
         /// Which link of a signal this is. All links share one entity.
         link: Option<i32>,
         /// The name a marker, stopping point or transfer point is known by, such as
@@ -126,6 +126,8 @@ pub enum PropertyKind {
         /// Set on signals.
         signal: Option<Box<SignalData>>,
     },
+    /// How busy a platform is, and its edges.
+    Platform(PlatformDescriptor),
     /// Not understood yet. Holds the class in the file.
     Other(String),
 }
@@ -327,13 +329,14 @@ pub(crate) fn read_property(property: View) -> Result<Property, Error> {
             PropertyKind::SpecialCollision(text("SpecialCollision")?)
         }
         "cTrackNetworkRideQuality" => PropertyKind::RideQuality(value()?.f32("LineUnevenness")?),
+        "cPlatformDescriptorProperty" => PropertyKind::Platform(PlatformDescriptor::read(property)),
         _ => match property.find("Entity") {
             Some(entity) => PropertyKind::Item {
                 class: class
                     .trim_start_matches('c')
                     .trim_end_matches("Property")
                     .to_owned(),
-                entity: Entity::read(entity)?,
+                entity: Box::new(Entity::read(entity)?),
                 link: property.find_i32("Index"),
                 label: entity.objects("Component").find_map(|component| {
                     let named = [

@@ -354,7 +354,7 @@ impl TrainSound {
                 let heard = std::mem::replace(&mut component.heard, object.sound_calls);
                 // One switched off with `ActivateEntity` is stopped, and starts anew.
                 let runs = car.switched_on && component.hears(seat);
-                if !runs || object.is_off(&[&component.child]) {
+                if !runs || object.is_off(&[component.index]) {
                     if let Some(proxy) = component.proxy.take() {
                         desk.stop(proxy, index, &component.name);
                     }
@@ -402,9 +402,12 @@ impl TrainSound {
                     }
                 }
                 // `SetParameter` is a call on one child: only that sound component's proxy gets it.
-                for (name, value) in
-                    parameters_for(&object.sound_parameters, &component.child, heard)
-                {
+                let child = script::child_key(
+                    object.children.as_deref(),
+                    &[component.index],
+                    &component.child,
+                );
+                for (name, value) in parameters_for(&object.sound_parameters, &child, heard) {
                     desk.system.set_controller(proxy, name, value);
                 }
                 if car.speed.abs() > 0.01 {

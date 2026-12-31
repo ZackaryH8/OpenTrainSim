@@ -114,6 +114,13 @@ impl PlacedSounds {
             if let Some(cycle) = &mut placed.cycle {
                 cycle.time = (cycle.time + seconds) % cycle.length;
             }
+            // One switched off is stopped, and starts anew when it is on again.
+            if !placed.on {
+                if let Some(proxy) = placed.proxy.take() {
+                    system.remove_proxy(proxy);
+                }
+                continue;
+            }
             // Silent more than three tiles from the camera's, as a vehicle's are.
             let near = (tile(placed.position.x) - tile(camera.x)).abs() <= 3.0
                 && (tile(placed.position.z) - tile(camera.z)).abs() <= 3.0;
@@ -126,7 +133,7 @@ impl PlacedSounds {
                 system.set_group_mask(proxy, 7);
                 proxy
             });
-            system.set_enabled(proxy, near && placed.on);
+            system.set_enabled(proxy, near);
             system.set_source(
                 proxy,
                 SourceState {
