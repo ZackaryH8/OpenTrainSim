@@ -850,6 +850,13 @@ impl RouteView {
         let time = self.midnight_offset + self.clock - seconds;
         let season = self.surroundings.season();
         let conditions = *self.surroundings.conditions();
+        let night = self.surroundings.darkness() > 0.0;
+        if let Some(signals) = self.train.as_mut().and_then(|train| train.signals.as_mut()) {
+            signals.set_night(night);
+        }
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.set_night(night);
+        }
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut())
             && let Some(chain) = drive.set_surroundings(time, season, &conditions)
         {
@@ -1444,8 +1451,13 @@ impl RouteView {
         let seconds = self.surroundings.seconds();
         let mut lamp_list = Vec::new();
         let mut flares = Vec::new();
+        let signals = self.train.as_ref().and_then(|train| train.signals.as_ref());
         for lamp in self.lamp_tiles.values().flatten() {
-            lamp.add(eye, darkness, seconds, &mut lamp_list, &mut flares);
+            if signals.is_some_and(|s| s.is_off(lamp.object, &lamp.mount.slots)) {
+                continue;
+            }
+            let held = signals.and_then(|s| s.held(lamp.object, &lamp.mount.slots));
+            lamp.add(eye, darkness, held, seconds, &mut lamp_list, &mut flares);
         }
         if let Some(train) = &self.train {
             train.add_lamps(

@@ -31,6 +31,8 @@ pub struct Child {
 pub struct LightDefaults {
     pub colour: [f32; 3],
     pub range: f32,
+    /// It is lit at night only (`DayNightCycle`).
+    pub day_night: bool,
     /// A spot light's `Phi` and `Theta` in degrees. `None` for a point light, which does not
     /// have the functions for them.
     pub cone: Option<[f32; 2]>,
@@ -121,6 +123,14 @@ pub struct Light {
     pub active: Option<bool>,
     /// `Activate` was called since this was last cleared.
     pub written: bool,
+    /// It no longer follows the night, whatever its blueprint says.
+    pub settled: bool,
+    /// It has been told to shine or not since `ActivateEntity` switched it off, and does so all
+    /// the same. Only its glare stays away.
+    pub awake: bool,
+    /// The whole vehicle was switched on again, and the light, one of its own, with it. Whoever
+    /// runs the head and tail lights takes it back.
+    pub with_vehicle: bool,
     pub colour: Option<[f32; 3]>,
     pub range: Option<f32>,
     pub umbra: Option<f32>,
@@ -198,53 +208,75 @@ impl VehicleObject {
     }
 
     /// `ActivateEntity` on the vehicle ("" or "*", as it is the first to answer) or a child. What
-    /// is in it goes along, but not what is in a part that was that way already
+    /// is in it goes along, but not what is in an object that was that way already
     /// (spec: `lua-api/ActivateEntity.md`).
     pub(super) fn activate(&mut self, target: &str, active: bool) {
         let children = self.children.clone();
-        let (inside, base) = if target.is_empty() || target == "*" {
+        let (from, base) = if target.is_empty() || target == "*" {
             if self.inactive != active {
                 return;
             }
             self.inactive = !active;
-            let Some(children) = &children else {
+            if children.is_none() {
                 let parts = self.parts.values_mut();
                 return parts.for_each(|part| part.inactive = !active);
-            };
-            (&children[..], None)
+            }
+            (0, None)
         } else if let Some(children) = &children {
             let Some(at) = children.iter().position(|child| child.name == target) else {
                 return;
             };
-            (&children[at..], Some(children[at].depth))
+            (at, Some(children[at].depth))
         } else {
             if let Some(part) = self.parts.get_mut(&target.to_ascii_lowercase()) {
                 part.inactive = !active;
             }
             return;
         };
-        let all = children.as_deref().unwrap_or_default();
-        let first = all.len() - inside.len();
+        let Some(children) = &children else { return };
         let mut settled = None;
-        for (index, child) in inside.iter().enumerate() {
-            if index > 0 && base.is_some_and(|base| child.depth <= base) {
+        for (index, child) in children.iter().enumerate().skip(from) {
+            if index > from && base.is_some_and(|base| child.depth <= base) {
                 break;
             }
             if settled.is_some_and(|depth| child.depth > depth) {
                 continue;
             }
             settled = None;
-            let part = (child.kind == ChildKind::Model).then(|| {
-                let key = key_at(all, first + index);
-                self.parts.entry(key.to_ascii_lowercase())
-            });
-            if let Some(part) = part.map(|part| part.or_default()) {
-                if part.inactive != active {
-                    settled = Some(child.depth);
+            let changed = if active {
+                self.switched_off.remove(&index)
+            } else {
+                self.switched_off.insert(index)
+            };
+            if !changed {
+                settled = Some(child.depth);
+                continue;
+            }
+            match child.kind {
+                ChildKind::Model => {
+                    let key = key_at(children, index).to_ascii_lowercase();
+                    self.parts.entry(key).or_default().inactive = !active;
                 }
-                part.inactive = !active;
+                ChildKind::Light => {
+                    let light = self.lights.entry(key_at(children, index)).or_default();
+                    light.awake = false;
+                    if active {
+                        let by_night = child.light.is_some_and(|light| light.day_night);
+                        light.relight(by_night, self.state.night);
+                        light.with_vehicle = base.is_none() && child.depth == 0;
+                    }
+                }
+                ChildKind::Emitter | ChildKind::Sound => {}
             }
         }
+    }
+
+    /// Whether `ActivateEntity` has switched off the child at `path` ([`Child::path`]). An empty
+    /// path is the vehicle itself. A child can be on inside a vehicle that is off.
+    pub fn is_off(&self, path: &[usize]) -> bool {
+        let children = self.children.as_deref().filter(|_| !path.is_empty());
+        let at = children.and_then(|list| list.iter().position(|child| child.path == path));
+        at.map_or(self.inactive, |at| self.switched_off.contains(&at))
     }
 
     /// A call to `target`, a child's name or "*", that the vehicle has not answered itself.
@@ -378,6 +410,16 @@ impl Emitter {
 }
 
 impl Light {
+    /// Switched on again with `ActivateEntity`, whatever `Activate` said before. One that still
+    /// followed the night, as its blueprint has it (`by_night`), is lit if it is `night` now, and
+    /// then stays as it is: the game does not put it back on the list of those it checks
+    /// (`cPointLightComponent::Activate` 0x1809bc5c0).
+    fn relight(&mut self, by_night: bool, night: bool) {
+        self.active = Some(self.settled || !by_night || night);
+        self.settled = true;
+        self.written = false;
+    }
+
     /// `defaults` is what the blueprint gives, if the vehicle knows its children.
     fn call(
         &mut self,
@@ -389,7 +431,8 @@ impl Light {
         match func {
             "Activate" => {
                 self.active = Some(flag(a, 0));
-                self.written = true;
+                (self.written, self.settled, self.awake) = (true, true, true);
+                self.with_vehicle = false;
             }
             "SetColour" => self.colour = Some([num(a, 0)?, num(a, 1)?, num(a, 2)?]),
             "GetColour" => {

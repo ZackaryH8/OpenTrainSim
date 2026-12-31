@@ -428,6 +428,36 @@ fn switching_a_part_switches_what_it_holds_with_it() {
 }
 
 #[test]
+fn a_part_switched_off_and_on_forgets_its_sounds_and_the_night() {
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
+        (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
+    });
+    let bell = Part {
+        sound: true,
+        ..part(&[0], "bell")
+    };
+    signals.load(vec![Setup {
+        parts: [part(&[], ""), bell].into(),
+        ..signal(&[place(1, 100.0)])
+    }]);
+    let sounds = |signals: &Signalling| signals.look(0, |look| look.sounds.len()).unwrap();
+    tell(&mut signals, 0, "Call('bell:SetParameter', 'Ring', 1)");
+    assert_eq!(sounds(&signals), 1);
+    tell(
+        &mut signals,
+        0,
+        "Call('bell:ActivateEntity', 0)\nCall('bell:SetParameter', 'Ring', 1)",
+    );
+    assert_eq!(sounds(&signals), 0);
+    assert!(signals.look(0, |look| look.relit.is_empty()).unwrap());
+    signals.set_night(true);
+    tell(&mut signals, 0, "Call('bell:ActivateEntity', 1)");
+    signals.set_night(false);
+    let relit = signals.look(0, |look| look.relit.get([0].as_slice()).copied());
+    assert_eq!(relit, Some(Some(true)));
+}
+
+#[test]
 fn a_level_crossing_is_told_how_near_the_train_is_and_no_signal_finds_it() {
     let script = r#"
         told = ""

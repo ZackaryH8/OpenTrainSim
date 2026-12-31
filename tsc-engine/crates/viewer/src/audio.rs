@@ -216,6 +216,11 @@ impl Audio {
         self.placed.tell(object, &look.sounds, &look.inactive);
     }
 
+    /// Which sounds by the line the scripts of their objects have switched off.
+    pub fn switch_objects(&mut self, is_off: impl Fn(Guid, &[usize]) -> bool) {
+        self.placed.switch(is_off);
+    }
+
     /// The volume of everything and of ambient sounds, 0 to 1.
     pub fn set_volumes(&mut self, [all, ambient]: [f32; 2]) {
         // The game only tells its sounds the first, and none of them listen to it.

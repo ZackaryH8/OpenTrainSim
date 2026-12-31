@@ -43,6 +43,8 @@ pub struct VehicleState {
     pub has_key: bool,
     pub in_tunnel: bool,
     pub near_camera: bool,
+    /// By the time of day, for the lights that follow it.
+    pub night: bool,
     /// m/s; `None` when no limit applies.
     pub track_speed_limit: Option<f32>,
     pub signal_speed_limit: Option<f32>,
@@ -147,6 +149,8 @@ pub struct VehicleObject {
     pub sound_calls: u64,
     /// Switched off with `ActivateEntity`: not drawn, and its scripts are not updated.
     pub inactive: bool,
+    /// The children switched off with it, by their places in `children`.
+    switched_off: HashSet<usize>,
     /// `CheckOverspeed` has put the emergency brake on. Whoever scores the drive takes it back.
     pub stopped_for_speed: bool,
     events: Vec<Event>,
@@ -178,6 +182,7 @@ impl VehicleObject {
             sound_parameters: HashMap::new(),
             sound_calls: 0,
             inactive: false,
+            switched_off: HashSet::new(),
             stopped_for_speed: false,
             events: Vec::new(),
         }

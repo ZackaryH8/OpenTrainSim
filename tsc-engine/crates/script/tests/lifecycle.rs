@@ -922,6 +922,7 @@ fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
         colour: [0.5, 0.25, 0.0],
         range: 40.0,
         cone: Some([45.0, 30.0]),
+        day_night: false,
     });
     v.borrow_mut().children = Some([lamp].into());
     assert_eq!(
@@ -941,6 +942,7 @@ fn a_light_gives_its_blueprint_colour_and_range_until_a_script_sets_them() {
         colour: [1.0; 3],
         range: 10.0,
         cone: None,
+        day_night: false,
     });
     let w = vehicle();
     w.borrow_mut().children = Some([point].into());
@@ -1040,6 +1042,112 @@ fn what_a_child_is_told_stays_on_it() {
     ask(&v, "", "ActivateEntity", &[0.0]);
     ask(&v, "", "ActivateEntity", &[1.0]);
     assert_eq!(["cabchild", "dial", "lights"].map(off), [false; 3]);
+}
+
+fn at(path: &[usize], child: Child) -> Child {
+    Child {
+        path: path.to_vec(),
+        ..child
+    }
+}
+
+#[test]
+fn lights_and_sounds_are_switched_off_with_what_holds_them() {
+    let v = vehicle();
+    v.borrow_mut().children = Some(
+        [
+            at(&[0], child("Cab", ChildKind::Model, 0, [0.0; 3])),
+            at(&[0, 0], child("Lamp", ChildKind::Light, 1, [0.0; 3])),
+            at(&[1], child("Horn", ChildKind::Sound, 0, [0.0; 3])),
+        ]
+        .into(),
+    );
+    let off = || {
+        let v = v.borrow();
+        [&[0][..], &[0, 0], &[1], &[]].map(|path| v.is_off(path))
+    };
+    ask(&v, "Lamp", "Activate", &[0.0]);
+    ask(&v, "Cab", "ActivateEntity", &[0.0]);
+    assert_eq!(off(), [true, true, false, false]);
+    // On again, the light is lit whatever `Activate` said before.
+    ask(&v, "Cab", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [false; 4]);
+    assert_eq!(v.borrow().lights["Lamp"].active, Some(true));
+    ask(&v, "Horn", "ActivateEntity", &[0.0]);
+    assert_eq!(off(), [false, false, true, false]);
+    ask(&v, "", "ActivateEntity", &[0.0]);
+    assert_eq!(off(), [true; 4]);
+    // A child can be on inside what is off.
+    ask(&v, "Horn", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [true, true, false, true]);
+    ask(&v, "Cab", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [false, false, false, true]);
+    ask(&v, "Cab", "ActivateEntity", &[0.0]);
+    // By rule 5 the child switched off by itself comes on with the vehicle.
+    ask(&v, "", "ActivateEntity", &[1.0]);
+    assert_eq!(off(), [false; 4]);
+}
+
+#[test]
+fn a_light_switched_on_again_no_longer_follows_the_night() {
+    let light = |name: &str, day_night| Child {
+        light: Some(script::LightDefaults {
+            colour: [1.0; 3],
+            range: 1.0,
+            day_night,
+            cone: None,
+        }),
+        ..child(name, ChildKind::Light, 0, [0.0; 3])
+    };
+    let v = vehicle();
+    v.borrow_mut().children = Some(held(vec![
+        light("Lamp", false),
+        light("Night", true),
+        light("Told", true),
+    ]));
+    let lit = |name: &str| {
+        let v = v.borrow();
+        let light = &v.lights[name];
+        assert!(light.settled, "{name}");
+        light.active
+    };
+    ask(&v, "Told", "Activate", &[0.0]);
+    let again = |night| {
+        ask(&v, "", "ActivateEntity", &[0.0]);
+        v.borrow_mut().state.night = night;
+        ask(&v, "", "ActivateEntity", &[1.0]);
+    };
+    // By day only the untouched night light stays dark.
+    again(false);
+    let all = ["Lamp", "Night", "Told"];
+    assert_eq!(all.map(lit), [Some(true), Some(false), Some(true)]);
+    assert!(v.borrow().lights["Night"].with_vehicle);
+
+    // One told to shine while it is off does.
+    ask(&v, "Lamp", "ActivateEntity", &[0.0]);
+    assert!(!v.borrow().lights["Lamp"].awake);
+    ask(&v, "Lamp", "Activate", &[1.0]);
+    assert!(v.borrow().is_off(&[0]) && v.borrow().lights["Lamp"].awake);
+}
+
+#[test]
+fn a_night_light_switched_on_again_at_night_is_lit() {
+    let v = vehicle();
+    v.borrow_mut().children = Some(held(vec![Child {
+        light: Some(script::LightDefaults {
+            colour: [1.0; 3],
+            range: 1.0,
+            day_night: true,
+            cone: None,
+        }),
+        ..child("Night", ChildKind::Light, 0, [0.0; 3])
+    }]));
+    v.borrow_mut().state.night = true;
+    ask(&v, "Night", "ActivateEntity", &[0.0]);
+    ask(&v, "Night", "ActivateEntity", &[1.0]);
+    let v = v.borrow();
+    let light = &v.lights["Night"];
+    assert_eq!((light.active, light.with_vehicle), (Some(true), false));
 }
 
 #[test]

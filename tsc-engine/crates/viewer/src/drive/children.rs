@@ -125,6 +125,7 @@ fn light_defaults(light: &world::LightSpec) -> LightDefaults {
         },
         colour: light.colour,
         range: light.radius,
+        day_night: light.day_night,
     }
 }
 
@@ -452,6 +453,7 @@ mod tests {
             LightDefaults {
                 colour: [0.5, 0.25, 0.0],
                 range: 40.0,
+                day_night: false,
                 cone: None,
             }
         );

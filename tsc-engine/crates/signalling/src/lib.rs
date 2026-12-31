@@ -134,6 +134,9 @@ pub struct Look {
     pub nodes: BTreeMap<(PartId, String), bool>,
     /// The parts that are switched off (`ActivateEntity`), each for itself.
     pub inactive: BTreeSet<PartId>,
+    /// The parts that have been switched off and on again, and whether it was night then. A light
+    /// that followed the night keeps what that made it (spec: `lua-api/ActivateEntity.md`).
+    pub relit: BTreeMap<PartId, bool>,
     /// `SetText`: by (part, text set).
     pub texts: BTreeMap<(PartId, i32), String>,
     /// Nodes its animations have moved, by (part, node).
@@ -147,18 +150,24 @@ pub struct Look {
 impl Look {
     /// `ActivateEntity`: switches a part on or off and then what it holds, passing over what
     /// already is as wanted, with all in it. Whether anything changed.
-    fn switch(&mut self, parts: &[Part], part: &PartId, on: bool) -> bool {
+    fn switch(&mut self, parts: &[Part], part: &PartId, on: bool, night: bool) -> bool {
         let changed = if on {
             self.inactive.remove(part)
         } else {
             self.inactive.insert(part.clone())
         };
         if changed {
+            if on {
+                self.relit.insert(part.clone(), night);
+            } else {
+                // A sound switched off is stopped, and later starts anew.
+                self.sounds.retain(|(of, _), _| of != part);
+            }
             let inside = parts.iter().filter(|inner| {
                 inner.id.len() == part.len() + 1 && inner.id.starts_with(part.as_slice())
             });
             for inner in inside {
-                self.switch(parts, &inner.id, on);
+                self.switch(parts, &inner.id, on, night);
             }
         }
         changed
@@ -248,6 +257,7 @@ struct Data {
     approval: Option<Approval>,
     changed: HashSet<usize>,
     log: Vec<String>,
+    night: bool,
 }
 
 struct Shared {
@@ -312,6 +322,11 @@ impl Signalling {
             passing: HashMap::new(),
             next_address: 0x10_0000,
         }
+    }
+
+    /// Whether it is night, for lights that scripts switch.
+    pub fn set_night(&mut self, night: bool) {
+        self.shared.data.borrow_mut().night = night;
     }
 
     /// How many of [`len`](Self::len) are level crossings.

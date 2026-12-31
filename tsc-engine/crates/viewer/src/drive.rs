@@ -261,6 +261,12 @@ impl Drive {
         Some(std::cell::Ref::map(object, |object| &object.lights))
     }
 
+    /// Whether `ActivateEntity` has switched off the child at `path` on a vehicle.
+    pub fn is_off(&self, train: Option<usize>, car: usize, path: &[usize]) -> bool {
+        let unit = self.units(train).get(car);
+        unit.is_some_and(|unit| unit.object.borrow().is_off(path))
+    }
+
     /// The head and tail lights asked of a vehicle. A train without a driver has none on
     /// (spec: `lights.md`).
     pub fn channels(&self, train: Option<usize>, car: usize) -> headlights::Channels {
@@ -291,8 +297,12 @@ impl Drive {
         for unit in &self.fleet {
             for (name, light) in &mut unit.object.borrow_mut().lights {
                 let named = headlights::named(&name.to_lowercase()).is_some();
-                if changed && named && !light.written {
+                // Switched on again with the vehicle, they go by the control as before. A change
+                // reaches one that is switched off too.
+                let again = std::mem::take(&mut light.with_vehicle);
+                if (changed || again) && named && !light.written {
                     light.active = None;
+                    light.awake |= changed;
                 }
                 light.written = false;
             }
@@ -608,6 +618,14 @@ impl Drive {
         self.fleet.get(self.driver).is_some_and(|unit| unit.flipped)
     }
 
+    /// Tells every vehicle whether it is night, for its lights.
+    pub fn set_night(&mut self, night: bool) {
+        let others = self.others.iter().flat_map(|other| &other.fleet);
+        for unit in self.fleet.iter().chain(others) {
+            unit.object.borrow_mut().state.night = night;
+        }
+    }
+
     /// Tells the scripts and the sounds the time of day (seconds), the season and the weather.
     /// Returns the weather event chain a script has asked for since the last call.
     pub fn set_surroundings(
@@ -759,6 +777,13 @@ impl Drive {
         }
     }
 
+    /// Which sounds by the line the scripts of their objects have switched off.
+    pub fn switch_objects(&mut self, is_off: impl Fn(Guid, &[usize]) -> bool) {
+        if let Some(audio) = &mut self.audio {
+            audio.switch_objects(is_off);
+        }
+    }
+
     /// What the track under a train is like, for its sounds.
     pub fn set_track(&mut self, train: Option<usize>, under: Under) {
         let sound = match train {
@@ -890,15 +915,21 @@ impl Drive {
     }
 
     /// Takes the named lights of trains the computer drives back from their scripts, except those
-    /// a script has just set.
+    /// a script has just set, and on any train those switched on again with their vehicle.
     fn hold_headlights(&mut self) {
-        let held = |other: &&Other| other.lit.as_ref().is_some_and(|lit| lit.held);
-        for unit in self.others.iter().filter(held).flat_map(|it| &it.fleet) {
-            for (name, light) in &mut unit.object.borrow_mut().lights {
-                if !light.written && headlights::named(&name.to_lowercase()).is_some() {
-                    light.active = None;
+        for other in &self.others {
+            let held = other.lit.as_ref().is_some_and(|lit| lit.held);
+            for unit in &other.fleet {
+                for (name, light) in &mut unit.object.borrow_mut().lights {
+                    let again = std::mem::take(&mut light.with_vehicle);
+                    let named = headlights::named(&name.to_lowercase()).is_some();
+                    if (held || again) && named && !light.written {
+                        light.active = None;
+                    }
+                    if held {
+                        light.written = false;
+                    }
                 }
-                light.written = false;
             }
         }
     }

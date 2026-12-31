@@ -433,6 +433,11 @@ impl Stock {
                     (lights.iter()).find(|(key, _)| key.eq_ignore_ascii_case(&own))
                 });
                 let state = state.map(|(_, state)| state);
+                let off = drive.is_some_and(|drive| drive.is_off(train, index, &mount.path));
+                if off && !state.is_some_and(|state| state.awake) {
+                    continue;
+                }
+                let shown = flares.len();
                 // Only the vehicle's own children are head and tail lights.
                 let name = match &mount.names[..] {
                     [name] => Some(name.as_str()),
@@ -444,7 +449,8 @@ impl Stock {
                 let lit = lamps::Lit {
                     strength: headlights::strength(
                         name,
-                        mount.spec.day_night,
+                        mount.spec.day_night
+                            && !state.is_some_and(|state| state.settled || state.awake),
                         darkness,
                         state.and_then(|state| state.active),
                         channels,
@@ -465,6 +471,9 @@ impl Stock {
                     lamp_list,
                     flares,
                 );
+                if off {
+                    flares.truncate(shown);
+                }
             }
         }
     }

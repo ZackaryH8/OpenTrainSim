@@ -43,6 +43,7 @@ impl Train {
             signals.frame(seconds, &train, self.drive.as_mut(), stretch);
             if let Some(drive) = &mut self.drive {
                 signals.crossing_looks(|object, look| drive.tell_object(object, look));
+                drive.switch_objects(|object, part| signals.is_off(object, part));
             }
         }
     }
