@@ -11,6 +11,11 @@ use crate::career::Career;
 use crate::timetable::{Marker, Setting};
 
 impl RouteView {
+    /// The season now, 0 spring to 3 winter.
+    pub fn season(&self) -> i32 {
+        self.surroundings.season()
+    }
+
     /// Takes the time of day, season, weather and points of the scenario in `folder`.
     pub fn start_scenario(
         &mut self,
@@ -19,6 +24,10 @@ impl RouteView {
         weather: Option<&str>,
     ) -> Result<()> {
         let scenario = world::Scenario::open(folder)?;
+        let library = self.source.loader.library();
+        for pack in &scenario.properties.products {
+            library.use_pack(&pack.provider, &pack.product);
+        }
         for tile in self.source.add_scenery(&scenario) {
             // Read again with what the scenario has there.
             self.scenery_tiles.remove(&tile);
@@ -63,6 +72,8 @@ impl RouteView {
         }
         self.midnight_offset = f64::from(properties.start_time) - self.clock;
         self.surroundings.start_scenario(&self.library, &properties);
+        // Before anything of the scenario is loaded.
+        self.source.loader.set_season(self.surroundings.season());
         let words = Words::open(self.game_folder(), self.source.route.folder(), folder);
         let is_career = properties.class == "eCareerScenarioClass";
         self.scenario = Some(Started {
@@ -112,6 +123,7 @@ impl RouteView {
             return;
         };
         scenario.began = self.clock;
+        train.seat_all(consist, &scenario.others);
         if let Some(driver) = consist.and_then(|consist| consist.driver.as_ref()) {
             driver.service.any().clone_into(&mut train.stock.service);
         }
@@ -251,7 +263,7 @@ impl RouteView {
                         if metres <= 0.0 {
                             "Here".to_owned()
                         } else {
-                            dash::distance(metres, train.metric())
+                            dash::distance(metres, train.metric.unwrap_or_default())
                         }
                     });
                 Popups::draw_next(

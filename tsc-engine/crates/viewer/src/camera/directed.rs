@@ -74,9 +74,19 @@ pub(super) struct Return {
 }
 
 impl Rig {
+    /// The view in use, or behind a placed camera the one before it: the game does not count that
+    /// as a view of its own, so nothing goes back to it.
+    pub(super) fn kind(&self) -> View {
+        match (self.view, self.back) {
+            (View::Placed, Some(back)) => back.view,
+            (View::Placed, None) => View::Front,
+            (view, _) => view,
+        }
+    }
+
     /// Uses `view` for so many seconds, or with 0 until something else is chosen.
     pub fn show(&mut self, view: View, seconds: f32) {
-        let from = self.view;
+        let from = self.kind();
         self.select(view);
         self.back = (seconds > 0.0).then_some(Return {
             view: from,
@@ -90,12 +100,7 @@ impl Rig {
         if stops.is_empty() {
             return;
         }
-        let from = match (self.view, self.back) {
-            // One placed camera after another goes back to where the first came from.
-            (View::Placed, Some(back)) => back.view,
-            (View::Placed, None) => View::Front,
-            (view, _) => view,
-        };
+        let from = self.kind();
         self.queue.clear();
         self.path = Path::new(stops);
         self.view = View::Placed;
@@ -131,7 +136,7 @@ impl Rig {
         });
         match view.unwrap_or(self.view) {
             View::Free => self.turn_to = Some(at),
-            View::Front | View::Rear => self.external.follow(subject),
+            View::Front | View::Rear => self.queue.push(super::Input::Follow(subject)),
             _ => {}
         }
     }
@@ -234,6 +239,24 @@ mod tests {
         assert_eq!(run(&mut rig, 5.0), View::Coupling);
         rig.show(View::Yard, 0.0);
         assert_eq!(run(&mut rig, 500.0), View::Yard);
+    }
+
+    #[test]
+    fn a_view_shown_for_a_while_ends_a_placed_camera() {
+        let train = [vehicle(0.0, Mat3::IDENTITY)];
+        let mut rig = start();
+        let run = |rig: &mut Rig, seconds| {
+            rig.update(seconds, Held::default(), Some(&scene(&train)));
+            rig.view()
+        };
+        rig.select(View::Rear);
+        run(&mut rig, 0.0);
+        rig.show_path(vec![stop(50.0, Vec3::Z, 0.4, 4.0)], 0.0);
+        run(&mut rig, 1.0);
+        rig.show(View::Yard, 2.0);
+        assert_eq!(run(&mut rig, 1.0), View::Yard);
+        // Back to what was there before the placed one.
+        assert_eq!(run(&mut rig, 1.5), View::Rear);
     }
 
     #[test]

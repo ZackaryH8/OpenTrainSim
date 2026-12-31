@@ -156,6 +156,11 @@ pub struct Chart {
 }
 
 impl Chart {
+    /// The place `at` metres along a ribbon, if it has a shape.
+    pub fn on_ribbon(&self, ribbon: Guid, at: f32) -> Option<[f64; 2]> {
+        Some(self.lines.get(&ribbon)?.at(at)?.0)
+    }
+
     pub fn new(network: &Network, shapes: &Shapes, library: &Library) -> Self {
         let lines: HashMap<Guid, Line> = shapes
             .iter()

@@ -46,6 +46,12 @@ impl Load {
         self.rate.is_none() && point.serves(&self.hold, self.level, filling)
     }
 
+    /// Whether `point` fills it (rather than empties it) if nothing says which, or neither.
+    fn offered(&self, point: &TransferPoint) -> Option<bool> {
+        let filling = !self.hold.is_full(self.level);
+        self.takes(point, filling).then_some(filling)
+    }
+
     fn is_fuel(&self) -> bool {
         !matches!(self.hold.cargo, Cargo::Container | Cargo::Bulk)
     }
@@ -143,17 +149,14 @@ impl Drive {
         (used, moved)
     }
 
-    /// Whether the train stands still enough to be loaded.
-    pub fn is_standing(&self) -> bool {
-        self.consist.speed().abs() < STANDING
-    }
-
-    /// Whether `transfer` would start anything.
-    pub fn can_transfer(&self, vehicle: usize, point: &TransferPoint, filling: bool) -> bool {
-        self.fleet.get(vehicle).is_some_and(|unit| {
-            let mut loads = unit.loads.iter();
-            loads.any(|load| load.takes(point, filling))
-        })
+    /// Whether `point` would fill the vehicle by itself, or empty it: a full hold is emptied, any
+    /// other filled, if the point can do that. `None` while the train moves.
+    pub fn offered(&self, vehicle: usize, point: &TransferPoint) -> Option<bool> {
+        if self.consist.speed().abs() >= STANDING {
+            return None;
+        }
+        let mut loads = self.fleet.get(vehicle)?.loads.iter();
+        loads.find_map(|load| load.offered(point))
     }
 
     /// Starts to fill the vehicle at the place `point` (or, not `filling`, to empty it). False if
@@ -223,6 +226,27 @@ mod tests {
         load.rate = Some(4.0);
         assert!(!load.takes(&point, true));
         assert!(!loads(&[TANK], None)[0].takes(&point, false));
+    }
+
+    #[test]
+    fn a_full_hold_is_emptied_and_any_other_filled() {
+        let point = |loads, unloads| TransferPoint {
+            cargo: Cargo::Bulk,
+            rate: 4.0,
+            loads,
+            unloads,
+        };
+        let mut load = loads(&[WAGON], None).remove(0);
+        let mut at = |level, point: TransferPoint| {
+            load.fill(level);
+            load.offered(&point)
+        };
+        assert_eq!(at(0.0, point(true, true)), Some(true));
+        assert_eq!(at(20.0, point(true, true)), Some(true));
+        assert_eq!(at(50.0, point(true, true)), Some(false));
+        // Not if the point only does the other.
+        assert_eq!(at(20.0, point(false, true)), None);
+        assert_eq!(at(50.0, point(true, false)), None);
     }
 
     #[test]
