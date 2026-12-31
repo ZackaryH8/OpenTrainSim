@@ -73,6 +73,16 @@ pub struct TransferPoint {
     pub unloads: bool,
 }
 
+/// Tonnes that count as nothing.
+const CRUMBS: f32 = 0.001;
+
+impl Hold {
+    /// Whether nothing more goes in with `level` tonnes in it.
+    pub fn is_full(&self, level: f32) -> bool {
+        level >= self.capacity - CRUMBS
+    }
+}
+
 impl TransferPoint {
     /// Reads it from its blueprint. `None` if it says nothing known.
     pub fn read(bytes: &[u8]) -> Option<Self> {
@@ -94,11 +104,9 @@ impl TransferPoint {
 
     /// Whether it can fill (or with `loading` false, empty) a hold with `level` tonnes in it.
     pub fn serves(&self, hold: &Hold, level: f32, loading: bool) -> bool {
-        /// Tonnes that count as nothing.
-        const CRUMBS: f32 = 0.001;
         self.cargo == hold.cargo
             && if loading {
-                self.loads && level < hold.capacity - CRUMBS
+                self.loads && !hold.is_full(level)
             } else {
                 self.unloads && level > CRUMBS
             }

@@ -6,6 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use assets::{Material, Model};
 use render::{GpuModel, GpuTexture, Uploader};
 
+/// What either named texture set shows until something writes on the model (lua-api/SetText,
+/// "Nothing written").
+pub const UNWRITTEN: &str = "0";
+
 /// One named texture set's text on a model.
 pub struct Text<'a> {
     pub text: &'a str,
@@ -179,6 +183,7 @@ mod tests {
             custom: [0.0; 6],
             scroll: [0.0; 2],
             frames: None,
+            animated: false,
         };
         let digits = [("4", "four"), ("a", "letter")];
         let digits = digits.map(|(name, drawn)| (name.to_owned(), drawn.to_owned()));
@@ -211,5 +216,14 @@ mod tests {
         assert_eq!(shown("123"), [true, true, true, false, true, true]);
         assert_eq!(shown("1234"), [true, true, false, true, false, true]);
         assert_eq!(shown(""), [true, true, false, false, false, true]);
+    }
+
+    #[test]
+    fn an_unwritten_model_shows_the_group_for_one_digit() {
+        let digits = HashMap::new();
+        let nodes = ["primarydigits_1", "primarydigits_6"].map(|name| (name.to_owned(), None));
+        let text = text(UNWRITTEN, &digits);
+        let shown = [Some(0), Some(1)].map(|node| is_shown(&nodes, node, &text));
+        assert_eq!(shown, [true, false]);
     }
 }

@@ -54,13 +54,7 @@ pub(super) fn sign_texts(
 const FARTHEST: f64 = 100_000.0;
 
 /// The speed signs as trains meet them. A sign is for trains going the way its own Z points.
-pub(super) fn signs_beside(
-    properties: &Properties,
-    rules: &Rules,
-    shapes: &Shapes,
-    metric: bool,
-) -> Signs {
-    let unit = if metric { 1.0 / 3.6 } else { 0.447_04 };
+pub(super) fn signs_beside(properties: &Properties, rules: &Rules, shapes: &Shapes) -> Signs {
     let beside = |ribbon: &Guid, list: &[Property]| {
         let (curves, heights) = shapes.get(ribbon)?;
         let signs = list.iter().filter_map(|property| {
@@ -77,6 +71,12 @@ pub(super) fn signs_beside(
             let [_, _, ahead] = stands.axes;
             let along = ahead[0] * track.direction[0] + ahead[2] * track.direction[1];
             let (primary, secondary) = sign_limits(list, rules, property.from);
+            let place = TrackFollower {
+                ribbon: *ribbon,
+                at: property.from,
+                forward: true,
+            };
+            let unit = unit_at(properties, rules, &place);
             (off.length_squared() < FARTHEST && along != 0.0).then_some(SignBeside {
                 at: property.from,
                 towards_finish: along > 0.0,

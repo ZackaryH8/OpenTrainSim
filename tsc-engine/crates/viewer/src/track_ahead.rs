@@ -44,8 +44,6 @@ pub struct Line<'a> {
     pub graph: &'a TrackGraph,
     pub properties: &'a HashMap<Guid, Vec<Property>>,
     pub rules: &'a HashMap<BlueprintId, TrackRules>,
-    /// The route's unit, for track without rules.
-    pub metric: bool,
     /// The driver is on freight (`ServiceClass` 4 to 7): the secondary limits apply.
     pub secondary: bool,
     pub signs: &'a Signs,
@@ -74,7 +72,7 @@ impl Line<'_> {
                 .map(|rules| crate::route::pick(rules.primary, rules.secondary, self.secondary))
                 .filter(|&v| v > 0)
         })?;
-        let metric = rules.map_or(self.metric, |rules| rules.metric);
+        let metric = rules.is_some_and(|rules| rules.metric);
         Some(value as f32 * if metric { 1.0 / 3.6 } else { 0.447_04 })
     }
 
@@ -241,7 +239,6 @@ mod tests {
                 graph: &graph,
                 properties: &HashMap::new(),
                 rules: &HashMap::new(),
-                metric: false,
                 secondary,
                 signs: &signs,
             }

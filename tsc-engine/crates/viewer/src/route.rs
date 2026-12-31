@@ -16,7 +16,7 @@ use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use render::{
     Batch, Camera, Detail, GpuModel, Ground, GroundPictures, GroundPoint, GroundTile,
-    GroundTileData, GroundTileLayer, NodePose, PickMesh, Placement, Renderer, Scene,
+    GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene,
 };
 use script::TrackProfile;
 use world::{
@@ -49,7 +49,7 @@ use crate::popup::{Next, Popups, Words};
 use crate::route_map::Chart;
 use crate::scenery::{Crowd, Loader, Object, SceneSound, without_copies};
 use crate::signals::{self, Signals};
-use crate::surroundings::Surroundings;
+use crate::surroundings::{Shelter, Surroundings};
 use crate::timetable::Timetable;
 use crate::track::{self, Junctions, Piece};
 use crate::track_ahead::{Line, Signs};
@@ -68,6 +68,7 @@ mod guide;
 mod loading;
 mod map;
 mod motion;
+mod people;
 mod permission;
 mod platforms;
 mod requests;
@@ -87,6 +88,8 @@ use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
 use loading::*;
+pub use people::PassengerOptions;
+use people::{People, Seated};
 pub use shunting::CouplingPick;
 use shunting::Shunting;
 use signs::*;
@@ -107,7 +110,17 @@ enum Job {
 
 enum Done {
     Ground(Option<GroundTileData>),
-    Scenery(Vec<Object>, Moved, Vec<SceneSound>, Vec<lamps::Placed>),
+    Scenery(SceneryTile),
+}
+
+/// What stands on a tile.
+struct SceneryTile {
+    objects: Vec<Object>,
+    moved: Moved,
+    sounds: Vec<SceneSound>,
+    lamps: Vec<lamps::Placed>,
+    shelters: Vec<Shelter>,
+    groves: Vec<Grove>,
 }
 
 /// The scenario started: what a train of it needs.
@@ -200,6 +213,9 @@ pub struct RouteView {
     scenery_tiles: HashMap<Tile, Arc<Vec<Object>>>,
     /// The lights of the tiles in `scenery_tiles`.
     lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
+    /// What keeps rain and snow out in the tiles in `scenery_tiles`.
+    shelter_tiles: HashMap<Tile, Vec<Shelter>>,
+    grove_tiles: HashMap<Tile, Vec<Grove>>,
     /// The switch blades of the tiles in `scenery_tiles`.
     blades: HashMap<Tile, Vec<Blade>>,
     /// The junction levers in those tiles.
@@ -244,9 +260,14 @@ pub struct RouteView {
     /// Where the player looked from in the saved game that goes on, for the camera to go there.
     saved_camera: Option<saves::Archive>,
     popups: Popups,
-    /// The route shows kilometres.
-    metric: bool,
+    people: People,
+    /// Where the camera last was.
+    seen_from: Option<DVec3>,
+    /// The HUD the driver has now.
+    hud: Option<hud::Mode>,
     surroundings: Surroundings,
+    /// The season whose pictures `ground` has.
+    ground_season: i32,
     library: Arc<Library>,
 }
 
@@ -340,6 +361,8 @@ struct TrainCar {
     views: Views,
     /// Its lamps, with the children that hold them.
     lamps: Vec<lamps::Mount>,
+    /// The people in it.
+    seated: Seated,
 }
 
 /// What a vehicle's blueprint says about looking from it, besides the cab.
@@ -349,11 +372,16 @@ struct Views {
     /// The inside of the vehicle, drawn for the passenger view.
     interior: Option<std::path::PathBuf>,
     head_out: Option<HeadOutCamera>,
+    /// From where the vehicle's own model is drawn.
+    body: world::BodyView,
 }
 
 struct CabPart {
     /// The name scripts address it by.
     name: String,
+    /// Which of the vehicle blueprint's children it is, as in [`script::Child`].
+    child: Vec<usize>,
+    /// From the part to the vehicle.
     matrix: Mat4,
     path: std::path::PathBuf,
     primary: HashMap<String, String>,
@@ -366,16 +394,22 @@ struct CabPart {
     blank: Lettered,
     /// The model with `texts` on it.
     model: Arc<GpuModel>,
-    mesh: PickMesh,
+    /// For pointing at it. The game only ever tests the cab's own model; a part right on the vehicle
+    /// can be pointed at here so that packs can add controls (tasks/E48.md), others not.
+    mesh: Option<PickMesh>,
     pose: NodePose,
 }
 
 #[derive(Clone)]
 struct TextModel {
     name: String,
+    /// Which of the vehicle blueprint's children it is.
+    index: usize,
     /// From the child to the vehicle, or to `parent_node` if the vehicle's model has it.
     matrix: Mat4,
     parent_node: Option<String>,
+    /// The vehicle's model is an animated one ([`render::Nodes::find_parent`]).
+    on_animated: bool,
     digits: HashMap<String, String>,
     text: Option<String>,
     /// Where its file is.
@@ -440,8 +474,8 @@ struct Train {
     /// The origin tile as the camera last left it.
     origin: world::NearOrigin,
     signs: Signs,
-    /// The route shows kilometres.
-    metric: bool,
+    /// Whether the HUD shows kilometres, once it has looked.
+    metric: Option<bool>,
     /// The driver's `ServiceClass` is freight (4 to 7): the secondary speed limits apply.
     secondary: bool,
     /// The line read for the scripts, and the metres moved since.
@@ -564,19 +598,6 @@ fn detail_at(distance: f64) -> Detail {
     }
 }
 
-fn route_metric(route: &Route) -> bool {
-    route.properties.origin.is_some_and(|at| !uses_miles(at))
-}
-
-/// Whether a route at this latitude and longitude signs its speeds in miles per hour: Great
-/// Britain and the contiguous United States. ASSUMPTION(Q63): the files do not say.
-fn uses_miles([latitude, longitude]: [f32; 2]) -> bool {
-    let within = |south: f32, north: f32, west: f32, east: f32| {
-        (south..north).contains(&latitude) && (west..east).contains(&longitude)
-    };
-    within(49.8, 61.0, -8.7, 1.8) || within(24.0, 49.5, -125.0, -66.0)
-}
-
 /// What the workers read from.
 struct Source {
     route: Route,
@@ -595,8 +616,11 @@ struct Source {
     mixes: Cache<GroundMix>,
     /// What the scenario has placed besides the route's own scenery.
     added: Mutex<HashMap<Tile, Vec<Entity>>>,
-    /// What grows on the ground of the loaded tiles.
-    growth: Mutex<HashMap<Tile, Arc<tufts::Growth>>>,
+    /// The textures on the ground of the loaded tiles, if something grows on any.
+    flora: Mutex<HashMap<Tile, Arc<GroundCells>>>,
+    openings: Mutex<tufts::Openings>,
+    /// Whether a kind of volume keeps rain and snow out.
+    shelters: Mutex<HashMap<BlueprintId, bool>>,
 }
 
 /// What stands beside the track, by tile, and what each speed sign among it shows.
@@ -622,10 +646,15 @@ impl RouteView {
             .ok_or("the route is not in a game folder")?;
         let library = Arc::new(Library::new(root.join("Assets")));
         let route = Route::open(&folder)?;
+        for pack in &route.properties.products {
+            library.use_pack(&pack.provider, &pack.product);
+        }
         println!("{}", route.properties.name.any());
-        let metric = route_metric(&route);
         let style = ground_style(&library, route.properties.terrain.as_ref())?;
-        let pictures = ground_pictures(&library, &style);
+        // A route before this one may have left its season, and the train loads by it.
+        renderer
+            .uploader()
+            .set_season(crate::surroundings::season_of("SEASON_SUMMER"));
         let train = args
             .train
             .as_deref()
@@ -643,25 +672,32 @@ impl RouteView {
             terrain: Mutex::default(),
             mixes: Mutex::default(),
             added: Mutex::default(),
-            growth: Mutex::default(),
+            flora: Mutex::default(),
+            openings: Mutex::default(),
+            shelters: Mutex::default(),
         });
         let workers = {
             let source = source.clone();
             Workers::new(move |job| match job {
                 Job::Ground(tile) => Done::Ground(source.ground(tile)),
-                Job::Scenery(tile) => {
-                    let (objects, moved, sounds, lamps) = source.scenery(tile);
-                    Done::Scenery(objects, moved, sounds, lamps)
-                }
+                Job::Scenery(tile) => Done::Scenery(source.scenery(tile)),
             })
         };
-        let surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
+        let mut surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
+        surroundings.set_deferred(!args.forward_lighting);
         load_reflection(renderer, root);
+        let ground_season = surroundings.season();
+        let pictures = ground_pictures(&library, &source.style, ground_season);
         Ok(Self {
+            people: People::new(&source),
+            seen_from: None,
             ground: Ground::new(renderer, &pictures, load_detail(root).as_ref()),
+            ground_season,
             ground_tiles: HashMap::new(),
             scenery_tiles: HashMap::new(),
             lamp_tiles: HashMap::new(),
+            shelter_tiles: HashMap::new(),
+            grove_tiles: HashMap::new(),
             blades: HashMap::new(),
             levers: HashMap::new(),
             crowd: Crowd::default(),
@@ -690,7 +726,7 @@ impl RouteView {
             task: None,
             saved_camera: None,
             popups: Popups::default(),
-            metric,
+            hud: None,
             surroundings,
             library,
         })
@@ -702,11 +738,12 @@ impl RouteView {
         let trains = self.train.as_ref();
         let (here, models) = trains.map_or((0, 0), |train| train.garage.count());
         format!(
-            "{} tiles, {} scenery models in {copies} places, {} trains with {} of {models} models",
+            "{} tiles, {} scenery models in {copies} places, {} trains with {} of {models} models, {} people on platforms",
             self.scenery_tiles.len(),
             self.crowd.models.len(),
             trains.map_or(0, |train| 1 + train.others.len()),
             here,
+            self.people.count(),
         )
     }
 
@@ -831,10 +868,27 @@ impl RouteView {
         let time = self.midnight_offset + self.clock - seconds;
         let season = self.surroundings.season();
         let conditions = *self.surroundings.conditions();
+        let night = self.surroundings.darkness() > 0.0;
+        if let Some(signals) = self.train.as_mut().and_then(|train| train.signals.as_mut()) {
+            signals.set_night(night);
+        }
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.set_night(night);
+        }
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut())
             && let Some(chain) = drive.set_surroundings(time, season, &conditions)
         {
             self.surroundings.set_chain(&chain);
+        }
+    }
+
+    /// The driver has this HUD now. The unit is read anew when it is another one.
+    pub fn show_hud(&mut self, mode: hud::Mode) {
+        let changed = self.hud.replace(mode) != Some(mode);
+        if let Some(train) = &mut self.train
+            && (changed || train.metric.is_none())
+        {
+            train.read_unit();
         }
     }
 
@@ -843,7 +897,7 @@ impl RouteView {
         let train = self.train.as_ref()?;
         Some(hud::Situation {
             clock: self.midnight_offset + self.clock,
-            metric: self.metric,
+            metric: train.metric.unwrap_or_default(),
             reading: train.drive.as_ref()?.reading(),
             track: train.line(),
             uncoupling: self.uncoupling,
@@ -894,6 +948,7 @@ impl RouteView {
         self.task = None;
         self.uncoupling = false;
         self.popups.clear();
+        self.people.clear();
         // The scenery is gathered again, so that the new signals can dress theirs.
         self.chosen_at = None;
         let points = self.scenario.as_ref();
@@ -980,6 +1035,8 @@ impl RouteView {
         let time = self.midnight_offset + self.clock;
         self.surroundings.update(time.rem_euclid(86400.0) as f32);
         self.surroundings.drift(seconds as f32);
+        let wind_speed = self.surroundings.conditions().wind_speed;
+        self.tufts.blow(wind_speed, seconds as f32);
         self.tell_train(seconds);
         self.crowd.advance(seconds as f32);
         self.crowd.set_time(time, &self.source.loader);
@@ -1000,6 +1057,7 @@ impl RouteView {
                 }
             }
         }
+        self.run_people(seconds);
         self.run_scenario(seconds);
         self.guide(seconds);
     }
@@ -1088,7 +1146,10 @@ impl RouteView {
                 let shown = part.model.nodes().shows_node(node, pose);
                 shown.then(|| part.matrix * part.model.nodes().node_matrix(node, pose))
             };
-            let (distance, node) = part.mesh.nearest(origin, direction, REACH, place)?;
+            let (distance, node) = part
+                .mesh
+                .as_ref()?
+                .nearest(origin, direction, REACH, place)?;
             node.is_some_and(|node| drive.cab_takes(node))
                 .then_some((distance, node))
         });
@@ -1128,6 +1189,13 @@ impl RouteView {
     }
 
     fn load(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
+        self.seen_from = Some(camera.position);
+        /// Metres from the camera within which the game looks for them.
+        const SHELTERS: f32 = 40.0;
+        let shelters = self.shelter_tiles.values().flatten();
+        let near = |shelter: &&Shelter| shelter.is_near(camera.position, SHELTERS);
+        self.surroundings
+            .look_from(camera.position, shelters.filter(near).copied().collect());
         self.wake_trains(camera.position, wait);
         self.origin.follow([camera.position.x, camera.position.z]);
         if let Some(train) = &mut self.train {
@@ -1172,8 +1240,17 @@ impl RouteView {
                         self.ground_tiles.insert(tile, uploaded.flatten());
                     }
                 }
-                Done::Scenery(objects, (mut blades, mut levers), sounds, lamps) => {
+                Done::Scenery(SceneryTile {
+                    objects,
+                    moved: (mut blades, mut levers),
+                    sounds,
+                    lamps,
+                    shelters,
+                    groves,
+                }) => {
                     self.lamp_tiles.insert(tile, lamps);
+                    self.shelter_tiles.insert(tile, shelters);
+                    self.grove_tiles.insert(tile, groves);
                     // Those of a tile that is loaded anew are playing.
                     if !self.broken.remove(&tile) || !self.scenery_tiles.contains_key(&tile) {
                         self.place_sounds(tile, &sounds);
@@ -1211,9 +1288,11 @@ impl RouteView {
             take_out(&mut self.scenery_tiles, keep),
             take_out(&mut self.lamp_tiles, keep),
             take_out(&mut self.blades, keep),
+            take_out(&mut self.grove_tiles, keep),
         );
         self.backstage.drop(gone);
         self.levers.retain(|&tile, _| keep(tile));
+        self.shelter_tiles.retain(|&tile, _| keep(tile));
         self.broken.retain(|&tile| keep(tile));
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
             drive.keep_sound_tiles(keep);
@@ -1276,6 +1355,20 @@ impl RouteView {
         )
     }
 
+    /// Gives the ground the pictures and distant colour of the season it is now.
+    fn show_ground_of_season(&mut self, renderer: &Renderer) {
+        let season = self.surroundings.season();
+        let style = &self.source.style;
+        if season != self.ground_season {
+            let pictures = ground_pictures(&self.library, style, season);
+            let detail = load_detail(self.game_folder());
+            self.ground
+                .set_pictures(renderer, &pictures, detail.as_ref());
+            self.ground_season = season;
+        }
+        self.ground.set_distant(style.distant_colour(season));
+    }
+
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -1284,8 +1377,7 @@ impl RouteView {
         camera: &Camera,
         time: f64,
     ) {
-        self.ground
-            .set_distant(self.source.style.distant_colour(self.surroundings.season()));
+        self.show_ground_of_season(renderer);
         let second = (self.midnight_offset + self.clock).rem_euclid(86400.0) as u32;
         if let Some(train) = &mut self.train {
             train.update_text_models(renderer, camera.position, second);
@@ -1297,11 +1389,17 @@ impl RouteView {
             renderer.prepare(model);
         }
         let season = self.surroundings.season();
-        self.tufts.update(&self.source, camera.position, season);
-        for model in self.tufts.models() {
-            renderer.prepare(model);
+        self.tufts.update(&self.source, renderer, camera, season);
+        let groves: Vec<_> = self.grove_tiles.values().flatten().collect();
+        for grove in &groves {
+            renderer.prepare(grove.model());
         }
+        let people = self.people.drawn(camera, self.seen_distance());
+        people.models().for_each(|model| renderer.prepare(model));
+        let people_poses = people.poses();
         self.surroundings.prepare_sky(&self.library, renderer);
+        self.surroundings
+            .prepare_precipitation(&self.library, renderer);
         renderer.set_environment(self.surroundings.environment());
         renderer.set_detail(detail_at(self.distance));
         let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
@@ -1317,6 +1415,7 @@ impl RouteView {
                 poses,
             })
             .collect();
+        batches.extend(people.batches(&people_poses));
         let vehicles = self
             .train
             .as_ref()
@@ -1410,7 +1509,6 @@ impl RouteView {
                 poses,
             });
         }
-        batches.extend(self.tufts.batches());
         batches.extend(self.blades.values().flatten().map(|blade| Batch {
             model: &blade.model,
             placements: std::slice::from_ref(&blade.placed),
@@ -1421,8 +1519,13 @@ impl RouteView {
         let seconds = self.surroundings.seconds();
         let mut lamp_list = Vec::new();
         let mut flares = Vec::new();
+        let signals = self.train.as_ref().and_then(|train| train.signals.as_ref());
         for lamp in self.lamp_tiles.values().flatten() {
-            lamp.add(eye, darkness, seconds, &mut lamp_list, &mut flares);
+            if signals.is_some_and(|s| s.is_off(lamp.object, &lamp.mount.slots)) {
+                continue;
+            }
+            let held = signals.and_then(|s| s.held(lamp.object, &lamp.mount.slots));
+            lamp.add(eye, darkness, held, seconds, &mut lamp_list, &mut flares);
         }
         if let Some(train) = &self.train {
             train.add_lamps(
@@ -1434,9 +1537,13 @@ impl RouteView {
                 &mut flares,
             );
         }
+        let precipitation = self.surroundings.precipitation(camera);
         let scene = Scene {
+            precipitation: precipitation.as_ref(),
             batches: &batches,
             stills: self.crowd.stills.as_ref(),
+            groves: &groves,
+            meadow: Some(self.tufts.meadow()),
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,
             flares: &flares,

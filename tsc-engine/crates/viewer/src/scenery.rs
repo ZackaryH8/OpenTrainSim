@@ -10,25 +10,27 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::placed_sound::Cycle;
 use assets::{Animation, Library, Model, Outline};
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Stills, Uploader};
 use signalling::{Look, PlacedSound};
 use world::{
-    BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, Planting,
-    SectionBlueprint, SoundPlace, StandingModels, WireKind,
+    BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, SectionBlueprint,
+    SoundPlace, StandingModels, WireKind,
 };
 
-use crate::lettering::{Lettered, Text};
+use crate::lettering::{Lettered, Text, UNWRITTEN};
 use crate::loader::Result;
 use crate::route::named_texture_set;
 
 mod crowd;
 mod digits;
+mod figures;
 pub(crate) use digits::clock_texts;
 mod models;
 mod sections;
 mod sounds;
 use crowd::*;
+pub use figures::Figure;
 
 /// Which part of an object, as [`signalling::PartId`].
 type Slots = Arc<[usize]>;
@@ -295,42 +297,26 @@ impl Loader {
         })
     }
 
-    /// What to draw for each asset of a planted area.
-    pub fn planted_kinds(&self, planting: &Planting) -> [Option<Parts>; 2] {
-        let assets = planting.assets.iter();
-        let mut kinds = assets.map(|id| id.as_ref().map(|id| self.parts(id, Self::DEPTH)));
-        std::array::from_fn(|_| kinds.next().flatten().filter(|parts| !parts.is_empty()))
+    /// The model that areas are planted with for a blueprint: only its own, without its children.
+    pub fn planted_model(&self, id: &BlueprintId) -> Option<Arc<GpuModel>> {
+        let read = || -> Result<ObjectBlueprint> {
+            let library = &self.library;
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
+            Ok(ObjectBlueprint::read(&bytes.ok_or("not installed")??)?)
+        };
+        let blueprint = read().inspect_err(|error| {
+            eprintln!("{}/{}/{}: {error}", id.provider, id.product, id.path);
+        });
+        Some(self.model(blueprint.ok()?.geometry.as_deref()?)?.0)
     }
 
-    /// One plant of such a kind. It has no id of its own.
-    pub fn planted(&self, parts: &Parts, position: glam::DVec3, axes: [[f32; 3]; 3]) -> Object {
-        Object {
-            parts: parts.clone(),
-            place: Placement {
-                position,
-                axes: Mat3::from_cols_array_2d(&axes),
-            },
-            id: Guid::default(),
-        }
-    }
-
-    /// A card of the flora texture `name`, the one with `ending` for the season if there is one.
-    /// `model` builds it around the name of that texture.
-    pub fn flora_card(
-        &self,
-        name: &str,
-        ending: &str,
-        model: impl Fn(&str) -> assets::Model,
-    ) -> Option<Arc<GpuModel>> {
-        let seasonal = format!("{name}{ending}");
-        let found = |name: &str| self.library.find_texture("", name).is_some();
-        let name = if found(&seasonal) { &seasonal } else { name };
-        if !found(name) {
-            return None;
-        }
-        let model = model(name);
-        let texture = |name: &str| self.texture("", name);
-        Some(Arc::new(GpuModel::new(&self.uploader, &model, texture)))
+    /// The pictures of what grows on the ground in a season.
+    pub fn flora_picture(&self, name: &str, season: i32) -> Option<GpuTexture> {
+        let find = |name: &str| self.library.find_texture("", name);
+        let path = assets::find_in_season(name, season, find)?;
+        let read = || -> Result<_> { Ok(assets::read_texture(&assets::read_file(&path)?)?) };
+        let texture = read().inspect_err(|error| eprintln!("{}: {error}", path.display()));
+        self.uploader.texture(&texture.ok()?)
     }
 
     /// Drops what lacks something the GPU had no room for, so that it is loaded anew.

@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use glam::{DVec3, Mat4};
+use glam::DVec3;
 
 use super::{Batch, Call, Instance};
 use crate::camera::View;
@@ -22,8 +22,6 @@ const SLACK: f32 = 0.1;
 
 /// The copies that stay where they are, of the models in a list.
 pub struct Stills {
-    /// What the matrices are relative to.
-    pub(super) origin: DVec3,
     /// The matrices of all of them, as [`Instance`]s.
     pub(super) copies: wgpu::Buffer,
     /// By the number of the model; `None` where its copies are placed anew for each frame.
@@ -31,12 +29,14 @@ pub struct Stills {
 }
 
 /// The copies of one model.
-struct Still {
+pub(super) struct Still {
     /// The nodes that something hangs from, each with a matrix for every copy.
     nodes: Vec<Option<usize>>,
     /// Where those are in the buffer: all copies of the first node, then all of the next.
     first: usize,
-    count: usize,
+    pub count: usize,
+    /// The most that one of them is enlarged.
+    pub stretch: f32,
     groups: Vec<Group>,
 }
 
@@ -73,31 +73,28 @@ impl Stills {
             placements.len() >= FEWEST
                 && model.draws.len() <= MOST_DRAWS
                 // Others are put in order by their distance.
-                && model.draws.iter().all(|draw| draw.stage == Stage::Solid)
+                && model.draws.iter().all(|draw| draw.stage == Stage::Solid && draw.bones.is_empty())
                 && placements.iter().all(|placement| placement.position.is_finite())
                 && rests(number)
         };
         let chosen: Vec<bool> = models.iter().enumerate().map(fits).collect();
-        let used = models.iter().zip(&chosen).filter(|(_, chosen)| **chosen);
-        let placements = used.flat_map(|((_, placements), _)| placements);
-        let origin = middle(placements.map(|placement| placement.position).collect())?;
+        if !chosen.contains(&true) {
+            return None;
+        }
 
         let mut instances = Vec::new();
         let stills = models.iter_mut().zip(&chosen);
         let stills = stills
             .map(|((model, placements), chosen)| {
-                chosen.then(|| Still::new(model, placements, origin, &mut instances))
+                chosen.then(|| {
+                    let groups = group(placements);
+                    let still = Still::new(model, placements, &mut instances);
+                    Still { groups, ..still }
+                })
             })
             .collect();
-        let bytes: &[u8] = bytemuck::cast_slice(&instances);
-        // Seen very far, there may be more than one buffer can hold.
-        if bytes.len() as u64 > uploader.device().limits().max_buffer_size {
-            return None;
-        }
-        let copies = uploader.buffer("still copies", bytes, wgpu::BufferUsages::VERTEX)?;
         Some(Self {
-            origin,
-            copies,
+            copies: buffer(uploader, &instances)?,
             models: stills,
         })
     }
@@ -107,64 +104,52 @@ impl Stills {
     }
 }
 
+/// Puts them on the GPU, if there is room and they are not more than one buffer can hold.
+pub(super) fn buffer(uploader: &Uploader, instances: &[Instance]) -> Option<wgpu::Buffer> {
+    let bytes: &[u8] = bytemuck::cast_slice(instances);
+    if bytes.is_empty() || bytes.len() as u64 > uploader.device().limits().max_buffer_size {
+        return None;
+    }
+    uploader.buffer("still copies", bytes, wgpu::BufferUsages::VERTEX)
+}
+
 impl Still {
-    fn new(
-        model: &GpuModel,
-        placements: &mut [Placement],
-        origin: DVec3,
-        instances: &mut Vec<Instance>,
-    ) -> Self {
+    /// Copies that are not in groups.
+    pub fn new(model: &GpuModel, placements: &[Placement], instances: &mut Vec<Instance>) -> Self {
         let mut nodes: Vec<Option<usize>> = Vec::new();
         for draw in &model.draws {
             if !nodes.contains(&draw.node) {
                 nodes.push(draw.node);
             }
         }
-        let groups = group(placements, origin);
         let first = instances.len();
         for &node in &nodes {
             let node = model.nodes().node_matrix(node, None);
-            instances.extend(placements.iter().map(|placement| {
-                let offset = (placement.position - origin).as_vec3();
-                let place = Mat4::from_mat3_translation(placement.axes, offset);
-                Instance::still(&(place * node))
-            }));
+            let copies = placements.iter();
+            instances.extend(copies.map(|placement| Instance::still(placement, &node)));
         }
         Self {
             nodes,
             first,
             count: placements.len(),
-            groups,
+            stretch: most_stretched(placements),
+            groups: Vec::new(),
         }
     }
 
     /// Where the matrices of some copies are for one draw.
-    fn instances(&self, draw: &GpuDraw, copies: &Range<usize>) -> Option<Range<u32>> {
+    pub fn instances(&self, draw: &GpuDraw, copies: &Range<usize>) -> Option<Range<u32>> {
         let node = self.nodes.iter().position(|&node| node == draw.node)?;
         let first = self.first + node * self.count;
         Some((first + copies.start) as u32..(first + copies.end) as u32)
     }
 }
 
-/// A place in the middle of others, wherever a few lost ones are. Half of them are on each side.
-fn middle(mut places: Vec<DVec3>) -> Option<DVec3> {
-    let half = places.len() / 2;
-    let mut middle = DVec3::ZERO;
-    for axis in 0..3 {
-        if places.is_empty() {
-            return None;
-        }
-        let (_, place, _) = places.select_nth_unstable_by(half, |a, b| a[axis].total_cmp(&b[axis]));
-        middle[axis] = place[axis];
-    }
-    Some(middle)
-}
-
 /// Sorts placements so that those in the same square follow each other, and squares near each other
 /// are mostly near in the list. Returns the squares.
-fn group(placements: &mut [Placement], origin: DVec3) -> Vec<Group> {
+fn group(placements: &mut [Placement]) -> Vec<Group> {
     let square = |placement: &Placement| {
-        let offset = (placement.position - origin) / SIDE;
+        let offset = placement.position / SIDE;
         // Counted from far outside the world, so that none is negative.
         let [x, z] = [offset.x, offset.z].map(|at| (at.floor() as i32).wrapping_sub(i32::MIN));
         interleave(x.cast_unsigned()) | interleave(z.cast_unsigned()) << 1
@@ -177,17 +162,21 @@ fn group(placements: &mut [Placement], origin: DVec3) -> Vec<Group> {
             let places = copies.iter().map(|copy| copy.position);
             let low = places.clone().fold(DVec3::INFINITY, DVec3::min);
             let high = places.fold(DVec3::NEG_INFINITY, DVec3::max);
-            let stretches = copies.iter().map(|copy| stretch(&copy.axes));
             let from = start;
             start += copies.len();
             Group {
                 copies: from..start,
                 centre: (low + high) / 2.0,
                 radius: ((high - low).length() / 2.0) as f32,
-                stretch: stretches.fold(0.0, f32::max),
+                stretch: most_stretched(copies),
             }
         })
         .collect()
+}
+
+fn most_stretched(placements: &[Placement]) -> f32 {
+    let stretches = placements.iter().map(|copy| stretch(&copy.axes));
+    stretches.fold(0.0, f32::max)
 }
 
 /// Puts a zero bit before every bit.
@@ -241,6 +230,7 @@ pub(super) struct Standing<'a> {
     /// The copies that have to be looked at one by one, by the number of the batch. Those of the
     /// batches without still copies are among them.
     pub apart: Vec<(usize, Range<usize>)>,
+    copies: Option<&'a wgpu::Buffer>,
 }
 
 impl<'a> Standing<'a> {
@@ -271,27 +261,32 @@ impl<'a> Standing<'a> {
                 alike.push((batch.model, still, groups));
             }
         }
-        Self { alike, apart }
+        Self {
+            alike,
+            apart,
+            copies: stills.map(|stills| &stills.copies),
+        }
     }
 
     /// Adds the calls for the draws that are `wanted`. Groups that follow each other share one.
     pub fn add_calls(&self, wanted: &dyn Fn(&GpuDraw) -> bool, calls: &mut Vec<Call<'a>>) {
+        let Some(copies) = self.copies else { return };
         for (model, still, groups) in &self.alike {
             let draws = model.draws.iter().enumerate();
             for (number, draw) in draws.filter(|(_, draw)| wanted(draw)) {
                 let shown = groups.iter().filter(|(_, draws)| draws >> number & 1 == 1);
-                let ranges = shown.filter_map(|(copies, _)| still.instances(draw, copies));
+                let ranges = shown.filter_map(|(group, _)| still.instances(draw, group));
                 let mut last: Option<Range<u32>> = None;
                 for range in ranges {
                     match &mut last {
                         Some(last) if last.end == range.start => last.end = range.end,
                         _ => {
                             let done = last.replace(range);
-                            calls.extend(done.map(|done| Call::still(model, draw, done)));
+                            calls.extend(done.map(|done| Call::still(model, draw, done, copies)));
                         }
                     }
                 }
-                calls.extend(last.map(|last| Call::still(model, draw, last)));
+                calls.extend(last.map(|last| Call::still(model, draw, last, copies)));
             }
         }
     }
@@ -316,7 +311,7 @@ mod tests {
             at(300.0, 10.0, 1.0),
             at(-790.0, 10.0, 1.0),
         ];
-        let groups = group(&mut placements, DVec3::ZERO);
+        let groups = group(&mut placements);
         let ranges: Vec<_> = groups.iter().map(|group| group.copies.clone()).collect();
         assert_eq!(ranges, [0..2, 2..4, 4..5]);
         for group in &groups {
@@ -327,14 +322,6 @@ mod tests {
         }
         let own = groups.iter().find(|group| group.centre.x == 20.0).unwrap();
         assert!((own.stretch - 2.0).abs() < 1e-6 && (own.radius - 10.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn lost_copies_do_not_move_the_middle() {
-        let [near, far] = [DVec3::new(30_000.0, 60.0, 35_000.0), DVec3::splat(-1e21)];
-        let places = vec![near, far, near + 10.0, near + 20.0, near + 30.0];
-        assert_eq!(middle(places), Some(near + 10.0));
-        assert_eq!(middle(Vec::new()), None);
     }
 
     #[test]

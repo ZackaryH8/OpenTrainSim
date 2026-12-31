@@ -49,9 +49,12 @@ pub(super) fn stopping_signals(setups: &[signalling::Setup]) -> SignalPlaces {
     places
 }
 
-/// The speeds of the further links of signals trains stop at, `metric` for a route in km/h.
-pub(super) fn signal_speeds(setups: &[signalling::Setup], metric: bool) -> SignalSpeeds {
-    let unit = if metric { 1.0 / 3.6 } else { 0.447_04 };
+/// The speeds of the further links of signals trains stop at, `unit` making metres
+/// per second of one at a place.
+pub(super) fn signal_speeds(
+    setups: &[signalling::Setup],
+    unit: impl Fn(&TrackFollower) -> f32,
+) -> SignalSpeeds {
     let mut speeds = SignalSpeeds::new();
     for setup in setups.iter().filter(|setup| setup.stopping) {
         let Some(head) = setup.links.first().and_then(|link| link.place) else {
@@ -59,6 +62,7 @@ pub(super) fn signal_speeds(setups: &[signalling::Setup], metric: bool) -> Signa
         };
         let links = setup.links.iter().skip(1).filter_map(|link| {
             let place = link.place?;
+            let unit = unit(&place);
             Some(LinkSpeed {
                 ribbon: place.ribbon,
                 at: place.at,
@@ -92,6 +96,7 @@ impl RouteView {
         let (Some(scenario), Some(train)) = (&self.scenario, &mut self.train) else {
             return;
         };
+        train.guide.tasked = self.task.is_some() && !scenario.free_roam;
         train.guide.lines = line_uses(&train.graph, &train.properties, &train.rules);
         let mut dispatcher = Dispatcher::new(Track {
             lines: train.guide.lines.clone(),
@@ -216,7 +221,10 @@ impl Train {
             let driven = matches!(state, Some(State::Running | State::Standing { .. }));
             let front = self.traffic.dispatcher.front_leads(number);
             if let Some(drive) = &mut self.drive {
-                drive.light_ends(index, driven.then_some(front));
+                match state {
+                    Some(State::Finished | State::Lost { .. }) => drive.leave_lights(index),
+                    _ => drive.light_ends(index, driven.then_some(front)),
+                }
                 drive.set_manned(index, state.is_some());
             }
             if driven && !front {
@@ -294,6 +302,8 @@ impl Train {
             under: self.stock.spans(rails),
             ahead,
             way: way.to_vec(),
+            journey: self.journey(),
+            undecided: self.guide.is_undecided(),
             vehicles: self
                 .drive
                 .as_ref()
@@ -378,7 +388,7 @@ mod tests {
             links: vec![link(10.0, 0), link(20.0, -9), link(30.0, 36)],
             ..Setup::default()
         };
-        let speeds = signal_speeds(&[setup], true);
+        let speeds = signal_speeds(&[setup], |_| 1.0 / 3.6);
         let [signal] = &speeds[&Guid([7, 0])][..] else {
             panic!("{speeds:?}");
         };

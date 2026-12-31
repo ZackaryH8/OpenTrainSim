@@ -9,7 +9,9 @@ mod animations;
 mod banking;
 mod cargo;
 mod install;
-pub use install::{detect_install_dir, find_game_in, install_dir, is_game_dir, set_install_dir};
+pub use install::{
+    detect_install_dir, find_game_in, game_language, install_dir, is_game_dir, set_install_dir,
+};
 mod blueprint;
 mod cab;
 mod consist_blueprint;
@@ -25,12 +27,16 @@ mod junction;
 mod map_blueprint;
 mod metadata;
 mod network;
+mod particle_look;
+mod passengers;
 mod path;
 mod planting;
 mod platform;
 mod projection;
+mod random;
 mod route;
 mod scenario;
+mod shelter;
 mod signal;
 mod silver;
 mod sky;
@@ -46,8 +52,7 @@ mod weather;
 
 mod lan;
 pub use animations::{
-    AnimStyle, CabAnimation, ControlReference, ExteriorAnimation, NamedAnimation,
-    VehicleAnimations, VisibilityObject,
+    AnimStyle, CabAnimation, ExteriorAnimation, NamedAnimation, VehicleAnimations, VisibilityObject,
 };
 pub use banking::Cant;
 pub use blueprint::{
@@ -60,7 +65,7 @@ pub use cargo::{Cargo, Hold, TransferPoint};
 pub use consist_blueprint::{ConsistBlueprint, ConsistEntry};
 pub use crossing::CrossingBlueprint;
 pub use error::Error;
-pub use flora::{Flora, PATCH, Tuft, tufts};
+pub use flora::{Flora, Growth, PATCH, Seedling, growth, templates};
 pub use follow::{TrackFollower, TrackGraph};
 pub use ground::{CellLayer, GroundCells, GroundStyle, GroundTexture, HeightGrid};
 pub use input_mapper::{Action, InputMapper, MapEntry, Modifiers};
@@ -75,11 +80,16 @@ pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
 };
+pub use particle_look::ParticleLook;
+pub use passengers::{
+    CollisionBox, DensityBand, Doorway, Gate, PlatformCharacter, PlatformCharacters,
+    PlatformDescriptor, PlatformPeople, PointRow, Solid,
+};
 pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
     point_at, signed_curvature_at, spaced_points, stretch,
 };
-pub use planting::{Plant, Planting};
+pub use planting::{Plant, Planting, Plants};
 pub use platform::{PLATFORM_REACH, crossings, platform_beside};
 pub use projection::MapProjection;
 pub use route::{Layer, Route, RouteProperties};
@@ -89,6 +99,7 @@ pub use scenario::{
     ScenarioProperties, Shot, SpawnPoint, Target, Vehicle, VehicleKind, read_consists,
     read_junction_saves, read_network_changes,
 };
+pub use shelter::read_shelter;
 pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
 pub use silver::{CloudLayer, CloudType, precipitation_target};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours, SkySprite};
@@ -99,7 +110,7 @@ pub use types::{
     Position, SavedLight, TILE_SIZE,
 };
 pub use vehicle::{
-    AirBrakeBlueprint, AirSystemBlueprint, Axle, Bogie, BogieBlueprint, BrakeBlueprints,
+    AirBrakeBlueprint, AirSystemBlueprint, Axle, BodyView, Bogie, BogieBlueprint, BrakeBlueprints,
     BrakeControlBlueprint, CabCamera, Compatibility, CouplingBlueprint, CouplingConnection,
     CouplingEnd, CouplingPivot, DistributorBlueprint, DynamicBrakeBlueprint, EngineSimBlueprint,
     FuelUse, HeadOutCamera, Joint, PowerUnit, Sway, Traction, VehicleBlueprint, VehicleCard,

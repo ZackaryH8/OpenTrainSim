@@ -78,6 +78,16 @@ lights, sound, script, water, clocks).
 - A **node** lists connections: ribbon GUID + end (normalised position 0 or 1; one route has 1.00003).
   Junctions point to a fixed pattern (turnout, slips, 3-way, turntable…).
   The first node holds the pattern and the junction's other nodes refer to it.
+- **Road junctions** (`cRoadTPattern`, `cRoadXPattern`, `cRoadCornerPattern`, in `Road Tiles`) hang on the
+  arm ribbons instead (`FixedPatternRef` + `FixedPatternRibbonIndex`; the nodes' references are empty). The
+  first ribbon holds the pattern, the others refer to it. Its `REntity` is a placed object whose blueprint
+  (`cFixedNetworkBlueprint`, `GeometryID`) is the junction's model; no scenery file has it. The arms'
+  sections name the same blueprint, which has no cross-section. A few junctions are also in a
+  neighbouring tile's file, the copy at the same place but sometimes a little different in height or turn.
+  The game draws every copy it has loaded: reading a pattern's `REntity` (setter `0x180aa59c0`, `0x180b37640`) sets the object
+  up and makes it active at once, and neither the network nor the scenery manager compares ids or places.
+  Turntables and traversers have the same `REntity` (not drawn by the engine yet).
+  Different junctions of one file can share an `EntityID`.
 - **Properties** cover a range `_start`–`_end` of a ribbon (speed limit primary /
   secondary, electrification, line type, direction, track rule, section blueprint)
   or a single `_offset` (signals, signs, mileposts).

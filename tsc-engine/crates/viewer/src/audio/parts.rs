@@ -16,6 +16,8 @@ pub(super) struct Component {
     pub name: String,
     /// The child's name in the vehicle blueprint: what `SetParameter` is called on.
     pub child: String,
+    /// Which of the vehicle blueprint's children it is.
+    pub index: usize,
     pub control: Arc<ProxyControl>,
     /// Where it sits on the vehicle: X right, Y up, Z forwards.
     pub offset: Vec3,
@@ -86,8 +88,8 @@ fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Co
         .and_then(|bytes| ObjectBlueprint::read(&bytes).ok());
     blueprint
         .iter()
-        .flat_map(|object| &object.children)
-        .filter_map(|child| {
+        .flat_map(|object| object.children.iter().enumerate())
+        .filter_map(|(index, child)| {
             let id = &child.blueprint;
             let bytes = library
                 .read_blueprint(&id.provider, &id.product, &id.path)?
@@ -98,6 +100,7 @@ fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Co
                 control: controls.load(library, &sound.proxy)?,
                 name: sound.proxy,
                 child: child.name.clone(),
+                index,
                 offset: Vec3::new(x, y, z),
                 place: sound.place,
                 proxy: None,

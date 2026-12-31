@@ -48,6 +48,11 @@ impl RouteView {
             service: driver.map_or_else(String::new, |driver| driver.service.any().to_owned()),
             free_roam: scenario.is_some_and(|scenario| scenario.free_roam),
             timetable: self.task.as_ref().map(|task| &task.timetable),
+            turns: train
+                .guide
+                .turns_ahead()
+                .filter_map(|turn| train.chart.on_ribbon(turn.ribbon, turn.at))
+                .collect(),
         })
     }
 

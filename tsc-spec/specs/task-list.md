@@ -70,7 +70,15 @@ loaded, but the key does not open it.
     - `AddToFront`, `AddToBack`: 6, enabled with a vehicle to couple to. `Marshall`: 7, enabled in state 2.
       `DropOffRailVehicle`: 7, enabled.
     - A coupling job goes on while the train moves, so its state changes without a stop: 3 is not used, 2 is "reached" (rule 16).
-12. Then what a free roam scenario offers to load or couple. If there is still nothing, 0, disabled.
+12. **Free roam** (`GetScenarioClass` 0; from 0x180F3F435) then adds, also after a button of rule 11, all enabled:
+    - to load or unload, with the first vehicle at a transfer point that has something to do for it (`cConsist::vf82` 0x180C20F90). The direction is neither the
+      job's nor the point's (`cTransferPointComponent::vf5` 0x180AC96F0): a **full** hold is unloaded, any other loaded, and only if the point can do that
+      (`CanServeCargo` 0x180ACA850) and the vehicle stands (v² < 0.01). Unloading is 3; loading is 12 if the cargo at the **current target's** place is coal, diesel or
+      water, else 2. Without such a point, a passenger vehicle at a platform (property type 19, taken to be one) gives 1;
+    - to couple: 6, if there is a vehicle to couple to at either end.
+    The buttons carry the direction themselves (`runAction` 0x180F3FB20): 1, 2 and 12 load (0x180C206C0), 3 unloads (0x180C212A0).
+    An ordinary scenario with a flag at +0x448 (`cScenarioProperties::vf27` 0x180CF9550) and no other button is treated the same; what sets it is not known, and the engine
+    leaves it out. If there is still nothing, 0, disabled.
 13. Always after those: 4 and 5, enabled if the next signal that way within 250 m is at stop (basic state 2, pro state 3);
     8 and 9, enabled if there are points that way within 250 m that are not locked; 10, enabled below 0.1 m/s if the train
     has another cab.

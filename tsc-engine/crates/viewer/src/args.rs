@@ -7,6 +7,7 @@ use render::{Antialiasing, Camera};
 
 use crate::camera::{BASE_FOV, View};
 use crate::hud::Mode;
+use crate::route::PassengerOptions;
 
 pub const USAGE: &str = "\
 usage: viewer [options]                    choose a route and train in the window
@@ -22,6 +23,8 @@ usage: viewer [options]                    choose a route and train in the windo
                              settings page, or by default 75 across on every screen
   --antialiasing LEVEL       the game's levels: 0 off, 1 FXAA, 2 and 3 with 4 or 8 x MSAA, 4 to 11 with SSAA
                              1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2. Without it, the one on the settings page (2)
+  --forward-lighting         light as the game does without its Deferred Mode: the sun or moon, a back
+                             fill and a light from below, and no lamps (routes only)
   --hide NODE[,NODE...]      leave out these nodes of a model and everything attached to them
   --set CONTROL=VALUE        set a control of the driven vehicle at the start (e.g. DoorsOpenCloseLeft=1);
                              may be given more than once
@@ -64,6 +67,7 @@ usage: viewer [options]                    choose a route and train in the windo
                              settings page
   --measure SECONDS          drive for this long without a window, and print how much GPU memory and
                              time that takes, and a fingerprint that tells whether trains moved alike
+  --passengers off|0|1|2     people on the platforms, and how many; 2 without this
   --fly METRES_PER_SECOND    with --measure: move the camera north from the train, to see tiles load
   --ui setup|pause|settings|controls|map|tasks
                              with --screenshot: the screen of the interface to show
@@ -120,6 +124,8 @@ pub struct Args {
     pub scenario: Option<String>,
     /// Go on from the saved game of the scenario.
     pub resume: bool,
+    /// Light as the game does without its "Deferred Mode".
+    pub forward_lighting: bool,
     /// The running number of the vehicle driven in `consist`.
     pub number: Option<String>,
     /// Which spawn point of the scenario.
@@ -133,6 +139,8 @@ pub struct Args {
     pub screenshot: Option<PathBuf>,
     /// How much GPU memory to use, bytes.
     pub gpu_memory: Option<u64>,
+    /// The people on platforms.
+    pub passengers: PassengerOptions,
     /// The most pixels along a side of a texture.
     pub textures: Option<u32>,
     /// How long to measure without a window, seconds.
@@ -248,6 +256,7 @@ pub const FOV: f32 = BASE_FOV;
 
 /// `None` if the user asked for help.
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
+    let mut passengers = PassengerOptions::default();
     let (mut measure, mut fly, mut gpu_memory) = (None, 0.0, None);
     let mut textures = None;
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
@@ -259,6 +268,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     let (mut train, mut speed, mut loco, mut throttle) = (None, 20.0, None, 0.0);
     let (mut consist, mut scenario, mut spawn) = (None, None, 0);
     let mut resume = false;
+    let mut forward_lighting = false;
     let (mut clock, mut ui) = (None, None);
     let mut season = None;
     let mut weather = None;
@@ -337,6 +347,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             "--number" => number = Some(value()?),
             "--scenario" => scenario = Some(value()?),
             "--resume" => resume = true,
+            "--forward-lighting" => forward_lighting = true,
             "--spawn" => spawn = parse_number("--spawn", &value()?)?.max(0.0) as usize,
             "--panel" => {
                 let text = value()?;
@@ -370,6 +381,16 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             "--textures" => {
                 let pixels: f64 = parse_number("--textures", &value()?)?;
                 textures = Some(pixels.max(1.0) as u32);
+            }
+            "--passengers" => {
+                let text = value()?;
+                let level = match text.as_str() {
+                    "off" => Some(0),
+                    detail => detail.parse::<usize>().ok().map(|detail| detail + 1),
+                };
+                passengers = level
+                    .and_then(PassengerOptions::of_level)
+                    .ok_or_else(|| format!("--passengers is off or 0 to 2, not {text:?}"))?;
             }
             "--fly" => fly = parse_number("--fly", &value()?)?,
             "--screenshot" => screenshot = Some(value()?.into()),
@@ -417,12 +438,14 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         consist,
         scenario,
         resume,
+        forward_lighting,
         spawn,
         clock,
         season,
         weather,
         screenshot,
         gpu_memory,
+        passengers,
         textures,
         measure,
         fly,
@@ -616,6 +639,16 @@ mod tests {
         let to_centre = DVec3::new(0.0, 2.0, 0.0) - camera.position;
         assert!(to_centre.normalize().dot(camera.forward().as_dvec3()) > 0.999);
         assert!(camera.position.x > 0.0 && camera.position.z > 0.0);
+    }
+
+    #[test]
+    fn reads_how_many_people_there_are() {
+        let level = |line: &str| parsed(line).map(|args| args.unwrap().passengers.level());
+        assert_eq!(level("a"), Ok(3));
+        assert_eq!(level("a --passengers off"), Ok(0));
+        assert_eq!(level("a --passengers 1"), Ok(2));
+        assert!(level("a --passengers 3").is_err());
+        assert!(level("a --passengers all").is_err());
     }
 
     #[test]

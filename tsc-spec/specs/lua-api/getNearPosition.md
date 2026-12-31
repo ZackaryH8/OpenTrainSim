@@ -38,6 +38,13 @@ the drivers of the Pegnitztalbahn BR612, on `driver_point`.)
 
 On an animated model the node is the first whose name starts with `ParentNodeName`, ignoring case (IDA `sub_181139A30`,
 `sub_18075DD60`); on a plain one the whole name must match.
+"Animated" needs a `cAnimObjectRenderBlueprint` with at least one entry in its `AnimSet`: only then does
+`cAnimObjectRender::vf20_o8` (0x1808edfc0) make the animation controller the search goes through.
+
+Such a child moves as part of the change of animation: `SetTime` and `AddTime` work out all the node matrices (0x1808efbf0)
+and send the entity message 6, on which `cEntityContainer::ProcessMessage` (0x1806f4aa0) places the children again. So
+`getNearPosition` gives the new place later in the same script call. Every container does this, so a child of a child follows
+its own parent's nodes too. Drawing uses the same matrix.
 
 A container makes its children in blueprint order (`cEntityContainer::vf8` 0x1806f2d00). It makes none whose blueprint is
 not found, nor one of a blueprint the container is itself in. `StaticChildrenMatrix` is numbered by the children made, not

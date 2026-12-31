@@ -1,271 +1,288 @@
-//! The tufts of grass, ferns and crops on the ground around the camera.
+//! The tufts of grass, ferns and crops on the ground around the camera
+//! (spec: `tsc-spec/specs/terrain.md`, "Flora").
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use assets::{AlphaBlend, Draw, LodRange, Material, Model, Vertex, VertexBuffer};
-use glam::{DVec3, Mat3};
-use render::{Batch, GpuModel, Placement};
-use world::{CurveShape, GroundCells, PATCH, Tuft};
+use glam::{DVec2, DVec3, Vec3};
+use render::{Meadow, Renderer, Tuft};
+use world::{GroundCells, Growth, PATCH, Seedling};
 
 use super::*;
 use crate::route::source::lock;
 
-/// How far from the camera tufts stand, in metres.
-// ASSUMPTION(Q127): the original's reach, size of a tuft and clearance to track are not known.
-const REACH: f32 = 150.0;
-/// Each side of the square picture of a tuft, in metres.
-const SIDE: f32 = 1.6;
-/// How far from the middle of a curve nothing grows: track, then roads and lofts.
-const CLEAR: [f32; 2] = [2.8, 2.0];
+/// How far from the camera the middle of a patch is at most, in metres.
+const REACH: f64 = 90.0;
 
-/// What the tufts need to know of a tile, worked out with its ground.
-pub(super) struct Growth {
-    cells: GroundCells,
-    /// Points where nothing grows and how far around them, by patch, from the tile's
-    /// south-west corner.
-    clear: HashMap<[i32; 2], Vec<([f32; 2], f32)>>,
+/// The openings of the tunnels that are loaded.
+#[derive(Default)]
+pub(super) struct Openings {
+    by_tile: HashMap<Tile, Vec<Opening>>,
+    /// Goes up with every change.
+    version: u64,
+}
+
+/// A rectangle on the ground, by its middle and its two half sides.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Opening {
+    middle: DVec2,
+    halves: [DVec2; 2],
+}
+
+impl Opening {
+    /// The one a placed object makes, if it is a tunnel.
+    fn of(entity: &Entity) -> Option<Self> {
+        let ([width, length], place) = (entity.tunnel?, entity.placement?);
+        let half = |axis: usize, size: f32| {
+            let [x, _, z] = place.axes[axis];
+            DVec2::new(x.into(), z.into()) * f64::from(size * place.scale[axis] / 2.0)
+        };
+        Some(Self {
+            middle: place.position.metres().into(),
+            halves: [half(0, width), half(2, length)],
+        })
+    }
+
+    /// Whether it reaches into a patch.
+    fn touches(&self, patch: [i64; 2]) -> bool {
+        let half = f64::from(PATCH) / 2.0;
+        let away = self.middle - middle(patch);
+        // Two rectangles are apart if they are along a side of one of them.
+        let sides = [DVec2::X, DVec2::Y].into_iter().chain(self.halves);
+        sides.into_iter().all(|side| {
+            let side = side.normalize_or_zero();
+            let own: f64 = self.halves.iter().map(|half| half.dot(side).abs()).sum();
+            away.dot(side).abs() < own + half * (side.x.abs() + side.y.abs())
+        })
+    }
+}
+
+/// The middle of a patch.
+fn middle(patch: [i64; 2]) -> DVec2 {
+    DVec2::from(patch.map(|at| (at as f64 + 0.5) * f64::from(PATCH)))
 }
 
 impl Source {
-    /// Keeps what grows on a tile, for [`Tufts`].
-    pub(super) fn keep_growth(&self, tile: Tile, cells: &GroundCells) {
-        if self.style.flora_texture.is_none() {
-            return;
+    /// Keeps the ground textures of a tile, for [`Tufts`].
+    pub(super) fn keep_flora(&self, tile: Tile, cells: &GroundCells) {
+        if self.style.flora_texture.is_some() {
+            lock(&self.flora).insert(tile, Arc::new(cells.clone()));
         }
-        let corner = tile.map(|at| f64::from(at) * f64::from(TILE_SIZE));
-        let mut clear: HashMap<[i32; 2], Vec<([f32; 2], f32)>> = HashMap::new();
-        let mut keep_clear = |curve: &world::Curve, radius: f32| {
-            if matches!(curve.shape, CurveShape::Catenary { .. }) || !curve.length.is_finite() {
-                return;
-            }
-            for metre in 0..=curve.length.clamp(0.0, TILE_SIZE) as u32 {
-                let [x, z] = curve.at(metre as f32).position;
-                let at = [(x - corner[0]) as f32, (z - corner[1]) as f32];
-                let patch = at.map(|metres| (metres / PATCH).floor() as i32);
-                clear.entry(patch).or_default().push((at, radius));
-            }
-        };
-        let track = self.route.track_curves(tile);
-        let track = track.inspect_err(|error| eprintln!("{error}"));
-        for (_, curves) in track.unwrap_or_default() {
-            curves.iter().for_each(|curve| keep_clear(curve, CLEAR[0]));
-        }
-        for network in [self.route.roads(tile), self.route.lofts(tile)] {
-            let network = network.inspect_err(|error| eprintln!("{error}"));
-            for ribbon in network.unwrap_or_default().ribbons {
-                let curves = ribbon.curves.iter();
-                curves.for_each(|curve| keep_clear(curve, CLEAR[1]));
-            }
-        }
-        let growth = Growth {
-            cells: cells.clone(),
-            clear,
-        };
-        lock(&self.growth).insert(tile, Arc::new(growth));
     }
 
-    /// The tufts of one patch, counted in [`PATCH`] squares from the route's origin, each at its
-    /// height. `None` while its ground is not loaded.
-    fn patch(&self, patch: [i64; 2]) -> Option<Vec<(u8, Placement)>> {
-        let per_tile = (TILE_SIZE / PATCH) as i64;
-        let tile = patch.map(|at| at.div_euclid(per_tile) as i32);
-        let within = patch.map(|at| at.rem_euclid(per_tile) as usize);
-        let (growth, around) = {
-            let known = lock(&self.growth);
-            let around: Vec<_> = (-1..=1)
-                .flat_map(|x| (-1..=1).map(move |z| [x, z]))
-                .filter_map(|[x, z]| {
-                    let other = known.get(&[tile[0] + x, tile[1] + z])?;
-                    Some(([x, z], other.clone()))
-                })
-                .collect();
-            (known.get(&tile)?.clone(), around)
-        };
-        // The points that can be near this patch, from this tile's corner.
-        let mut clear = Vec::new();
-        for (offset, other) in &around {
-            let shift = offset.map(|tiles| tiles as f32 * TILE_SIZE);
-            let own = [0, 1].map(|axis| within[axis] as i32 - offset[axis] * per_tile as i32);
-            for x in own[0] - 1..=own[0] + 1 {
-                for z in own[1] - 1..=own[1] + 1 {
-                    let points = other.clear.get(&[x, z]).into_iter().flatten();
-                    clear.extend(points.map(|&([east, north], radius)| {
-                        ([east + shift[0], north + shift[1]], radius)
-                    }));
-                }
-            }
+    /// Keeps where the tunnels of a tile are, for [`Tufts`].
+    pub(super) fn keep_openings<'a>(&self, tile: Tile, entities: impl Iterator<Item = &'a Entity>) {
+        let openings: Vec<_> = entities.filter_map(Opening::of).collect();
+        let mut known = lock(&self.openings);
+        if known.by_tile.get(&tile).map_or(&[][..], |old| old) != openings {
+            known.by_tile.insert(tile, openings);
+            known.version += 1;
         }
-        let seed = (u64::from(tile[0].cast_unsigned()) << 32) | u64::from(tile[1].cast_unsigned());
-        let free = |tuft: &Tuft| {
-            clear.iter().all(|&([east, north], radius)| {
-                let [dx, dz] = [tuft.at[0] - east, tuft.at[1] - north];
-                dx * dx + dz * dz > radius * radius
-            })
+    }
+
+    pub(super) fn forget_flora(&self, keep: impl Fn(Tile) -> bool) {
+        lock(&self.flora).retain(|&tile, _| keep(tile));
+        // No version: what is that far off has no grass.
+        lock(&self.openings).by_tile.retain(|&tile, _| keep(tile));
+    }
+
+    /// What grows in one patch. `None` while its ground is not loaded.
+    fn patch(&self, patch: [i64; 2], templates: &[Vec<Seedling>; 5]) -> Option<Patch> {
+        let per_tile = Terrain::SIZE as i64;
+        let tile = patch.map(|at| at.div_euclid(per_tile) as i32);
+        let cell = patch.map(|at| at.rem_euclid(per_tile) as usize);
+        let cells = lock(&self.flora).get(&tile)?.clone();
+        let bare = Patch::default();
+        let Some(growth) = world::growth(&cells, &self.style, cell) else {
+            return Some(bare);
         };
-        let corner = tile.map(|at| f64::from(at) * f64::from(TILE_SIZE));
-        let grown = world::tufts(&growth.cells, &self.style, within, seed);
-        let placed = grown.into_iter().filter(free).filter_map(|tuft| {
-            let x = corner[0] + f64::from(tuft.at[0]);
-            let z = corner[1] + f64::from(tuft.at[1]);
-            let position = DVec3::new(x, self.ground_at(x, z)?, z);
-            let axes = Mat3::from_rotation_y(tuft.turn) * tuft.size;
-            Some((tuft.picture, Placement { position, axes }))
+        let openings = lock(&self.openings);
+        if openings
+            .by_tile
+            .values()
+            .flatten()
+            .any(|opening| opening.touches(patch))
+        {
+            return Some(bare);
+        }
+        drop(openings);
+        let corner = patch.map(|at| at as f64 * f64::from(PATCH));
+        let heights = templates[growth.template].iter().map(|seedling| {
+            let [x, z] = [0, 1].map(|axis| corner[axis] + f64::from(seedling.at[axis]));
+            self.ground_at(x, z)
         });
-        Some(placed.collect())
+        Some(Patch {
+            growth: Some(growth),
+            heights: heights.collect::<Option<_>>()?,
+        })
     }
 }
 
-/// Two crossed cards with one of the sixteen pictures of the flora texture.
-fn card(picture: u8, texture: &str) -> Model {
-    // A little inside the picture's square, so that its neighbours do not show.
-    let edge = 0.002;
-    let [left, top] = [picture % 4, picture / 4].map(|at| f32::from(at) / 4.0 + edge);
-    let [right, bottom] = [left, top].map(|at| at + 0.25 - 2.0 * edge);
-    let half = SIDE / 2.0;
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    for across in [[half, 0.0], [0.0, half]] {
-        let base = vertices.len() as u32;
-        for (side, height, uv) in [
-            (-1.0, 0.0, [left, bottom]),
-            (1.0, 0.0, [right, bottom]),
-            (1.0, SIDE, [right, top]),
-            (-1.0, SIDE, [left, top]),
-        ] {
-            vertices.push(Vertex {
-                position: [across[0] * side, height - 0.03, across[1] * side],
-                normal: [0.0, 1.0, 0.0],
-                uv: [uv; 4],
-                tangent: [1.0, 0.0, 0.0],
-                colour: [255; 4],
-            });
-        }
-        indices.extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
-    }
-    Model {
-        materials: vec![Material {
-            name: "Flora".to_owned(),
-            shader: "TrainFlora.fx".to_owned(),
-            textures: vec![texture.to_owned()],
-            blend: AlphaBlend::None,
-            alpha_test: Some(96),
-            two_sided: true,
-            depth_write: true,
-            visible: true,
-            specular_power: 0.0,
-            custom: [0.0; 6],
-            scroll: [0.0; 2],
-            frames: None,
-        }],
-        transforms: Vec::new(),
-        draws: vec![Draw {
-            material: 0,
-            transform: None,
-            vertex_buffer: 0,
-            base_vertex: 0,
-            first_index: 0,
-            index_count: indices.len() as u32,
-            lod: vec![LodRange {
-                point: [0.0; 3],
-                transform: None,
-                further_than: None,
-                nearer_than: REACH,
-                coarsest: true,
-            }],
-            sort: None,
-        }],
-        vertex_buffers: vec![VertexBuffer { vertices }],
-        indices,
-        min: [-half, -0.03, -half],
-        max: [half, SIDE, half],
+/// What grows in a patch, with the height of the ground at each tuft of its template.
+#[derive(Default)]
+struct Patch {
+    growth: Option<Growth>,
+    heights: Vec<f64>,
+}
+
+impl Patch {
+    /// The middle in height, with a metre for the plants.
+    fn level(&self) -> f64 {
+        let low = self.heights.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = self
+            .heights
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        (low + high + 1.0) / 2.0
     }
 }
 
 /// The tufts around the camera.
-#[derive(Default)]
 pub(super) struct Tufts {
-    patches: HashMap<[i64; 2], Vec<(u8, Placement)>>,
-    /// Those of all patches, by picture.
-    placed: [Vec<Placement>; 16],
-    cards: [Option<Arc<GpuModel>>; 16],
-    /// The season the cards were made for.
+    templates: [Vec<Seedling>; 5],
+    patches: HashMap<[i64; 2], Patch>,
+    /// Which [`Openings`] the patches were grown with.
+    version: u64,
+    /// The season the picture was loaded for.
     season: Option<i32>,
+    meadow: Meadow,
+    /// The way the wind has blown, ten times over.
+    blown: f64,
+}
+
+impl Default for Tufts {
+    fn default() -> Self {
+        Self {
+            templates: world::templates(),
+            patches: HashMap::new(),
+            version: 0,
+            season: None,
+            meadow: Meadow::default(),
+            blown: 0.0,
+        }
+    }
 }
 
 impl Tufts {
-    /// Grows what has come within reach of `eye` and drops what has left it.
-    pub(super) fn update(&mut self, source: &Source, eye: DVec3, season: i32) {
+    /// Lets the wind blow, in metres a second.
+    pub(super) fn blow(&mut self, wind_speed: f32, seconds: f32) {
+        self.blown += f64::from(wind_speed * seconds) * 10.0;
+    }
+
+    /// Grows what has come within reach of the camera and drops what has left it.
+    pub(super) fn update(
+        &mut self,
+        source: &Source,
+        renderer: &mut Renderer,
+        camera: &Camera,
+        season: i32,
+    ) {
+        const WINTER: i32 = 3;
         let Some(texture) = &source.style.flora_texture else {
             return;
         };
         if self.season != Some(season) {
             self.season = Some(season);
-            self.cards = Default::default();
+            let picture = (season != WINTER).then(|| source.loader.flora_picture(texture, season));
+            renderer.set_flora_picture(picture.flatten());
         }
-        // ASSUMPTION(Q127): the pictures have the season's ending, and there are none in winter.
-        let ending = match season {
-            0 => "_Sp",
-            2 => "_Au",
-            3 => return self.clear(),
-            _ => "",
+        self.meadow.tufts.clear();
+        if season == WINTER {
+            self.patches.clear();
+            return;
+        }
+        let eye = camera.position;
+        let version = lock(&source.openings).version;
+        if self.version != version {
+            self.version = version;
+            self.patches.clear();
+        }
+        let near = |patch: [i64; 2]| middle(patch).distance(DVec2::new(eye.x, eye.z)) < REACH;
+        self.patches.retain(|&patch, _| near(patch));
+        let here = [eye.x, eye.z].map(|metres| (metres / f64::from(PATCH)).floor() as i64);
+        let steps = (REACH / f64::from(PATCH)).ceil() as i64;
+        let around = (-steps..=steps).flat_map(|x| (-steps..=steps).map(move |z| [x, z]));
+        for patch in around.map(|[x, z]| [here[0] + x, here[1] + z]) {
+            if near(patch)
+                && !self.patches.contains_key(&patch)
+                && let Some(grown) = source.patch(patch, &self.templates)
+            {
+                self.patches.insert(patch, grown);
+            }
+        }
+        self.meadow.sways = sways(self.blown);
+        self.gather(eye, camera.forward());
+    }
+
+    /// Puts the tufts that can be seen in order, the furthest first.
+    fn gather(&mut self, eye: DVec3, ahead: Vec3) {
+        /// More than half a patch and half a tuft across, metres.
+        const SPARE: f32 = 10.0;
+        let mut tufts: Vec<(f32, Tuft)> = Vec::new();
+        for (&patch, grown) in &self.patches {
+            let Some(growth) = grown.growth else { continue };
+            let [x, z] = middle(patch).to_array();
+            let away = DVec3::new(x, grown.level(), z) - eye;
+            if away.length() >= REACH || away.as_vec3().dot(ahead) < -SPARE {
+                continue;
+            }
+            let corner = patch.map(|at| at as f64 * f64::from(PATCH));
+            let seedlings = self.templates[growth.template].iter().zip(&grown.heights);
+            tufts.extend(seedlings.map(|(seedling, height)| {
+                let [x, z] = [0, 1].map(|axis| corner[axis] + f64::from(seedling.at[axis]));
+                let place = (DVec3::new(x, *height, z) - eye).as_vec3();
+                let tuft = Tuft {
+                    place: place.to_array(),
+                    height: seedling.height,
+                    half_width: seedling.half_width,
+                    turn: seedling.turn,
+                    brightness: seedling.brightness,
+                    look: Tuft::look(growth.pictures[seedling.corner], seedling.sways),
+                };
+                (place.length_squared(), tuft)
+            }));
+        }
+        tufts.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        self.meadow
+            .tufts
+            .extend(tufts.into_iter().map(|(_, tuft)| tuft));
+    }
+
+    pub(super) fn meadow(&self) -> &Meadow {
+        &self.meadow
+    }
+}
+
+/// How far east and north the wind has moved the tops of each of three kinds.
+fn sways(blown: f64) -> [[f32; 2]; 3] {
+    [(0.08, 0.01, 0.12), (0.01, 0.02, 0.05), (0.07, 0.08, 0.08)].map(|(fast, slow, far)| {
+        let ((sine, cosine), (slow_sine, slow_cosine)) =
+            ((blown * fast).sin_cos(), (blown * slow).sin_cos());
+        [sine * slow_sine * far, cosine * slow_cosine * far].map(|metres| metres as f32)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tunnel_keeps_the_patches_free_that_it_reaches_into() {
+        // Turned by 45 degrees, 4 m wide and 40 m long.
+        let side = 0.5_f64.sqrt();
+        let opening = Opening {
+            middle: DVec2::new(4.0, 4.0),
+            halves: [DVec2::new(side, -side) * 2.0, DVec2::new(side, side) * 20.0],
         };
-        let patch = f64::from(PATCH);
-        let near = |at: [i64; 2]| {
-            let [dx, dz] =
-                [(at[0], eye.x), (at[1], eye.z)].map(|(at, eye)| (at as f64 + 0.5) * patch - eye);
-            dx.hypot(dz) < f64::from(REACH) + patch / 2.0
-        };
-        let before = self.patches.len();
-        self.patches.retain(|&at, _| near(at));
-        let mut changed = self.patches.len() != before;
-        let here = [eye.x, eye.z].map(|metres| (metres / patch).floor() as i64);
-        let steps = (REACH / PATCH).ceil() as i64 + 1;
-        for x in -steps..=steps {
-            for z in -steps..=steps {
-                let at = [here[0] + x, here[1] + z];
-                if near(at)
-                    && !self.patches.contains_key(&at)
-                    && let Some(grown) = source.patch(at)
-                {
-                    self.patches.insert(at, grown);
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            self.placed.iter_mut().for_each(Vec::clear);
-            for &(picture, placement) in self.patches.values().flatten() {
-                self.placed[usize::from(picture)].push(placement);
-            }
-        }
-        for (picture, placed) in (0..).zip(&self.placed) {
-            let card_of = &mut self.cards[usize::from(picture)];
-            if card_of.is_none() && !placed.is_empty() {
-                *card_of = source
-                    .loader
-                    .flora_card(texture, ending, |name| card(picture, name));
-            }
-        }
+        assert!(opening.touches([0, 0]) && opening.touches([1, 1]) && opening.touches([-2, -2]));
+        assert!(!opening.touches([2, 0]) && !opening.touches([3, 3]));
     }
 
-    fn clear(&mut self) {
-        self.patches.clear();
-        self.placed.iter_mut().for_each(Vec::clear);
-    }
-
-    pub(super) fn models(&self) -> impl Iterator<Item = &Arc<GpuModel>> {
-        self.cards.iter().flatten()
-    }
-
-    pub(super) fn batches(&self) -> impl Iterator<Item = Batch<'_>> {
-        let drawn = self.cards.iter().zip(&self.placed);
-        drawn.filter_map(|(card, placements)| {
-            Some(Batch {
-                model: card.as_ref()?,
-                placements,
-                poses: &[],
-            })
-        })
+    #[test]
+    fn the_wind_moves_tops_a_little() {
+        assert_eq!(sways(0.0), [[0.0, 0.12], [0.0, 0.05], [0.0, 0.08]]);
+        let [east, north] = sways(1234.0)[0];
+        assert!(east.hypot(north) <= 0.12);
     }
 }

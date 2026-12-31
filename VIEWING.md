@@ -82,6 +82,7 @@ one to start with. Its buttons and levers cannot be clicked yet; drive with the 
 | `--camera X,Y,Z,YAW,PITCH` | Start position (metres) and look direction (degrees). On a route, Y is height above ground. |
 | `--distance KM` | How far to draw on a route (default 4, max 30). |
 | `--antialiasing LEVEL` | The game's levels: 0 off, 1 FXAA, 2 / 3 FXAA with 4x / 8x MSAA, 4 to 11 FXAA with SSAA (1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2). Without it, the settings page (2 at first). |
+| `--forward-lighting` | On a route: light as the game does without Deferred Mode: a back fill and a light from below as well, and no lamps. |
 | `--textures PIXELS` | The most pixels along a side of a texture. Without it, the settings page (full at first). At 512 the ground's pictures are halved too. |
 | `--gpu-memory MB` | Draw less when more than this much GPU memory is used. Without it, that happens when the GPU is nearly full. |
 | `--measure SECONDS` | Drive without a window and print GPU memory, frame times and a fingerprint of the trains. It stays the same unless the simulation has changed, so run it before and after a change that should only make things faster. With `--fly M/S` the camera leaves the train. |
