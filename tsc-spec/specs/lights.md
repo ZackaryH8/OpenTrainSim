@@ -117,7 +117,7 @@ the final colour-processing pass has only the player's Saturation / Brightness /
 `pointlight_100mdiffuse`) is not used by the light. An `AnimTexture` pixel's alpha multiplies the colour's alpha only.
 A forward-mode game (graphics option 46, "Deferred Mode", off) has no scenery or vehicle point and spot lights at all: its
 scenery shaders take the three directional lights only. `cOcclusionVolume` entities darken the light inside them
-(`DeferredOcclusionVolume.fx`); they are not drawn (none in route `00000001-…`).
+(`DeferredOcclusionVolume.fx`): [environment.md](environment.md), "Dark tunnels".
 
 ## Not drawn
 `ProjectedTexture` (a picture projected by the cone: the shader multiplies the light by it, through `LightProj`),

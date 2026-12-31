@@ -524,7 +524,16 @@ impl Track<'_> {
             None => outline.clone(),
         };
         let wire = self.wire;
-        let points = path_points_of(piece.curves, piece.heights, from, to, tolerance, wire);
+        let mut points = path_points_of(piece.curves, piece.heights, from, to, tolerance, wire);
+        let daylight = if outline.shader.to_lowercase().contains("tunnel") {
+            let near = path_points_of(piece.curves, piece.heights, from, to, NEAR_TOLERANCE, wire);
+            let rings: Vec<f32> = near.iter().map(|point| point.at).collect();
+            let daylight = Daylight::of_tunnel(&rings);
+            daylight.add_rings(&mut points, piece);
+            daylight
+        } else {
+            Daylight::Everywhere
+        };
         let mut start = 0;
         while start + 1 < points.len() {
             // The run of steps that start in one square.
@@ -548,7 +557,13 @@ impl Track<'_> {
                 }
                 None => {
                     let cant = |at| self.cant.at(piece.curves, at);
+                    let first = part.vertices.len();
                     extrude(part, outline, run, origin, &across, up, cant);
+                    // Each segment has two corners at every point of the run.
+                    let places = run.iter().flat_map(|point| [point.at; 2]).cycle();
+                    for (corner, at) in part.vertices[first..].iter_mut().zip(places) {
+                        corner.colour[0] = (daylight.at(at) * 255.0).round() as u8;
+                    }
                 }
             }
             start = end;
@@ -792,6 +807,8 @@ fn material(outline: &Outline) -> Material {
     }
 }
 
+mod daylight;
 mod standing;
+use daylight::Daylight;
 #[cfg(test)]
 mod tests;

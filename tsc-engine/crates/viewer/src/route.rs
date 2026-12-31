@@ -16,7 +16,8 @@ use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use render::{
     Batch, Camera, Detail, GpuModel, Ground, GroundCut, GroundPictures, GroundPoint, GroundTile,
-    GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene, Water,
+    GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene, Shade,
+    Water,
 };
 use script::TrackProfile;
 use world::{
@@ -122,6 +123,7 @@ struct SceneryTile {
     sounds: Vec<SceneSound>,
     lamps: Vec<lamps::Placed>,
     shelters: Vec<Shelter>,
+    shades: Vec<Shade>,
     groves: Vec<Grove>,
     waters: Vec<Water>,
 }
@@ -222,6 +224,7 @@ pub struct RouteView {
     lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
     /// What keeps rain and snow out in the tiles in `scenery_tiles`.
     shelter_tiles: HashMap<Tile, Vec<Shelter>>,
+    shade_tiles: HashMap<Tile, Vec<Shade>>,
     grove_tiles: HashMap<Tile, Vec<Grove>>,
     /// The water in the tiles in `scenery_tiles`.
     water_tiles: HashMap<Tile, Vec<Water>>,
@@ -644,7 +647,7 @@ struct Source {
     flora: Mutex<HashMap<Tile, Arc<GroundCells>>>,
     openings: Mutex<tufts::Openings>,
     /// Whether a kind of volume keeps rain and snow out.
-    shelters: Mutex<HashMap<BlueprintId, bool>>,
+    shelters: Mutex<HashMap<BlueprintId, Option<world::OcclusionVolume>>>,
     /// Those of water. `None` for one that cannot be read.
     waters: Mutex<HashMap<BlueprintId, Option<WaterBlueprint>>>,
 }
@@ -726,6 +729,7 @@ impl RouteView {
             scenery_tiles: HashMap::new(),
             lamp_tiles: HashMap::new(),
             shelter_tiles: HashMap::new(),
+            shade_tiles: HashMap::new(),
             grove_tiles: HashMap::new(),
             water_tiles: HashMap::new(),
             blades: HashMap::new(),
@@ -1289,11 +1293,13 @@ impl RouteView {
                     sounds,
                     lamps,
                     shelters,
+                    shades,
                     groves,
                     waters,
                 }) => {
                     self.lamp_tiles.insert(tile, lamps);
                     self.shelter_tiles.insert(tile, shelters);
+                    self.shade_tiles.insert(tile, shades);
                     self.grove_tiles.insert(tile, groves);
                     self.water_tiles.insert(tile, waters);
                     // Those of a tile that is loaded anew are playing.
@@ -1338,6 +1344,7 @@ impl RouteView {
         self.backstage.drop(gone);
         self.levers.retain(|&tile, _| keep(tile));
         self.shelter_tiles.retain(|&tile, _| keep(tile));
+        self.shade_tiles.retain(|&tile, _| keep(tile));
         self.water_tiles.retain(|&tile, _| keep(tile));
         self.broken.retain(|&tile| keep(tile));
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
@@ -1586,7 +1593,9 @@ impl RouteView {
         }
         let precipitation = self.surroundings.precipitation(camera);
         let waters: Vec<_> = self.water_tiles.values().flatten().copied().collect();
+        let shades: Vec<_> = self.shade_tiles.values().flatten().copied().collect();
         let scene = Scene {
+            shades: &shades,
             waters: &waters,
             precipitation: precipitation.as_ref(),
             batches: &batches,

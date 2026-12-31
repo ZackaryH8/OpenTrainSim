@@ -3,6 +3,7 @@ use std::fmt;
 use crate::Error;
 use crate::Planting;
 use crate::hole::saved_hole;
+use crate::shelter::Darkness;
 use crate::view::View;
 use crate::water::{Water, saved_water};
 
@@ -205,6 +206,8 @@ pub struct Entity {
     /// Metres across, up and along of a collision or occlusion volume, where the route saved its own
     /// in place of the blueprint's.
     pub volume: Option<[f32; 3]>,
+    /// How dark an occlusion volume is, where the route saved its own values.
+    pub darkness: Option<Darkness>,
     /// Metres across and along of a tunnel's opening in the ground (`cTunnelComponent`).
     pub tunnel: Option<[f32; 2]>,
     /// Which rows of its three palettes the object's own model has its colours from.
@@ -252,6 +255,7 @@ impl Entity {
             saved_light: SavedLight::find(view),
             planting: Planting::find(view).map(Box::new),
             volume: saved_volume(view),
+            darkness: Darkness::saved(view),
             tunnel: saved_hole(view),
             palettes: view.objects("Component").find_map(saved_palettes),
             water: saved_water(view),

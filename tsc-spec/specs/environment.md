@@ -337,6 +337,24 @@ Of a legacy weather; a SilverLining one has the library's own (`silverlining.md`
     Its size is the `Width`, `Height` and `Length` the route saved in the object's `cVolume`, else the blueprint's. Tested:
     `cOcclusionVolumeComponent::vf0_o48` `0x1809c1d00`, for those within 40 m of the camera.
 
+## Dark tunnels
+Two things keep daylight out, and neither touches the lamps. Both are per pixel. Deferred Mode only, except rule 48.
+
+44. A `cOcclusionVolumeBlueprint` with `LightOcclusionEnabled` darkens the box of rule 43. After the sun, ambient, highlight and
+    reflection are in the picture, and before point and spot lights are added, each box in view replaces them:
+    `lit = mix(lit, albedo · ambient · Colour.rgb, Colour.a · f)`. No limit on their number. The core set's has black with alpha 0.847.
+45. With `p` the place in the box (−0.5 to 0.5 on each axis), `n` the normal put through the same matrix and normalised, and
+    `d = normalize(p + (0, 1, 0)) · n`: on each axis `t = clamp01((1 − 2|p|) · (1 − d/2) / Fade)`, `f` = the product of the three `2t − t²`.
+    `Fade` is `FadeWidthPercent`, `FadeHeightPercent`, `FadeLengthPercent` (parts of 1, not percent).
+46. The route's `cOcclusionVolumeComponent` replaces `Colour` and the fades if its `Saved` is true. The component starts with
+    fades 0.25 and colour (0.1, 0.1, 0.1, 1). Alpha 0 is used for boxes that only keep rain out.
+47. Only surfaces whose shader writes `NORMALMAT_LIT` are changed: not unlit ones, the sky, or rule 48's. What is drawn after the
+    lighting pass is not changed either, but for `TrainGlass`, `TrainGlassWeatherEffects` and `LoftPostDPPTexDiffSpec` (wires),
+    which do the same sum for four boxes unless `IgnoreForwardShaded` is set.
+48. The lofts `LoftTunnelTexDiff`, `LoftTunnelTexDiffTrans` and `LoftTunnelBumpSpec` multiply sun and ambient by a value of each corner:
+    1 at the first and last ring of the sweep, 0 at all others. If the first (last) step is 9 m or longer, a ring is added 9 m
+    from that end. So daylight fades out over at most 9 m, at both ends of every piece. This also works without Deferred Mode.
+
 ## Timing
 Lights and sky colours are recomputed by the time-of-day update; the clock advances by frame time ×
 `TimeScaler` and wraps at 86400. Weather is updated each frame and measured in that clock's time.
@@ -382,6 +400,11 @@ Lights and sky colours are recomputed by the time-of-day update; the clock advan
 | 32 | `cSkyDomeSingleton::FindSpecialMaterials`, `::SetCloudScattering` | `0x180d11de0`, `0x180d11a30` | unused with the installed models |
 | 33, 34 | `cSkyDomeSingleton::Update`; `cWeatherController::GetWindDirection`, `GetWindSpeed` | `0x180d0f780`, `0x1809ab260`, `0x1809ab2b0` | |
 | 35–37 | `cGraphicsEngine::SetFog`, `PostTrainVolumetricFog.fx` | `0x1809080a0` | |
+| 44 | `cLightManager::vf40` (order, blend states), `cLightOcclusionVolume::DrawDeferred`; `DeferredOcclusionVolume.fx`, `OcclusionVolumeFns.fxh` | `0x18095cdf0`, `0x180952940` | the ambient light is multiplied in here |
+| 45 | `cLightOcclusionVolume::UpdateMatrices` | `0x180952d00` | width, height, length +0x6C; fades +0x7C; corners at half the size |
+| 46 | `cOcclusionVolumeComponent::ctor`, `vf8`, `Activate`, `UpdateLightVolume` | `0x1809c1020`, `0x1809c12e0`, `0x1809c1640`, `0x1809c1f60` | defaults, saved or blueprint values, creation |
+| 48 | `RSLofter::cLofter::doLoft`, `AddTunnelRings`; `CrossSection_IsBumpOrTunnel` | `0x180a30260`, `0x180a32540`; `0x1809dcdd0` | the value of each ring; the 9 m; by "Tunnel" (or "Bump") in the shader's name |
+| 48 | `Network::cNetworkGeometry::vf8` | `0x180a0fd90` | lofter vertex +100 to `TEXCOORD1` |
 | Reflection | `cGraphicsEngine::vf7` | `0x180903e80` | loads `dev/cubemap.dds` |
 
 ## Open questions

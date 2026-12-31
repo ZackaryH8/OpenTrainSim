@@ -104,7 +104,7 @@ pub use scenario::{
     ScenarioProperties, Shot, SpawnPoint, Target, Vehicle, VehicleKind, read_consists,
     read_junction_saves, read_network_changes,
 };
-pub use shelter::read_shelter;
+pub use shelter::{Darkness, OcclusionVolume, read_occlusion_volume};
 pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
 pub use silver::{CloudLayer, CloudType, precipitation_target};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours, SkySprite};

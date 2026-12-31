@@ -23,6 +23,7 @@ use crate::model::{
     Stage, layouts, pose_bones,
 };
 use crate::precipitation::{Particles, Precipitation};
+use crate::shade::{self, GpuShade, MAX_SHADES, Shade};
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
 use crate::water::{self, Water, Waters};
@@ -73,12 +74,13 @@ struct FrameUniform {
     pixel: f32,
     /// The part of each light's colour that reflections take.
     reflection_share: f32,
-    _padding: u32,
+    shade_count: u32,
     fill_directions: [[f32; 4]; 2],
     fill_colours: [[f32; 4]; 2],
     eye_tile: [i32; 4],
     eye: [f32; 4],
     lamps: [GpuLamp; MAX_LAMPS],
+    shades: [GpuShade; MAX_SHADES],
 }
 
 /// Copies of one model.
@@ -101,6 +103,8 @@ pub struct Scene<'a> {
     pub ground: Option<(&'a Ground, &'a [&'a GroundTile])>,
     /// Lights that shine from one place. The nearest few light the frame.
     pub lamps: &'a [Lamp],
+    /// Where daylight does not get. The nearest few darken the frame.
+    pub shades: &'a [Shade],
     pub flares: &'a [Flare<'a>],
     pub precipitation: Option<&'a Precipitation>,
     pub meadow: Option<&'a Meadow>,
@@ -584,11 +588,12 @@ impl Renderer {
         let limit = self.device().limits().max_texture_dimension_2d;
         let drawn = self.antialiasing.scene_size(size, limit);
         let surroundings = &self.environment;
-        // Without deferred mode the game has no point or spot lights.
-        let lit_by: &[_] = match surroundings.fill {
-            None => scene.lamps,
-            Some(_) => &[],
+        // Without deferred mode the game has no point or spot lights, and no dark boxes.
+        let (lit_by, shades): (&[_], &[_]) = match surroundings.fill {
+            None => (scene.lamps, scene.shades),
+            Some(_) => (&[], &[]),
         };
+        let (shade_count, shades) = shade::choose(&seen, shades, surroundings.ambient);
         let (lamp_count, lamps) = lamp::choose(&seen, lit_by);
         let fill = surroundings.fill.unwrap_or(
             [Light {
@@ -622,13 +627,14 @@ impl Renderer {
             lamp_count,
             pixel: seen.pixel(drawn),
             reflection_share: 1.0 / (1.33 * lights),
-            _padding: 0,
+            shade_count,
             fill_directions: fill
                 .map(|light| light.towards.normalize_or_zero().extend(0.0).to_array()),
             fill_colours: fill.map(|light| pad(light.colour)),
             eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
             eye: pad(eye.to_array()),
             lamps,
+            shades,
         };
         let [r, g, b] = surroundings.background.map(f64::from);
         let background = wgpu::Color { r, g, b, a: 1.0 };
@@ -759,6 +765,7 @@ impl Renderer {
                 view_projection: view.matrix,
                 // Which lamps reach where is only known for the camera itself.
                 lamp_count: 0,
+                shade_count: 0,
                 eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
                 eye: pad(eye.to_array()),
                 camera_right: camera.right().extend(0.0).to_array(),

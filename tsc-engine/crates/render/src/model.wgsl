@@ -6,6 +6,8 @@ override SOFT: bool = false;
 override PASS: u32 = 0;
 // For copies that are partly faded out: 1 if the surface is solid otherwise, 2 if it is blended.
 override FADE: u32 = 0;
+// Set for what the original draws after its lighting pass, which the boxes without daylight miss.
+override FORWARD: bool = false;
 
 struct Material {
     specular_power: f32,
@@ -226,7 +228,15 @@ fn diffuse_texel(in: VertexOut) -> vec4f {
 // What `diffuse` gives, with the back fill and the light from below: the game's object shaders
 // take three directional lights.
 fn lit_model(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reaching: vec2u) -> vec3f {
-    return diffuse(albedo, normal, openness, position, reaching) + albedo * fill_light(normal);
+    let lit = daylight(albedo, normal, openness) + albedo * fill_light(normal);
+    return kept_out(lit, albedo, normal, position) + albedo * lamplight(position, normal, reaching);
+}
+
+fn kept_out(lit: vec3f, albedo: vec3f, normal: vec3f, position: vec3f) -> vec3f {
+    if FORWARD {
+        return lit;
+    }
+    return shaded(lit, albedo, normal, position, false);
 }
 
 // The mirrored surroundings: a fixed picture, scaled by the light so that it darkens at night.
@@ -243,17 +253,19 @@ fn highlight(view: vec3f, normal: vec3f) -> f32 {
 
 fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
     let view = normalize(position);
-    var colour = lit_model(texel.rgb, normal, 1.0, position, lamps);
+    var colour = daylight(texel.rgb, normal, 1.0) + texel.rgb * fill_light(normal);
+    var lamplit = texel.rgb * lamplight(position, normal, lamps);
     if material.specular_exponent > 0.0 {
         // No highlight on the side facing away from the sun.
         // ASSUMPTION(Q144): the back fill and the light from below give none.
         colour += mix(1.0, texel.a, material.highlight_mask) * highlight(view, normal)
             * saturate(16.0 * sunlight(normal)) * frame.sun_colour;
-        colour += mix(1.0, texel.a, material.highlight_mask) * material.specular_power
+        lamplit += mix(1.0, texel.a, material.highlight_mask) * material.specular_power
             * lampshine(position, normal, view, material.specular_exponent, lamps);
     }
     let reflection = mix(1.0, texel.a, material.reflection_mask) * material.reflection;
-    return colour + reflection * surroundings(reflect(view, normal));
+    colour += reflection * surroundings(reflect(view, normal));
+    return kept_out(colour, texel.rgb, normal, position) + lamplit;
 }
 
 @fragment
@@ -292,6 +304,17 @@ fn fragment_palettes(in: VertexOut) -> @location(0) vec4f {
     return vec4f(fogged(lit, in.position), alpha_out(in, colour.a));
 }
 
+// The lining of a tunnel: the red of its corners is how much daylight gets there. The boxes leave it
+// alone.
+@fragment
+fn fragment_tunnel(in: VertexOut) -> @location(0) vec4f {
+    let texel = diffuse_texel(in);
+    let normal = normalize(in.normal);
+    let day = (daylight(texel.rgb, normal, 1.0) + texel.rgb * fill_light(normal)) * in.colour.r;
+    let colour = day + texel.rgb * lamplight(in.position, normal, own_lamps(in));
+    return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
+}
+
 @fragment
 fn fragment_light_mapped(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
@@ -303,7 +326,10 @@ fn fragment_light_mapped(in: VertexOut) -> @location(0) vec4f {
 @fragment
 fn fragment_wire(in: VertexOut) -> @location(0) vec4f {
     let texel = textureSample(first_map, texture_sampler, in.uv0);
-    let colour = lit_model(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+    let normal = normalize(in.normal);
+    let day = daylight(texel.rgb, normal, 1.0) + texel.rgb * fill_light(normal);
+    let colour = shaded(day, texel.rgb, normal, in.position, true)
+        + texel.rgb * lamplight(in.position, normal, own_lamps(in));
     // In pixels: how much of this one lies between the wire's edges.
     let pixel = max(in.wire.z, 1e-6);
     let at = in.wire.x / pixel;
@@ -354,11 +380,12 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     let view = normalize(in.position);
     let light = frame.ambient
         + (sunlight(normal) + highlight(view, normal)) * frame.sun_colour
-        + lamplight(in.position, normal, own_lamps(in))
         + fill_light(normal);
     // Seen at a shallow angle, glass reflects more and lets less through.
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
-    let colour = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
+    let day = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
+    let colour = shaded(day, texel.rgb, normal, in.position, true)
+        + texel.rgb * lamplight(in.position, normal, own_lamps(in)) * (1.0 - mirror);
     return vec4f(fogged(colour, in.position), alpha_out(in, mix(texel.a, 1.0, mirror)));
 }
 

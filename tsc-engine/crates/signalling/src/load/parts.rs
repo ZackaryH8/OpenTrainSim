@@ -228,6 +228,7 @@ mod tests {
             saved_light: None,
             planting: None,
             volume: None,
+            darkness: None,
             tunnel: None,
             palettes: None,
             water: None,

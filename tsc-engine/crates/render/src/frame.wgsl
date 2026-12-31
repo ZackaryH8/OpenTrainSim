@@ -20,6 +20,8 @@ struct Frame {
     pixel: f32,
     // The part of each light's colour that reflections take.
     reflection_share: f32,
+    // How many of `shades` there are.
+    shade_count: u32,
     // Towards the back fill and the light from below, and their colours: black in deferred mode.
     fill_directions: array<vec3f, 2>,
     fill_colours: array<vec3f, 2>,
@@ -27,6 +29,17 @@ struct Frame {
     eye_tile: vec2i,
     eye: vec3f,
     lamps: array<Lamp, 256>,
+    shades: array<Shade, 64>,
+}
+
+// A box that daylight does not get into: see `shade.rs`.
+struct Shade {
+    // From the space around the camera to the box, which goes from -0.5 to 0.5.
+    rows: array<vec4f, 3>,
+    // How steeply the darkness sets in from each side, and 1 if glass is spared.
+    steepness_spares: vec4f,
+    // What is left of the ambient light, and how far that replaces the daylight.
+    colour: vec4f,
 }
 
 // A local light. A spot light's cone is `direction`, with the cosines of its outer and inner
@@ -143,10 +156,43 @@ fn fill_light(normal: vec3f) -> vec3f {
         + saturate(dot(normal, frame.fill_directions[1])) * frame.fill_colours[1];
 }
 
-// `openness` is how much of the ambient light gets there. `position` is relative to the camera.
+// What is left of daylight inside the boxes that keep it out. `lit` is the surface in full daylight,
+// without the lamps, which come on top. `position` is relative to the camera.
+// Spec: environment.md, "Dark tunnels".
+fn shaded(lit: vec3f, albedo: vec3f, normal: vec3f, position: vec3f, glass: bool) -> vec3f {
+    var colour = lit;
+    for (var number = 0u; number < frame.shade_count; number++) {
+        let rows = frame.shades[number].rows;
+        let place = vec4f(position, 1.0);
+        let at = vec3f(dot(rows[0], place), dot(rows[1], place), dot(rows[2], place));
+        let depth = 1.0 - 2.0 * abs(at);
+        if any(depth <= vec3f(0.0)) {
+            continue;
+        }
+        let steepness = frame.shades[number].steepness_spares;
+        if glass && steepness.w > 0.5 {
+            continue;
+        }
+        // Surfaces that face the middle darken sooner than those that face away from it.
+        let facing = vec3f(dot(rows[0].xyz, normal), dot(rows[1].xyz, normal), dot(rows[2].xyz, normal));
+        let outwards = dot(normalize(at + vec3f(0.0, 1.0, 0.0)), facing / max(length(facing), 1e-6));
+        let set_in = saturate(depth * steepness.xyz * (1.0 - 0.5 * outwards));
+        let smooth_in = set_in * (2.0 - set_in);
+        let dark = frame.shades[number].colour;
+        colour = mix(colour, albedo * dark.rgb, dark.a * smooth_in.x * smooth_in.y * smooth_in.z);
+    }
+    return colour;
+}
+
+// `openness` is how much of the ambient light gets there.
+fn daylight(albedo: vec3f, normal: vec3f, openness: f32) -> vec3f {
+    return albedo * (openness * frame.ambient + sunlight(normal) * frame.sun_colour);
+}
+
+// `position` is relative to the camera.
 fn diffuse(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reaching: vec2u) -> vec3f {
-    return albedo * (openness * frame.ambient + sunlight(normal) * frame.sun_colour
-        + lamplight(position, normal, reaching));
+    return shaded(daylight(albedo, normal, openness), albedo, normal, position, false)
+        + albedo * lamplight(position, normal, reaching);
 }
 
 // `position` is relative to the camera.

@@ -70,6 +70,8 @@ pub(crate) enum Look {
     Palettes,
     /// By the texture stages of one of the game's named shaders.
     Stages,
+    /// Lit, with the red of each corner for how much daylight gets there.
+    Tunnel,
 }
 
 /// The shader name of a material for wires. Their corners are on the middle line, which the normal
@@ -108,6 +110,9 @@ pub(crate) struct PipelineKey {
     pub mark: Mark,
     /// Which pass of a named shader with more than one. The others are 0.
     pub pass: u8,
+    /// Whether the original draws it after its lighting pass, so that a [`Shade`](crate::Shade)
+    /// does not darken it.
+    pub forward: bool,
     /// For copies that are partly faded out: see [`NodePose::set_opacity`].
     pub faded: bool,
 }
@@ -201,6 +206,7 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
         cut_out: material.alpha_test.is_some(),
         mark: Mark::Ignore,
         pass: 0,
+        forward: false,
         faded: false,
     };
     let mut stage = if key.blend == AlphaBlend::None {
@@ -243,6 +249,10 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
         "skindiffusepallete2" | "skinnormalpallete2" | "trainbasicobjectdiffusepallete2" => {
             key.look = Look::Palettes;
         }
+        "lofttunneltexdiff" | "lofttunneltexdifftrans" | "lofttunnelbumpspec" => {
+            key.look = Look::Tunnel;
+        }
+        "trainpostdppobjectdiffuse" => key.forward = true,
         "trainflora" => key.shape = Shape::Plant,
         // These two do the same in the original too.
         "trainuprightviewfacingflora" | "trainviewfacingflora" => key.shape = Shape::FacingCamera,
@@ -288,6 +298,7 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
         .and_then(|shader| shader.technique());
     if let Some(technique) = technique {
         key.look = Look::Stages;
+        key.forward = true;
         if key.blend == AlphaBlend::None
             && let Some(blend) = first_pass_blend(technique)
         {

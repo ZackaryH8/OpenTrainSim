@@ -98,7 +98,7 @@ impl Source {
         let mut objects = Vec::new();
         let mut sounds = Vec::new();
         let mut lights = Vec::new();
-        let mut shelters = Vec::new();
+        let (mut shelters, mut shades) = (Vec::new(), Vec::new());
         let mut groves = Vec::new();
         let mut waters = Vec::new();
         // Not locked any longer than this, so that other threads can load their tiles.
@@ -117,7 +117,10 @@ impl Source {
             groves.extend(self.plant(entity));
             sounds.extend(self.loader.sounds(entity));
             lights.extend(self.lamps.placed(entity));
-            shelters.extend(self.shelter(entity));
+            if let Some((shelter, shade)) = self.shelter(entity) {
+                shelters.extend(shelter);
+                shades.extend(shade);
+            }
             waters.extend(self.water(entity));
         }
         let (graph, junctions) = self.junctions();
@@ -135,29 +138,44 @@ impl Source {
             sounds,
             lamps: lights,
             shelters,
+            shades,
             groves,
             waters,
         }
     }
 
-    /// The volume that keeps rain and snow out that an object is, if it is one.
-    fn shelter(&self, entity: &Entity) -> Option<Shelter> {
+    /// What an object that is an occlusion volume keeps rain and snow out of, and daylight.
+    fn shelter(&self, entity: &Entity) -> Option<(Option<Shelter>, Option<Shade>)> {
         // Every one that is placed has a size of its own, and hardly anything else has.
         let (id, size) = (entity.blueprint.as_ref()?, entity.volume?);
         let placement = entity.placement?;
-        let blocks = *lock(&self.shelters).entry(id.clone()).or_insert_with(|| {
+        let volume = *lock(&self.shelters).entry(id.clone()).or_insert_with(|| {
             let library = self.loader.library();
             let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
-            let read = bytes.and_then(|bytes| world::read_shelter(&bytes.ok()?).ok());
-            read.flatten().is_some()
+            let read = bytes.and_then(|bytes| world::read_occlusion_volume(&bytes.ok()?).ok());
+            read.flatten()
         });
+        let volume = volume?;
         let [x, z] = placement.position.metres();
         let scale = Mat3::from_diagonal(placement.scale.into());
-        blocks.then(|| Shelter {
-            centre: DVec3::new(x, placement.height.into(), z),
-            axes: Mat3::from_cols_array_2d(&placement.axes) * scale,
+        let centre = DVec3::new(x, placement.height.into(), z);
+        let axes = Mat3::from_cols_array_2d(&placement.axes) * scale;
+        let shelter = volume.blocks_precipitation.then(|| Shelter {
+            centre,
+            axes,
             half: Vec3::from(size) / 2.0,
-        })
+        });
+        let shade = volume.darkness.map(|darkness| {
+            let world::Darkness { fades, colour } = entity.darkness.unwrap_or(darkness);
+            Shade {
+                centre,
+                sides: axes * Mat3::from_diagonal(size.into()),
+                fades: fades.into(),
+                colour,
+                spares_glass: volume.spares_glass,
+            }
+        });
+        Some((shelter, shade))
     }
 
     /// The stretch of water that an object is, if it is one.
@@ -723,6 +741,7 @@ mod tests {
             saved_light: None,
             planting: None,
             volume: None,
+            darkness: None,
             tunnel: None,
             palettes: None,
             water: None,

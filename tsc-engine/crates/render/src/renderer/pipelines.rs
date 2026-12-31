@@ -200,6 +200,7 @@ impl ModelPipelines {
                         Look::Wire => "fragment_wire",
                         Look::Palettes => "fragment_palettes",
                         Look::Stages => "fragment_stages",
+                        Look::Tunnel => "fragment_tunnel",
                     }),
                     compilation_options: wgpu::PipelineCompilationOptions {
                         // What is added to or taken from the picture fades out instead of
@@ -210,6 +211,7 @@ impl ModelPipelines {
                             ("SOFT", f64::from(u8::from(soft))),
                             ("PASS", f64::from(key.pass)),
                             ("FADE", f64::from(fade)),
+                            ("FORWARD", f64::from(u8::from(key.forward))),
                         ],
                         ..Default::default()
                     },

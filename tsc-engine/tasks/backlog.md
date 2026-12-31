@@ -26,8 +26,7 @@
   `../tsc-spec/specs/cab-input.md` rule 3
 - Passenger view: children of children that are only seen from inside are not drawn (`text_geometry`); the cab has them
 - Environment (`environment.md`): no lightning or location events. Weather extension blueprints: none installed loose, parser
-  untried on a real one. The cloud layers' turn is saved, which the original was not found to do. Occlusion volumes keep rain
-  and snow out but do not darken (`lights.md`); a chain's own rain look is not blended in (`BlendEventWeather` 0x1809AFFF0 not read)
+  untried on a real one. The cloud layers' turn is saved, which the original was not found to do. A chain's own rain look is not blended in (`BlendEventWeather` 0x1809AFFF0 not read)
 - Light without Deferred Mode (rule 8, `--forward-lighting` only, not on the settings page): the near ground still takes
   one light (the original's slot count was not traced); highlights, cloud layers and headlight glare as in deferred mode
   (not specified). Not compared with the running game

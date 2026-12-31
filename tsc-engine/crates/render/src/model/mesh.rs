@@ -310,6 +310,7 @@ mod tests {
             cut_out: false,
             mark: Mark::Ignore,
             pass: 0,
+            forward: false,
             faded: false,
         }
     }

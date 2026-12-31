@@ -17,6 +17,7 @@ mod overlay;
 mod pick;
 mod precipitation;
 mod renderer;
+mod shade;
 mod sky;
 mod stages;
 mod texture;
@@ -38,6 +39,7 @@ pub use renderer::{
     Antialiasing, Batch, Environment, Grove, Light, REQUIRED_FEATURES, Renderer, Scene, Stills,
     Uploader, most_samples,
 };
+pub use shade::Shade;
 pub use sky::{Sky, SkySprite};
 pub use texture::GpuTexture;
 pub use water::Water;
