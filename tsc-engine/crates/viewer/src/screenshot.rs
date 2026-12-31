@@ -202,20 +202,15 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
             }
             tasks.set_offers(route.offers());
             let scale = Ui::hud_scale(SIZE.1);
-            let classic = std::env::var_os("CLASSIC_HUD").is_some();
-            let sign = route.target_sign();
-            let about = route.about().ok_or("the task list needs a scenario")?;
-            // As in the window: under the game's list, over ours.
-            if classic && let Some(sign) = &sign {
-                tasks.draw_sign(&mut overlay, sign, &camera, SIZE, scale);
+            // As in the window, the list lies over it.
+            if let Some(sign) = route.target_sign() {
+                tasks.draw_sign(&mut overlay, &sign, &camera, SIZE, scale);
             }
-            if classic {
+            let about = route.about().ok_or("the task list needs a scenario")?;
+            if std::env::var_os("CLASSIC_HUD").is_some() {
                 tasks.draw(&mut overlay, &about, SIZE, scale);
             } else {
                 tasks.draw_modern(&mut overlay, &about, SIZE, scale);
-            }
-            if !classic && let Some(sign) = &sign {
-                tasks.draw_sign(&mut overlay, sign, &camera, SIZE, scale);
             }
             beside = WIDTH * Ui::hud_scale(SIZE.1);
         }

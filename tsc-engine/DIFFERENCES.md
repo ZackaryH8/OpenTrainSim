@@ -166,13 +166,14 @@ Agreed: 2026-12-27. Status: implemented in `camera::external`.
   in `../tsc-spec/specs/camera-input.md`.
 - **Engine:** remembered angles are used as they are; only angles carried over from the other vehicle take the half turn.
 
-## D05 The task's sign is drawn over our task list
+## D05 Our task list hides the task's sign behind it
 
-Status: implemented in `viewer::window`.
+Agreed: 2026-12-31. Status: implemented in `viewer::window`.
 
 - **Original:** the sign over a task's place is under the task list, which lets it show through. See rules 18 to 23 of
   `../tsc-spec/specs/task-list.md`.
-- **Engine:** the same with the game's look. Our own list is nearly opaque, so there the sign is drawn over it.
+- **Engine:** the sign is under the list in both looks, so that it never covers a task. Our own list is nearly opaque, so a
+  sign behind it can hardly be seen until the camera turns.
 - The distance on the next-stop card is ours and shows however far the stop is, by the same way as the sign's.
 
 ## D06 The task's sign is never smaller than its words

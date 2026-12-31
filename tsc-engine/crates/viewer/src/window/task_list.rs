@@ -68,24 +68,18 @@ impl View {
         if !self.tasks_shown() {
             return;
         }
-        let classic = self.ui.settings.classic_hud;
-        if classic {
-            self.draw_target();
-        }
+        // The list lies over it.
+        self.draw_target();
         let size = (self.config.width, self.config.height);
         if let Some(tasks) = &mut self.tasks
             && let Some(about) = self.content.route_mut().and_then(|route| route.about())
         {
             let scale = Ui::hud_scale(size.1);
-            if classic {
+            if self.ui.settings.classic_hud {
                 tasks.draw(&mut self.overlay, &about, size, scale);
             } else {
                 tasks.draw_modern(&mut self.overlay, &about, size, scale);
             }
-        }
-        // It shows through the game's window, but would not through ours.
-        if !classic {
-            self.draw_target();
         }
     }
 
