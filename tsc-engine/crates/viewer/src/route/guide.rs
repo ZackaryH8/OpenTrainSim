@@ -420,6 +420,7 @@ mod tests {
             curves: vec![],
             superelevated: false,
             one_way: None,
+            edits: 0,
         });
         let node = |toe, straight, branch, junction| Node {
             connections: [

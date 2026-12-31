@@ -24,6 +24,7 @@ fn a_car_leans_into_a_bend_whichever_way_it_faces() {
             curves: vec![],
             superelevated: true,
             one_way: None,
+            edits: 0,
         }],
         ..Network::default()
     };
@@ -78,6 +79,7 @@ fn placing_cars_again_leaves_them_drawn_between_steps() {
             curves: vec![],
             superelevated: false,
             one_way: None,
+            edits: 0,
         }],
         ..Network::default()
     });
@@ -147,6 +149,7 @@ fn a_train_covers_the_ground_evenly_where_a_curve_is_measured_wrong() {
             curves: vec![],
             superelevated: false,
             one_way: None,
+            edits: 0,
         }],
         ..Network::default()
     });

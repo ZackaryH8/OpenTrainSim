@@ -100,6 +100,7 @@ mod tests {
             curves: vec![],
             superelevated,
             one_way: None,
+            edits: 0,
         };
         let network = Network {
             ribbons: vec![ribbon(1, true), ribbon(2, false)],

@@ -34,6 +34,7 @@ mod planting;
 mod platform;
 mod projection;
 mod random;
+mod replacement;
 mod route;
 mod scenario;
 mod shelter;
@@ -92,6 +93,7 @@ pub use path::{
 pub use planting::{Plant, Planting, Plants};
 pub use platform::{PLATFORM_REACH, crossings, platform_beside};
 pub use projection::MapProjection;
+pub use replacement::RibbonReplacement;
 pub use route::{Layer, Route, RouteProperties};
 pub use scenario::{
     CareerRules, Consist, Date, Driver, Follower, Instruction, InstructionKind, JunctionSave,
