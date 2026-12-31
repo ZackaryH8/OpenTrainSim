@@ -185,6 +185,7 @@ mod tests {
                     place: Placement {
                         position: DVec3::ZERO,
                         axes: Mat3::from_rotation_z(supports[0]),
+                        palettes: [0; 2],
                     },
                     supports,
                 };
