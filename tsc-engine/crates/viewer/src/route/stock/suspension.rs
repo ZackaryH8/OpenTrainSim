@@ -99,11 +99,12 @@ impl Ride {
         let sideways = last
             .and_then(|from| Some((velocity? - from.velocity?) / ((over + from.over) / 2.0)))
             .map_or(0.0, |change| change.dot(right) as f32);
-        let supports = std::array::from_fn(|at| Support {
-            roll: held.supports[at],
-            rate: last.map_or(0.0, |from| {
-                (held.supports[at] - from.supports[at]) / over as f32
-            }),
+        // The bogies roll evenly from where they were to where they are now, over the steps taken:
+        // those are more or less than the time passed when a frame is not a whole number of them.
+        let was = last.map_or(held.supports, |from| from.supports);
+        let mut supports: [_; 2] = std::array::from_fn(|at| Support {
+            roll: was[at],
+            rate: (held.supports[at] - was[at]) / (steps * STEP) as f32,
         });
         let roll = self.roll.get_or_insert(Roll {
             angle: held.supports[0],
@@ -111,6 +112,9 @@ impl Ride {
         });
         for _ in 0..(steps as u32).min((GAP / STEP) as u32) {
             roll.step(&body, supports, sideways);
+            for support in &mut supports {
+                support.roll += support.rate * STEP as f32;
+            }
         }
         self.sample = Some(Sample {
             point,
@@ -155,6 +159,54 @@ impl Stock {
             car.ride.advance(&held, &car.gear, seconds);
             car.between = share.and_then(|share| car.ride.between(share));
             car.place = Some(car.drawn(&held));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How the front bogie runs up a cant of 0.08 rad in a second, the rear one following later,
+    /// seen by a body at `frames` a second: its roll at the end, and how far it was at most from
+    /// midway between the two once both held it.
+    fn run_up(frames: u32) -> (f32, f32) {
+        let gear = RunningGear {
+            body: Some((
+                physics::sway::Body::new(48.0, [2.5, 2.0], 2.0, 0.4375, [8e9, 6e7]),
+                0.0,
+            )),
+            ..RunningGear::default()
+        };
+        let mut ride = Ride::default();
+        let mut most = 0.0_f32;
+        for frame in 0..=frames {
+            let share = frame as f32 / frames as f32;
+            let supports = [0.08 * share, 0.0];
+            let held = Held {
+                place: Placement {
+                    position: DVec3::ZERO,
+                    axes: Mat3::from_rotation_z(supports[0]),
+                    palettes: [0; 2],
+                },
+                supports,
+            };
+            let stepped = ride.owed + 1.0 / f64::from(frames) >= STEP;
+            ride.advance(&held, &gear, 1.0 / f64::from(frames));
+            if share > 0.5 && stepped {
+                let roll = ride.roll.map_or(0.0, |roll| roll.angle);
+                most = most.max((roll - supports[0] / 2.0).abs());
+            }
+        }
+        (ride.roll.map_or(0.0, |roll| roll.angle), most)
+    }
+
+    #[test]
+    fn a_body_rolls_alike_at_any_frame_rate() {
+        for frames in [12, 20, 30, 37, 50, 60, 75, 90, 144] {
+            let (roll, most) = run_up(frames);
+            assert!((roll - 0.04).abs() < 2e-3, "{roll} at {frames} a second");
+            assert!(most < 1e-4, "{most} from midway at {frames} a second");
         }
     }
 }
