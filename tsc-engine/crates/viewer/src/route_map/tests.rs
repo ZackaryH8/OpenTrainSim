@@ -49,6 +49,7 @@ fn live<'a>(chart: &'a Chart, graph: &'a TrackGraph) -> Live<'a> {
         service: String::new(),
         free_roam: false,
         timetable: None,
+        turns: Vec::new(),
     }
 }
 

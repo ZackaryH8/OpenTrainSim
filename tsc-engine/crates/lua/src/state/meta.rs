@@ -50,7 +50,7 @@ impl Lua {
                 }
             };
             if matches!(h, Value::Func(_) | Value::Native(_)) {
-                let r = self.call(h, vec![cur, k.clone()])?;
+                let r = self.call_for_script(h, vec![cur, k.clone()])?;
                 return Ok(r.into_iter().next().unwrap_or(Value::Nil));
             }
             cur = h;
@@ -89,7 +89,7 @@ impl Lua {
                 }
             };
             if matches!(h, Value::Func(_) | Value::Native(_)) {
-                self.call(h, vec![cur, k, v])?;
+                self.call_for_script(h, vec![cur, k, v])?;
                 return Ok(());
             }
             cur = h;
@@ -100,7 +100,7 @@ impl Lua {
     pub fn tostring(&mut self, v: &Value) -> LResult<Value> {
         let h = self.metamethod(v, &self.names.tostring);
         if !h.is_nil() {
-            return self.call1(h, vec![v.clone()]);
+            return self.call1_for_script(h, vec![v.clone()]);
         }
         Ok(match v {
             Value::Str(_) => v.clone(),
@@ -139,7 +139,7 @@ impl Lua {
             let what = describe_bad(operand_name(usize::from(!left)), bad);
             return Err(self.rt_error(format!("attempt to perform arithmetic on {what}")));
         }
-        self.call1(h, vec![a.clone(), b.clone()])
+        self.call1_for_script(h, vec![a.clone(), b.clone()])
     }
 
     pub fn equals(&mut self, a: &Value, b: &Value) -> LResult<bool> {
@@ -161,7 +161,9 @@ impl Lua {
         if !h.raw_eq(&h2) {
             return Ok(false);
         }
-        Ok(self.call1(h, vec![a.clone(), b.clone()])?.truthy())
+        Ok(self
+            .call1_for_script(h, vec![a.clone(), b.clone()])?
+            .truthy())
     }
 
     pub(super) fn compare_error(&self, a: &Value, b: &Value) -> Throw {
@@ -185,7 +187,9 @@ impl Lua {
                 if h.is_nil() {
                     return Err(self.compare_error(a, b));
                 }
-                Ok(self.call1(h, vec![a.clone(), b.clone()])?.truthy())
+                Ok(self
+                    .call1_for_script(h, vec![a.clone(), b.clone()])?
+                    .truthy())
             }
         }
     }
@@ -200,7 +204,9 @@ impl Lua {
                     h = self.metamethod(b, &self.names.le);
                 }
                 if !h.is_nil() {
-                    return Ok(self.call1(h, vec![a.clone(), b.clone()])?.truthy());
+                    return Ok(self
+                        .call1_for_script(h, vec![a.clone(), b.clone()])?
+                        .truthy());
                 }
                 // fall back on `not (b < a)`
                 let mut h = self.metamethod(b, &self.names.lt);
@@ -210,7 +216,9 @@ impl Lua {
                 if h.is_nil() {
                     return Err(self.compare_error(a, b));
                 }
-                Ok(!self.call1(h, vec![b.clone(), a.clone()])?.truthy())
+                Ok(!self
+                    .call1_for_script(h, vec![b.clone(), a.clone()])?
+                    .truthy())
             }
         }
     }
@@ -258,7 +266,7 @@ impl Lua {
                     let what = describe_bad(index.and_then(operand_name), bad);
                     return Err(self.rt_error(format!("attempt to concatenate {what}")));
                 }
-                self.call1(h, vec![l.clone(), acc])?
+                self.call1_for_script(h, vec![l.clone(), acc])?
             };
         }
         Ok(acc)

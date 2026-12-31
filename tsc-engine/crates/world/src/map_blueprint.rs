@@ -128,6 +128,7 @@ pub struct MapBlueprint {
     pub portal: MapSprite,
     pub junction: MapSprite,
     pub stopping: MapSprite,
+    pub reversing: MapSprite,
     /// The way points are set: pixels added to the width of the track, and the colour.
     pub junction_line: (f32, Rgb),
 }
@@ -163,6 +164,7 @@ impl MapBlueprint {
                 portal: sprite("PortalDescriptor"),
                 junction: sprite("JunctionDescriptor"),
                 stopping: sprite("StoppingPointDescriptor"),
+                reversing: sprite("ReversingPointDescriptor"),
                 junction_line: (
                     line.and_then(|line| line.find_f32("Width")).unwrap_or(0.0),
                     line.and_then(|line| line.find("Colour"))
@@ -199,6 +201,7 @@ mod tests {
             <SignalDescriptor><cSignalDescriptor><SignalAmber>{SPRITE}</SignalAmber>
             </cSignalDescriptor></SignalDescriptor>
             <MilepostDescriptor>{SPRITE}</MilepostDescriptor>
+            <ReversingPointDescriptor>{SPRITE}</ReversingPointDescriptor>
             <JctLineDescriptor><cLineDescriptor><Width d:type="sFloat32">1</Width>
             <Colour><cHcColour><Red d:type="sFloat32">0.5</Red></cHcColour></Colour>
             </cLineDescriptor></JctLineDescriptor></c2DMapBluePrint></Blueprint></cBlueprintLoader>"#
@@ -211,6 +214,7 @@ mod tests {
         assert_eq!(map.milepost.texture.as_deref(), Some(r"A\Map\[00]red"));
         assert_eq!(map.milepost.highlighted, None);
         assert_eq!(map.milepost.text_offset, [-7.0, -5.0]);
+        assert_eq!(map.reversing, map.milepost);
         assert_eq!(map.junction_line, (1.0, [0.5, 0.0, 0.0]));
         // Not a map.
         assert!(MapBlueprint::read(b"<cBlueprintLoader/>").is_err());

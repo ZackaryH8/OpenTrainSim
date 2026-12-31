@@ -25,8 +25,9 @@ components (model, lights, sounds, particle emitter, script, collision and so on
 | Component | Off | On |
 |---|---|---|
 | Model | taken out of the scene, with its marker | put back |
-| Point light | turned off and unregistered | registered; lit unless it is a night light and it is day |
-| Sound | stopped | started, if it starts by itself |
+| Point, spot light | turned off; no longer follows the night | lit unless it is a night light and it is day (rules 6 and 7) |
+| Glare of a headlight | not drawn | drawn while the light is on |
+| Sound | stopped, and what `SetParameter` said is gone | started anew, if it starts by itself |
 | Particle emitter | removed from the particle manager | added again |
 | Script | taken off the script manager's lists, so no more `Update` | put back; the script keeps its variables |
 
@@ -41,6 +42,13 @@ components (model, lights, sounds, particle emitter, script, collision and so on
    to each child whose active flag is set. By rule 3 a child switched off by itself usually keeps that flag, so
    switching its parent off and on again switches the child on too. A child already in the wanted state is passed
    over with all it holds, and a child can be switched on inside a parent that is off.
+
+6. A night light (`DayNightCycle`) that is switched off and on again stays as it then is, lit if it was night: switching
+   off takes it off the light manager's list but leaves the light marked as listed (+0x62), so switching on does not put
+   it back. One a script has called `Activate` on is no night light any more, and comes back lit.
+7. A light is lit or put out by `Activate`, or by a change of the `Headlights` channels, even while its object is off:
+   neither looks at the object. When a whole vehicle is switched on again, its head and tail lights go by the channels
+   (`RefreshLightsAndAttachMatrix_o8` 0x180c070e0).
 
 ## Timing
 Immediate.
@@ -61,6 +69,9 @@ scripts were not searched).
 - `cEntityContainer::Activate` 0x1806f4460: passes it on to the children
 - `cEntityBlueprint::IsMissing` 0x1806bbf70, `cMissingEntityBlueprint::IsMissing` 0x1806fe530
 - `cSceneryRender::Activate` 0x1808e5c60, `cPointLightComponent::Activate` 0x1809bc5c0,
+  `cSpotLightComponent::Activate` 0x1809bf010, `cHeadLightFlareComponent::Activate` 0x1809c7100,
+  `cPointLightComponent::Lua_Activate` 0x1809bcd60, `cPointLightComponent::TurnLightOn` 0x1809bc690,
+  the list of night lights `cLightManager::vf37` / `vf38` 0x18095c760,
   `cSoundComponent::Activate` 0x180d1ca70, `cEmitterComponent::Activate` 0x180b50270,
   `cScriptComponent::Activate` 0x180d09830 (`cScriptManager::AddScript` / `RemoveScript`)
 

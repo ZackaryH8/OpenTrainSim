@@ -58,6 +58,10 @@ skinned models of one install; 349 of them are not the identity).
 *Static* (IDA): `cHcGeometryNodeSameStateSkinned::Draw` (0x18076d7b0) sets each palette entry to the listed node's current
 matrix, with no inverse bind matrix, and blends in the fixed-function pipeline.
 
+The skin shaders do the same (shipped source, `dev/Shaders/SkinDiffuse.fx`): a palette of 32 matrices, and position and
+normal are the sums of up to four of them times `BLENDWEIGHT`. `BLENDINDICES` are places in the `TransformID` list, stored
+as four floats; unused slots have weight 0.
+
 `PrimaryTransformID` is left out when it is 0 (IDA). `TransformID` can be −1 for none.
 
 A **primitive set** gives type (triangle list or strip), primitive count, first
@@ -116,7 +120,8 @@ stops while the engine's clock is paused (IDA).
   texture of that stage is frame number floor(time · rate) mod count.
 
 Texture names look like `..\textures\[00]name`: a path relative to the model's folder, ignoring
-case, to a [.TgPcDx](tgpcdx.md). The bracketed number is not part of the file name.
+case, to a [.TgPcDx](tgpcdx.md). The bracketed number is not part of the file name; it says which seasons have a texture
+of their own ([.TgPcDx](tgpcdx.md), "Season variants").
 
 ## Edge cases
 - 1,713 files, all in add-on packs (`RSC/ECMLS`, `RSC/UKLEDsignals01`, `DTG/Class375Pack01` and
@@ -127,7 +132,6 @@ case, to a [.TgPcDx](tgpcdx.md). The bracketed number is not part of the file na
 - 4-vectors occur both as inline arrays and as nested `cHcRVector4` objects.
 
 ## Open questions
-- Meaning of the bracketed texture number (`[00]` and `[08]` are common; others up to 84 occur).
 - Meaning of the detail prefix.
 
 ## IDA references

@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::drive::headlights::LampNodes;
 use animation::{Exterior, NodePose};
 use assets::{Animation, Library};
 use controls::{ControlSet, Difficulty};
@@ -25,6 +26,8 @@ pub struct Update {
     pub shown: Vec<(String, bool)>,
     /// What the cab's visibility objects show and hide.
     pub cab_shown: Vec<(String, bool)>,
+    /// Of the vehicle's own model: its lamp nodes, all of them.
+    pub lamps: Option<LampNodes>,
     /// Of the children with their own models.
     pub parts: Vec<PartUpdate>,
     /// Wheel nodes and how far each has turned about its X axis, radians.
@@ -41,6 +44,7 @@ impl Update {
             && self.shown.is_empty()
             && self.cab_shown.is_empty()
             && self.spins.is_empty()
+            && self.lamps.is_none()
             && self.parts.is_empty()
     }
 }
@@ -89,7 +93,6 @@ pub struct Animator {
     parts_off: HashSet<String>,
     /// Wheel nodes with their radius in metres.
     wheels: Vec<(String, f32)>,
-    references: Vec<world::ControlReference>,
     /// Metres the vehicle has run, kept below one turn of the largest wheel's worth by wrapping
     /// each wheel's angle instead.
     run: f64,
@@ -162,7 +165,6 @@ impl Animator {
             off: false,
             parts_off: HashSet::new(),
             wheels,
-            references: list.references.clone(),
             run: 0.0,
         }
     }
@@ -188,15 +190,6 @@ impl Animator {
                     (node.clone(), (turns.fract() * std::f64::consts::TAU) as f32)
                 })
                 .collect();
-        }
-        for reference in &self.references {
-            let Some(value) = object.controls.value(&reference.control) else {
-                continue;
-            };
-            let out = reference_output(reference, value);
-            if object.controls.value(&reference.reference) != Some(out) {
-                object.controls.apply(&reference.reference, out);
-            }
         }
         let controls = &object.controls;
         for slot in &mut self.exterior {
@@ -265,6 +258,11 @@ impl Animator {
             self.off = object.inactive;
             update.off = Some(self.off);
         }
+        object.clips.advance(seconds);
+        for part in object.parts.values_mut() {
+            part.clips.advance(seconds);
+        }
+        object.settle();
         for (name, part) in &mut object.parts {
             let mut changed = PartUpdate::default();
             for (node, shown) in &part.nodes {
@@ -285,29 +283,15 @@ impl Animator {
                     self.parts_off.remove(name);
                 }
             }
-            part.clips.advance(seconds);
             changed.poses.extend(part.clips.apply());
             if !changed.poses.is_empty() || !changed.shown.is_empty() || changed.off.is_some() {
                 changed.name.clone_from(name);
                 update.parts.push(changed);
             }
         }
-        object.clips.advance(seconds);
         update.poses.extend(object.clips.apply());
         update
     }
-}
-
-/// What a multi-reference lever sets its other control to: the matching point between the two
-/// outputs, held at the nearer one outside the lever's range.
-fn reference_output(reference: &world::ControlReference, value: f32) -> f32 {
-    let span = reference.maximum - reference.minimum;
-    let ratio = if span > 0.0 {
-        ((value - reference.minimum) / span).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    reference.output_at_min + (reference.output_at_max - reference.output_at_min) * ratio
 }
 
 /// How far a control is from its minimum to its maximum, 0 to 1 (1 if it has no range).
@@ -329,6 +313,9 @@ pub fn apply(model: &Nodes, pose: &mut render::NodePose, update: &Update) {
         model.spin_node(pose, node, *angle);
     }
     show(model, pose, &update.shown);
+    if let Some(lamps) = &update.lamps {
+        model.show_matching(pose, |name| lamps.shows(name));
+    }
     switch(pose, update.off);
     model.solve(pose);
 }
@@ -370,7 +357,7 @@ fn switch(pose: &mut render::NodePose, off: Option<bool>) {
     }
 }
 
-fn move_to(model: &Nodes, pose: &mut render::NodePose, changes: &[NodePose]) {
+pub(crate) fn move_to(model: &Nodes, pose: &mut render::NodePose, changes: &[NodePose]) {
     for change in changes {
         let scale = Vec3::splat(if change.mirrored { -1.0 } else { 1.0 });
         model.pose_node(
@@ -393,21 +380,6 @@ fn show(model: &Nodes, pose: &mut render::NodePose, shown: &[(String, bool)]) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_multi_reference_lever_maps_its_range() {
-        let reference = world::ControlReference {
-            control: "L".into(),
-            reference: "R".into(),
-            minimum: 0.5,
-            maximum: 1.0,
-            output_at_min: 0.0,
-            output_at_max: 10.0,
-        };
-        assert_eq!(reference_output(&reference, 0.0), 0.0);
-        assert_eq!(reference_output(&reference, 0.75), 5.0);
-        assert_eq!(reference_output(&reference, 2.0), 10.0);
-    }
-
     fn one_wheel() -> (Animator, VehicleObject) {
         let animator = Animator {
             exterior: Vec::new(),
@@ -418,7 +390,6 @@ mod tests {
             off: false,
             parts_off: HashSet::new(),
             wheels: vec![("wheel".to_owned(), 0.5)],
-            references: Vec::new(),
             run: 0.0,
         };
         (animator, VehicleObject::new(ControlSet::new(Vec::new())))

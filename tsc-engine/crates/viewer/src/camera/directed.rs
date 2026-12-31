@@ -71,20 +71,26 @@ pub(super) struct Return {
     pub view: View,
     /// Seconds until then; `None` when the path of the placed camera ends.
     pub left: Option<f32>,
-    /// For a placed camera to go back to: what it gives way to in turn.
-    placed: Option<(View, Option<f32>)>,
 }
 
 impl Rig {
+    /// The view in use, or behind a placed camera the one before it: the game does not count that
+    /// as a view of its own, so nothing goes back to it.
+    pub(super) fn kind(&self) -> View {
+        match (self.view, self.back) {
+            (View::Placed, Some(back)) => back.view,
+            (View::Placed, None) => View::Front,
+            (view, _) => view,
+        }
+    }
+
     /// Uses `view` for so many seconds, or with 0 until something else is chosen.
     pub fn show(&mut self, view: View, seconds: f32) {
-        let from = self.view;
-        let placed = self.back.filter(|_| from == View::Placed);
+        let from = self.kind();
         self.select(view);
         self.back = (seconds > 0.0).then_some(Return {
             view: from,
             left: Some(seconds),
-            placed: placed.map(|back| (back.view, back.left)),
         });
     }
 
@@ -94,19 +100,13 @@ impl Rig {
         if stops.is_empty() {
             return;
         }
-        let from = match (self.view, self.back) {
-            // One placed camera after another goes back to where the first came from.
-            (View::Placed, Some(back)) => back.view,
-            (View::Placed, None) => View::Front,
-            (view, _) => view,
-        };
+        let from = self.kind();
         self.queue.clear();
         self.path = Path::new(stops);
         self.view = View::Placed;
         self.back = Some(Return {
             view: from,
             left: (seconds > 0.0).then_some(seconds),
-            placed: None,
         });
     }
 
@@ -115,25 +115,14 @@ impl Rig {
         let Some(Return {
             view,
             left: Some(left),
-            placed,
         }) = &mut self.back
         else {
             return;
         };
         *left -= seconds;
         if *left <= 0.0 {
-            let (view, placed) = (*view, *placed);
-            if view == View::Placed {
-                // ASSUMPTION(Q132): a placed camera goes on where it was left.
-                self.view = view;
-                self.back = placed.map(|(view, left)| Return {
-                    view,
-                    left,
-                    placed: None,
-                });
-            } else {
-                self.select(view);
-            }
+            let view = *view;
+            self.select(view);
         }
     }
 
@@ -147,7 +136,7 @@ impl Rig {
         });
         match view.unwrap_or(self.view) {
             View::Free => self.turn_to = Some(at),
-            View::Front | View::Rear => self.external.follow(subject),
+            View::Front | View::Rear => self.queue.push(super::Input::Follow(subject)),
             _ => {}
         }
     }
@@ -253,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn a_placed_camera_comes_back_after_a_view_shown_for_a_while() {
+    fn a_view_shown_for_a_while_ends_a_placed_camera() {
         let train = [vehicle(0.0, Mat3::IDENTITY)];
         let mut rig = start();
         let run = |rig: &mut Rig, seconds| {
@@ -266,9 +255,8 @@ mod tests {
         run(&mut rig, 1.0);
         rig.show(View::Yard, 2.0);
         assert_eq!(run(&mut rig, 1.0), View::Yard);
-        assert_eq!(run(&mut rig, 1.5), View::Placed);
-        // It still gives way to what was there before it.
-        assert_eq!(run(&mut rig, 5.0), View::Rear);
+        // Back to what was there before the placed one.
+        assert_eq!(run(&mut rig, 1.5), View::Rear);
     }
 
     #[test]

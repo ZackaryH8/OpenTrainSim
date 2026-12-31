@@ -372,6 +372,7 @@ fn animated_materials_scroll_and_change_textures() {
         element("TextureAnimator", vec![animator(vec![])]),
     ]);
     assert_eq!((still.scroll, still.frames), ([0.0; 2], None));
+    assert!(still.animated);
 }
 
 #[test]
@@ -510,4 +511,86 @@ fn a_skinned_mesh_in_metres_needs_no_transform() {
             (2, None)
         );
     }
+}
+
+#[test]
+fn a_skinned_vertex_keeps_its_bones_and_weights() {
+    let part = |usage: &str, kind: &str| {
+        let kind = format!("D3DDECLTYPE_{kind}");
+        let usage = format!("D3DDECLUSAGE_{usage}");
+        element("part", vec![text("Usage", &usage), text("Type", &kind)])
+    };
+    let layout = |parts| {
+        let node = element_with_id(
+            "cHcVertexTypeDeclarationDx",
+            VERTEX_TYPE,
+            vec![element("Element", parts)],
+        );
+        let Node::Element(layout) = node else {
+            unreachable!()
+        };
+        layout
+    };
+    let Node::Element(buffer) = element("buffer", vec![number("NumVertices", 1)]) else {
+        unreachable!()
+    };
+    let weighted = vec![
+        part("POSITION", "FLOAT3"),
+        part("BLENDWEIGHT", "FLOAT4"),
+        part("BLENDINDICES", "FLOAT4"),
+    ];
+    let values = [1.0, 2.0, 3.0, 0.75, 0.25, 0.0, 0.0, 21.0, 4.0, 0.0, 0.0_f32];
+    let data: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let read = read_vertices(&buffer, &layout(weighted), &data).unwrap();
+    let expected = Influence {
+        bones: [21, 4, 0, 0],
+        weights: [0.75, 0.25, 0.0, 0.0],
+    };
+    assert_eq!(read.skin, [expected]);
+
+    let plain = layout(vec![part("POSITION", "FLOAT3")]);
+    let read = read_vertices(&buffer, &plain, &data[..12]).unwrap();
+    assert!(read.skin.is_empty());
+}
+
+/// `Collidable` is stored for a material or for the named object of a geometry node.
+#[test]
+fn a_material_or_named_object_lets_rays_through() {
+    let of_material = |stored: Vec<Node>| {
+        let parts = Parts {
+            material: stored,
+            ..Default::default()
+        };
+        parts.read().unwrap().draws[0].collidable
+    };
+    assert!(of_material(vec![]));
+    assert!(of_material(vec![flag("Collidable", true)]));
+    assert!(!of_material(vec![flag("Collidable", false)]));
+    // The name does not matter.
+    assert!(of_material(vec![text("Name", "NONCOLLIDABLE")]));
+
+    let named = |collidable| {
+        let object = element(
+            "cHcNamedGeometryObject",
+            vec![flag("Collidable", collidable)],
+        );
+        let geometry = vec![
+            element("PrimitiveSetByDesc", vec![strip(2, 0)]),
+            element("NamedObject", vec![object]),
+        ];
+        let node = element(
+            "cHcSGNodeMaterial",
+            vec![
+                element("Child", vec![element("cHcGeometryNode", geometry)]),
+                reference("Material", MATERIAL),
+            ],
+        );
+        let parts = Parts {
+            graph: vec![node],
+            ..Default::default()
+        };
+        parts.read().unwrap().draws[0].collidable
+    };
+    assert!(named(true));
+    assert!(!named(false));
 }

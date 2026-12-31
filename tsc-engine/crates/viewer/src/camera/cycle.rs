@@ -1,60 +1,65 @@
 //! `CycleCamera` (tsc-spec/specs/camera-input.md, "Selecting a camera"): the next camera of the
-//! game's ring that the train has something for.
+//! game's ring.
 
 use super::{Rig, Scene, View};
-
-/// The ring. The head out camera shows its other side before the ring goes on.
-const RING: [View; 6] = [
-    View::Front,
-    View::Cab,
-    View::HeadOut,
-    View::Free,
-    View::Passenger,
-    View::Coupling,
-];
 
 impl Rig {
     /// Asks for the next camera of the ring.
     // The game has this on a joystick button only.
     #[cfg_attr(not(test), expect(dead_code, reason = "no joystick input yet"))]
     pub fn cycle(&mut self) {
-        self.back = None;
         self.queue.push(super::Input::Cycle);
     }
 
+    /// External, cab, head out on the left, then on the right, free, passenger, coupling. From
+    /// the other cameras it goes nowhere, and a placed one counts as the view before it.
     pub(super) fn next_camera(&mut self, scene: Option<&Scene>) {
-        let Some(scene) = scene else { return };
-        let driver = scene.vehicles.get(scene.driver);
-        if self.view == View::HeadOut
-            && let Some(camera) = driver.and_then(|vehicle| vehicle.head_out)
-            && self.head_out.other_side(&camera)
-        {
+        if scene.is_none() {
             return;
         }
-        let at = match self.view {
-            View::Rear => View::Front,
-            view => view,
-        };
-        // ASSUMPTION(Q131): from a camera outside the ring, it starts at the external one.
-        let first = RING.iter().position(|&view| view == at);
-        let first = first.map_or(0, |at| at + 1);
-        let next = RING
-            .iter()
-            .cycle()
-            .skip(first)
-            .take(RING.len())
-            .find(|view| {
-                // Asked here, as choosing a cab that is not there is reported to the player.
-                match view {
-                    View::Cab => driver.is_some_and(|vehicle| vehicle.cab.is_some()),
-                    View::HeadOut => driver.is_some_and(|vehicle| vehicle.head_out.is_some()),
-                    View::Passenger => scene.vehicles.iter().any(|v| v.passenger.is_some()),
-                    _ => true,
+        match self.kind() {
+            View::Front => {
+                if !self.goes_to(View::Cab, scene) {
+                    self.lean_out(scene);
                 }
-            });
-        if let Some(&view) = next {
-            self.switch(view, Some(scene));
+            }
+            View::Cab => self.lean_out(scene),
+            View::HeadOut if self.view == View::Placed => {}
+            View::HeadOut if self.head_out.is_left() => self.head_out.go_to(false),
+            View::HeadOut => {
+                self.goes_to(View::Free, scene);
+            }
+            View::Free => {
+                if !self.goes_to(View::Passenger, scene) {
+                    self.goes_to(View::Coupling, scene);
+                }
+            }
+            View::Passenger => {
+                self.goes_to(View::Coupling, scene);
+            }
+            View::Coupling => {
+                self.goes_to(View::Front, scene);
+            }
+            View::Rear | View::Trackside | View::Yard | View::Placed => {}
         }
+    }
+
+    /// Without a head out camera the ring ends here, as in the game.
+    fn lean_out(&mut self, scene: Option<&Scene>) {
+        if self.goes_to(View::HeadOut, scene) {
+            self.head_out.go_to(true);
+        }
+    }
+
+    /// Whether the train has this camera, which is then used. That also ends a view shown for a
+    /// while.
+    fn goes_to(&mut self, view: View, scene: Option<&Scene>) -> bool {
+        self.switch(view, scene);
+        let there = self.view == view;
+        if there {
+            self.back = None;
+        }
+        there
     }
 }
 
@@ -64,8 +69,8 @@ mod tests {
     use world::{CabCamera, HeadOutCamera, Viewpoint};
 
     use super::*;
-    use crate::camera::Held;
     use crate::camera::test::{scene, start, vehicle};
+    use crate::camera::{Held, Vehicle};
 
     fn step(rig: &mut Rig, scene: &Scene) -> (View, f64) {
         rig.cycle();
@@ -73,30 +78,33 @@ mod tests {
         (rig.view(), camera.position.x)
     }
 
-    #[test]
-    fn it_goes_round_the_ring_with_both_sides_of_the_head_out_camera() {
+    fn with_everything(primary_left: bool) -> Vehicle {
         let seat = CabCamera {
             viewpoints: vec![Viewpoint::default()],
             ..CabCamera::default()
         };
+        let mut car = vehicle(0.0, Mat3::IDENTITY);
+        car.cab = Some(seat.clone());
+        car.passenger = Some(seat);
+        car.head_out = Some(HeadOutCamera {
+            primary_left,
+            left: [-1.5, 2.6, 8.0],
+            right: [1.5, 2.6, 8.0],
+        });
+        car
+    }
+
+    #[test]
+    fn it_goes_round_the_ring_with_the_left_side_first() {
         for primary_left in [true, false] {
-            let mut car = vehicle(0.0, Mat3::IDENTITY);
-            car.cab = Some(seat.clone());
-            car.passenger = Some(seat.clone());
-            car.head_out = Some(HeadOutCamera {
-                primary_left,
-                left: [-1.5, 2.6, 8.0],
-                right: [1.5, 2.6, 8.0],
-            });
-            let train = [car];
+            let train = [with_everything(primary_left)];
             let scene = scene(&train);
             let mut rig = start();
-            rig.select(View::Rear);
+            rig.select(View::Front);
             rig.update(0.0, Held::default(), Some(&scene));
             assert_eq!(step(&mut rig, &scene).0, View::Cab);
-            let first = if primary_left { -1.5 } else { 1.5 };
-            assert_eq!(step(&mut rig, &scene), (View::HeadOut, first));
-            assert_eq!(step(&mut rig, &scene), (View::HeadOut, -first));
+            assert_eq!(step(&mut rig, &scene), (View::HeadOut, -1.5));
+            assert_eq!(step(&mut rig, &scene), (View::HeadOut, 1.5));
             for view in [View::Free, View::Passenger, View::Coupling, View::Front] {
                 assert_eq!(step(&mut rig, &scene).0, view);
             }
@@ -104,29 +112,36 @@ mod tests {
     }
 
     #[test]
-    fn what_the_train_lacks_is_passed_over_in_silence() {
-        let train = [vehicle(0.0, Mat3::IDENTITY)];
+    fn it_ends_where_there_is_no_head_out_camera() {
+        let mut car = with_everything(true);
+        car.head_out = None;
+        car.passenger = None;
+        let train = [car];
         let scene = scene(&train);
         let mut rig = start();
-        for view in [View::Coupling, View::Front, View::Free, View::Coupling] {
+        for view in [View::Coupling, View::Front, View::Cab, View::Cab] {
             assert_eq!(step(&mut rig, &scene).0, view);
         }
-        assert!(!rig.take_no_cab());
-        // A camera outside the ring goes to the external one.
-        rig.select(View::Yard);
-        rig.update(0.0, Held::default(), Some(&scene));
-        assert_eq!(step(&mut rig, &scene).0, View::Front);
     }
 
     #[test]
-    fn it_ends_a_view_shown_for_a_while_and_needs_a_train() {
-        let train = [vehicle(0.0, Mat3::IDENTITY)];
+    fn it_goes_nowhere_from_a_camera_outside_the_ring() {
+        let train = [with_everything(true)];
         let scene = scene(&train);
+        for view in [View::Rear, View::Trackside, View::Yard] {
+            let mut rig = start();
+            rig.show(view, 25.0);
+            rig.update(0.0, Held::default(), Some(&scene));
+            assert_eq!(step(&mut rig, &scene).0, view);
+            assert_eq!(step(&mut rig, &scene).0, view);
+            // Its time runs on.
+            assert_eq!(step(&mut rig, &scene).0, View::Free);
+        }
+    }
+
+    #[test]
+    fn it_needs_a_train() {
         let mut rig = start();
-        rig.show(View::Yard, 2.0);
-        rig.update(0.0, Held::default(), Some(&scene));
-        assert_eq!(step(&mut rig, &scene).0, View::Front);
-        assert_eq!(step(&mut rig, &scene).0, View::Free);
         rig.cycle();
         rig.update(0.0, Held::default(), None);
         assert_eq!(rig.view(), View::Free);
