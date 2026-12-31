@@ -59,9 +59,10 @@ impl Figure {
         self.waits.iter().map(|clip| clip.duration).collect()
     }
 
-    /// Its models, and from each to the person.
-    pub fn parts(&self) -> impl Iterator<Item = (&Arc<GpuModel>, Mat4)> {
-        self.parts.iter().map(|part| (&part.model, part.to_object))
+    /// Its models, from each to the person, and what the character says of its palettes.
+    pub fn parts(&self) -> impl Iterator<Item = (&Arc<GpuModel>, Mat4, [Option<u8>; 2])> {
+        let parts = self.parts.iter();
+        parts.map(|part| (&part.model, part.to_object, part.palettes))
     }
 
     /// How a part stands far away.

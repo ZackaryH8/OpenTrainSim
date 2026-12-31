@@ -58,6 +58,7 @@ impl Ride {
         Placement {
             position: held.place.position + (arm - turn * arm).as_dvec3(),
             axes: turn * axes,
+            palettes: [0; 2],
         }
     }
 

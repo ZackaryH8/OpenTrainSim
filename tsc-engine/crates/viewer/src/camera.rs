@@ -603,6 +603,7 @@ pub(crate) mod test {
             place: Placement {
                 position: DVec3::new(0.0, 0.0, z),
                 axes,
+                palettes: [0; 2],
             },
             centre: 2.0,
             width: 2.8,

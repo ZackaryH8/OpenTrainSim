@@ -307,6 +307,7 @@ mod tests {
         let at = |x: f64, z: f64, size: f32| Placement {
             position: DVec3::new(x, 5.0, z),
             axes: Mat3::IDENTITY * size,
+            palettes: [0; 2],
         };
         let mut placements = vec![
             at(10.0, 10.0, 1.0),

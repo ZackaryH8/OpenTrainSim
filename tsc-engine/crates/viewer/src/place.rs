@@ -51,6 +51,7 @@ pub fn blend(was: &Placement, now: &Placement, share: f32) -> Placement {
     Placement {
         position: was.position.lerp(now.position, f64::from(share)),
         axes: Mat3::from_quat(turn(was.axes).slerp(turn(now.axes), share)),
+        palettes: [0; 2],
     }
 }
 
@@ -90,6 +91,7 @@ pub fn body(bogies: &[(&Bogie, Frame)]) -> Option<Placement> {
         return Some(Placement {
             position: front.centre - forward * f64::from(first.pivot),
             axes: front.axes,
+            palettes: [0; 2],
         });
     }
     let rest = |bogie: &Bogie, frame: &Frame| {
@@ -108,6 +110,7 @@ pub fn body(bogies: &[(&Bogie, Frame)]) -> Option<Placement> {
     Some(Placement {
         position: front_rest - between.normalize() * back,
         axes,
+        palettes: [0; 2],
     })
 }
 

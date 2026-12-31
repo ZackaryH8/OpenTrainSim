@@ -74,6 +74,9 @@ pub struct Person {
     /// How much of it is seen, 0 to 1.
     pub opacity: f32,
     pub playing: Playing,
+    /// Which rows of its two palettes its clothes have their colours from, unless its character
+    /// says.
+    pub palettes: [u8; 2],
     pub(crate) walker: Walker,
     pub(crate) way: Way,
     /// Metres along the platform's line.
@@ -105,6 +108,7 @@ impl Person {
         way: Way,
         state: State,
         ground: &Ground,
+        palettes: [u8; 2],
     ) -> Self {
         let place = way.corners.first().copied().unwrap_or_default();
         let ahead = way
@@ -121,6 +125,7 @@ impl Person {
                 time: 0.0,
                 before: None,
             },
+            palettes,
             walker: Walker {
                 place,
                 ahead: ahead.unwrap_or(beside.ahead),

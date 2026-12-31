@@ -19,8 +19,8 @@ pub(super) struct Plan<'a> {
     pub lamp_list: Vec<u32>,
 }
 
-/// A copy of a model: how near it comes to the camera, where it is and its nodes.
-type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
+/// A copy of a model: how near it comes to the camera, where it is, its nodes and its palettes.
+type Copy<'a> = (f32, Mat4, Option<&'a NodePose>, [u8; 2]);
 
 /// From how many placements on they are placed by several threads.
 const SHARED_FROM: usize = 40_000;
@@ -37,7 +37,7 @@ fn places<'a>(
         let copies = copies.filter_map(|(placement, index)| {
             let pose = batch.poses.get(index).copied().flatten();
             let (distance, place) = batch.model.place(placement, view)?;
-            Some((distance, place, pose))
+            Some((distance, place, pose, placement.palettes))
         });
         copies.collect()
     };
@@ -115,7 +115,7 @@ pub(super) fn plan<'a>(
     near.sort_by(|a, b| a.1[0].0.total_cmp(&b.1[0].0));
     let mut bones = Vec::new();
     // A draw in one copy, if it shows.
-    let mut instance = |model: &GpuModel, draw: &GpuDraw, (_, place, pose): &Copy| {
+    let mut instance = |model: &GpuModel, draw: &GpuDraw, (_, place, pose, palettes): &Copy| {
         if !model.shows(draw, place, view, *pose, night) {
             return None;
         }
@@ -132,7 +132,13 @@ pub(super) fn plan<'a>(
         }
         let lamplit = lamps.iter().any(|lamp| lamp.reaches(centre, radius));
         let gone = 1.0 - pose.map_or(1.0, NodePose::opacity);
-        Some(Instance::new(&matrix, lamplit, gone, first_bone as u32))
+        Some(Instance::new(
+            &matrix,
+            lamplit,
+            gone,
+            first_bone as u32,
+            *palettes,
+        ))
     };
 
     // Copies of a model share a draw call, except where they have to be sorted.

@@ -353,6 +353,7 @@ mod tests {
             planting: None,
             volume: None,
             tunnel: None,
+            palettes: None,
         };
         let platform = Property {
             from: 400.0,

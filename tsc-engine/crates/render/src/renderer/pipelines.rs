@@ -198,6 +198,7 @@ impl ModelPipelines {
                         Look::Bumped => "fragment_bumped",
                         Look::Glass => "fragment_glass",
                         Look::Wire => "fragment_wire",
+                        Look::Palettes => "fragment_palettes",
                         Look::Stages => "fragment_stages",
                     }),
                     compilation_options: wgpu::PipelineCompilationOptions {

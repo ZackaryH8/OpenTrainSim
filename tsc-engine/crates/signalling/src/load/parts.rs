@@ -229,6 +229,7 @@ mod tests {
             planting: None,
             volume: None,
             tunnel: None,
+            palettes: None,
         };
         let mut spot = Spot {
             mount: Some((0, mount)),

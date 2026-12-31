@@ -60,3 +60,15 @@ fn shared_values_are_made_once_and_dropped_when_unused() {
     shared.retain(|value| Arc::strong_count(value) > 1);
     assert_eq!(shared.lock().len(), 0);
 }
+
+#[test]
+fn colours_left_open_differ_from_place_to_place_but_stay() {
+    let at = |x: f64, slots: &[usize]| palettes([None; 2], glam::DVec3::new(x, 0.0, 5.0), slots);
+    assert_eq!(at(1.0, &[]), at(1.0, &[]));
+    assert_ne!(at(1.0, &[]), at(1.0, &[1]));
+    let different: HashSet<_> = (0..100).map(|x| at(f64::from(x), &[])).collect();
+    assert!(different.len() > 90, "only {}", different.len());
+    // What the blueprint says stays.
+    let [first, second] = palettes([Some(7), None], glam::DVec3::new(1.0, 0.0, 5.0), &[]);
+    assert_eq!((first, second), (7, at(1.0, &[])[1]));
+}

@@ -28,6 +28,9 @@ pub struct Placement {
     pub position: DVec3,
     /// The directions of the model's X, Y and Z in the world, as long as it is stretched.
     pub axes: Mat3,
+    /// Which row of its first and its second palette this copy has its colours from, as with
+    /// people's clothes. Beyond the last row it begins again. Only [`Look::Palettes`] uses it.
+    pub palettes: [u8; 2],
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -62,6 +65,9 @@ pub(crate) enum Look {
     /// As [`Glossy`](Self::Glossy), with a normal map.
     Bumped,
     Glass,
+    /// Lit. The first texture says how much of either palette there is (red and green) and how
+    /// light it is (alpha), and the next two are the palettes.
+    Palettes,
     /// By the texture stages of one of the game's named shaders.
     Stages,
 }
@@ -233,6 +239,10 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
         "trainspecenvmask" => key.look = glossy(Look::Glossy, masked(1.0), masked(0.2)),
         "trainspecenv" => key.look = glossy(Look::Glossy, even(1.0), even(0.2)),
         "trainenv" => key.look = glossy(Look::Glossy, none, even(0.2)),
+        // The names are spelled so. Their normal maps are not used, as with "skinnormal".
+        "skindiffusepallete2" | "skinnormalpallete2" | "trainbasicobjectdiffusepallete2" => {
+            key.look = Look::Palettes;
+        }
         "trainflora" => key.shape = Shape::Plant,
         // These two do the same in the original too.
         "trainuprightviewfacingflora" | "trainviewfacingflora" => key.shape = Shape::FacingCamera,
@@ -407,6 +417,11 @@ impl<'a, F: FnMut(&str) -> Option<GpuTexture>> Textures<'a, F> {
             }
             (Look::LightMapped, _) => {
                 others[0] = self.get(material.textures.get(1), &uploader.white);
+            }
+            (Look::Palettes, _) => {
+                for (slot, other) in others.iter_mut().take(2).enumerate() {
+                    *other = self.get(material.textures.get(slot + 1), &uploader.grey);
+                }
             }
             (Look::Stages, Some(technique)) => {
                 let used = textures_used(technique);
@@ -1031,6 +1046,24 @@ mod tests {
                 Stage::Solid,
             ),
             ("TrainGlass.fx", Look::Glass, Shape::Mesh, Stage::Sorted),
+            (
+                "SkinDiffusePallete2.fx",
+                Look::Palettes,
+                Shape::Mesh,
+                Stage::Solid,
+            ),
+            (
+                "SkinNormalPallete2.fx",
+                Look::Palettes,
+                Shape::Mesh,
+                Stage::Solid,
+            ),
+            (
+                "TrainBasicObjectDiffusePallete2.fx",
+                Look::Palettes,
+                Shape::Mesh,
+                Stage::Solid,
+            ),
             ("NoSuchShader.fx", Look::Lit, Shape::Mesh, Stage::Solid),
         ];
         for (shader, look, shape, stage) in cases {

@@ -97,6 +97,8 @@ pub struct Platform {
     look: f32,
     next: f32,
     random: Random,
+    /// For what people wear, apart so that it does not change what they do.
+    colours: Random,
 }
 
 impl Platform {
@@ -110,6 +112,7 @@ impl Platform {
             look: 0.0,
             next: 0.0,
             random: Random::new(seed),
+            colours: Random::new(!seed),
         }
     }
 
@@ -279,7 +282,9 @@ impl Platform {
         };
         let vary = 0.9 + 0.2 * self.random.part();
         let speed = self.setup.characters[character].walk_speed.max(0.2) * vary;
-        let person = Person::new(character, speed, way, state, &self.setup.ground);
+        // The game never takes 255.
+        let palettes = [0; 2].map(|_: u8| self.colours.below(255) as u8);
+        let person = Person::new(character, speed, way, state, &self.setup.ground, palettes);
         self.people.push(person);
     }
 

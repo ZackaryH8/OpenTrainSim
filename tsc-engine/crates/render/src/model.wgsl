@@ -57,7 +57,8 @@ struct VertexIn {
     @location(7) axis_y: vec3f,
     @location(8) axis_z: vec3f,
     @location(9) origin: vec3f,
-    // LAMPLIT if any lamp reaches it, and STILL; and from the ninth bit how far it is faded out.
+    // LAMPLIT if any lamp reaches it, and STILL; from the ninth bit how far it is faded out; and in the
+    // upper two bytes its rows in the two palettes.
     @location(10) flags: u32,
     @location(11) uv2: vec2f,
     @location(12) uv3: vec2f,
@@ -95,7 +96,8 @@ fn place(in: VertexIn, position: vec3f, normal: vec3f) -> VertexOut {
     out.uv3 = in.uv3;
     out.colour = in.colour;
     // Nobody has looked whether a lamp reaches a still one. The answer only saves time.
-    out.lamplit = select(in.flags, min(frame.lamp_count, 1u), (in.flags & STILL) != 0u);
+    // A still one keeps its fade and palette rows, only the lamp bit is worked out here.
+    out.lamplit = select(in.flags, (in.flags & 0xffffff00u) | min(frame.lamp_count, 1u), (in.flags & STILL) != 0u);
     out.wire = vec3f(0.0);
     return out;
 }
@@ -205,7 +207,7 @@ fn part_shown(alpha: f32) -> f32 {
 
 fn alpha_out(in: VertexOut, alpha: f32) -> f32 {
     if FADE != 0u {
-        let opacity = 1.0 - f32(in.lamplit >> 8u) / 255.0;
+        let opacity = 1.0 - f32((in.lamplit >> 8u) & 0xffu) / 255.0;
         return select(alpha * opacity, opacity, FADE == 1u);
     }
     return select(alpha, shown, SOFT);
@@ -262,6 +264,35 @@ fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let colour = lit_model(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
+}
+
+// The colour of a palette's row, darkest on the left. From the finest level always: the ones after it
+// would mix the rows, and the ramps that some palettes have side by side.
+fn palette_colour(map: texture_2d<f32>, index: u32, lightness: f32) -> vec4f {
+    let size = textureDimensions(map);
+    let half_texel = 0.5 / vec2f(size);
+    let u = mix(half_texel.x, 1.0 - half_texel.x, lightness);
+    let v = f32(index % size.y) / f32(size.y) + half_texel.y;
+    return textureSampleLevel(map, texture_sampler, vec2f(u, v), 0.0);
+}
+
+@fragment
+fn fragment_palettes(in: VertexOut) -> @location(0) vec4f {
+    let texel = textureSample(first_map, texture_sampler, in.uv0);
+    let share = texel.r + texel.g;
+    var colour = vec4f(0.0);
+    if share > 0.0 {
+        let one = palette_colour(second_map, (in.lamplit >> 16u) & 0xffu, texel.a);
+        let two = palette_colour(third_map, in.lamplit >> 24u, texel.a);
+        colour = (texel.r * one + texel.g * two) / share;
+    }
+    if CUT_OUT && !SOFT && colour.a <= material.alpha_test {
+        discard;
+    }
+    // The palettes have no soft edges.
+    shown = select(1.0, 0.0, SOFT && colour.a <= material.alpha_test);
+    let lit = lit_model(colour.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+    return vec4f(fogged(lit, in.position), alpha_out(in, colour.a));
 }
 
 @fragment

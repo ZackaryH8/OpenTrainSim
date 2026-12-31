@@ -82,6 +82,7 @@ impl Loader {
         (!parts.is_empty()).then(|| Object {
             parts: parts.clone(),
             place,
+            palettes: None,
             id: Guid::default(),
         })
     }
@@ -122,6 +123,7 @@ impl Loader {
             // Track, road and lofts are hit whatever their blueprints say.
             pickable: true,
             to_object: Mat4::IDENTITY,
+            palettes: [Some(0); 2],
             animation: None,
             clock: None,
             text: None,
@@ -131,10 +133,12 @@ impl Loader {
         };
         Some(Object {
             id: Guid::default(),
+            palettes: None,
             parts: Arc::new(vec![part]),
             place: Placement {
                 position,
                 axes: Mat3::IDENTITY,
+                palettes: [0; 2],
             },
         })
     }

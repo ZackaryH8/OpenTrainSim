@@ -44,6 +44,8 @@ pub struct Part {
     /// Whether a sight line stops at them.
     pickable: bool,
     to_object: Mat4,
+    /// What its blueprint says of its [`Placement::palettes`]; `None` for any.
+    palettes: [Option<u8>; 2],
     /// What it plays all the time.
     animation: Option<Arc<Animation>>,
     /// What the points move, if the object is a junction's lever.
@@ -218,11 +220,21 @@ struct KindSound {
 pub struct Object {
     parts: Parts,
     place: Placement,
+    /// The [`Placement::palettes`] of its own model that the route saved.
+    palettes: Option<[u8; 2]>,
     /// Which placed object it is; null where the route does not say.
     pub id: Guid,
 }
 
 impl Object {
+    /// The palettes of the copies of one of its parts.
+    fn palettes_of(&self, part: &Part) -> [u8; 2] {
+        match self.palettes {
+            Some(saved) if part.mount.is_none() => saved,
+            _ => palettes(part.palettes, self.place.position, &part.slots),
+        }
+    }
+
     /// Whether nothing of it was left out for lack of room on the GPU.
     pub fn is_whole(&self) -> bool {
         self.parts.iter().all(|part| part.model.is_whole())
@@ -289,10 +301,12 @@ impl Loader {
         let place = Placement {
             position: glam::DVec3::new(x, placement.height.into(), z),
             axes: Mat3::from_cols_array_2d(&placement.axes),
+            palettes: [0; 2],
         };
         Some(Object {
             parts,
             place,
+            palettes: entity.palettes.map(|[first, second, _]| [first, second]),
             id: entity.id,
         })
     }
@@ -411,6 +425,30 @@ struct Moving {
 pub fn without_copies(entities: impl Iterator<Item = Entity>) -> impl Iterator<Item = Entity> {
     let mut known = HashSet::new();
     entities.filter(move |entity| entity.id.is_null() || known.insert(entity.id))
+}
+
+/// The [`Placement::palettes`] of a copy whose blueprint says `own` of them. For those it leaves
+/// open it is always the same at the same `place`, for the same child (`slots`).
+// ASSUMPTION(Q146): the original draws them at random whenever it makes the object.
+pub fn palettes(own: [Option<u8>; 2], place: glam::DVec3, slots: &[usize]) -> [u8; 2] {
+    let mut found = [0; 2];
+    for (at, (found, own)) in found.iter_mut().zip(own).enumerate() {
+        *found = own.unwrap_or_else(|| {
+            let place = place.to_array().map(f64::to_bits).into_iter();
+            let numbers = place.chain(slots.iter().map(|&slot| slot as u64));
+            // FNV-1a, a number at a time, and its upper half, which all of them reach.
+            let hash =
+                numbers
+                    .chain([at as u64])
+                    .fold(0xcbf2_9ce4_8422_2325_u64, |hash, number| {
+                        let mixed = (hash ^ number).wrapping_mul(0x0100_0000_01b3);
+                        mixed ^ mixed >> 32
+                    });
+            // The game never takes 255.
+            (hash % 255) as u8
+        });
+    }
+    found
 }
 
 /// Values made once, even when several threads ask at the same time.

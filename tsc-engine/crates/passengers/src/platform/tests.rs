@@ -92,6 +92,16 @@ fn a_platform_fills_one_by_one() {
 }
 
 #[test]
+fn people_are_dressed_differently() {
+    let mut platform = Platform::new(setup(), 1);
+    run(&mut platform, 320.0, &NOON);
+    let mut colours: Vec<_> = platform.people().iter().map(|p| p.palettes).collect();
+    colours.sort_unstable();
+    colours.dedup();
+    assert!(colours.len() > 15, "{colours:?}");
+}
+
+#[test]
 fn the_options_say_how_many() {
     for (detail, many) in [(0, 4), (1, 10), (2, 20)] {
         let now = Conditions { detail, ..NOON };

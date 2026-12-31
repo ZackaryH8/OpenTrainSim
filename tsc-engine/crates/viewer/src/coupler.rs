@@ -182,6 +182,7 @@ fn pivot_place(car: &Placement, pivot: &Mat4) -> Placement {
     Placement {
         position: car.position + DVec3::from(offset),
         axes: car.axes * Mat3::from_mat4(*pivot),
+        palettes: [0; 2],
     }
 }
 
@@ -205,5 +206,6 @@ fn facing(at: DVec3, target: DVec3, like: Mat3) -> Placement {
     Placement {
         position: at,
         axes: Mat3::from_cols(x, y, z),
+        palettes: [0; 2],
     }
 }

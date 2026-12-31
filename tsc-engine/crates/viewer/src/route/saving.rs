@@ -188,6 +188,7 @@ impl SavedTrain {
                 planting: None,
                 volume: None,
                 tunnel: None,
+                palettes: None,
             },
             kind: match own.engine || is_driven(at) {
                 true => VehicleKind::Engine,

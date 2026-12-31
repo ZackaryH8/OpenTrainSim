@@ -5,6 +5,7 @@ mod suspension;
 
 use super::*;
 use crate::drive::{Join, headlights};
+use crate::scenery::palettes;
 pub(super) use suspension::{Held, Ride};
 
 mod drawn;
@@ -341,7 +342,11 @@ impl Stock {
         let under = self.back(rails, car.origin);
         let axes = Mat3::from_axis_angle(forward, lean(rails, &under, car.flipped)) * level;
         Some(Stood {
-            place: Placement { position, axes },
+            place: Placement {
+                position,
+                axes,
+                palettes: [0; 2],
+            },
             yaws: Vec::new(),
             frames: Vec::new(),
             slopes: Vec::new(),
@@ -490,7 +495,8 @@ impl Stock {
             if let (true, Some(model)) = (car.views.body.drawn(hidden), own()) {
                 drawn.add(model, place, car.pose.as_ref());
             }
-            for child in car.text_models.iter().filter(|child| match child.internal {
+            let children = car.text_models.iter().enumerate();
+            for (number, child) in children.filter(|(_, child)| match child.internal {
                 true => seated,
                 false => !hidden || child.all_views,
             }) {
@@ -506,6 +512,8 @@ impl Stock {
                 let placement = Placement {
                     position: place.position + DVec3::from(offset),
                     axes: place.axes * Mat3::from_mat4(to_car),
+                    // For those seated in it. The car moves, so its number stands for the place.
+                    palettes: palettes([None; 2], DVec3::ZERO, &[index, number]),
                 };
                 drawn.add(model, placement, child.pose.as_ref());
             }

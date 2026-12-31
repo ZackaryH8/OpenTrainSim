@@ -205,6 +205,8 @@ pub struct Entity {
     pub volume: Option<[f32; 3]>,
     /// Metres across and along of a tunnel's opening in the ground (`cTunnelComponent`).
     pub tunnel: Option<[f32; 2]>,
+    /// Which rows of its three palettes the object's own model has its colours from.
+    pub palettes: Option<[u8; 3]>,
 }
 
 /// The adjustments of an object's children, or nothing if none of them does anything.
@@ -250,6 +252,7 @@ impl Entity {
                 .objects("Component")
                 .find(|component| component.class() == "cTunnelComponent")
                 .and_then(|tunnel| Some([tunnel.find_f32("Width")?, tunnel.find_f32("Length")?])),
+            palettes: view.objects("Component").find_map(saved_palettes),
         })
     }
 }
@@ -301,6 +304,16 @@ fn saved_volume(view: View) -> Option<[f32; 3]> {
     };
     let volume = part("cCollisionVolumeComponent").or_else(|| part("cVolume"))?;
     volume.flag("Saved").then(|| volume_size(volume))
+}
+
+/// The palette rows a render component keeps for itself.
+fn saved_palettes(component: View) -> Option<[u8; 3]> {
+    let row = |field| u8::try_from(component.find_i32(field)?).ok();
+    Some([
+        row("Palette0Index")?,
+        row("Palette1Index")?,
+        row("Palette2Index")?,
+    ])
 }
 
 /// The size a volume or its blueprint gives, 0 for what it leaves out.
@@ -410,6 +423,20 @@ mod tests {
         let moved = read(&matrices(2.5));
         assert_eq!((moved.len(), moved[1][12]), (2, 2.5));
         assert!(read(&matrices(0.0)).is_empty());
+    }
+
+    #[test]
+    fn a_placed_object_keeps_its_palettes() {
+        let read = |components: &str| {
+            let xml = crate::testing::records(&crate::testing::entity(components));
+            let mut entities = crate::view::read_records(xml.as_bytes(), Entity::read).unwrap();
+            entities.remove(0).palettes
+        };
+        let saved = r#"<cAnimSceneryRender><Palette0Index d:type="sUInt8">57</Palette0Index>
+            <Palette1Index d:type="sUInt8">8</Palette1Index>
+            <Palette2Index d:type="sUInt8">195</Palette2Index></cAnimSceneryRender>"#;
+        assert_eq!(read(saved), Some([57, 8, 195]));
+        assert_eq!(read("<cAnimSceneryRender></cAnimSceneryRender>"), None);
     }
 
     #[test]

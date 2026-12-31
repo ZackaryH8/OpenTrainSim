@@ -1491,6 +1491,7 @@ impl RouteView {
                         position: car.position
                             + DVec3::from(car.axes * part.matrix.w_axis.truncate()),
                         axes: car.axes * Mat3::from_mat4(part.matrix),
+                        palettes: [0; 2],
                     })
                     .collect()
             })

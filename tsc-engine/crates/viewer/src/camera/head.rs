@@ -155,6 +155,7 @@ impl Head {
         Placement {
             position: body.position - (axes * seat).as_dvec3(),
             axes,
+            palettes: [0; 2],
         }
     }
 }
@@ -207,6 +208,7 @@ mod tests {
             let vehicle = Placement {
                 position: at(from + frame as f32 * FRAME),
                 axes: Mat3::IDENTITY,
+                palettes: [0; 2],
             };
             let clock = f64::from(from + frame as f32 * FRAME);
             let seen = head.ride(&vehicle, SEAT, &SWAY, clock);
@@ -235,6 +237,7 @@ mod tests {
             let vehicle = Placement {
                 position: DVec3::Z * (40.0 * step),
                 axes: Mat3::IDENTITY,
+                palettes: [0; 2],
             };
             let seen = head.ride(&vehicle, SEAT, &SWAY, step);
             let offset = (seen.position - vehicle.position).length();
@@ -247,6 +250,7 @@ mod tests {
         let at = |z| Placement {
             position: DVec3::Z * z,
             axes: Mat3::IDENTITY,
+            palettes: [0; 2],
         };
         let vehicle = |z| Vehicle {
             step: Some(Step {
@@ -303,6 +307,7 @@ mod tests {
         let vehicle = Placement {
             position: DVec3::ONE,
             axes: Mat3::IDENTITY,
+            palettes: [0; 2],
         };
         let mut head = Head::default();
         for frame in 0..3 {

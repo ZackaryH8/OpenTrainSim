@@ -20,7 +20,10 @@ impl Crowd {
         let mut surfaces = Vec::new();
         let mut texted = HashMap::new();
         let mut levers: HashMap<Guid, Vec<_>> = HashMap::new();
-        for Object { parts, place, id } in objects {
+        for object in objects {
+            let Object {
+                parts, place, id, ..
+            } = object;
             for part in parts.iter() {
                 let mut add = |models: &mut Vec<(Arc<GpuModel>, Vec<Placement>)>| {
                     models.push((part.model.clone(), Vec::new()));
@@ -52,6 +55,7 @@ impl Crowd {
                 let placement = Placement {
                     position: place.position + offset.as_dvec3(),
                     axes: place.axes * Mat3::from_mat4(part.to_object),
+                    palettes: object.palettes_of(part),
                 };
                 if scripted.contains_key(id) {
                     let copy = (at, models[at].1.len(), part.slots.clone());
