@@ -357,9 +357,62 @@ pub(crate) fn split_texture(name: &str) -> (&str, &str) {
     (folder, stem)
 }
 
+/// The file `find` gives for a texture name in `season` (0 spring, 1 summer, 2 autumn, 3 winter).
+/// The number in brackets, hexadecimal, says for which seasons the texture has a variant: 1, 2, 4
+/// and 8 in that order. Its name ends in `_sp`, `_su`, `_au` or `_wi`
+/// (spec: `formats/tgpcdx.md`). If there is no such file, it is the plain one.
+pub fn find_in_season(
+    name: &str,
+    season: i32,
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let variant = name_in_season(name, season);
+    variant.and_then(|name| find(&name)).or_else(|| find(name))
+}
+
+fn name_in_season(name: &str, season: i32) -> Option<String> {
+    let season = usize::try_from(season).ok()?;
+    let ending = ["_sp", "_su", "_au", "_wi"].get(season)?;
+    let start = name.rfind(['\\', '/']).map_or(0, |at| at + 1);
+    let (number, _) = name[start..].strip_prefix('[')?.split_once(']')?;
+    let digits = number.chars().map_while(|digit| digit.to_digit(16));
+    // The game counts in 16 bits.
+    let mask = digits.fold(0_u16, |mask, digit| mask << 4 | digit as u16);
+    let (folder, file) = split_texture(name);
+    let (stem, rest) = file.split_at(file.rfind('.').unwrap_or(file.len()));
+    (mask & 1 << season != 0).then(|| format!("{folder}/{stem}{ending}{rest}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textures_have_variants_for_the_seasons() {
+        let assets = std::env::temp_dir().join(format!("season-{}", std::process::id()));
+        let folder = assets.join("RSC/Line/textures");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["Roof", "roof_WI", "Roof_au", "Wall"] {
+            std::fs::write(folder.join(format!("{name}.TgPcDx")), name).unwrap();
+        }
+        let library = Library::new(&assets);
+        let shown = |name: &str, season: i32| {
+            let find = |name: &str| library.find_texture(r"RSC\Line\models", name);
+            let file = find_in_season(&format!(r"..\textures\{name}"), season, find);
+            std::fs::read_to_string(file.unwrap()).unwrap()
+        };
+        assert_eq!(shown("[08]Roof", 3), "roof_WI");
+        assert_eq!(shown("[0C]Roof", 3), "roof_WI");
+        assert_eq!(shown("[0c]Roof", 2), "Roof_au");
+        // The number does not have the season, though the file is there.
+        assert_eq!(shown("[08]Roof", 2), "Roof");
+        assert_eq!(shown("[00]Roof", 3), "Roof");
+        assert_eq!(shown("Roof", 3), "Roof");
+        // It has, but the file is missing.
+        assert_eq!(shown("[08]Wall", 3), "Wall");
+        assert_eq!(shown("[0f]Roof", -1), "Roof");
+        std::fs::remove_dir_all(&assets).unwrap();
+    }
 
     #[test]
     #[ignore = "needs the game (RAILWORKS_DIR)"]

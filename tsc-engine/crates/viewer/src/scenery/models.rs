@@ -5,6 +5,11 @@ use crate::points::LEVER_ANIMATION;
 use crate::wires;
 
 impl Loader {
+    /// The season of the textures loaded from now on, as [`Uploader::season`] numbers them.
+    pub fn set_season(&self, season: i32) {
+        self.uploader.set_season(season);
+    }
+
     pub(super) fn parts(&self, id: &BlueprintId, depth: usize) -> Parts {
         // Letter case varies between objects of the same kind.
         let key = BlueprintId {
@@ -146,10 +151,12 @@ impl Loader {
         Ok((Arc::new(gpu), Arc::new(pick)))
     }
 
-    /// Beside the model, or else from `Assets`, as the names in a texture set are.
+    /// Beside the model, or else from `Assets`, as the names in a texture set are; for the season.
     pub(super) fn find_texture(&self, folder: &str, name: &str) -> Option<PathBuf> {
-        let beside = self.library.find_texture(folder, name);
-        beside.or_else(|| self.library.find_texture("", name))
+        assets::find_in_season(name, self.uploader.season(), |name| {
+            let beside = self.library.find_texture(folder, name);
+            beside.or_else(|| self.library.find_texture("", name))
+        })
     }
 
     pub(super) fn texture(&self, folder: &str, name: &str) -> Option<GpuTexture> {

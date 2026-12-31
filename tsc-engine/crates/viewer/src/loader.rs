@@ -325,24 +325,40 @@ fn pack_key(path: &Path) -> Option<Arc<[u8]>> {
     Some(key)
 }
 
+/// One [`assets::Library`] for each `Assets` folder, so that it lists each folder and opens each
+/// archive once.
+fn library_of(assets: &Path) -> Arc<assets::Library> {
+    static LIBRARIES: LazyLock<Mutex<HashMap<PathBuf, Arc<assets::Library>>>> =
+        LazyLock::new(Mutex::default);
+    let mut libraries = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
+    let library = libraries.entry(assets.to_owned());
+    library
+        .or_insert_with(|| Arc::new(assets::Library::new(assets)))
+        .clone()
+}
+
 fn load_texture(uploader: &Uploader, folder: &Path, name: &str) -> Result<GpuTexture> {
     // A bare file name has the empty path as its folder, which has no parent to follow `..` to.
     let folder = std::path::absolute(folder.join("."))?;
-    let path = assets::resolve_texture(&folder, name)
-        .or_else(|| {
+    let library = folder
+        .ancestors()
+        .find(|folder| {
+            folder
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("Assets"))
+        })
+        .map(library_of);
+    let find = |name: &str| {
+        assets::resolve_texture(&folder, name).or_else(|| {
             // Beside the model in a folder that differs only in case, else from `Assets`.
-            let assets = folder.ancestors().find(|folder| {
-                folder
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("Assets"))
-            })?;
-            let library = assets::Library::new(assets);
-            let inside = folder.strip_prefix(assets).ok()?.to_str()?;
+            let library = library.as_ref()?;
+            let inside = folder.strip_prefix(library.root()).ok()?.to_str()?;
             library
                 .find_texture(inside, name)
                 .or_else(|| library.find_texture("", name))
         })
-        .ok_or("not found")?;
+    };
+    let path = assets::find_in_season(name, uploader.season(), find).ok_or("not found")?;
     uploader.file_texture(&path, || {
         let texture = assets::read_texture(&assets::read_file(&path)?)?;
         Ok(uploader.texture(&texture).ok_or("does not fit the GPU")?)

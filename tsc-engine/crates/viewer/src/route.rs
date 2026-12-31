@@ -251,6 +251,8 @@ pub struct RouteView {
     /// The route shows kilometres.
     metric: bool,
     surroundings: Surroundings,
+    /// The season whose pictures `ground` has.
+    ground_season: i32,
     library: Arc<Library>,
 }
 
@@ -643,7 +645,10 @@ impl RouteView {
         println!("{}", route.properties.name.any());
         let metric = route_metric(&route);
         let style = ground_style(&library, route.properties.terrain.as_ref())?;
-        let pictures = ground_pictures(&library, &style);
+        // A route before this one may have left its season, and the train loads by it.
+        renderer
+            .uploader()
+            .set_season(crate::surroundings::season_of("SEASON_SUMMER"));
         let train = args
             .train
             .as_deref()
@@ -674,10 +679,13 @@ impl RouteView {
         };
         let surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
         load_reflection(renderer, root);
+        let ground_season = surroundings.season();
+        let pictures = ground_pictures(&library, &source.style, ground_season);
         Ok(Self {
             people: People::new(&source),
             seen_from: None,
             ground: Ground::new(renderer, &pictures, load_detail(root).as_ref()),
+            ground_season,
             ground_tiles: HashMap::new(),
             scenery_tiles: HashMap::new(),
             lamp_tiles: HashMap::new(),
@@ -1308,6 +1316,20 @@ impl RouteView {
         )
     }
 
+    /// Gives the ground the pictures and distant colour of the season it is now.
+    fn show_ground_of_season(&mut self, renderer: &Renderer) {
+        let season = self.surroundings.season();
+        let style = &self.source.style;
+        if season != self.ground_season {
+            let pictures = ground_pictures(&self.library, style, season);
+            let detail = load_detail(self.game_folder());
+            self.ground
+                .set_pictures(renderer, &pictures, detail.as_ref());
+            self.ground_season = season;
+        }
+        self.ground.set_distant(style.distant_colour(season));
+    }
+
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -1316,8 +1338,7 @@ impl RouteView {
         camera: &Camera,
         time: f64,
     ) {
-        self.ground
-            .set_distant(self.source.style.distant_colour(self.surroundings.season()));
+        self.show_ground_of_season(renderer);
         let second = (self.midnight_offset + self.clock).rem_euclid(86400.0) as u32;
         if let Some(train) = &mut self.train {
             train.update_text_models(renderer, camera.position, second);

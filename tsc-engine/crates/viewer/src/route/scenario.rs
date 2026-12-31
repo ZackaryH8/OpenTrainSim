@@ -11,6 +11,11 @@ use crate::career::Career;
 use crate::timetable::{Marker, Setting};
 
 impl RouteView {
+    /// The season now, 0 spring to 3 winter.
+    pub fn season(&self) -> i32 {
+        self.surroundings.season()
+    }
+
     /// Takes the time of day, season, weather and points of the scenario in `folder`.
     pub fn start_scenario(
         &mut self,
@@ -67,6 +72,8 @@ impl RouteView {
         }
         self.midnight_offset = f64::from(properties.start_time) - self.clock;
         self.surroundings.start_scenario(&self.library, &properties);
+        // Before anything of the scenario is loaded.
+        self.source.loader.set_season(self.surroundings.season());
         let words = Words::open(self.game_folder(), self.source.route.folder(), folder);
         let is_career = properties.class == "eCareerScenarioClass";
         self.scenario = Some(Started {
