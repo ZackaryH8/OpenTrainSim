@@ -652,6 +652,7 @@ mod tests {
             curves: vec![],
             superelevated: false,
             one_way: None,
+            edits: 0,
         }
     }
 

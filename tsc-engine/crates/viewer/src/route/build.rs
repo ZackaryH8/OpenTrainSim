@@ -132,12 +132,12 @@ impl Train {
         train: &fleet::Train,
         stand: Stand<'_>,
         others: &[Placed],
-        points: PointsSaved<'_>,
+        changes: TrackChanges<'_>,
         throttle: f32,
         opening: Opening,
     ) -> Result<Self> {
         let (graph, shapes, properties, rules, track_sounds, signals, chart) =
-            read_track(route, library, points)?;
+            read_track(route, library, changes)?;
         let mut builder = Builder {
             library,
             kit: lamps::Kit::new(library.clone(), renderer.uploader().clone()),

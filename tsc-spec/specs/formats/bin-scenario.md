@@ -55,9 +55,13 @@ The slip and 3-way entries store both a current and a "from" state.
 ## ScenarioNetworkProperties.bin
 - `Property`: pairs of ribbon GUID and one property to add, as in
   [bin-route.md](bin-route.md).
-- `SimpleValuePropertyReplacement`: per ribbon, its GUID, length, start and end position,
-  and the full list of plain properties (speed limit, electrification, line type, track
-  rule, section…). Presumably these replace the route's own.
+- `SimpleValuePropertyReplacement`: per ribbon, its GUID, edit count (`SimpleValuePropertyEditFlag`), length, start and
+  end position, `RibbonExplicitDirection` and the full list of plain properties (speed limit, electrification, line type,
+  track rule, section, ride quality, rumble). They replace **all** the route's own plain properties of that ribbon, and its
+  explicit direction; signals, signs, markers and platforms stay (*static*). This is how a scenario changes a speed limit.
+  - The replacement is dropped (trace "Modified ribbon: … removing scenario properties.") if the ribbon's own edit count in
+    `Tracks.bin` is higher than the one saved, or the lengths differ by 0.001 m or more; also if the ribbon is gone
+    ("Mising ribbon"). 22475 of the 24171 in the installed scenarios hold.
 
 ## Open questions
 - `DurationSecs` (+0x1C): no reader found; assumed unused.
@@ -140,3 +144,7 @@ Evidence: static analysis in IDA (2026-12-22). Field offsets are those of the cl
 |---|---|---|
 | `0x180d6b460` | `Scenario::LoadGame` | `.bin` before `.xml` |
 | `0x180d6a9a0` | `Scenario::SaveGame` | writes the same files |
+| `0x180ce7bb0` | in `cScenarioNetworkProperties.cpp` | lays the changes on the network, drops those that no longer fit |
+| `0x180ceb0e0` | `cScenarioNetworkProperties::getSimpleValuePropertyReplacement` | what a replacement is saved from |
+| `0x180b1bf20` | `Network::cNetworkRibbon` slot 33 | edit count and length checks, then the new list |
+| `0x180afbf60` | `Network::cTrackRibbon` slot 33 | the same, then the explicit direction |

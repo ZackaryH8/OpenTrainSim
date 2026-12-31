@@ -25,6 +25,8 @@ pub struct Ribbon {
     pub superelevated: bool,
     /// `ExplicitDirection`: trains are only routed towards its finish, or with `false` its start.
     pub one_way: Option<bool>,
+    /// `SimpleValuePropertyEditFlag`: how often its plain values were edited.
+    pub edits: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,6 +134,13 @@ pub enum PropertyKind {
     Other(String),
 }
 
+impl PropertyKind {
+    /// A value of the track itself, which a scenario can replace, rather than something beside it.
+    pub(crate) fn is_plain(&self) -> bool {
+        !matches!(self, Self::Item { .. } | Self::Platform(_) | Self::Other(_))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Curve {
     pub start: Position,
@@ -233,15 +242,21 @@ fn read_ribbon(ribbon: View) -> Result<Ribbon, Error> {
             .collect::<Result<_, _>>()?,
         curves: ribbon.find("Curves").map_or(Ok(Vec::new()), read_curves)?,
         superelevated: ribbon.flag("Superelevated"),
-        one_way: match ribbon
-            .find("ExplicitDirection")
-            .and_then(|direction| direction.find_text("_dir"))
-        {
-            Some("forwards") => Some(true),
-            Some("backwards") => Some(false),
-            _ => None,
-        },
+        one_way: read_one_way(ribbon, "ExplicitDirection"),
+        edits: ribbon
+            .find("Properties")
+            .and_then(|container: View| container.find_i32("SimpleValuePropertyEditFlag"))
+            .and_then(|edits| edits.try_into().ok())
+            .unwrap_or_default(),
     })
+}
+
+pub(crate) fn read_one_way(view: View, field: &str) -> Option<bool> {
+    match view.find(field)?.find_text("_dir")? {
+        "forwards" => Some(true),
+        "backwards" => Some(false),
+        _ => None,
+    }
 }
 
 fn read_node<'a>(

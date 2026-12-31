@@ -143,6 +143,8 @@ struct Started {
     others: Vec<(Option<usize>, Consist)>,
     /// What it adds to the track.
     added: Vec<(Guid, Property)>,
+    /// The ribbons it has its own speed limits and other plain values for.
+    replaced: Vec<world::RibbonReplacement>,
     words: Rc<Words>,
     /// What its script can name for the camera.
     places: HashMap<String, world::Place>,
@@ -951,8 +953,11 @@ impl RouteView {
         self.people.clear();
         // The scenery is gathered again, so that the new signals can dress theirs.
         self.chosen_at = None;
-        let points = self.scenario.as_ref();
-        let points = points.map(|scenario| (&scenario.junctions[..], &scenario.states[..]));
+        let changes = self.scenario.as_ref().map(|scenario| TrackChanges {
+            points: &scenario.junctions,
+            states: &scenario.states,
+            replaced: &scenario.replaced,
+        });
         let others = self.other_trains();
         self.train = Some(Train::standing(
             &self.source.route,
@@ -961,7 +966,7 @@ impl RouteView {
             train,
             stand,
             &others,
-            points.unwrap_or_default(),
+            changes.unwrap_or_default(),
             throttle,
             Opening {
                 time_of_day: self.midnight_offset + self.clock,

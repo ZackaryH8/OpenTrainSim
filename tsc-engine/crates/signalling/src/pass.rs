@@ -200,6 +200,7 @@ mod tests {
             curves: Vec::new(),
             superelevated: false,
             one_way: None,
+            edits: 0,
         };
         let connection = |id, end| Connection {
             ribbon: Guid([id, 0]),

@@ -278,6 +278,7 @@ fn the_way_goes_on_from_both_ends_of_the_train() {
         curves: Vec::new(),
         superelevated: false,
         one_way: None,
+        edits: 0,
     };
     let node = |a: (u64, End), b: (u64, End)| world::Node {
         connections: [a, b]
