@@ -5,17 +5,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
-use assets::{AlphaBlend, Material, Model, NamedShaders, Technique};
+use assets::{AlphaBlend, Draw, Material, Model, NamedShaders, Technique};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat3, Mat4, Vec2, Vec3};
 
 use crate::camera::View;
 use crate::renderer::Uploader;
-use crate::stages::{MAX_TEXTURES, StageProgram, later_passes, textures_used};
+use crate::stages::{MAX_TEXTURES, StageProgram, first_pass_blend, later_passes, textures_used};
 use crate::texture::GpuTexture;
 
+mod bones;
 mod mesh;
 mod nodes;
+pub(crate) use bones::{Bone, pose as pose_bones};
 use mesh::Range;
 pub(crate) use mesh::{INSTANCE_SLOT, Mesh, NOTHING, layouts};
 pub use nodes::{NodePose, Nodes};
@@ -74,6 +76,8 @@ pub const WIRE_SHADER: &str = "OpenTrainSimWire";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Shape {
     Mesh,
+    /// Each corner moved by up to four bones.
+    Skinned,
     /// As modelled, but lit as if everything pointed up.
     Plant,
     /// All corners of a quad are at one point and the second texture coordinate moves them
@@ -98,6 +102,8 @@ pub(crate) struct PipelineKey {
     pub mark: Mark,
     /// Which pass of a named shader with more than one. The others are 0.
     pub pass: u8,
+    /// For copies that are partly faded out: see [`NodePose::set_opacity`].
+    pub faded: bool,
 }
 
 /// What a draw does with the mark that each pixel has for whether its surface is unlit. The
@@ -167,8 +173,18 @@ struct Style<'a> {
     technique: Option<&'a Technique>,
 }
 
-/// `None` if the material is never visible. `named` are the game's named shaders.
-fn style<'a>(material: &Material, named: &'a NamedShaders) -> Option<Style<'a>> {
+/// Which materials of the model draw anything under a Z sorter.
+fn under_sorter(materials: usize, draws: &[Draw]) -> Vec<bool> {
+    let mut under = vec![false; materials];
+    for draw in draws.iter().filter(|draw| draw.sort.is_some()) {
+        under[draw.material] = true;
+    }
+    under
+}
+
+/// `None` if the material is never visible. `named` are the game's named shaders, and `sorted`
+/// is whether the material is [under a Z sorter](under_sorter).
+fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Option<Style<'a>> {
     let shader = material.shader.to_ascii_lowercase();
     let mut key = PipelineKey {
         look: Look::Lit,
@@ -179,6 +195,7 @@ fn style<'a>(material: &Material, named: &'a NamedShaders) -> Option<Style<'a>> 
         cut_out: material.alpha_test.is_some(),
         mark: Mark::Ignore,
         pass: 0,
+        faded: false,
     };
     let mut stage = if key.blend == AlphaBlend::None {
         Stage::Solid
@@ -251,14 +268,22 @@ fn style<'a>(material: &Material, named: &'a NamedShaders) -> Option<Style<'a>> 
         // Plain lighting is also the fallback, so that no model is invisible.
         _ => {}
     }
-    // The game draws the older materials that it does not replace by their named shader: the
-    // blended ones, which are under a Z sorter (spec: formats/shaders.md). The shape stays as above.
+    // The game draws the older materials that it does not replace by their named shader: animated
+    // ones and those under a Z sorter, which the blended ones all are. A material without an alpha
+    // mode takes the blend of the first pass (spec: formats/shaders.md). The shape stays as above.
+    let kept = material.blend != AlphaBlend::None || sorted || material.animated;
     let technique = named
         .get(&material.shader)
-        .and_then(|shader| shader.technique())
-        .filter(|_| material.blend != AlphaBlend::None && !shader.ends_with(".fx"));
-    if technique.is_some() {
+        .filter(|_| kept && !shader.ends_with(".fx"))
+        .and_then(|shader| shader.technique());
+    if let Some(technique) = technique {
         key.look = Look::Stages;
+        if key.blend == AlphaBlend::None
+            && let Some(blend) = first_pass_blend(technique)
+        {
+            key.blend = blend;
+            stage = Stage::Sorted;
+        }
     }
     Some(Style {
         key,
@@ -429,6 +454,8 @@ pub(crate) struct GpuDraw {
     pub stage: Stage,
     pub material: usize,
     pub node: Option<usize>,
+    /// What moves its corners, if it is skinned.
+    pub bones: Arc<[Bone]>,
     pub range: Range,
     lod: Vec<Lod>,
     /// In the model's space.
@@ -454,6 +481,8 @@ pub struct GpuModel {
     pub(crate) mesh: Arc<Mesh>,
     /// `None` where nothing is ever drawn.
     pub(crate) materials: Vec<Option<GpuMaterial>>,
+    /// [`under_sorter`] for each material.
+    under_sorter: Vec<bool>,
     pub(crate) draws: Vec<GpuDraw>,
     nodes: Arc<Nodes>,
     /// Around everything, in the model's space.
@@ -520,10 +549,12 @@ impl GpuModel {
         let check = Check::new(uploader);
         let load_texture = check.loader(load_texture);
         let named = uploader.named_shaders();
+        let under_sorter = under_sorter(model.materials.len(), &model.draws);
         let styles: Vec<_> = model
             .materials
             .iter()
-            .map(|material| style(material, named))
+            .zip(&under_sorter)
+            .map(|(material, &sorted)| style(material, named, sorted))
             .collect();
         let mut textures = Textures::new(uploader, load_texture);
         let materials = model.materials.iter().zip(&styles);
@@ -544,7 +575,10 @@ impl GpuModel {
             .iter()
             .enumerate()
             .filter_map(|(number, draw)| {
-                let style = styles[draw.material]?;
+                let mut style = styles[draw.material]?;
+                if !draw.bones.is_empty() && style.key.shape == Shape::Mesh {
+                    style.key.shape = Shape::Skinned;
+                }
                 // The model can ask for sorting where the material does not blend.
                 let stage = if draw.sort.is_some() {
                     Stage::Sorted
@@ -584,6 +618,10 @@ impl GpuModel {
                     stage,
                     material: draw.material,
                     node: draw.transform,
+                    bones: match key.shape {
+                        Shape::Skinned => bones::of_draw(model, draw),
+                        _ => Arc::default(),
+                    },
                     range,
                     lod: draw
                         .lod
@@ -602,10 +640,16 @@ impl GpuModel {
             })
             .collect();
 
-        let (centre, radius) = bounds(model, &nodes);
+        let (centre, mut radius) = bounds(model, &nodes);
+        if draws.iter().any(|draw| !draw.bones.is_empty()) {
+            // Its animations take a figure out of the sphere it has at rest: at most 1.41 times as
+            // far, of the 65 that play one in a large install.
+            radius *= 1.5;
+        }
         Self {
             mesh: Arc::new(mesh),
             materials,
+            under_sorter,
             visible_to: visible_to(&draws),
             draws,
             nodes: Arc::new(nodes),
@@ -643,9 +687,11 @@ impl GpuModel {
         let mut textures = Textures::new(uploader, load_texture);
         let materials = self.materials.iter().zip(before.iter().zip(after));
         let materials = materials
-            .map(|(own, (before, after))| {
+            .zip(&self.under_sorter)
+            .map(|((own, (before, after)), &sorted)| {
                 let own = own.as_ref()?;
-                let style = (before != after).then(|| style(after, named)).flatten();
+                let style = (before != after).then(|| style(after, named, sorted));
+                let style = style.flatten();
                 Some(style.map_or_else(|| own.clone(), |style| textures.material(after, &style)))
             })
             .collect();
@@ -654,6 +700,7 @@ impl GpuModel {
         Self {
             mesh: self.mesh.clone(),
             materials,
+            under_sorter: self.under_sorter.clone(),
             visible_to: visible_to(&draws),
             draws,
             nodes: self.nodes.clone(),
@@ -770,7 +817,7 @@ impl GpuDraw {
     /// The centre and radius of a sphere around it. `matrix` is from its node to the space around
     /// the camera.
     pub(crate) fn sphere(&self, matrix: &Mat4) -> (Vec3, f32) {
-        let radius = self.radius * stretch(&Mat3::from_mat4(*matrix)) + self.spread;
+        let radius = self.radius * stretch(matrix) + self.spread;
         (matrix.transform_point3(self.centre), radius)
     }
 
@@ -780,15 +827,15 @@ impl GpuDraw {
     }
 }
 
-/// How much longer `axes` make anything at most.
-pub(crate) fn stretch(axes: &Mat3) -> f32 {
-    let axes = [axes.x_axis, axes.y_axis, axes.z_axis];
+/// How much longer than before a matrix can make anything, or a little more.
+pub(crate) fn stretch(matrix: &Mat4) -> f32 {
+    let axes = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.truncate());
     // The longest axis if they are at right angles, and never too little if they are not.
-    let most = axes
+    let squared = axes
         .map(|axis| axes.iter().map(|other| axis.dot(*other).abs()).sum())
         .into_iter()
         .fold(0.0, f32::max);
-    most.sqrt()
+    squared.sqrt()
 }
 
 /// The distance beyond which none of the draws shows.
@@ -814,7 +861,7 @@ fn draw_bounds(model: &Model, draw: &assets::Draw, shape: Shape) -> (Vec3, f32, 
                 spread = spread.max(Vec2::from(vertex.uv[1]).length());
             }
             Shape::Wire => spread = spread.max(vertex.uv[1][0].abs()),
-            Shape::Mesh | Shape::Plant => {}
+            Shape::Mesh | Shape::Skinned | Shape::Plant => {}
         }
     }
     if min.x > max.x {
@@ -857,12 +904,13 @@ mod tests {
     #[test]
     fn the_sphere_of_a_draw_moves_and_grows_with_its_node() {
         let draw = GpuDraw {
-            key: style(&material("TrainBasicObjectDiffuse.fx"), &NONE)
+            key: style(&material("TrainBasicObjectDiffuse.fx"), &NONE, false)
                 .unwrap()
                 .key,
             stage: Stage::Solid,
             material: 0,
             node: None,
+            bones: Arc::default(),
             range: Range::default(),
             lod: Vec::new(),
             sort_point: Vec3::ZERO,
@@ -905,13 +953,15 @@ mod tests {
             custom: [64.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             scroll: [0.5, -0.05],
             frames: None,
+            animated: false,
         }
     }
 
     #[test]
     fn shaders_have_the_looks_in_the_spec() {
-        let drawn =
-            |shader| style(&material(shader), &NONE).map(|s| (s.key.look, s.key.shape, s.stage));
+        let drawn = |shader| {
+            style(&material(shader), &NONE, false).map(|s| (s.key.look, s.key.shape, s.stage))
+        };
         let cases = [
             (
                 "TrainLightMapWithDiffuse.fx",
@@ -958,7 +1008,7 @@ mod tests {
     #[test]
     fn decals_are_as_bright_as_what_they_lie_on() {
         let marks = |shader| {
-            let Style { key, stage, .. } = style(&material(shader), &NONE).unwrap();
+            let Style { key, stage, .. } = style(&material(shader), &NONE, false).unwrap();
             let passes = passes(key, stage).into_iter();
             passes.map(|k| (k.look, k.mark)).collect::<Vec<_>>()
         };
@@ -976,7 +1026,7 @@ mod tests {
     fn masks_and_strengths_depend_on_the_shader() {
         let uniform = |shader| {
             let material = material(shader);
-            let u = material_uniform(&material, &style(&material, &NONE).unwrap());
+            let u = material_uniform(&material, &style(&material, &NONE, false).unwrap());
             [
                 u.specular_power,
                 u.highlight_mask,
@@ -994,7 +1044,7 @@ mod tests {
     fn only_offset_shaders_scroll() {
         let scroll = |shader| {
             let material = material(shader);
-            material_uniform(&material, &style(&material, &NONE).unwrap()).scroll
+            material_uniform(&material, &style(&material, &NONE, false).unwrap()).scroll
         };
         assert_eq!(scroll("Lit3DirSingleUVOffset"), [0.5, -0.05]);
         assert_eq!(scroll("PrelitViewSpaceOffset"), [0.0, 0.0]);
@@ -1014,6 +1064,8 @@ mod tests {
             </Technique></PlatformShader></Shader>
             <Shader Name="PrelitViewSpaceOffset"><PlatformShader Platform="PC"><Technique>
             <RenderPass>{stage}</RenderPass></Technique></PlatformShader></Shader>
+            <Shader Name="PrelitDualStencilmap"><PlatformShader Platform="PC"><Technique>
+            <RenderPass AlphaOp="BLEND">{stage}</RenderPass></Technique></PlatformShader></Shader>
             </ShaderFile>"#
         ))
         .unwrap()
@@ -1026,7 +1078,7 @@ mod tests {
             blend: AlphaBlend::Blend,
             ..material(shader)
         };
-        let glow = style(&blended("PrelitViewSpaceOffset"), &named).unwrap();
+        let glow = style(&blended("PrelitViewSpaceOffset"), &named, true).unwrap();
         // The shape still comes from the name.
         assert_eq!(
             (glow.key.look, glow.key.shape),
@@ -1034,10 +1086,10 @@ mod tests {
         );
         assert_eq!(later_pass_keys(glow.key, glow.technique), []);
         // Solid ones are replaced by the game, and drawn by name here.
-        let solid = style(&material("PrelitViewSpaceOffset"), &named).unwrap();
+        let solid = style(&material("PrelitViewSpaceOffset"), &named, false).unwrap();
         assert_eq!(solid.key.look, Look::Unlit);
         assert!(solid.technique.is_none());
-        let added = style(&blended("prelitdualadd"), &named).unwrap();
+        let added = style(&blended("prelitdualadd"), &named, true).unwrap();
         let later = later_pass_keys(added.key, added.technique);
         assert_eq!(later.len(), 1);
         assert_eq!((later[0].pass, later[0].blend), (1, AlphaBlend::Add));
@@ -1049,12 +1101,76 @@ mod tests {
         assert_eq!(uniform.stages.count, 2);
         // Names of `.fx` effects are never named shaders.
         assert_eq!(
-            style(&blended("PrelitDualAdd.fx"), &named)
+            style(&blended("PrelitDualAdd.fx"), &named, true)
                 .unwrap()
                 .key
                 .look,
             Look::Unlit
         );
+    }
+
+    #[test]
+    fn unblended_materials_under_a_z_sorter_take_the_first_pass_blend() {
+        let named = named();
+        let stencil = material("PrelitDualStencilmap");
+        let kept = style(&stencil, &named, true).unwrap();
+        assert_eq!(
+            (kept.key.look, kept.key.blend, kept.stage),
+            (Look::Stages, AlphaBlend::Blend, Stage::Sorted)
+        );
+        // Not under a sorter, the game replaces it.
+        let replaced = style(&stencil, &named, false).unwrap();
+        assert_eq!(
+            (replaced.key.blend, replaced.stage),
+            (AlphaBlend::None, Stage::Solid)
+        );
+        assert!(replaced.technique.is_none());
+        // An alpha mode of its own wins.
+        let own = Material {
+            blend: AlphaBlend::Add,
+            ..stencil
+        };
+        assert_eq!(
+            style(&own, &named, true).unwrap().key.blend,
+            AlphaBlend::Add
+        );
+        // An animated one is not replaced either, wherever it is.
+        let animated = Material {
+            animated: true,
+            ..material("PrelitDualStencilmap")
+        };
+        let animated = style(&animated, &named, false).unwrap();
+        assert_eq!((animated.key, animated.stage), (kept.key, kept.stage));
+        // A first pass that does not blend leaves it solid, but the named shader still draws it.
+        let solid = style(&material("PrelitViewSpaceOffset"), &named, true).unwrap();
+        assert_eq!(
+            (solid.key.look, solid.key.blend, solid.stage),
+            (Look::Stages, AlphaBlend::None, Stage::Solid)
+        );
+        let effect = style(&material("PrelitDualStencilmap.fx"), &named, true).unwrap();
+        assert_eq!(effect.key.blend, AlphaBlend::None);
+        assert!(effect.technique.is_none());
+    }
+
+    #[test]
+    fn one_sorted_draw_puts_a_material_under_a_z_sorter() {
+        let draw = |material, sorted: bool| Draw {
+            material,
+            transform: None,
+            bones: Vec::new(),
+            vertex_buffer: 0,
+            base_vertex: 0,
+            first_index: 0,
+            index_count: 3,
+            lod: Vec::new(),
+            sort: sorted.then_some(assets::SortPoint {
+                point: [0.0; 3],
+                transform: None,
+            }),
+            collidable: true,
+        };
+        let draws = [draw(0, false), draw(0, true), draw(1, false)];
+        assert_eq!(under_sorter(3, &draws), [true, false, false]);
     }
 
     #[test]

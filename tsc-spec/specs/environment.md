@@ -317,6 +317,26 @@ nodes the code looks for.
     colour of "Drawing the fog". `amount` 0 leaves the sky clear. With SilverLining active the amount is 0.
     The shader's sun glare term uses light 1, which deferred mode does not have: it adds nothing.
 
+## Rain and snow
+Of a legacy weather; a SilverLining one has the library's own (`silverlining.md`). CONFIRMED in code (`cWeatherController` +440: set-up
+`0x180a281c0`, update `0x180a28510`, draw `0x180a29420`, shader `dev/Shaders/Rain.fx`), not compared with the running game.
+38. 6000 drops at most, of which density × 6000 are shown, whatever their size. They are in a box of 40 m a side whose middle is 22 m
+    ahead of the camera, along its line of sight, and one that leaves it comes in at the opposite side.
+39. They go (sin φ · wind, −`PrecipitationSpeed`, cos φ · wind) metres a second, with φ the wind's direction, and each by up to
+    0.03 m/s sideways and 0.02 down on its own. (The clouds' x goes the same way, but not their z: rule 33.) The step is the frame's
+    real time, at most 1/15 s.
+40. A drop is a flat picture. Its lower corners are at its place, its upper ones at its place − s, with s = (velocity / 60 − how far the
+    camera has moved since the last frame) × `ParticleStreakMultiplier`, at most 4 m long: at speed rain slants towards the train. Then
+    `BottomLeftViewSpaceOffset` and `TopRightViewSpaceOffset` are added to the right and up as the camera sees it.
+41. Alpha: `AlphaTop` and `AlphaBottom` / 255, × clamp((1600 − d²) / 320), d the distance from the camera: whole up to 35.8 m. None is
+    shown within 6 m, which keeps cabs dry, nor inside a volume that blocks precipitation (rule 43).
+42. Colour: the picture × the global light colour (ambient + the lights in use / (1.33 × their number), at most 1). No fog, no depth
+    writes, both sides. Without a `TextureID` nothing is drawn. All numbers of the description blend as rule 14; the picture
+    changes half way, but an empty one never replaces another (`BlendWeatherType` `0x1809af9d0`).
+43. `cOcclusionVolumeBlueprint` with `BlocksPrecipitation` (the core set's "Tunnel Occlusion Volume") is a box round its object's origin.
+    Its size is the `Width`, `Height` and `Length` the route saved in the object's `cVolume`, else the blueprint's. Tested:
+    `cOcclusionVolumeComponent::vf0_o48` `0x1809c1d00`, for those within 40 m of the camera.
+
 ## Timing
 Lights and sky colours are recomputed by the time-of-day update; the clock advances by frame time ×
 `TimeScaler` and wraps at 86400. Weather is updated each frame and measured in that clock's time.

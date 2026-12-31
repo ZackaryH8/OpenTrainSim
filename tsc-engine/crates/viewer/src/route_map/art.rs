@@ -84,5 +84,6 @@ fn sprites(look: &MapBlueprint) -> impl Iterator<Item = &MapSprite> {
         &look.portal,
         &look.junction,
         &look.stopping,
+        &look.reversing,
     ])
 }

@@ -254,7 +254,7 @@ fn towards_front(scene: &Scene, index: usize) -> Option<Vec3> {
 }
 
 /// Whether a vehicle stands in the train with its front towards the rear.
-fn turned(scene: &Scene, index: usize) -> bool {
+pub(super) fn turned(scene: &Scene, index: usize) -> bool {
     towards_front(scene, index).is_some_and(|forward| {
         let along = scene.vehicles[index].place.axes.z_axis;
         along.dot(forward) < 0.0

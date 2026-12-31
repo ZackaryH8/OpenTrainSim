@@ -200,6 +200,9 @@ pub struct Entity {
     pub saved_light: Option<SavedLight>,
     /// What grows on the area it outlines, if it is an asset block.
     pub planting: Option<Box<Planting>>,
+    /// Metres across, up and along of a collision or occlusion volume, where the route saved its own
+    /// in place of the blueprint's.
+    pub volume: Option<[f32; 3]>,
 }
 
 /// The adjustments of an object's children, or nothing if none of them does anything.
@@ -240,6 +243,7 @@ impl Entity {
             child_matrices: child_matrices(view),
             saved_light: SavedLight::find(view),
             planting: Planting::find(view).map(Box::new),
+            volume: saved_volume(view),
         })
     }
 }
@@ -282,6 +286,20 @@ impl SavedLight {
             theta: light.find_f32("Theta"),
         })
     }
+}
+
+fn saved_volume(view: View) -> Option<[f32; 3]> {
+    let part = |class: &str| {
+        let mut parts = view.objects("Component");
+        parts.find(|component| component.class() == class)
+    };
+    let volume = part("cCollisionVolumeComponent").or_else(|| part("cVolume"))?;
+    volume.flag("Saved").then(|| volume_size(volume))
+}
+
+/// The size a volume or its blueprint gives, 0 for what it leaves out.
+pub(crate) fn volume_size(view: View) -> [f32; 3] {
+    ["Width", "Height", "Length"].map(|side| view.find_f32(side).unwrap_or_default())
 }
 
 /// Along a ribbon.
@@ -345,9 +363,13 @@ impl LocalisedText {
             .map(|(_, text)| text.as_str())
     }
 
-    /// The English text, or else any.
+    /// The English text, or else the first there is in the game's order (0x1806edb50).
     pub fn any(&self) -> &str {
-        self.in_language("English")
+        const ORDER: [&str; 8] = [
+            "English", "German", "Spanish", "Polish", "Russian", "French", "Italian", "Dutch",
+        ];
+        (ORDER.iter())
+            .find_map(|language| self.in_language(language))
             .or(self.texts.first().map(|(_, text)| text.as_str()))
             .unwrap_or_default()
     }
@@ -400,6 +422,22 @@ mod tests {
         assert_eq!(saved.radius, Some(100.0));
         assert_eq!(saved.colour, Some([0.5, 0.25, 0.125]));
         assert_eq!(saved.phi, None);
+        assert_eq!(read(0), None);
+    }
+
+    #[test]
+    fn a_placed_volume_keeps_its_own_size() {
+        let read = |saved: u8| {
+            let volume = format!(
+                r#"<cCollisionVolumeComponent><Saved d:type="bool">{saved}</Saved>
+                <Width d:type="sFloat32">1</Width><Height d:type="sFloat32">5</Height>
+                <Length d:type="sFloat32">1.5</Length></cCollisionVolumeComponent>"#
+            );
+            let xml = crate::testing::records(&crate::testing::entity(&volume));
+            let mut entities = crate::view::read_records(xml.as_bytes(), Entity::read).unwrap();
+            entities.remove(0).volume
+        };
+        assert_eq!(read(1), Some([1.0, 5.0, 1.5]));
         assert_eq!(read(0), None);
     }
 

@@ -22,7 +22,9 @@ Subsystem: (tbd)
 ## Behaviour
 Changes to that camera. The eight names are compared without case; any other name is a camera placed in the scenario
 ([scenarios](../scenarios.md), "Named objects and placed cameras"). With a time above 0 the camera in use before comes back when
-it runs out.
+it runs out. That is the last of the eight kinds: a placed camera has no number of its own (`SetCamera` 0x180918F60), so it never
+comes back itself. A timed view over a placed camera ends in the view from before that (`PrevCamIndex`, 0x18091C3A0, 0x180916680).
+There is one timer; views do not nest.
 
 ## Timing
 Immediate.

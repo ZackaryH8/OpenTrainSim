@@ -186,6 +186,7 @@ impl SavedTrain {
                 child_matrices: Vec::new(),
                 saved_light: None,
                 planting: None,
+                volume: None,
             },
             kind: match own.engine || is_driven(at) {
                 true => VehicleKind::Engine,

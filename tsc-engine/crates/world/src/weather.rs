@@ -1,6 +1,7 @@
 //! Weather blueprints (spec: `tsc-spec/specs/environment.md`).
 
 use crate::Error;
+use crate::particle_look::{ParticleLook, read_look};
 use crate::silver::{CloudLayer, precipitation_target};
 use crate::sky::{Rgb, read_colour};
 use crate::view::{View, read};
@@ -58,6 +59,8 @@ pub struct WeatherPattern {
     /// Clear, overcast, rain and storm.
     pub types: [WeatherType; 4],
     pub events: Vec<WeatherEvent>,
+    /// The particles, by `PRECIPITATION_*` number.
+    pub looks: Box<[ParticleLook; 4]>,
 }
 
 /// One weather of a SilverLining blueprint.
@@ -229,7 +232,19 @@ fn read_pattern(pattern: View) -> Result<WeatherPattern, Error> {
             minutes: event.find_f32("Time").unwrap_or_default(),
         })
         .collect();
-    Ok(WeatherPattern { types, events })
+    let looks = [
+        "PrecipitationRain",
+        "PrecipitationSleet",
+        "PrecipitationHail",
+        "PrecipitationSnow",
+    ]
+    .map(|field| pattern.find(field).map(read_look).unwrap_or_default());
+    let looks = Box::new(looks);
+    Ok(WeatherPattern {
+        types,
+        events,
+        looks,
+    })
 }
 
 fn read_silver(weather: View) -> SilverLiningWeather {
@@ -363,7 +378,12 @@ mod tests {
              <ColourDarkeningIntensity d:type=\"sFloat32\">0.5</ColourDarkeningIntensity>\
              <ThickCloudLayerAlpha d:type=\"sFloat32\">0.75</ThickCloudLayerAlpha></cCloudDescription>\
              </CloudRain><WeatherEvent><cWeatherEvent><Type>eWeatherTypeRain</Type><Time d:type=\"sFloat32\">5</Time>\
-             </cWeatherEvent></WeatherEvent></cWeatherPatternBP>",
+             </cWeatherEvent></WeatherEvent><PrecipitationSnow><cPrecipitationDescription>\
+             <TopRightViewSpaceOffset><cRVector2><X d:type=\"sFloat32\">0.5</X><Y d:type=\"sFloat32\">2</Y>\
+             </cRVector2></TopRightViewSpaceOffset><AlphaTop d:type=\"sUInt32\">255</AlphaTop>\
+             <ParticleStreakMultiplier d:type=\"sFloat32\">3</ParticleStreakMultiplier>\
+             <TextureID d:type=\"cDeltaString\">A\\B\\[00]flake</TextureID></cPrecipitationDescription>\
+             </PrecipitationSnow></cWeatherPatternBP>",
             kind("WeatherTypeClear", "eFalse"),
             kind("WeatherTypeOvercast", "eTrue"),
             kind("WeatherTypeRain", "eTrue"),
@@ -372,6 +392,14 @@ mod tests {
         let Ok(WeatherBlueprint::Pattern(pattern)) = WeatherBlueprint::read(text.as_bytes()) else {
             panic!("not a pattern");
         };
+        let snow = &pattern.looks[PRECIPITATION_SNOW as usize];
+        assert_eq!(snow.offset, [0.0, 0.0, 0.5, 2.0]);
+        assert_eq!((snow.alpha, snow.streak), ([1.0, 0.0], 3.0));
+        assert!(snow.texture.ends_with("[00]flake"));
+        assert_eq!(
+            pattern.looks[PRECIPITATION_RAIN as usize],
+            ParticleLook::default()
+        );
         assert_eq!(pattern.types[CLEAR].fog, None);
         assert_eq!(pattern.types[RAIN].fog.map(|fog| fog.end), Some(3.0));
         assert_eq!(pattern.types[RAIN].darkening, 0.5);

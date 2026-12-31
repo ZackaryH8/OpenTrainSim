@@ -116,7 +116,7 @@ pub(crate) struct Section {
 }
 
 impl Section {
-    fn end(&self) -> f32 {
+    pub fn end(&self) -> f32 {
         self.spans.last().map_or(0.0, Span::end)
     }
 
@@ -294,6 +294,51 @@ fn turning_place(section: &Section, next: &Section, calls: &[Call], length: f32)
         .map_or(clear, |mark| mark.at)
 }
 
+/// A place on a way where the train turns round.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Turn {
+    /// Which leg of the way it is on. The next is the same ribbon the other way.
+    pub leg: usize,
+    pub ribbon: Guid,
+    /// Metres along the ribbon.
+    pub at: f32,
+}
+
+/// Where a train of this `length` turns round on `way`. `reached` is how many of its legs lead to
+/// each of the first `calls`.
+pub fn turns(
+    way: &[Leg],
+    reached: &[usize],
+    calls: &[Call],
+    graph: &TrackGraph,
+    length: f32,
+) -> Vec<Turn> {
+    // Only the places count here, not the speeds.
+    let able = Performance {
+        acceleration: 1.0,
+        deceleration: 1.0,
+        top_speed: f32::MAX,
+    };
+    let track = Track::default();
+    let course = Course::new(way, reached, calls, (graph, &track), &able, length);
+    let turning = course.sections.len().saturating_sub(1);
+    let sections = course.sections.iter().take(turning).enumerate();
+    let turns = sections.filter_map(|(index, section)| {
+        let span = section.spans.iter().rfind(|s| s.start <= section.halt)?;
+        let along = (section.halt - span.start).min(span.length);
+        Some(Turn {
+            leg: course.order(index + 1) - 1,
+            ribbon: span.leg.ribbon,
+            at: if span.leg.forward {
+                along
+            } else {
+                span.length - along
+            },
+        })
+    });
+    turns.collect()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -390,5 +435,13 @@ pub(crate) mod tests {
         // Going down, the far end of the marker is the lower one.
         assert_eq!(course.sections[1].halt, 1000.0 + 900.0);
         assert_eq!(course.sections[1].meetings.len(), 1);
+        // It turns 130 m into the ribbon beyond the points.
+        let turn = Turn {
+            leg: 2,
+            ribbon: Guid([4, 0]),
+            at: 100.0 + CLEARANCE,
+        };
+        assert_eq!(turns(&way, &[5], &calls, &graph, 100.0), [turn]);
+        assert_eq!(turns(&way[..3], &[3], &calls, &graph, 100.0), []);
     }
 }

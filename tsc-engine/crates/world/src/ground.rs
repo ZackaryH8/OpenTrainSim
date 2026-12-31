@@ -50,10 +50,23 @@ impl Default for GroundStyle {
 pub struct GroundTexture {
     /// Relative to `Assets`, with `\` between folders and no ending.
     pub name: String,
+    /// The names for spring, summer, autumn and winter. An empty one means `name`.
+    pub seasons: [String; 4],
     /// The file name goes on with `_A` to `_H`: eight pictures that fit together at the edges.
     pub wang: bool,
     /// What grows on it, if anything does.
     pub flora: Option<Flora>,
+}
+
+impl GroundTexture {
+    /// The name in `season`: 0 spring, 1 summer, 2 autumn, 3 winter.
+    pub fn name_in(&self, season: i32) -> &str {
+        usize::try_from(season)
+            .ok()
+            .and_then(|season| self.seasons.get(season))
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.name)
+    }
 }
 
 /// Where one texture takes over from another.
@@ -174,6 +187,13 @@ fn colour(style: View, field: &str, default: [f32; 3]) -> [f32; 3] {
 fn read_texture(texture: View) -> Result<GroundTexture, Error> {
     Ok(GroundTexture {
         name: texture.text("BaseTextureName")?.to_owned(),
+        seasons: [
+            "BaseSpringTextureName",
+            "BaseSummerTextureName",
+            "BaseAutumnTextureName",
+            "BaseWinterTextureName",
+        ]
+        .map(|field| texture.find_text(field).unwrap_or_default().to_owned()),
         wang: texture.find_text("Wang") == Some("eTrue"),
         flora: texture
             .find_f32("FloraDensity")
@@ -368,6 +388,33 @@ mod tests {
         }
         assert_eq!(style.distant_colour(3), [0.7, 0.8, 0.9]);
         assert_eq!(GroundStyle::default().distant_colour(1), DEFAULT_DISTANT[0]);
+    }
+
+    #[test]
+    fn textures_follow_the_season() {
+        let xml = r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+            <cTerrainTextureBluePrint><MixTex><cMixTexDescriptor>
+            <BaseTextureName>a\Grass</BaseTextureName>
+            <BaseSpringTextureName></BaseSpringTextureName>
+            <BaseAutumnTextureName>a\Grass_Au</BaseAutumnTextureName>
+            <BaseWinterTextureName>a\Grass_Wi</BaseWinterTextureName>
+            <Wang>eTrue</Wang>
+            </cMixTexDescriptor></MixTex>
+            <LowGroundTextureIndex d:type="sInt32">1</LowGroundTextureIndex>
+            <MidGroundTextureIndex d:type="sInt32">1</MidGroundTextureIndex>
+            <HighGroundTextureIndex d:type="sInt32">1</HighGroundTextureIndex>
+            <RockTextureIndex d:type="sInt32">1</RockTextureIndex>
+            <LowToMidHeightPoint d:type="sFloat32">0</LowToMidHeightPoint><LowToMidThreshold d:type="sFloat32">1</LowToMidThreshold>
+            <MidToHighHeightPoint d:type="sFloat32">0</MidToHighHeightPoint><MidToHighThreshold d:type="sFloat32">1</MidToHighThreshold>
+            <RockGradient d:type="sFloat32">0</RockGradient><RockThreshold d:type="sFloat32">1</RockThreshold>
+            </cTerrainTextureBluePrint></Blueprint></cBlueprintLoader>"#;
+        let style = GroundStyle::read(xml.as_bytes()).unwrap();
+        let texture = &style.textures[0];
+        assert!(texture.wang);
+        assert_eq!(
+            [0, 1, 2, 3].map(|season| texture.name_in(season)),
+            [r"a\Grass", r"a\Grass", r"a\Grass_Au", r"a\Grass_Wi"]
+        );
     }
 
     #[test]

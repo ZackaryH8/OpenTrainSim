@@ -74,6 +74,8 @@ impl Stills {
                 && model.draws.len() <= MOST_DRAWS
                 // Others are put in order by their distance.
                 && model.draws.iter().all(|draw| draw.stage == Stage::Solid)
+                // The bones of the skinned ones are only there for a frame.
+                && model.draws.iter().all(|draw| draw.bones.is_empty())
                 && placements.iter().all(|placement| placement.position.is_finite())
                 && rests(number)
         };
@@ -177,7 +179,9 @@ fn group(placements: &mut [Placement], origin: DVec3) -> Vec<Group> {
             let places = copies.iter().map(|copy| copy.position);
             let low = places.clone().fold(DVec3::INFINITY, DVec3::min);
             let high = places.fold(DVec3::NEG_INFINITY, DVec3::max);
-            let stretches = copies.iter().map(|copy| stretch(&copy.axes));
+            let stretches = copies
+                .iter()
+                .map(|copy| stretch(&Mat4::from_mat3(copy.axes)));
             let from = start;
             start += copies.len();
             Group {
@@ -254,7 +258,11 @@ impl<'a> Standing<'a> {
         let (mut alike, mut apart) = (Vec::new(), Vec::new());
         for (number, batch) in batches.iter().enumerate() {
             let still = stills.and_then(|stills| stills.of(number));
-            let Some(still) = still.filter(|still| still.count == batch.placements.len()) else {
+            // Poses move, hide or fade copies, which these cannot.
+            let rests = |still: &&Still| {
+                still.count == batch.placements.len() && batch.poses.iter().all(Option::is_none)
+            };
+            let Some(still) = still.filter(rests) else {
                 apart.push((number, 0..batch.placements.len()));
                 continue;
             };

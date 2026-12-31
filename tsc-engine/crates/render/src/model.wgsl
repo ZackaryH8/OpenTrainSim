@@ -4,6 +4,8 @@ override CUT_OUT: bool = true;
 override SOFT: bool = false;
 // Which pass of a named shader this draw is.
 override PASS: u32 = 0;
+// For copies that are partly faded out: 1 if the surface is solid otherwise, 2 if it is blended.
+override FADE: u32 = 0;
 
 struct Material {
     specular_power: f32,
@@ -36,6 +38,9 @@ struct Material {
 const LAMPLIT = 1u;
 const STILL = 2u;
 
+// From the meshes that are skinned to the space around the camera, for each of their bones.
+@group(0) @binding(4) var<storage, read> bones: array<mat4x4f>;
+
 struct VertexIn {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
@@ -48,7 +53,7 @@ struct VertexIn {
     @location(7) axis_y: vec3f,
     @location(8) axis_z: vec3f,
     @location(9) origin: vec3f,
-    // LAMPLIT if any lamp reaches it, and STILL.
+    // LAMPLIT if any lamp reaches it, and STILL; and from the ninth bit how far it is faded out.
     @location(10) flags: u32,
     @location(11) uv2: vec2f,
     @location(12) uv3: vec2f,
@@ -85,7 +90,7 @@ fn place(in: VertexIn, position: vec3f, normal: vec3f) -> VertexOut {
     out.colour = in.colour;
     // Nobody has looked whether a lamp reaches a still one. The answer only saves time.
     let still = (in.flags & STILL) != 0u;
-    out.lamplit = select(in.flags & LAMPLIT, min(frame.lamp_count, 1u), still);
+    out.lamplit = select(in.flags, min(frame.lamp_count, LAMPLIT), still);
     out.wire = vec3f(0.0);
     return out;
 }
@@ -105,6 +110,26 @@ const UP = vec3f(0.0, 1.0, 0.0);
 @vertex
 fn vertex_mesh(in: VertexIn) -> VertexOut {
     return place(in, own_position(in), in.normal);
+}
+
+// As the original's `SkinDiffuse.fx`: each bone moves the corner by its share.
+@vertex
+fn vertex_skinned(
+    in: VertexIn,
+    @location(13) weights: vec4f,
+    @location(14) held_by: vec4u,
+    @location(15) first_bone: u32,
+) -> VertexOut {
+    let matrix = bones[first_bone + held_by.x] * weights.x
+        + bones[first_bone + held_by.y] * weights.y
+        + bones[first_bone + held_by.z] * weights.z
+        + bones[first_bone + held_by.w] * weights.w;
+    var moved = in;
+    moved.axis_x = matrix[0].xyz;
+    moved.axis_y = matrix[1].xyz;
+    moved.axis_z = matrix[2].xyz;
+    moved.origin = matrix[3].xyz;
+    return place(moved, own_position(moved), in.normal);
 }
 
 @vertex
@@ -151,7 +176,7 @@ fn vertex_wire(in: VertexIn) -> VertexOut {
 
 // The lamps to look at: see `lamps_near`.
 fn own_lamps(in: VertexOut) -> vec2u {
-    if in.lamplit == 0u {
+    if (in.lamplit & LAMPLIT) == 0u {
         return vec2u(0u);
     }
     return lamps_near(in.position);
@@ -167,7 +192,11 @@ fn part_shown(alpha: f32) -> f32 {
     return saturate(over / max(fwidth(alpha), 1e-3) + 0.5);
 }
 
-fn alpha_out(alpha: f32) -> f32 {
+fn alpha_out(in: VertexOut, alpha: f32) -> f32 {
+    if FADE != 0u {
+        let opacity = 1.0 - f32(in.lamplit >> 8u) / 255.0;
+        return select(alpha * opacity, opacity, FADE == 1u);
+    }
     return select(alpha, shown, SOFT);
 }
 
@@ -181,10 +210,17 @@ fn diffuse_texel(in: VertexOut) -> vec4f {
     return texel;
 }
 
+// What `diffuse` gives, with the back fill and the light from below: the game's object shaders
+// take three directional lights.
+fn lit_model(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reaching: vec2u) -> vec3f {
+    return diffuse(albedo, normal, openness, position, reaching) + albedo * fill_light(normal);
+}
+
 // The mirrored surroundings: a fixed picture, scaled by the game's "global light colour": the ambient
-// light plus the one light in use (sun or moon) divided by 1.33, at most 1. So it darkens at night.
+// light plus the lights in use, divided by 1.33 times their number, at most 1. So it darkens at night.
 fn surroundings(direction: vec3f) -> vec3f {
-    let global_light = min(frame.ambient + frame.sun_colour / 1.33, vec3f(1.0));
+    let lights = frame.sun_colour + frame.fill_colours[0] + frame.fill_colours[1];
+    let global_light = min(frame.ambient + lights * frame.reflection_share, vec3f(1.0));
     return textureSample(surroundings_map, texture_sampler, direction).rgb * global_light;
 }
 
@@ -197,9 +233,10 @@ fn highlight(view: vec3f, normal: vec3f) -> f32 {
 
 fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
     let view = normalize(position);
-    var colour = diffuse(texel.rgb, normal, 1.0, position, lamps);
+    var colour = lit_model(texel.rgb, normal, 1.0, position, lamps);
     if material.specular_exponent > 0.0 {
         // No highlight on the side facing away from the sun.
+        // ASSUMPTION(Q144): the back fill and the light from below give none.
         colour += mix(1.0, texel.a, material.highlight_mask) * highlight(view, normal)
             * saturate(16.0 * sunlight(normal)) * frame.sun_colour;
         colour += mix(1.0, texel.a, material.highlight_mask) * material.specular_power
@@ -212,47 +249,47 @@ fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
 @fragment
 fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(texel.a));
+    let colour = lit_model(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+    return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
 }
 
 @fragment
 fn fragment_light_mapped(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let openness = textureSample(second_map, texture_sampler, in.uv1).r;
-    let colour = diffuse(texel.rgb, normalize(in.normal), openness, in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(texel.a));
+    let colour = lit_model(texel.rgb, normalize(in.normal), openness, in.position, own_lamps(in));
+    return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
 }
 
 @fragment
 fn fragment_wire(in: VertexOut) -> @location(0) vec4f {
     let texel = textureSample(first_map, texture_sampler, in.uv0);
-    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+    let colour = lit_model(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
     // In pixels: how much of this one lies between the wire's edges.
     let pixel = max(in.wire.z, 1e-6);
     let at = in.wire.x / pixel;
     let radius = in.wire.y / pixel;
     let covered = saturate(min(at + 0.5, radius) - max(at - 0.5, -radius));
-    return vec4f(fogged(colour, in.position), covered);
+    return vec4f(fogged(colour, in.position), alpha_out(in, covered));
 }
 
 @fragment
 fn fragment_unlit(in: VertexOut) -> @location(0) vec4f {
     let colour = diffuse_texel(in) * in.colour;
-    return vec4f(fogged(colour.rgb, in.position), alpha_out(colour.a));
+    return vec4f(fogged(colour.rgb, in.position), alpha_out(in, colour.a));
 }
 
 @fragment
 fn fragment_unlit_decal(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    return vec4f(fogged(texel.rgb, in.position), alpha_out(texel.a));
+    return vec4f(fogged(texel.rgb, in.position), alpha_out(in, texel.a));
 }
 
 @fragment
 fn fragment_glossy(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let colour = glossy(texel, normalize(in.normal), in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(1.0));
+    return vec4f(fogged(colour, in.position), alpha_out(in, 1.0));
 }
 
 @fragment
@@ -268,7 +305,7 @@ fn fragment_bumped(in: VertexOut) -> @location(0) vec4f {
         normal = normalize(bump.x * normalize(along) + bump.y * normalize(across) + bump.z * up);
     }
     let colour = glossy(texel, normal, in.position, own_lamps(in));
-    return vec4f(fogged(colour, in.position), alpha_out(1.0));
+    return vec4f(fogged(colour, in.position), alpha_out(in, 1.0));
 }
 
 @fragment
@@ -278,11 +315,12 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     let view = normalize(in.position);
     let light = frame.ambient
         + (sunlight(normal) + highlight(view, normal)) * frame.sun_colour
-        + lamplight(in.position, normal, own_lamps(in));
+        + lamplight(in.position, normal, own_lamps(in))
+        + fill_light(normal);
     // Seen at a shallow angle, glass reflects more and lets less through.
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
     let colour = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
-    return vec4f(fogged(colour, in.position), mix(texel.a, 1.0, mirror));
+    return vec4f(fogged(colour, in.position), alpha_out(in, mix(texel.a, 1.0, mirror)));
 }
 
 // The older materials, by the Direct3D 9 texture stages of their named shader. Each stage takes an
@@ -302,7 +340,8 @@ fn stage_coordinates(in: VertexOut, source: u32, moves: bool) -> vec2f {
             if source == 9u {
                 direction = reflect(normalize(in.position), direction);
             }
-            uv = vec2f(dot(direction, frame.camera_right), dot(direction, frame.camera_up));
+            // The game's texture matrix for generated coordinates: halved and moved to the middle.
+            uv = 0.5 * vec2f(dot(direction, frame.camera_right), dot(direction, frame.camera_up)) + 0.5;
         }
     }
     if moves {
@@ -394,7 +433,7 @@ fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     // The vertex colour, lit by the fixed-function lights if the shader has them.
     var vertex_colour = in.colour;
     if material.stage_lit != 0u {
-        let lit = diffuse(in.colour.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+        let lit = lit_model(in.colour.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
         vertex_colour = vec4f(saturate(lit), in.colour.a);
     }
     var current = vertex_colour;
@@ -420,5 +459,5 @@ fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     if CUT_OUT && current.a <= material.alpha_test {
         discard;
     }
-    return vec4f(fogged(current.rgb, in.position), alpha_out(current.a));
+    return vec4f(fogged(current.rgb, in.position), alpha_out(in, current.a));
 }

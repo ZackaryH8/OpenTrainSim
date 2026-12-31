@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::placed_sound::Cycle;
 use assets::{Animation, Library, Model, Outline};
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Stills, Uploader};
 use signalling::{Look, PlacedSound};
 use world::{
@@ -18,17 +18,19 @@ use world::{
     SectionBlueprint, SoundPlace, StandingModels, WireKind,
 };
 
-use crate::lettering::{Lettered, Text};
+use crate::lettering::{Lettered, Text, UNWRITTEN};
 use crate::loader::Result;
 use crate::route::named_texture_set;
 
 mod crowd;
 mod digits;
+mod figures;
 pub(crate) use digits::clock_texts;
 mod models;
 mod sections;
 mod sounds;
 use crowd::*;
+pub use figures::Figure;
 
 /// Which part of an object, as [`signalling::PartId`].
 type Slots = Arc<[usize]>;

@@ -41,6 +41,17 @@ impl Load {
         self.level = level.clamp(0.0, self.hold.capacity.max(0.0));
     }
 
+    /// Whether `point` can start to work on it.
+    fn takes(&self, point: &TransferPoint, filling: bool) -> bool {
+        self.rate.is_none() && point.serves(&self.hold, self.level, filling)
+    }
+
+    /// Whether `point` fills it (rather than empties it) if nothing says which, or neither.
+    fn offered(&self, point: &TransferPoint) -> Option<bool> {
+        let filling = !self.hold.is_full(self.level);
+        self.takes(point, filling).then_some(filling)
+    }
+
     fn is_fuel(&self) -> bool {
         !matches!(self.hold.cargo, Cargo::Container | Cargo::Bulk)
     }
@@ -138,6 +149,16 @@ impl Drive {
         (used, moved)
     }
 
+    /// Whether `point` would fill the vehicle by itself, or empty it: a full hold is emptied, any
+    /// other filled, if the point can do that. `None` while the train moves.
+    pub fn offered(&self, vehicle: usize, point: &TransferPoint) -> Option<bool> {
+        if self.consist.speed().abs() >= STANDING {
+            return None;
+        }
+        let mut loads = self.fleet.get(vehicle)?.loads.iter();
+        loads.find_map(|load| load.offered(point))
+    }
+
     /// Starts to fill the vehicle at the place `point` (or, not `filling`, to empty it). False if
     /// it has nothing for the point to do, or does it already.
     pub fn transfer(&mut self, vehicle: usize, point: &TransferPoint, filling: bool) -> bool {
@@ -145,8 +166,7 @@ impl Drive {
             return false;
         };
         let mut loads = unit.loads.iter_mut();
-        let load =
-            loads.find(|load| load.rate.is_none() && point.serves(&load.hold, load.level, filling));
+        let load = loads.find(|load| load.takes(point, filling));
         let Some(load) = load else { return false };
         let rate = match load.hold.cargo {
             Cargo::Container => load.hold.capacity / CRANE,
@@ -191,6 +211,42 @@ mod tests {
         // Nonsense in a file does no harm.
         let odd = loads(&[TANK], Some(&(true, vec![-4.0])));
         assert_eq!(weight(&odd), 0.0);
+    }
+
+    #[test]
+    fn a_point_takes_only_what_it_can_work_on() {
+        let point = TransferPoint {
+            cargo: Cargo::Bulk,
+            rate: 4.0,
+            loads: true,
+            unloads: true,
+        };
+        let mut load = loads(&[WAGON], None).remove(0);
+        assert!(load.takes(&point, true) && !load.takes(&point, false));
+        load.rate = Some(4.0);
+        assert!(!load.takes(&point, true));
+        assert!(!loads(&[TANK], None)[0].takes(&point, false));
+    }
+
+    #[test]
+    fn a_full_hold_is_emptied_and_any_other_filled() {
+        let point = |loads, unloads| TransferPoint {
+            cargo: Cargo::Bulk,
+            rate: 4.0,
+            loads,
+            unloads,
+        };
+        let mut load = loads(&[WAGON], None).remove(0);
+        let mut at = |level, point: TransferPoint| {
+            load.fill(level);
+            load.offered(&point)
+        };
+        assert_eq!(at(0.0, point(true, true)), Some(true));
+        assert_eq!(at(20.0, point(true, true)), Some(true));
+        assert_eq!(at(50.0, point(true, true)), Some(false));
+        // Not if the point only does the other.
+        assert_eq!(at(20.0, point(false, true)), None);
+        assert_eq!(at(50.0, point(true, false)), None);
     }
 
     #[test]

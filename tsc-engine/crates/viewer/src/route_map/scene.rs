@@ -177,6 +177,11 @@ impl RouteMap {
         }
         // Enough for a picture half off the screen.
         let margin = 64.0 / pen.view.pixels_per_metre();
+        for &at in &live.turns {
+            if pen.view.near(at, margin) {
+                pen.sprite(&self.look.reversing, at, false);
+            }
+        }
         for item in items(margin) {
             let sprite = match item.kind {
                 ItemKind::Milepost => &self.look.milepost,

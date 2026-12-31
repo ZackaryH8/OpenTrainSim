@@ -57,10 +57,7 @@ impl Source {
         })
     }
 
-    pub(super) fn scenery(
-        &self,
-        tile: Tile,
-    ) -> (Vec<Object>, Moved, Vec<SceneSound>, Vec<lamps::Placed>) {
+    pub(super) fn scenery(&self, tile: Tile) -> SceneryTile {
         let placed = self.route.scenery(tile);
         let placed = placed
             .inspect_err(|error| eprintln!("{error}"))
@@ -78,12 +75,15 @@ impl Source {
         let trackside = self.trackside.get_or_init(|| self.read_trackside());
         let texts = &trackside.texts;
         let trackside = trackside.tiles.get(&tile).into_iter().flatten();
+        let (track, blades, road_junctions) = self.track(tile);
         let mut objects = Vec::new();
         let mut sounds = Vec::new();
         let mut lights = Vec::new();
+        let mut shelters = Vec::new();
         // Not locked any longer than this, so that other threads can load their tiles.
         let added = lock(&self.added).get(&tile).cloned().unwrap_or_default();
-        for entity in placed.iter().chain(global).chain(&added).chain(trackside) {
+        let own = placed.iter().chain(global).chain(&added);
+        for entity in own.chain(trackside).chain(&road_junctions) {
             let object = self.loader.object(entity);
             objects.extend(match (object, texts.get(&entity.id)) {
                 (Some(object), Some((primary, secondary))) => {
@@ -94,8 +94,8 @@ impl Source {
             self.plant(entity, &mut objects);
             sounds.extend(self.loader.sounds(entity));
             lights.extend(self.lamps.placed(entity));
+            shelters.extend(self.shelter(entity));
         }
-        let (track, blades) = self.track(tile);
         let (graph, junctions) = self.junctions();
         let levers = objects
             .iter()
@@ -105,7 +105,33 @@ impl Source {
             })
             .collect();
         objects.extend(track);
-        (objects, (blades, levers), sounds, lights)
+        SceneryTile {
+            objects,
+            moved: (blades, levers),
+            sounds,
+            lamps: lights,
+            shelters,
+        }
+    }
+
+    /// The volume that keeps rain and snow out that an object is, if it is one.
+    fn shelter(&self, entity: &Entity) -> Option<Shelter> {
+        // Every one that is placed has a size of its own, and hardly anything else has.
+        let (id, size) = (entity.blueprint.as_ref()?, entity.volume?);
+        let placement = entity.placement?;
+        let blocks = *lock(&self.shelters).entry(id.clone()).or_insert_with(|| {
+            let library = self.loader.library();
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
+            let read = bytes.and_then(|bytes| world::read_shelter(&bytes.ok()?).ok());
+            read.flatten().is_some()
+        });
+        let [x, z] = placement.position.metres();
+        let scale = Mat3::from_diagonal(placement.scale.into());
+        blocks.then(|| Shelter {
+            centre: DVec3::new(x, placement.height.into(), z),
+            axes: Mat3::from_cols_array_2d(&placement.axes) * scale,
+            half: Vec3::from(size) / 2.0,
+        })
     }
 
     /// Has the scenery of a scenario stand on the route, in place of the last one's. Returns the
@@ -150,8 +176,9 @@ impl Source {
         (graph, found)
     }
 
-    /// The track, roads and lofts whose curves are in the tile.
-    pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>) {
+    /// The track, roads and lofts whose curves are in the tile, and the models of the road
+    /// junctions in its file, also if a neighbour's file has the same one: the game draws both.
+    pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>, Vec<Entity>) {
         let (graph, junctions) = self.junctions();
         let (ribbons, ..) = self.ribbons();
         let curves = self.route.track_curves(tile);
@@ -183,7 +210,11 @@ impl Source {
                 ..Piece::new(ribbon, &ribbon.curves)
             })
         });
-        track::tile_objects(&self.loader, tile, junctions, graph, track.chain(others))
+        let (objects, blades) =
+            track::tile_objects(&self.loader, tile, junctions, graph, track.chain(others));
+        let road_junctions = roads.0.junctions.into_iter().flat_map(|j| j.entities);
+        let road_junctions = road_junctions.collect();
+        (objects, blades, road_junctions)
     }
 
     /// Where the track of the whole route runs into itself. A junction can cross tiles.
@@ -484,7 +515,7 @@ impl Source {
             .into_values()
             .flatten()
             .filter_map(|property| match property.kind {
-                PropertyKind::Item { entity, .. } => Some(entity),
+                PropertyKind::Item { entity, .. } => Some(*entity),
                 _ => None,
             });
         let junctions = network.junctions.into_iter().flat_map(|j| j.entities);
@@ -574,7 +605,12 @@ pub(super) fn ground_style(library: &Library, id: Option<&BlueprintId>) -> Resul
     }
 }
 
-pub(super) fn ground_pictures(library: &Library, style: &GroundStyle) -> Vec<GroundPictures> {
+/// The palette's pictures in `season`: 0 spring, 1 summer, 2 autumn, 3 winter.
+pub(super) fn ground_pictures(
+    library: &Library,
+    style: &GroundStyle,
+    season: i32,
+) -> Vec<GroundPictures> {
     let load = |name: &str| {
         read_texture(library, name)
             .inspect_err(|error| eprintln!("texture {name}: {error}"))
@@ -584,12 +620,13 @@ pub(super) fn ground_pictures(library: &Library, style: &GroundStyle) -> Vec<Gro
         .textures
         .iter()
         .map(|texture| {
+            let name = texture.name_in(season);
             if texture.wang {
                 ('A'..='H')
-                    .map(|letter| load(&format!("{}_{letter}", texture.name)))
+                    .map(|letter| load(&format!("{name}_{letter}")))
                     .collect()
             } else {
-                vec![load(&texture.name)]
+                vec![load(name)]
             }
         })
         .collect()
@@ -636,6 +673,7 @@ mod tests {
             child_matrices: Vec::new(),
             saved_light: None,
             planting: None,
+            volume: None,
         }
     }
 

@@ -4,11 +4,12 @@ use std::f32::consts::{PI, TAU};
 
 use saves::Archive;
 use world::{
-    CLEAR, EventChain, Fog, LoopMode, STORM, SilverLiningType, SilverLiningWeather,
+    CLEAR, CloudLayer, CloudType, EventChain, Fog, LoopMode, PRECIPITATION_RAIN,
+    PRECIPITATION_SLEET, PRECIPITATION_SNOW, STORM, SilverLiningType, SilverLiningWeather,
     WeatherBlueprint, WeatherExtension, WeatherPattern, WeatherType,
 };
 
-use crate::{DAY, mix, mix3};
+use crate::{DAY, Look, TurnRate, mix, mix3};
 
 /// The weather at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -18,8 +19,14 @@ pub struct Conditions {
     pub precipitation_type: i32,
     pub precipitation_density: f32,
     pub precipitation_speed: f32,
+    /// A legacy weather's particles; `None` for a SilverLining weather, whose library has its own.
+    pub look: Option<Look>,
+    /// What the library lets fall. Nothing for a legacy weather.
+    pub falls: Falls,
     pub wind_direction: f32,
     pub wind_speed: f32,
+    /// How fast the wind turns the sky dome's cloud layers.
+    pub cloud_turn: TurnRate,
     /// The clouds' `c`, 0 to 1.
     pub darkening: f32,
     /// The `c` of the sky dome's colours: a SilverLining weather's dome is that of its stand-in.
@@ -33,8 +40,94 @@ pub struct Conditions {
     pub fog_takes_ambient: bool,
 }
 
+/// What the SilverLining library lets fall, mm an hour of each, at most [`Falls::HEAVIEST`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Falls {
+    pub rain: f32,
+    pub sleet: f32,
+    pub snow: f32,
+    /// The snow is wet: it weighs more and falls faster.
+    pub wet_snow: bool,
+}
+
 /// Where a SilverLining weather's fog ends without an override, metres: hardly any haze.
 const SILVER_LINING_FOG_END: f32 = 20_000.0;
+
+impl Falls {
+    /// The heaviest of each the library knows (`rain-max-intensity` and so on).
+    pub const HEAVIEST: f32 = 30.0;
+
+    /// What these cloud layers let fall, with how far each has faded in. Rain, sleet and snow fall
+    /// together; of two layers with the same one, the later counts: see `far_first`.
+    fn of<'a>(layers: impl Iterator<Item = (&'a CloudLayer, f32)>) -> Self {
+        let mut falls = Self::default();
+        for (layer, faded_in) in layers {
+            let rate = (layer.precipitation_rate * faded_in).clamp(0.0, Self::HEAVIEST);
+            match layer.precipitation {
+                Some(PRECIPITATION_RAIN) => falls.rain = rate,
+                Some(PRECIPITATION_SLEET) => falls.sleet = rate,
+                Some(PRECIPITATION_SNOW) => {
+                    falls.snow = rate;
+                    falls.wet_snow = layer.wet_snow;
+                }
+                _ => {}
+            }
+        }
+        falls
+    }
+
+    /// Where the library's fog ends in it, metres (spec: silverlining, Fog). It is made from how far
+    /// one can see in each of them, and their thicknesses, one part per metre, add up.
+    fn fog_end(&self) -> f32 {
+        let fog = |visibility: f32| 3.91 / visibility / 1.3;
+        let drops = |rate: f32| {
+            if rate > 0.0 {
+                fog(11_600.0 * rate.powf(-0.63))
+            } else {
+                0.0
+            }
+        };
+        // What the flakes weigh, and how fast they fall, metres a second.
+        let (weight, speed) = if self.wet_snow {
+            (0.072, 2.0)
+        } else {
+            (0.017, 1.0)
+        };
+        let flakes = if self.snow > 0.0 {
+            fog(1.3 * weight * speed * 36_000.0 / self.snow)
+        } else {
+            0.0
+        };
+        let thickness = drops(self.rain) + drops(self.sleet) + flakes;
+        if thickness > 0.0 {
+            (1.0 / thickness).clamp(1.0, SILVER_LINING_FOG_END)
+        } else {
+            SILVER_LINING_FOG_END
+        }
+    }
+}
+
+/// Puts the layers seen in the library's order: the farthest from the camera, in height, first.
+/// Those equally far keep the file's order.
+fn far_first(layers: &mut [(&CloudLayer, f32)], camera: f32) {
+    let distance = |layer: &CloudLayer| {
+        let base = camera - layer.base_altitude;
+        base.abs().min((base - layer.thickness).abs())
+    };
+    layers.sort_by(|(a, _), (b, _)| distance(b).total_cmp(&distance(a)));
+}
+
+/// Whether the camera is where a layer of `kind` can let something fall: under the base of a
+/// stratus layer, or the top of another.
+fn under_a_layer(kind: &SilverLiningType, camera: f32) -> bool {
+    kind.layers.iter().any(|layer| {
+        let above = match layer.cloud_type {
+            CloudType::Stratus => 0.0,
+            _ => layer.thickness,
+        };
+        camera < layer.base_altitude + above
+    })
+}
 
 /// A chain a script has started.
 #[derive(Debug, Default)]
@@ -60,6 +153,10 @@ pub struct WeatherController {
     last_time: Option<f32>,
     /// The legacy pattern whose cloud layers a SilverLining weather shows.
     stand_in: Option<WeatherPattern>,
+    /// How high the camera is, metres.
+    camera: f32,
+    /// The camera is where no rain or snow gets.
+    sheltered: bool,
 }
 
 /// Minutes of time of day from `from` to `to`.
@@ -101,8 +198,20 @@ fn blend(from: Conditions, to: Conditions, weight: f32) -> Conditions {
         precipitation_type: if later { to } else { from }.precipitation_type,
         precipitation_density: number(from.precipitation_density, to.precipitation_density),
         precipitation_speed: number(from.precipitation_speed, to.precipitation_speed),
+        look: match (from.look, to.look) {
+            (Some(from), Some(to)) => Some(from.blend(to, weight)),
+            (from_look, to_look) => {
+                if later {
+                    to_look
+                } else {
+                    from_look
+                }
+            }
+        },
+        falls: if later { to } else { from }.falls,
         wind_direction: (from.wind_direction + turn * weight).rem_euclid(TAU),
         wind_speed: number(from.wind_speed, to.wind_speed),
+        cloud_turn: from.cloud_turn.blend(to.cloud_turn, weight),
         darkening: number(from.darkening, to.darkening),
         sky_darkening: number(from.sky_darkening, to.sky_darkening),
         cloud_alphas: mix3(from.cloud_alphas, to.cloud_alphas, weight),
@@ -122,8 +231,11 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
         precipitation_type: kind.precipitation_type,
         precipitation_density: kind.precipitation_density,
         precipitation_speed: kind.precipitation_speed,
+        look: None,
+        falls: Falls::default(),
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
+        cloud_turn: TurnRate::legacy(kind.wind_speed),
         darkening: kind.darkening,
         sky_darkening: kind.darkening,
         cloud_alphas: kind.cloud_alphas,
@@ -137,7 +249,11 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
 fn legacy(pattern: &WeatherPattern, passed: f32, sky_fog: Fog) -> Conditions {
     let of = |weather: usize| {
         let weather = weather.min(STORM);
-        state(&pattern.types[weather], weather, sky_fog)
+        let kind = &pattern.types[weather];
+        Conditions {
+            look: Some(Look::of(pattern, kind.precipitation_type)),
+            ..state(kind, weather, sky_fog)
+        }
     };
     let Some((index, start)) = current(&pattern.events, passed, |event| event.minutes) else {
         return of(CLEAR);
@@ -155,7 +271,12 @@ fn legacy(pattern: &WeatherPattern, passed: f32, sky_fog: Fog) -> Conditions {
 }
 
 /// Rules 24 and 25.
-fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Conditions {
+fn silver_lining(
+    weather: &SilverLiningWeather,
+    passed: f32,
+    sky_fog: Fog,
+    camera: f32,
+) -> Conditions {
     let named = |name: &str| weather.types.iter().find(|kind| kind.name == name);
     let mut changes: Vec<_> = weather
         .transitions
@@ -185,8 +306,11 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
         precipitation_type: kind.precipitation_type,
         precipitation_density: kind.precipitation_density,
         precipitation_speed: 1.0,
+        look: None,
+        falls: Falls::default(),
         wind_direction: kind.wind_direction,
         wind_speed: kind.wind_speed,
+        cloud_turn: TurnRate::silver_lining(kind, camera),
         darkening: 0.5,
         sky_darkening: 0.5,
         cloud_alphas: [0.0; 3],
@@ -198,12 +322,36 @@ fn silver_lining(weather: &SilverLiningWeather, passed: f32, sky_fog: Fog) -> Co
         },
         fog_takes_ambient: weather.fog_override.is_some(),
     };
+    // The layers of all types are there from the start, in the file's order; only those of the two
+    // types that change over are seen.
+    let layers = weather.types.iter().flat_map(|kind| {
+        let old = if kind.name == from.name {
+            1.0 - weight
+        } else {
+            0.0
+        };
+        let new = if kind.name == to.name { weight } else { 0.0 };
+        let seen = if old + new > 0.0 {
+            &kind.layers[..]
+        } else {
+            &[]
+        };
+        seen.iter().map(move |layer| (layer, old + new))
+    });
+    let mut layers: Vec<_> = layers.collect();
+    far_first(&mut layers, camera);
+    let falls = Falls::of(layers.into_iter());
+    let under = under_a_layer(to, camera);
     let (from, to) = (of(from), of(to));
     let mut blended = blend(from, to, weight);
     // The new type's precipitation is the target from the moment it starts; the amount only
     // ramps towards it (in `WeatherController::update`), so it does not follow the blend.
-    blended.precipitation_density = to.precipitation_density;
+    blended.precipitation_density = if under { to.precipitation_density } else { 0.0 };
     blended.precipitation_type = to.precipitation_type;
+    if weather.fog_override.is_none() {
+        blended.fog.end = falls.fog_end();
+    }
+    blended.falls = falls;
     blended
 }
 
@@ -218,7 +366,17 @@ impl WeatherController {
             ramp: 0.0,
             last_time: None,
             stand_in: None,
+            camera: 0.0,
+            sheltered: false,
         }
+    }
+
+    /// Tells how high the camera is, metres, as SilverLining's layers are at heights of their own,
+    /// and whether it is in a volume that keeps rain and snow out. In one the amount of a
+    /// SilverLining weather goes to 0, which is heard as well as seen.
+    pub fn look_from(&mut self, height: f32, sheltered: bool) {
+        self.camera = height;
+        self.sheltered = sheltered;
     }
 
     /// Gives a SilverLining weather the cloud layers of `pattern`, the one the game would show
@@ -258,6 +416,16 @@ impl WeatherController {
         self.running = running.pop().filter(known);
     }
 
+    /// The `TextureID` of a legacy weather's particles of type `kind`; empty for none.
+    pub fn particle_texture(&self, kind: usize) -> &str {
+        match &self.weather {
+            WeatherBlueprint::Pattern(pattern) => {
+                pattern.looks.get(kind).map_or("", |look| &look.texture)
+            }
+            WeatherBlueprint::SilverLining(_) => "",
+        }
+    }
+
     /// The weather at `time`, seconds since midnight. `sky_fog` is the sky blueprint's fog then.
     /// Scripts' chains move on each time this is called.
     pub fn update(&mut self, time: f32, sky_fog: Fog) -> Conditions {
@@ -265,17 +433,20 @@ impl WeatherController {
         match &self.weather {
             // Rule 23: a chain is remembered but never runs.
             WeatherBlueprint::SilverLining(weather) => {
-                let mut result = silver_lining(weather, passed, sky_fog);
+                let mut result = silver_lining(weather, passed, sky_fog, self.camera);
                 // `cSilverLiningWeather::Update` moves the amount by one unit per second.
                 // ASSUMPTION(Q101): the step is the game clock's time since the last call
-                // (the original's step source is unknown), and the camera is always inside the
-                // layers (they are infinite in every shipped file).
+                // (the original's is real time, at most 1/15 s a frame).
                 let step = self
                     .last_time
                     .map_or(0.0, |last| (time - last).rem_euclid(DAY))
                     .min(DAY / 2.0);
                 self.last_time = Some(time);
-                let target = result.precipitation_density;
+                let target = if self.sheltered {
+                    0.0
+                } else {
+                    result.precipitation_density
+                };
                 self.ramp = if target > self.ramp {
                     (self.ramp + step).min(target)
                 } else {
@@ -314,6 +485,8 @@ impl WeatherController {
                             result = blend(result, chain, weight);
                             result.weather_type = kept.weather_type;
                             result.precipitation_type = kept.precipitation_type;
+                            // Not done: a chain's own `PrecipitationDescription` is not read (rule 17).
+                            result.look = kept.look;
                         }
                         None => self.running = None,
                     }

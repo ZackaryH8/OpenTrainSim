@@ -142,7 +142,9 @@ impl Crowd {
                 };
                 let wanted = (written(0), written(1));
                 if wanted != (None, None) {
-                    let wanted = (wanted.0.unwrap_or_default(), wanted.1.unwrap_or_default());
+                    let or_unwritten =
+                        |text: Option<String>| text.unwrap_or_else(|| UNWRITTEN.to_owned());
+                    let wanted = (or_unwritten(wanted.0), or_unwritten(wanted.1));
                     if text.shown.as_ref() != Some(&wanted) {
                         if let Some(model) =
                             loader.written_model(&text.source, &wanted.0, &wanted.1)

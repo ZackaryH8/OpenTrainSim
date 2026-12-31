@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use render::Antialiasing;
 
 use crate::hud::Mode;
+use crate::route::PassengerOptions;
 
 /// How detailed textures are: the name, and the most pixels along a side.
 pub const TEXTURES: [(&str, u32); 4] = [
@@ -37,6 +38,8 @@ pub struct Settings {
     pub couple_on_contact: bool,
     /// The game's `GameplayCouplingOverride`: any two types of coupling can be joined.
     pub couple_any_type: bool,
+    /// The people on platforms.
+    pub passengers: PassengerOptions,
     /// Of everything that is heard, per cent.
     pub volume: u32,
     /// The game's `SoundAmbientVolume`: of the sounds of places, per cent.
@@ -70,6 +73,7 @@ impl Default for Settings {
             exit_on_spad: false,
             couple_on_contact: false,
             couple_any_type: false,
+            passengers: PassengerOptions::default(),
             volume: 100,
             ambient_volume: 50,
             brightness: 10,
@@ -148,6 +152,10 @@ impl Settings {
                 "exit_on_spad" => settings.exit_on_spad = on,
                 "couple_on_contact" => settings.couple_on_contact = on,
                 "couple_any_type" => settings.couple_any_type = on,
+                "passengers" => {
+                    let level = value.parse().ok().and_then(PassengerOptions::of_level);
+                    settings.passengers = level.unwrap_or(settings.passengers);
+                }
                 "volume" => settings.volume = percent(value, settings.volume),
                 "ambient_volume" => {
                     settings.ambient_volume = percent(value, settings.ambient_volume);
@@ -176,7 +184,7 @@ impl Settings {
             .map_or("default".to_owned(), |degrees| degrees.to_string());
         format!(
             "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\ntextures={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
-             exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\nvolume={}\nambient_volume={}\nbrightness={}\ncontrast={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
+             exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\npassengers={}\nvolume={}\nambient_volume={}\nbrightness={}\ncontrast={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
             self.classic_hud,
             self.distance,
             self.antialiasing,
@@ -187,6 +195,7 @@ impl Settings {
             self.exit_on_spad,
             self.couple_on_contact,
             self.couple_any_type,
+            self.passengers.level(),
             self.volume,
             self.ambient_volume,
             self.brightness,
@@ -264,6 +273,10 @@ mod tests {
             exit_on_spad: true,
             couple_on_contact: true,
             couple_any_type: true,
+            passengers: PassengerOptions {
+                shown: true,
+                detail: 1,
+            },
             volume: 30,
             ambient_volume: 0,
             brightness: 4,
@@ -298,8 +311,9 @@ mod tests {
 
     #[test]
     fn keeps_defaults_for_nonsense() {
-        let settings =
-            Settings::parse("distance=far\nfov=200\nantialiasing=12\ntextures=4\nwhat\nhud=loud\n");
+        let settings = Settings::parse(
+            "distance=far\nfov=200\nantialiasing=12\ntextures=4\npassengers=4\nwhat\nhud=loud\n",
+        );
         assert_eq!(settings, Settings::default());
     }
 }

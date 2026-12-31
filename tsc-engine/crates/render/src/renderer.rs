@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use assets::{AlphaBlend, NamedShaders};
 use bytemuck::{Pod, Zeroable};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 use crate::camera::{Camera, View};
 use crate::clusters;
@@ -19,8 +19,9 @@ use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
 use crate::model::{
     GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, Mesh, NodePose, PipelineKey, Placement, Shape,
-    Stage, layouts,
+    Stage, layouts, pose_bones,
 };
+use crate::precipitation::{Particles, Precipitation};
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
 
@@ -34,8 +35,8 @@ mod uploader;
 pub use environment::{Environment, Light};
 use flares::Flares;
 use frame::*;
-pub(crate) use pipelines::layout;
 use pipelines::*;
+pub(crate) use pipelines::{layout, multisample_state};
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
 pub use still::Stills;
@@ -65,7 +66,11 @@ struct FrameUniform {
     fog_density: f32,
     lamp_count: u32,
     pixel: f32,
-    _padding: [u32; 2],
+    /// The part of each light's colour that reflections take.
+    reflection_share: f32,
+    _padding: u32,
+    fill_directions: [[f32; 4]; 2],
+    fill_colours: [[f32; 4]; 2],
     still_origin: [f32; 4],
     lamps: [GpuLamp; MAX_LAMPS],
 }
@@ -90,6 +95,7 @@ pub struct Scene<'a> {
     /// Lights that shine from one place. The nearest few light the frame.
     pub lamps: &'a [Lamp],
     pub flares: &'a [Flare<'a>],
+    pub precipitation: Option<&'a Precipitation>,
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -109,33 +115,45 @@ pub(crate) struct Target<'a> {
 struct Instance {
     /// From its node to the space around the camera: the axes and the origin.
     matrix: [[f32; 3]; 4],
-    /// `LAMPLIT` and `STILL` of `model.wgsl`.
+    /// `LAMPLIT` and `STILL` of `model.wgsl`; and from the ninth bit how far it is faded out, 0 to
+    /// 255.
     flags: u32,
+    /// Where its bones begin in the list, if it is skinned.
+    first_bone: u32,
 }
 
 impl Instance {
-    fn new(matrix: &Mat4, lamplit: bool) -> Self {
-        Self::flagged(matrix, lamplit.into())
-    }
-
-    /// `matrix` is to the space around [`Stills::origin`].
-    fn still(matrix: &Mat4) -> Self {
-        const STILL: u32 = 2;
-        Self::flagged(matrix, STILL)
-    }
-
-    fn flagged(matrix: &Mat4, flags: u32) -> Self {
+    /// `opacity` is that of its [`NodePose`].
+    fn new(matrix: &Mat4, lamplit: bool, opacity: f32, first_bone: u32) -> Self {
+        let gone = ((1.0 - opacity) * 255.0).round() as u32;
         Self {
-            matrix: matrix.to_cols_array_2d().map(|[x, y, z, _]| [x, y, z]),
-            flags,
+            matrix: axes_and_origin(matrix),
+            flags: u32::from(lamplit) | gone << 8,
+            first_bone,
         }
     }
+
+    /// `matrix` is to the space around [`Stills::origin`]. Neither skinned nor faded.
+    fn still(matrix: &Mat4) -> Self {
+        const STILL: u32 = 2;
+        Self {
+            matrix: axes_and_origin(matrix),
+            flags: STILL,
+            first_bone: 0,
+        }
+    }
+}
+
+fn axes_and_origin(matrix: &Mat4) -> [[f32; 3]; 4] {
+    matrix.to_cols_array_2d().map(|[x, y, z, _]| [x, y, z])
 }
 
 /// One draw call.
 struct Call<'a> {
     model: &'a GpuModel,
     draw: &'a GpuDraw,
+    /// That of the draw, or its faded form.
+    key: PipelineKey,
     instances: std::ops::Range<u32>,
     /// The instances are among [`Stills::copies`], not the frame's.
     still: bool,
@@ -146,6 +164,7 @@ impl<'a> Call<'a> {
         Self {
             model,
             draw,
+            key: draw.key,
             instances,
             still: true,
         }
@@ -161,8 +180,10 @@ pub struct Renderer {
     /// What shiny surfaces reflect.
     reflection: wgpu::TextureView,
     lamp_list: wgpu::Buffer,
+    bones: wgpu::Buffer,
     sampler: wgpu::Sampler,
     flares: Flares,
+    particles: Particles,
     sky_pipelines: SkyPipelines,
     sky_meshes: Option<SkyMeshes>,
     environment: Environment,
@@ -213,7 +234,7 @@ impl Renderer {
             has_dynamic_offset: false,
             min_binding_size: None,
         };
-        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list]);
+        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list, list]);
         let material_layout = layout(&device, "material", &[uniform, image, image, image, image]);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -245,6 +266,7 @@ impl Renderer {
         );
         let post = Post::new(&device, format);
         let lamp_list = lamp_list_buffer(&device, 4096);
+        let bones = bone_buffer(&device, 256);
         let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
         let frame_bind_group = frame_bind_group(
             &device,
@@ -253,6 +275,7 @@ impl Renderer {
             &sampler,
             &stand_in,
             &lamp_list,
+            &bones,
         );
         let flares = Flares::new(
             &device,
@@ -262,8 +285,10 @@ impl Renderer {
             antialiasing.samples,
         );
         let sky_pipelines = SkyPipelines::new(&device, format, &frame_layout, antialiasing.samples);
+        let particles = Particles::new(&device, format, &frame_layout, antialiasing.samples);
         Self {
             flares,
+            particles,
             sky_pipelines,
             sky_meshes: None,
             instances: instance_buffer(&device, 1024),
@@ -274,6 +299,7 @@ impl Renderer {
             frame_bind_group,
             reflection: stand_in,
             lamp_list,
+            bones,
             sampler,
             environment: Environment::default(),
             antialiasing,
@@ -295,6 +321,7 @@ impl Renderer {
         self.targets = None;
         self.instances = instance_buffer(self.device(), 1024);
         self.lamp_list = lamp_list_buffer(self.device(), 4096);
+        self.bones = bone_buffer(self.device(), 256);
         self.bind_frame();
     }
 
@@ -326,6 +353,14 @@ impl Renderer {
                 &self.uploader.material_layout,
                 antialiasing.samples,
             );
+            let picture = self.particles.picture();
+            self.particles = Particles::new(
+                &self.uploader.device,
+                self.format,
+                &self.frame_layout,
+                antialiasing.samples,
+            );
+            self.particles.set_picture(picture);
             self.sky_pipelines = SkyPipelines::new(
                 &self.uploader.device,
                 self.format,
@@ -363,6 +398,12 @@ impl Renderer {
         self.sky_meshes = Some(meshes);
     }
 
+    /// The picture that the drops of rain or snow are parts of.
+    pub fn set_precipitation_picture(&mut self, picture: Option<&assets::Texture>) {
+        let picture = picture.and_then(|picture| self.uploader.texture(picture));
+        self.particles.set_picture(picture);
+    }
+
     /// The picture that shiny surfaces reflect.
     pub fn set_reflection(&mut self, map: &assets::CubeMap) {
         self.reflection = texture::cube(self.device(), self.queue(), map);
@@ -377,6 +418,7 @@ impl Renderer {
             &self.sampler,
             &self.reflection,
             &self.lamp_list,
+            &self.bones,
         );
     }
 
@@ -423,7 +465,25 @@ impl Renderer {
         let limit = self.device().limits().max_texture_dimension_2d;
         let drawn = self.antialiasing.scene_size(size, limit);
         let surroundings = &self.environment;
-        let (lamp_count, lamps) = lamp::choose(&seen, scene.lamps);
+        // Without deferred mode the game has no point or spot lights.
+        let lit_by: &[_] = match surroundings.fill {
+            None => scene.lamps,
+            Some(_) => &[],
+        };
+        let (lamp_count, lamps) = lamp::choose(&seen, lit_by);
+        let fill = surroundings.fill.unwrap_or(
+            [Light {
+                towards: Vec3::ZERO,
+                colour: [0.0; 3],
+            }; 2],
+        );
+        // The game divides the sum of the lights in use by 1.33 times their number.
+        // Without deferred mode those are the three that object shaders take.
+        let lights = if surroundings.fill.is_some() {
+            3.0
+        } else {
+            1.0
+        };
         let uniform = FrameUniform {
             view_projection: seen.matrix,
             sun_direction: surroundings
@@ -441,7 +501,11 @@ impl Renderer {
             fog_density: surroundings.fog_density,
             lamp_count,
             pixel: seen.pixel(drawn),
-            _padding: [0; 2],
+            reflection_share: 1.0 / (1.33 * lights),
+            _padding: 0,
+            fill_directions: fill
+                .map(|light| light.towards.normalize_or_zero().extend(0.0).to_array()),
+            fill_colours: fill.map(|light| pad(light.colour)),
             still_origin: scene.stills.map_or([0.0; 4], |stills| {
                 pad((stills.origin - camera.position).as_vec3().to_array())
             }),
@@ -456,6 +520,7 @@ impl Renderer {
             calls,
             solid,
             instances,
+            bones,
             lamp_list,
         } = plan(
             &seen,
@@ -464,6 +529,10 @@ impl Renderer {
             self.environment.night,
             &lamps[..lamp_count as usize],
         );
+        // Few models ever fade, so theirs are made when one first does.
+        for call in calls.iter().filter(|call| call.key.faded) {
+            self.uploader.pipelines.prepare(call.key);
+        }
         let triangles =
             |call: &Call| call.instances.len() * call.draw.range.index_count as usize / 3;
         self.counts = FrameCounts {
@@ -477,6 +546,12 @@ impl Renderer {
         }
         self.queue()
             .write_buffer(&self.lamp_list, 0, bytemuck::cast_slice(&lamp_list));
+        if size_of_val(bones.as_slice()) as u64 > self.bones.size() {
+            self.bones = bone_buffer(self.device(), bones.len().next_power_of_two());
+            self.bind_frame();
+        }
+        self.queue()
+            .write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
         let needed = size_of_val(instances.as_slice()) as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(self.device(), instances.len().next_power_of_two());
@@ -487,6 +562,8 @@ impl Renderer {
         let flares = lamp::plan_flares(&seen, size.0 as f32 / size.1 as f32, scene.flares);
         self.flares
             .upload(&self.uploader.device, &self.uploader.queue, &flares.quads);
+
+        self.particles.upload(&self.uploader, scene.precipitation);
 
         if self
             .targets
@@ -557,6 +634,7 @@ impl Renderer {
                 self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
             self.draw_calls(&mut pass, &calls[solid..], None, time);
+            self.particles.draw(&mut pass);
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
         }
@@ -588,21 +666,22 @@ impl Renderer {
         for Call {
             model,
             draw,
+            key,
             instances,
             still,
         } in calls
         {
-            let same = pipeline_set.filter(|(key, _)| *key == draw.key);
+            let same = pipeline_set.filter(|(set, _)| set == key);
             let pipeline = same
                 .map(|(_, pipeline)| pipeline)
-                .or_else(|| pipelines.get(&(self.samples(), draw.key)));
+                .or_else(|| pipelines.get(&(self.samples(), *key)));
             let (Some(pipeline), Some(material)) = (pipeline, &model.materials[draw.material])
             else {
                 continue;
             };
             if same.is_none() {
                 pass.set_pipeline(pipeline);
-                pipeline_set = Some((draw.key, pipeline));
+                pipeline_set = Some((*key, pipeline));
             }
             let group = material.at(time);
             if !group_set.is_some_and(|set| std::ptr::eq(set, group)) {
@@ -611,9 +690,9 @@ impl Renderer {
             }
             // Which of its buffers are used goes by the key.
             let mesh = &*model.mesh;
-            if !mesh_set.is_some_and(|(set, key)| std::ptr::eq(set, mesh) && key == draw.key) {
-                mesh.set(pass, &draw.key, &self.uploader.nothing);
-                mesh_set = Some((mesh, draw.key));
+            if !mesh_set.is_some_and(|(set, of)| std::ptr::eq(set, mesh) && of == *key) {
+                mesh.set(pass, key, &self.uploader.nothing);
+                mesh_set = Some((mesh, *key));
             }
             if still_set != Some(*still) {
                 let copies = stills.filter(|_| *still);

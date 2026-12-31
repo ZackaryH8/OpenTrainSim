@@ -126,6 +126,7 @@ mod tests {
         let texture = |flora| GroundTexture {
             name: String::new(),
             wang: false,
+            seasons: Default::default(),
             flora,
         };
         let mut style = GroundStyle::default();
