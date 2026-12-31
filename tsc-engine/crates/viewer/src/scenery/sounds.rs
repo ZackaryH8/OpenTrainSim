@@ -32,6 +32,7 @@ impl Loader {
             let at = Placement {
                 position: origin,
                 axes,
+                palettes: [0; 2],
             };
             Cycle {
                 controller: format!("AnimationTime_{name}"),

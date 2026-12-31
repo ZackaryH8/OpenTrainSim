@@ -417,6 +417,8 @@ struct TextModel {
     on_animated: bool,
     digits: HashMap<String, String>,
     text: Option<String>,
+    /// What its blueprint says of its [`Placement::palettes`]; `None` for any.
+    palettes: [Option<u8>; 2],
     /// Where its file is.
     path: std::path::PathBuf,
     /// `None` until the train is put together, or if the file cannot be read.
@@ -1499,6 +1501,7 @@ impl RouteView {
                         position: car.position
                             + DVec3::from(car.axes * part.matrix.w_axis.truncate()),
                         axes: car.axes * Mat3::from_mat4(part.matrix),
+                        palettes: [0; 2],
                     })
                     .collect()
             })

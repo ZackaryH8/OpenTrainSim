@@ -122,8 +122,8 @@ struct Instance {
     /// From its node to the space around the camera or, with `STILL`, around the south-west corner
     /// of its tile: the axes and the origin.
     matrix: [[f32; 3]; 4],
-    /// `LAMPLIT` and `STILL` of `model.wgsl`; and from the ninth bit how far it is faded out, 0 to
-    /// 255.
+    /// `LAMPLIT` and `STILL` of `model.wgsl`; from the ninth bit how far it is faded out, 0 to 255;
+    /// and in the upper two bytes its rows in the two palettes, see [`Placement::palettes`].
     flags: u32,
     /// Where its bones begin in the list, if it is skinned; with `STILL` its tile, 16 bits east and
     /// then 16 north.
@@ -132,10 +132,16 @@ struct Instance {
 
 impl Instance {
     /// `gone` is how far it is faded out, 0 to 1.
-    fn new(matrix: &Mat4, lamplit: bool, gone: f32, first_bone: u32) -> Self {
+    fn new(matrix: &Mat4, lamplit: bool, gone: f32, first_bone: u32, palettes: [u8; 2]) -> Self {
+        let [first, second] = palettes;
         Self {
             matrix: matrix.to_cols_array_2d().map(|[x, y, z, _]| [x, y, z]),
-            flags: u32::from(lamplit) | ((gone * 255.0).round() as u32) << 8,
+            flags: u32::from_le_bytes([
+                u8::from(lamplit),
+                (gone * 255.0).round() as u8,
+                first,
+                second,
+            ]),
             extra: first_bone,
         }
     }
@@ -149,10 +155,16 @@ impl Instance {
             let near = at.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
             u32::from(near.cast_unsigned())
         });
-        Self {
-            flags: STILL,
-            ..Self::new(&(place * node), false, 0.0, east | north << 16)
-        }
+        // The palettes stay, so the flag is only added to.
+        let mut instance = Self::new(
+            &(place * node),
+            false,
+            0.0,
+            east | north << 16,
+            placement.palettes,
+        );
+        instance.flags |= STILL;
+        instance
     }
 }
 

@@ -91,6 +91,7 @@ fn places(points: &[PathPoint], spacing: f32, start_faces_back: bool) -> Vec<(Sp
         let placement = Placement {
             position: DVec3::from(point.position),
             axes: Mat3::from_cols(right, Vec3::Y, ahead),
+            palettes: [0; 2],
         };
         (spot, placement)
     };

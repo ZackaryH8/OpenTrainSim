@@ -206,6 +206,7 @@ impl Station {
         Placement {
             position: self.found.origin + offset,
             axes: Mat3::from_cols(Vec3::Y.cross(back), Vec3::Y, back),
+            palettes: person.palettes,
         }
     }
 }
@@ -291,11 +292,12 @@ impl People {
                 let seen = (place.position - eye).dot(ahead) >= away * widest;
                 let waits = person.state == State::Waiting && person.opacity >= 1.0;
                 let still = away > STILL && waits || away > BESIDE && !seen;
-                for (part, (model, to_person)) in figure.parts().enumerate() {
+                for (part, (model, to_person, own)) in figure.parts().enumerate() {
                     let offset = place.axes * to_person.w_axis.truncate();
                     let at = Placement {
                         position: place.position + DVec3::from(offset),
                         axes: place.axes * Mat3::from_mat4(to_person),
+                        palettes: [0, 1].map(|at| own[at].unwrap_or(place.palettes[at])),
                     };
                     let pose = match figure.still(part).filter(|_| still) {
                         Some(pose) => Posed::Shared(pose),

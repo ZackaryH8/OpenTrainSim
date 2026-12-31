@@ -24,6 +24,7 @@ impl Source {
             let placements = plants.iter().map(|plant| Placement {
                 position: DVec3::new(plant.position[0], plant.height.into(), plant.position[1]),
                 axes: Mat3::from_cols_array_2d(&plant.axes),
+                palettes: [0; 2],
             });
             let placements: Vec<_> = placements.collect();
             let grove = Grove::new(

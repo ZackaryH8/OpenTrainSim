@@ -489,7 +489,7 @@ impl Stock {
 /// Tells the scripts of a train where its vehicles are.
 pub(super) fn tell_places(drive: &mut Drive, train: Option<usize>, stock: &Stock) {
     for (index, car) in stock.cars.iter().enumerate() {
-        let Some(Placement { position, axes }) = car.place else {
+        let Some(Placement { position, axes, .. }) = car.place else {
             continue;
         };
         drive.set_place(train, index, position, axes);

@@ -187,6 +187,7 @@ impl Content {
                 let placements = [Placement {
                     position: DVec3::ZERO,
                     axes: Mat3::IDENTITY,
+                    palettes: [0; 2],
                 }];
                 let batches = [Batch {
                     model,

@@ -200,6 +200,7 @@ fn vehicles_side_by_side_do_not_meet() {
         car.place = Some(Placement {
             position: DVec3::new(x, 0.0, z),
             axes: Mat3::from_rotation_y(turned),
+            palettes: [0; 2],
         });
         car
     };
