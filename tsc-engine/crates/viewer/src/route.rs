@@ -81,6 +81,7 @@ mod signs;
 mod sorting;
 mod source;
 mod stock;
+mod target;
 mod task_list;
 mod traffic;
 mod tufts;
@@ -181,6 +182,8 @@ struct Task {
     /// For each target of the scenario's file, its place in the timetable.
     order: Vec<Option<usize>>,
     markers: Rc<Markers>,
+    /// Where each marker itself stands.
+    stands: HashMap<String, DVec3>,
     /// The points where a train is to stop exactly, by name.
     stopping: HashMap<String, Vec<running::Spot>>,
     /// The boards at which the horn has to sound.
@@ -198,7 +201,7 @@ struct Task {
     picked: Option<(usize, usize)>,
 }
 
-/// How far ahead the next stop is looked for, metres.
+/// How far ahead the next stop is looked for where the way to it is not known, metres.
 const STOP_REACH: f32 = 30_000.0;
 
 /// Where a new train goes.

@@ -354,17 +354,18 @@ impl Train {
         Under { ends, curvatures }
     }
 
-    /// Metres from the leading end to a marker, the way the driver faces; 0 once the train
-    /// is on it and `None` if the points do not lead there.
-    pub(super) fn distance_to(&self, marker: &[(Guid, f32, f32)]) -> Option<f32> {
-        let on = self.stock.spans(self.rails()).iter().any(|&(r, a, b)| {
+    /// Whether any part of the train is on a marker.
+    pub(super) fn is_on(&self, marker: &[(Guid, f32, f32)]) -> bool {
+        self.stock.spans(self.rails()).iter().any(|&(r, a, b)| {
             marker
                 .iter()
                 .any(|&(ribbon, from, to)| r == ribbon && a <= to && b >= from)
-        });
-        if on {
-            return Some(0.0);
-        }
+        })
+    }
+
+    /// Metres from the leading end to a marker, the way the driver faces. `None` if the points
+    /// do not lead there within [`STOP_REACH`].
+    pub(super) fn distance_to(&self, marker: &[(Guid, f32, f32)]) -> Option<f32> {
         let mut lead = self.stock.follower;
         if self.drive.as_ref().is_some_and(Drive::driver_turned) {
             lead = self.stock.back(self.rails(), self.stock.length());

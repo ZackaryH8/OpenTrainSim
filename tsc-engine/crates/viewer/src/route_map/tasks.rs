@@ -13,7 +13,7 @@ use super::chart::Place;
 pub struct Words(HashMap<String, String>);
 
 /// Keys without their `rs_txt_`, and the words in English.
-const ENGLISH: [(&str, &str); 37] = [
+const ENGLISH: [(&str, &str); 41] = [
     ("back", "Back"),
     ("centre_player", "Centre Player"),
     ("show_task", "Show Task"),
@@ -60,6 +60,10 @@ const ENGLISH: [(&str, &str); 37] = [
     ("ctxt_cycle_cabs", "Cycle Cabs"),
     ("ctxt_stop_at_destination", "Wait"),
     ("ctxt_load_fuel", "Load Fuel"),
+    ("corelibrary_units_metres", "m"),
+    ("corelibrary_units_km", "km"),
+    ("corelibrary_units_feet", "ft"),
+    ("corelibrary_units_miles", "miles"),
 ];
 const ARRIVES: &str = "windowsmanager_dialogassignmentdetails_arrivaltimes";
 const DEPARTS: &str = "windowsmanager_dialogassignmentdetails_departuretimes";

@@ -193,6 +193,11 @@ impl RouteView {
             timetable: Timetable::new(&instructions, setting),
             order,
             markers: Rc::new(places.markers),
+            stands: places
+                .stands
+                .into_iter()
+                .map(|(name, (_, at))| (name, at))
+                .collect(),
             stopping: places.stopping,
             boards: places.boards,
             loaders: places.loaders,
@@ -250,16 +255,12 @@ impl RouteView {
             let doors = train.drive.as_ref().and_then(Drive::door_key);
             let scenario = self.scenario.as_ref();
             let (start, began) = scenario.map_or((0.0, 0.0), |of| (of.start, of.began));
-            let picked = task.picked.filter(|&at| task.timetable.is_pending(at));
-            let objective = picked.map_or_else(
-                || task.timetable.objective(doors),
-                |at| task.timetable.objective_at(at, doors),
-            );
+            let marked = task.marked();
+            let objective = marked.and_then(|at| task.timetable.objective_at(at, doors));
             if let Some(objective) = objective {
-                let distance = task
-                    .markers
-                    .get(&objective.entity)
-                    .and_then(|marker| train.distance_to(marker))
+                let distance = marked
+                    .and_then(|at| task.timetable.target(at))
+                    .and_then(|(_, target)| train.way_left(task, target))
                     .map(|metres| {
                         if metres <= 0.0 {
                             "Here".to_owned()
@@ -295,6 +296,9 @@ impl RouteView {
 #[derive(Default)]
 pub(super) struct Trackway {
     pub markers: Markers,
+    /// Where each marker stands by its own saved place, and the ribbon it was read from. Not of
+    /// transfer points, which stand where they are on the track.
+    stands: HashMap<String, (Guid, DVec3)>,
     pub waits: HashMap<String, Marker>,
     /// The markers at which trains leave the route.
     pub portals: HashSet<String>,
@@ -346,6 +350,15 @@ impl Trackway {
         let Some(label) = label else { return };
         let stretches = self.markers.entry(label.clone()).or_default();
         stretches.push((ribbon, from, to));
+        if let Some(place) = entity.placement.filter(|_| class != "TransferPoint") {
+            let [x, z] = place.position.metres();
+            let at = (ribbon, DVec3::new(x, place.height.into(), z));
+            // Of several with one name always the same.
+            let kept = self.stands.entry(label.clone()).or_insert(at);
+            if ribbon < kept.0 {
+                *kept = at;
+            }
+        }
         if class == "Portal" {
             self.portals.insert(label.clone());
         }

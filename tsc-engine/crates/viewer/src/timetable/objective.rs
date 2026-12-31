@@ -24,12 +24,7 @@ fn must_stop(target: &Target) -> bool {
 }
 
 impl Timetable {
-    /// The next place to go. `doors` is the key that works them.
-    pub fn objective(&self, doors: Option<&str>) -> Option<Objective> {
-        self.objective_at(self.next()?, doors)
-    }
-
-    /// The same for any of the targets.
+    /// What there is to do at one of the targets. `doors` is the key that works them.
     pub fn objective_at(
         &self,
         (index, at): (usize, usize),

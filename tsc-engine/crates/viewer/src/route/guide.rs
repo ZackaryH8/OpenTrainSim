@@ -101,6 +101,50 @@ impl Guide {
         ahead.any(|leg| [lead.ribbon, tail.ribbon].contains(&leg.ribbon))
     }
 
+    /// How far a train with its `ends` facing outwards has to go along the way to `marker`,
+    /// metres, where the driver is to call with `left` calls still to make, that one among them.
+    pub fn metres_to(
+        &self,
+        graph: &TrackGraph,
+        ends: [TrackFollower; 2],
+        left: usize,
+        marker: &[(Guid, f32, f32)],
+    ) -> Option<f32> {
+        let call = self.calls.len().checked_sub(left)?;
+        let reached = *self.reached.get(call)?;
+        // The call before can be at the same ribbon.
+        let before = call.checked_sub(1).map_or(0, |before| self.reached[before]);
+        let (on, train) = ends.into_iter().find_map(|end| {
+            let on = self.ahead().iter().position(|leg| *leg == Leg::from(end))?;
+            Some((self.gone + on, end.at))
+        })?;
+        let from = before.saturating_sub(1).max(on);
+        let mut there = self.way.get(from..reached)?.iter();
+        // Metres from where the leg is entered to the marker's near end, and the leg.
+        let (legs, into) = there.by_ref().enumerate().find_map(|(legs, leg)| {
+            let near = |&(ribbon, low, high): &(Guid, f32, f32)| {
+                (ribbon == leg.ribbon).then(|| {
+                    if leg.forward {
+                        low
+                    } else {
+                        graph.length(ribbon).unwrap_or(high) - high
+                    }
+                })
+            };
+            let near = marker.iter().filter_map(near).reduce(f32::min)?;
+            Some((legs, near))
+        })?;
+        let length = |leg: &Leg| graph.length(leg.ribbon).unwrap_or(0.0);
+        let between: f32 = self.way[on..from + legs].iter().map(length).sum();
+        let first = self.way[on];
+        let gone = if first.forward {
+            train
+        } else {
+            length(&first) - train
+        };
+        Some((between + into - gone).max(0.0))
+    }
+
     /// Off a way that has to be kept to for `seconds` more.
     fn stray(&mut self, seconds: f64) -> Notice {
         let astray = self.astray.unwrap_or(0.0) + seconds;
@@ -517,6 +561,39 @@ mod tests {
         assert_eq!(guide.calls_ahead(), (vec![call(2.0)], vec![4]));
         guide.gone = 5;
         assert_eq!(guide.calls_ahead(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_call_is_as_far_as_the_way_there_is_long() {
+        let graph = graph();
+        let ends = [at(1, true), at(1, false)];
+        // Up to the end of 3, then back to 1.
+        let legs = [
+            (1, true),
+            (2, true),
+            (3, true),
+            (3, false),
+            (2, false),
+            (1, false),
+        ];
+        let mut guide = Guide {
+            way: legs.map(|(ribbon, up)| Leg::from(at(ribbon, up))).to_vec(),
+            calls: vec![Call::default(); 4],
+            // The last cannot be reached.
+            reached: vec![2, 3, 6],
+            ..Guide::default()
+        };
+        let on = |ribbon| [(id(ribbon), 20.0, 30.0)];
+        let far =
+            |guide: &Guide, ends, left, ribbon| guide.metres_to(&graph, ends, left, &on(ribbon));
+        assert_eq!(far(&guide, ends, 4, 2), Some(70.0));
+        assert_eq!(far(&guide, ends, 3, 3), Some(170.0));
+        assert_eq!(far(&guide, ends, 2, 1), Some(50.0 + 400.0 + 70.0));
+        assert_eq!(far(&guide, ends, 1, 1), None);
+        // Off the way.
+        assert_eq!(far(&guide, [at(4, true), at(4, false)], 4, 2), None);
+        guide.gone = 3;
+        assert_eq!(far(&guide, [at(2, false), at(2, true)], 2, 1), Some(120.0));
     }
 
     #[test]
