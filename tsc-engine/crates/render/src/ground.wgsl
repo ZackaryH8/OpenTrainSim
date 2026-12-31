@@ -34,6 +34,8 @@ struct Levels {
 
 const CELLS = 128u;
 const SPACING = 8.0;
+// Holes in the ground can end inside a cell.
+const CELL_PARTS = 256.0;
 // Pixels along a side of a picture.
 const PICTURE = 256.0;
 
@@ -55,7 +57,7 @@ const ANISOTROPY = 8.0;
 
 struct GroundIn {
     @location(0) height: f32,
-    // In samples from the south-west corner.
+    // From the south-west corner, in parts of a cell.
     @location(1) at: vec2u,
     // East and north parts.
     @location(2) normal: vec2f,
@@ -74,7 +76,7 @@ struct GroundOut {
 @vertex
 fn vertex_ground(in: GroundIn) -> GroundOut {
     var out: GroundOut;
-    let at = vec2f(in.at);
+    let at = vec2f(in.at) / CELL_PARTS;
     let position = in.origin + vec3f(at.x * SPACING, in.height, at.y * SPACING);
     out.clip = frame.view_projection * vec4f(position, 1.0);
     out.at = at;

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Vec3};
 use render::{Meadow, Renderer, Tuft};
-use world::{GroundCells, Growth, PATCH, Seedling};
+use world::{GroundCells, GroundHole, Growth, PATCH, Seedling};
 
 use super::*;
 use crate::route::source::lock;
@@ -32,15 +32,7 @@ struct Opening {
 impl Opening {
     /// The one a placed object makes, if it is a tunnel.
     fn of(entity: &Entity) -> Option<Self> {
-        let ([width, length], place) = (entity.tunnel?, entity.placement?);
-        let half = |axis: usize, size: f32| {
-            let [x, _, z] = place.axes[axis];
-            DVec2::new(x.into(), z.into()) * f64::from(size * place.scale[axis] / 2.0)
-        };
-        Some(Self {
-            middle: place.position.metres().into(),
-            halves: [half(0, width), half(2, length)],
-        })
+        Some(GroundHole::new(&entity.placement?, entity.tunnel?).into())
     }
 
     /// Whether it reaches into a patch.
@@ -54,6 +46,16 @@ impl Opening {
             let own: f64 = self.halves.iter().map(|half| half.dot(side).abs()).sum();
             away.dot(side).abs() < own + half * (side.x.abs() + side.y.abs())
         })
+    }
+}
+
+impl From<GroundHole> for Opening {
+    fn from(hole: GroundHole) -> Self {
+        let [corner, east, far, north] = hole.corners.map(DVec2::from);
+        Self {
+            middle: (corner + far) / 2.0,
+            halves: [(east - corner) / 2.0, (north - corner) / 2.0],
+        }
     }
 }
 
@@ -277,6 +279,16 @@ mod tests {
         };
         assert!(opening.touches([0, 0]) && opening.touches([1, 1]) && opening.touches([-2, -2]));
         assert!(!opening.touches([2, 0]) && !opening.touches([3, 3]));
+    }
+
+    #[test]
+    fn an_opening_is_where_the_ground_is_cut() {
+        let corners = [[1.0, 2.0], [1.0, 6.0], [-9.0, 6.0], [-9.0, 2.0]];
+        let opening = Opening {
+            middle: DVec2::new(-4.0, 4.0),
+            halves: [DVec2::new(0.0, 2.0), DVec2::new(-5.0, 0.0)],
+        };
+        assert_eq!(Opening::from(GroundHole { corners }), opening);
     }
 
     #[test]

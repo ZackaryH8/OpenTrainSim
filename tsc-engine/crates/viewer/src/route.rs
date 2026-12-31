@@ -15,15 +15,15 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use render::{
-    Batch, Camera, Detail, GpuModel, Ground, GroundPictures, GroundPoint, GroundTile,
+    Batch, Camera, Detail, GpuModel, Ground, GroundCut, GroundPictures, GroundPoint, GroundTile,
     GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene, Water,
 };
 use script::TrackProfile;
 use world::{
     BlueprintId, BogieBlueprint, CabCamera, Consist, Curve, Direction, End, Entity, Error,
-    GroundCells, GroundMix, GroundStyle, GuardRules, Guid, HeadOutCamera, HeightGrid, JunctionSave,
-    Layer, Property, PropertyKind, Ribbon, Route, SpawnPoint, Switch, TILE_SIZE, Terrain,
-    TimberRules, TrackFollower, TrackGraph, TrackLine, TrackRules, VehicleBlueprint,
+    GroundCells, GroundHole, GroundMix, GroundStyle, GuardRules, Guid, HeadOutCamera, HeightGrid,
+    JunctionSave, Layer, Property, PropertyKind, Ribbon, Route, SpawnPoint, Switch, TILE_SIZE,
+    Terrain, TimberRules, TrackFollower, TrackGraph, TrackLine, TrackRules, VehicleBlueprint,
     WaterBlueprint,
 };
 
@@ -635,6 +635,8 @@ struct Source {
     junctions: OnceLock<Junctions>,
     terrain: Cache<Terrain>,
     mixes: Cache<GroundMix>,
+    /// The holes in the ground, by the tile they belong to.
+    holes: Cache<Vec<GroundHole>>,
     /// What the scenario has placed besides the route's own scenery.
     added: Mutex<HashMap<Tile, Vec<Entity>>>,
     /// The textures on the ground of the loaded tiles, if something grows on any.
@@ -694,6 +696,7 @@ impl RouteView {
             junctions: OnceLock::new(),
             terrain: Mutex::default(),
             mixes: Mutex::default(),
+            holes: Mutex::default(),
             added: Mutex::default(),
             flora: Mutex::default(),
             openings: Mutex::default(),

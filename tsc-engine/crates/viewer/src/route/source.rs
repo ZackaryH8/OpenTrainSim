@@ -37,7 +37,7 @@ impl Source {
         });
         self.keep_flora([x, z], &cells);
         let size = Terrain::SIZE as i32;
-        let points = (0..=size)
+        let points: Vec<_> = (0..=size)
             .flat_map(|north| (0..=size).map(move |east| (east, north)))
             .map(|(east, north)| GroundPoint {
                 height: heights.height(east, north),
@@ -46,6 +46,7 @@ impl Source {
                     .map(|rise| rise / Terrain::SPACING),
             })
             .collect();
+        let cut = GroundCut::new(&points, &self.holes([x, z]));
         let layers = cells.layers.iter().map(|layer| GroundTileLayer {
             texture: layer.texture.into(),
             strengths: layer.strengths,
@@ -54,7 +55,25 @@ impl Source {
             points,
             layers: layers.collect(),
             cells: cells.cells,
+            cut,
         })
+    }
+
+    /// The holes that can reach onto a tile, in metres from its south-west corner.
+    fn holes(&self, [x, z]: Tile) -> Vec<[[f32; 2]; 4]> {
+        let around = (-1..=1).flat_map(|north| (-1..=1).map(move |east| [x + east, z + north]));
+        let holes = around
+            .filter_map(|tile| cached(&self.holes, tile, |tile| self.route.holes(tile).map(Some)));
+        let origin = [x, z].map(|tile| f64::from(tile) * f64::from(TILE_SIZE));
+        let local = |corner: [f64; 2]| [0, 1].map(|axis| (corner[axis] - origin[axis]) as f32);
+        holes
+            .flat_map(|holes| {
+                holes
+                    .iter()
+                    .map(|hole| hole.corners.map(local))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     pub(super) fn scenery(&self, tile: Tile) -> SceneryTile {
@@ -560,6 +579,7 @@ impl Source {
         lock(&self.terrain).retain(|&tile, _| keep(tile));
         lock(&self.mixes).retain(|&tile, _| keep(tile));
         self.forget_flora(&keep);
+        lock(&self.holes).retain(|&tile, _| keep(tile));
         self.loader.forget_unused();
     }
 }

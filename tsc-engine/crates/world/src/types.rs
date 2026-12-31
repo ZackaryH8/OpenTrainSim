@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::Error;
 use crate::Planting;
+use crate::hole::saved_hole;
 use crate::view::View;
 use crate::water::{Water, saved_water};
 
@@ -162,7 +163,7 @@ pub struct Placement {
 }
 
 impl Placement {
-    fn from_component(component: View) -> Result<Self, Error> {
+    pub(crate) fn from_component(component: View) -> Result<Self, Error> {
         let scale = component.find_floats::<4>("Scale");
         Ok(Self {
             scale: scale.map_or([1.0; 3], |[x, y, z, _]| [x, y, z]),
@@ -251,10 +252,7 @@ impl Entity {
             saved_light: SavedLight::find(view),
             planting: Planting::find(view).map(Box::new),
             volume: saved_volume(view),
-            tunnel: view
-                .objects("Component")
-                .find(|component| component.class() == "cTunnelComponent")
-                .and_then(|tunnel| Some([tunnel.find_f32("Width")?, tunnel.find_f32("Length")?])),
+            tunnel: saved_hole(view),
             palettes: view.objects("Component").find_map(saved_palettes),
             water: saved_water(view),
         })

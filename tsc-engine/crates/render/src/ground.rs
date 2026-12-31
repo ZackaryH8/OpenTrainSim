@@ -1,5 +1,7 @@
 //! Drawing the ground: a grid of cells per tile, and the pictures laid over it.
 
+mod cut;
+
 use std::sync::OnceLock;
 
 use assets::{PixelFormat, Texture};
@@ -12,10 +14,16 @@ use crate::levels::Params;
 use crate::renderer::{Renderer, Target, layout};
 use crate::texture;
 
+pub use cut::GroundCut;
+
 /// Cells along each side of a tile.
 const CELLS: usize = 128;
 /// Vertices along each side.
 const SIDE: usize = CELLS + 1;
+/// Metres from one vertex to the next.
+const SPACING: f32 = 8.0;
+/// Parts of a cell that the place of a vertex is given in, so that holes can end inside one.
+const AT: f32 = 256.0;
 /// Metres along each side of a tile.
 const TILE: f64 = 1024.0;
 /// Width and height of the pictures in a palette.
@@ -32,6 +40,8 @@ pub struct GroundTileData {
     /// 128 rows of 128: where the cell's layers are in `layers`.
     pub cells: Vec<std::ops::Range<u32>>,
     pub layers: Vec<GroundTileLayer>,
+    /// Its shape instead of the one from `points`, if it has holes.
+    pub cut: Option<GroundCut>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -55,7 +65,8 @@ pub struct GroundTileLayer {
 #[repr(C)]
 struct Vertex {
     height: f32,
-    at: [u8; 4],
+    /// East and north of the south-west corner, in parts of a cell: see [`AT`].
+    at: [u16; 2],
     normal: [i16; 2],
 }
 
@@ -196,14 +207,33 @@ impl Ground {
             .fold((f32::MAX, f32::MIN), |(low, high), point| {
                 (low.min(point.height), high.max(point.height))
             });
+        let shape = data.cut.as_ref().map(|cut| {
+            let levels = cut.levels.iter().map(|triangles| {
+                let contents = bytemuck::cast_slice(triangles);
+                Some((
+                    buffer(contents, wgpu::BufferUsages::INDEX)?,
+                    triangles.len() as u32,
+                ))
+            });
+            levels.collect::<Option<Vec<_>>>()
+        });
+        let plain;
+        let vertices = match &data.cut {
+            Some(cut) => &cut.vertices,
+            None => {
+                plain = vertices(&data.points);
+                &plain
+            }
+        };
         Some(GroundTile {
             corner: DVec3::new(f64::from(tile[0]) * TILE, 0.0, f64::from(tile[1]) * TILE),
             lowest,
             highest,
-            vertices: buffer(
-                bytemuck::cast_slice(&vertices(&data.points)),
-                wgpu::BufferUsages::VERTEX,
-            )?,
+            vertices: buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX)?,
+            levels: match shape {
+                Some(levels) => Some(levels?),
+                None => None,
+            },
             bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("ground tile"),
                 layout: &self.tile_layout,
@@ -258,7 +288,8 @@ impl Ground {
         pass.set_bind_group(1, &self.palette, &[]);
         pass.set_vertex_buffer(1, self.origins.slice(..));
         for (index, (distance, tile)) in (0..).zip(visible) {
-            let (indices, count) = &self.levels[level(distance)];
+            let levels = tile.levels.as_ref().unwrap_or(&self.levels);
+            let (indices, count) = &levels[level(distance)];
             pass.set_bind_group(2, &tile.bind_group, &[]);
             pass.set_vertex_buffer(0, tile.vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -279,6 +310,8 @@ pub struct GroundTile {
     lowest: f32,
     highest: f32,
     vertices: wgpu::Buffer,
+    /// Its own triangles for every level of detail, if it has holes.
+    levels: Option<Vec<(wgpu::Buffer, u32)>>,
     bind_group: wgpu::BindGroup,
 }
 
@@ -304,7 +337,7 @@ fn vertices(points: &[GroundPoint]) -> Vec<Vertex> {
         let pack = |v: f32| (v * f32::from(i16::MAX)).round() as i16;
         Vertex {
             height: height - drop,
-            at: [(index % SIDE) as u8, (index / SIDE) as u8, 0, 0],
+            at: [index % SIDE, index / SIDE].map(|at| (at * AT as usize) as u16),
             normal: [pack(normal.x), pack(normal.z)],
         }
     };
@@ -360,7 +393,7 @@ fn pipeline(
     palette_layout: &wgpu::BindGroupLayout,
     tile_layout: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
-    let vertex_attributes = wgpu::vertex_attr_array![0 => Float32, 1 => Uint8x4, 2 => Snorm16x2];
+    let vertex_attributes = wgpu::vertex_attr_array![0 => Float32, 1 => Uint16x2, 2 => Snorm16x2];
     let instance_attributes = wgpu::vertex_attr_array![3 => Float32x3];
     renderer.create_pipeline(&Target {
         label: "ground",
