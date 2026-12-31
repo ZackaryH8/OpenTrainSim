@@ -8,6 +8,7 @@ File format: `formats/ban.md`.
   named clips scripts and controls use. `AnimationName` is a path without `.ban`.
 - Scenery `cAnimSceneryRenderBlueprint::cAutoAnimation`: the first one loops forever. Start time is random
   0..60 s (MSVC LCG `214013·s+2531011`, `((s>>16)&0x7fff)/32768 · 60`). Probability is always 0.
+  A vehicle's children do this too, such as the drivers of the Class 166 and 465 (`cAnimSceneryBlueprint`).
 - Cab elements with a non-empty `AnimationName`: lever, notched lever, irregular notched lever, push button,
   `GeometryOutput`, `GeometrySlaveOutput`.
 

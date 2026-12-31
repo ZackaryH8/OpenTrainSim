@@ -18,12 +18,13 @@ struct Part {
 impl PickMesh {
     /// What the original tests: every surface of the coarsest level of detail, and those
     /// outside any level, whatever the distance. That includes surfaces that are never drawn,
-    /// such as the `Invisible` boxes cabs have around small buttons.
+    /// such as the `Invisible` boxes cabs have around small buttons, but not those marked as not
+    /// collidable. The name of a material does not matter, not even `NONCOLLIDABLE`.
     pub fn new(model: &Model) -> Self {
         let parts = model
             .draws
             .iter()
-            .filter(|draw| draw.lod.iter().all(|range| range.coarsest))
+            .filter(|draw| draw.collidable && draw.lod.iter().all(|range| range.coarsest))
             .map(|draw| {
                 let vertices = &model.vertex_buffers[draw.vertex_buffer].vertices;
                 let range = draw.first_index as usize..;
@@ -139,6 +140,7 @@ fn hit(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use assets::{Draw, Material, Transform, Vertex, VertexBuffer};
 
     /// A square of side 2 facing along Z, at `z` in its node's space.
     fn square(node: Option<usize>, z: f32) -> Part {
@@ -200,5 +202,80 @@ mod tests {
             mesh.pick(Vec3::X * 3.0, Vec3::Z, 50.0, moved),
             Some("lever")
         );
+    }
+
+    /// A material called `name`, with the other fields left at their plain values.
+    fn material(name: &str) -> Material {
+        Material {
+            name: name.into(),
+            shader: String::new(),
+            textures: Vec::new(),
+            blend: assets::AlphaBlend::None,
+            alpha_test: None,
+            two_sided: false,
+            depth_write: true,
+            visible: true,
+            specular_power: 0.0,
+            custom: [0.0; 6],
+            scroll: [0.0; 2],
+            frames: None,
+            animated: false,
+        }
+    }
+
+    /// A cab with a square `front` surface at z = 2 on a node called `guard`, in front of a
+    /// square lever at z = 5 on a node called `lever`. Rays pass the front one unless `collidable`.
+    fn cab(front: &str, collidable: bool) -> Model {
+        let corners = |z: f32| {
+            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vertex {
+                position: [x, y, z],
+                normal: [0.0, 0.0, -1.0],
+                uv: [[0.0; 2]; 4],
+                tangent: [1.0, 0.0, 0.0],
+                colour: [255; 4],
+            })
+        };
+        let quad = |first_index, base_vertex, transform| Draw {
+            material: if transform == 0 { 0 } else { 1 },
+            transform: Some(transform),
+            bones: Vec::new(),
+            vertex_buffer: 0,
+            base_vertex,
+            first_index,
+            index_count: 6,
+            lod: Vec::new(),
+            sort: None,
+            collidable: collidable || transform != 0,
+        };
+        let transform = |name: &str| Transform {
+            name: name.into(),
+            parent: None,
+            local: Mat4::IDENTITY.to_cols_array(),
+        };
+        Model {
+            materials: vec![material(front), material("Lever")],
+            transforms: vec![transform("guard"), transform("lever")],
+            vertex_buffers: vec![VertexBuffer {
+                vertices: [corners(2.0), corners(5.0)].concat(),
+                skin: Vec::new(),
+            }],
+            indices: [0, 1, 2, 0, 2, 3, 0, 1, 2, 0, 2, 3].to_vec(),
+            draws: vec![quad(0, 0, 0), quad(6, 4, 1)],
+            min: [0.0; 3],
+            max: [0.0; 3],
+        }
+    }
+
+    #[test]
+    fn only_surfaces_marked_so_let_rays_through() {
+        let pick = |model: Model| {
+            PickMesh::new(&model)
+                .pick(Vec3::ZERO, Vec3::Z, 50.0, |_| Mat4::IDENTITY)
+                .map(str::to_owned)
+        };
+        assert_eq!(pick(cab("Glass", false)).as_deref(), Some("lever"));
+        for front in ["Glass", "Invisible", "NONCOLLIDABLE"] {
+            assert_eq!(pick(cab(front, true)).as_deref(), Some("guard"));
+        }
     }
 }

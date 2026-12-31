@@ -86,6 +86,10 @@ pub struct Call {
     pub portal: bool,
     /// Vehicles it drops off or picks up here.
     pub job: Option<Job>,
+    /// People get on and off here.
+    pub passengers: bool,
+    /// Nobody is left aboard afterwards.
+    pub unloads: bool,
 }
 
 /// A train the computer drives.
@@ -138,7 +142,10 @@ pub fn starts_in(time_of_day: f32, scenario_start: f32) -> f64 {
 pub fn calls(driver: &Driver, find: impl Fn(&str) -> Option<Place>) -> Vec<Call> {
     let active = driver.instructions.iter().filter(|of| of.active);
     let mut targets: Vec<_> = active
-        .flat_map(|of| of.targets.iter().map(move |target| (Some(of.kind), target)))
+        .flat_map(|of| {
+            let targets = of.targets.iter();
+            targets.map(move |target| (Some(of), target))
+        })
         .collect();
     let last = targets.last().map(|(_, target)| *target);
     if let Some(end) = &driver.destination
@@ -148,38 +155,49 @@ pub fn calls(driver: &Driver, find: impl Fn(&str) -> Option<Place>) -> Vec<Call>
     }
     let count = targets.len();
     let made = targets.into_iter().enumerate();
-    let made = made.filter_map(|(at, (kind, target))| {
-        let place = find(&target.entity)?;
-        let portal = place.portal && at + 1 == count;
-        let stands = !matches!(kind, None | Some(InstructionKind::StopAt));
-        let speed = if portal {
-            INTO_PORTAL
-        } else if stands {
-            0.0
-        } else {
-            target.min_speed.max(0) as f32 * MPH
-        };
-        let stay = if kind == Some(InstructionKind::PickUpPassengers) {
-            loading_time(target, place.wait)
-        } else {
-            standing_time(target, place.wait, place.plain_length)
-        };
+    let made = made.filter_map(|(at, (instruction, target))| {
+        let mut place = find(&target.entity)?;
+        place.portal &= at + 1 == count;
         Some(Call {
-            stretches: place.stretches,
-            waypoint: target.waypoint && !portal,
-            speed,
-            stay,
-            earliest: f64::from(target.earliest_departure),
-            performance: match target.performance {
-                percent @ 1..=100 => percent as f32 / 100.0,
-                _ => 1.0,
-            },
-            reversing: target.reversing,
-            portal,
-            job: Job::of(target).filter(|_| kind == Some(InstructionKind::ConsistOperations)),
+            unloads: instruction.is_some_and(|of| of.unloads),
+            ..call(instruction.map(|of| of.kind), target, place)
         })
     });
     made.collect()
+}
+
+/// What a train does at a target of an instruction of this `kind`, or at its destination.
+pub fn call(kind: Option<InstructionKind>, target: &Target, place: Place) -> Call {
+    let portal = place.portal;
+    let stands = !matches!(kind, None | Some(InstructionKind::StopAt));
+    let speed = if portal {
+        INTO_PORTAL
+    } else if stands {
+        0.0
+    } else {
+        target.min_speed.max(0) as f32 * MPH
+    };
+    let stay = if kind == Some(InstructionKind::PickUpPassengers) {
+        loading_time(target, place.wait)
+    } else {
+        standing_time(target, place.wait, place.plain_length)
+    };
+    Call {
+        stretches: place.stretches,
+        waypoint: target.waypoint && !portal,
+        speed,
+        stay,
+        earliest: f64::from(target.earliest_departure),
+        performance: match target.performance {
+            percent @ 1..=100 => percent as f32 / 100.0,
+            _ => 1.0,
+        },
+        reversing: target.reversing,
+        portal,
+        passengers: kind == Some(InstructionKind::PickUpPassengers),
+        unloads: false,
+        job: Job::of(target).filter(|_| kind == Some(InstructionKind::ConsistOperations)),
+    }
 }
 
 #[cfg(test)]
@@ -215,6 +233,7 @@ mod tests {
                 stops_train: false,
                 arrive: 0,
                 depart: 0,
+                unloads: false,
             });
         Driver {
             service: Default::default(),
@@ -226,6 +245,7 @@ mod tests {
             vehicles: Vec::new(),
             destination,
             instructions: instructions.collect(),
+            unloaded: false,
         }
     }
 

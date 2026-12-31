@@ -153,6 +153,17 @@ impl Ground {
         }
     }
 
+    /// Puts another palette in place of the first, as for another season. The tiles stay.
+    pub fn set_pictures(
+        &mut self,
+        renderer: &Renderer,
+        textures: &[GroundPictures],
+        detail: Option<&Texture>,
+    ) {
+        let layout = &self.palette_layout;
+        self.palette = palette(renderer, layout, textures, detail, &self.params);
+    }
+
     /// Sets the colour the ground fades to beyond 1.45 km: the terrain blueprint's
     /// `DistantTerrainColour`, or the winter one.
     pub fn set_distant(&mut self, colour: [f32; 3]) {

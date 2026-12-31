@@ -1,0 +1,13 @@
+[package]
+name = "passengers"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glam = "0.34.3"
+world = { version = "0.1.0", path = "../world" }

@@ -8,7 +8,9 @@ use world::{Connection, End, Guid, NearOrigin, Network, Node, Ribbon, TrackFollo
 
 use crate::{Link, Output, Part, Place, Restrictive, Setup, Signalling, Train};
 
+mod deliver;
 mod pass;
+mod points;
 
 /// Keeps what it hears, passes message 20 on, answers a 21 with a 22.
 const SCRIPT: &str = r#"
@@ -423,6 +425,36 @@ fn switching_a_part_switches_what_it_holds_with_it() {
     assert_eq!(off("Call('lamp:ActivateEntity', 1)"), all[..1]);
     assert_eq!(off("Call('glow:ActivateEntity', 0)"), [head.clone(), glow]);
     assert_eq!(off("Call('head:ActivateEntity', 1)"), [vec![0, 0, 0]]);
+}
+
+#[test]
+fn a_part_switched_off_and_on_forgets_its_sounds_and_the_night() {
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
+        (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
+    });
+    let bell = Part {
+        sound: true,
+        ..part(&[0], "bell")
+    };
+    signals.load(vec![Setup {
+        parts: [part(&[], ""), bell].into(),
+        ..signal(&[place(1, 100.0)])
+    }]);
+    let sounds = |signals: &Signalling| signals.look(0, |look| look.sounds.len()).unwrap();
+    tell(&mut signals, 0, "Call('bell:SetParameter', 'Ring', 1)");
+    assert_eq!(sounds(&signals), 1);
+    tell(
+        &mut signals,
+        0,
+        "Call('bell:ActivateEntity', 0)\nCall('bell:SetParameter', 'Ring', 1)",
+    );
+    assert_eq!(sounds(&signals), 0);
+    assert!(signals.look(0, |look| look.relit.is_empty()).unwrap());
+    signals.set_night(true);
+    tell(&mut signals, 0, "Call('bell:ActivateEntity', 1)");
+    signals.set_night(false);
+    let relit = signals.look(0, |look| look.relit.get([0].as_slice()).copied());
+    assert_eq!(relit, Some(Some(true)));
 }
 
 #[test]

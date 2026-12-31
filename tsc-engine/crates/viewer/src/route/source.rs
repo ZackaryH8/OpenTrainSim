@@ -148,7 +148,7 @@ impl Source {
     }
 
     /// The track, roads and lofts whose curves are in the tile, and the models of the road
-    /// junctions in it.
+    /// junctions in its file, also if a neighbour's file has the same one: the game draws both.
     pub(super) fn track(&self, tile: Tile) -> (Vec<Object>, Vec<Blade>, Vec<Entity>) {
         let (graph, junctions) = self.junctions();
         let (ribbons, ..) = self.ribbons();
@@ -184,14 +184,7 @@ impl Source {
         let (objects, blades) =
             track::tile_objects(&self.loader, tile, junctions, graph, track.chain(others));
         let road_junctions = roads.0.junctions.into_iter().flat_map(|j| j.entities);
-        let road_junctions = without_neighbours_copies(tile, road_junctions, |there| {
-            let network = self.route.roads(there).unwrap_or_default();
-            network
-                .junctions
-                .into_iter()
-                .flat_map(|j| j.entities)
-                .collect()
-        });
+        let road_junctions = road_junctions.collect();
         (objects, blades, road_junctions)
     }
 
@@ -493,7 +486,7 @@ impl Source {
             .into_values()
             .flatten()
             .filter_map(|property| match property.kind {
-                PropertyKind::Item { entity, .. } => Some(entity),
+                PropertyKind::Item { entity, .. } => Some(*entity),
                 _ => None,
             });
         let junctions = network.junctions.into_iter().flat_map(|j| j.entities);
@@ -521,30 +514,6 @@ fn not_among<'a>(placed: &[Entity], global: &'a [Entity]) -> impl Iterator<Item 
                 .iter()
                 .all(|other| other.id != one.id || other.placement != one.placement)
     })
-}
-
-/// The road junctions in a tile's file, without those that stand on another tile whose own file
-/// (`of`) has them: a few are copied into a neighbour's, not always up to date. An id alone does
-/// not tell, as different junctions of one tile can share it.
-///
-/// ASSUMPTION(Q126): the game shows the one in the file of the tile it stands on.
-fn without_neighbours_copies(
-    tile: Tile,
-    found: impl Iterator<Item = Entity>,
-    of: impl Fn(Tile) -> Vec<Entity>,
-) -> Vec<Entity> {
-    let is_copy = |entity: &Entity| {
-        let Some(here) = entity.placement.map(|p| p.position) else {
-            return false;
-        };
-        let [x, z] = here.metres();
-        here.tile != tile
-            && of(here.tile).iter().any(|other| {
-                let there = other.placement.map(|p| p.position.metres());
-                other.id == entity.id && there.is_some_and(|[a, b]| (a - x).hypot(b - z) < 0.1)
-            })
-    };
-    found.filter(|entity| !is_copy(entity)).collect()
 }
 
 /// The objects by the tile they stand on, without those that stand nowhere.
@@ -606,7 +575,12 @@ pub(super) fn ground_style(library: &Library, id: Option<&BlueprintId>) -> Resul
     }
 }
 
-pub(super) fn ground_pictures(library: &Library, style: &GroundStyle) -> Vec<GroundPictures> {
+/// The palette's pictures in `season`: 0 spring, 1 summer, 2 autumn, 3 winter.
+pub(super) fn ground_pictures(
+    library: &Library,
+    style: &GroundStyle,
+    season: i32,
+) -> Vec<GroundPictures> {
     let load = |name: &str| {
         read_texture(library, name)
             .inspect_err(|error| eprintln!("texture {name}: {error}"))
@@ -616,12 +590,13 @@ pub(super) fn ground_pictures(library: &Library, style: &GroundStyle) -> Vec<Gro
         .textures
         .iter()
         .map(|texture| {
+            let name = texture.name_in(season);
             if texture.wang {
                 ('A'..='H')
-                    .map(|letter| load(&format!("{}_{letter}", texture.name)))
+                    .map(|letter| load(&format!("{name}_{letter}")))
                     .collect()
             } else {
-                vec![load(&texture.name)]
+                vec![load(name)]
             }
         })
         .collect()
@@ -667,28 +642,8 @@ mod tests {
             }),
             child_matrices: Vec::new(),
             saved_light: None,
+            volume: None,
         }
-    }
-
-    #[test]
-    fn a_neighbours_copy_of_a_road_junction_is_left_out() {
-        let (here, there) = ([1, 1], [1, 2]);
-        // The same id twice in one tile at different places is two junctions.
-        let mut second = object(1, Some(here));
-        if let Some(placement) = &mut second.placement {
-            placement.position.offset = [100.0, 2.0];
-        }
-        let found = [
-            object(1, Some(here)),
-            second,
-            object(2, Some(there)),
-            object(3, Some(there)),
-        ];
-        let owned = |_| vec![object(2, Some(there))];
-        let kept = without_neighbours_copies(here, found.into_iter(), owned);
-        let ids: Vec<_> = kept.iter().map(|one| one.id.0[0]).collect();
-        // The third stands elsewhere, but no other file has it.
-        assert_eq!(ids, [1, 1, 3]);
     }
 
     #[test]

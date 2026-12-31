@@ -84,6 +84,9 @@ lights, sound, script, water, clocks).
   (`cFixedNetworkBlueprint`, `GeometryID`) is the junction's model; no scenery file has it. The arms'
   sections name the same blueprint, which has no cross-section. A few junctions are also in a
   neighbouring tile's file, the copy at the same place but sometimes a little different in height or turn.
+  The game draws every copy it has loaded: reading a pattern's `REntity` (setter `0x180aa59c0`, `0x180b37640`) sets the object
+  up and makes it active at once, and neither the network nor the scenery manager compares ids or places.
+  Turntables and traversers have the same `REntity` (not drawn by the engine yet).
   Different junctions of one file can share an `EntityID`.
 - **Properties** cover a range `_start`–`_end` of a ribbon (speed limit primary /
   secondary, electrification, line type, direction, track rule, section blueprint)

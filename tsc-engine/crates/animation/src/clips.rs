@@ -146,6 +146,15 @@ impl Clips {
     /// The nodes that animations moved since the last call, in the order of the animations'
     /// names. Later animations win over earlier ones where they move the same node.
     pub fn apply(&mut self) -> Vec<NodePose> {
+        let poses = self.pending();
+        for clip in self.clips.values_mut() {
+            clip.changed = false;
+        }
+        poses
+    }
+
+    /// What [`apply`](Self::apply) would give now, which it still will.
+    pub fn pending(&self) -> Vec<NodePose> {
         let mut names: Vec<&String> = self
             .clips
             .iter()
@@ -153,7 +162,7 @@ impl Clips {
             .map(|(name, _)| name)
             .collect();
         names.sort();
-        let poses = names
+        names
             .into_iter()
             .flat_map(|name| {
                 let clip = &self.clips[name];
@@ -167,11 +176,7 @@ impl Clips {
                     })
                     .collect::<Vec<_>>()
             })
-            .collect();
-        for clip in self.clips.values_mut() {
-            clip.changed = false;
-        }
-        poses
+            .collect()
     }
 }
 
