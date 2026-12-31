@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::Error;
+use crate::Planting;
 use crate::view::View;
 
 /// The side of a tile in metres.
@@ -197,9 +198,13 @@ pub struct Entity {
     pub child_matrices: Vec<[f32; 16]>,
     /// What the route saved for the object's own light, which replaces its blueprint's.
     pub saved_light: Option<SavedLight>,
+    /// What grows on the area it outlines, if it is an asset block.
+    pub planting: Option<Box<Planting>>,
     /// Metres across, up and along of a collision or occlusion volume, where the route saved its own
     /// in place of the blueprint's.
     pub volume: Option<[f32; 3]>,
+    /// Metres across and along of a tunnel's opening in the ground (`cTunnelComponent`).
+    pub tunnel: Option<[f32; 2]>,
 }
 
 /// The adjustments of an object's children, or nothing if none of them does anything.
@@ -239,7 +244,12 @@ impl Entity {
                 .transpose()?,
             child_matrices: child_matrices(view),
             saved_light: SavedLight::find(view),
+            planting: Planting::find(view).map(Box::new),
             volume: saved_volume(view),
+            tunnel: view
+                .objects("Component")
+                .find(|component| component.class() == "cTunnelComponent")
+                .and_then(|tunnel| Some([tunnel.find_f32("Width")?, tunnel.find_f32("Length")?])),
         })
     }
 }

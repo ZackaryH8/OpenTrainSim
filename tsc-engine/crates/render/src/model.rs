@@ -476,6 +476,13 @@ struct Lod {
     nearer_than: f32,
 }
 
+/// Whether areas are planted with what has the material: not with shadows, nor with what the older
+/// materials blend.
+fn can_be_planted(material: &Material) -> bool {
+    let shadow = material.name.get(..6);
+    material.blend == AlphaBlend::None && !shadow.is_some_and(|s| s.eq_ignore_ascii_case("shadow"))
+}
+
 /// A model on the GPU, to be drawn any number of times.
 pub struct GpuModel {
     pub(crate) mesh: Arc<Mesh>,
@@ -483,6 +490,8 @@ pub struct GpuModel {
     pub(crate) materials: Vec<Option<GpuMaterial>>,
     /// [`under_sorter`] for each material.
     under_sorter: Vec<bool>,
+    /// [`can_be_planted`] for each material.
+    plantable: Vec<bool>,
     pub(crate) draws: Vec<GpuDraw>,
     nodes: Arc<Nodes>,
     /// Around everything, in the model's space.
@@ -650,6 +659,7 @@ impl GpuModel {
             mesh: Arc::new(mesh),
             materials,
             under_sorter,
+            plantable: model.materials.iter().map(can_be_planted).collect(),
             visible_to: visible_to(&draws),
             draws,
             nodes: Arc::new(nodes),
@@ -701,6 +711,7 @@ impl GpuModel {
             mesh: self.mesh.clone(),
             materials,
             under_sorter: self.under_sorter.clone(),
+            plantable: self.plantable.clone(),
             visible_to: visible_to(&draws),
             draws,
             nodes: self.nodes.clone(),
@@ -769,6 +780,60 @@ impl GpuModel {
             })
     }
 
+    /// Whether a draw shows in a copy whose level of detail is given, as if every point that
+    /// distances are measured from were at this one.
+    pub(crate) fn shows_at(&self, draw: &GpuDraw, distance: f32, night: bool) -> bool {
+        self.nodes.is_visible(draw.node, None, night)
+            && draw
+                .lod
+                .iter()
+                .all(|range| distance <= range.nearer_than && distance > range.further_than)
+    }
+
+    /// Whether areas are planted with what has a material (spec: `formats/asset-blocks.md`).
+    pub(crate) fn can_be_planted(&self, material: usize) -> bool {
+        self.plantable[material]
+    }
+
+    /// How many materials the file has.
+    pub fn material_count(&self) -> usize {
+        self.materials.len()
+    }
+
+    /// What [`shows`](Self::shows) says for many copies as the model has them, if it is the same
+    /// for all. `depths` gives the least and the most depth that a point of the model has among
+    /// them.
+    pub(crate) fn shows_between(
+        &self,
+        draw: &GpuDraw,
+        view: &View,
+        night: bool,
+        depths: impl Fn(Vec3) -> [f32; 2],
+    ) -> Option<bool> {
+        if !self.nodes.is_visible(draw.node, None, night) {
+            return Some(false);
+        }
+        let detail = self.detail(view);
+        let mut all = true;
+        for range in &draw.lod {
+            let [least, most] = depths(range.point).map(|depth| depth * detail);
+            if least > range.nearer_than || most <= range.further_than {
+                return Some(false);
+            }
+            all &= most <= range.nearer_than && least > range.further_than;
+        }
+        all.then_some(true)
+    }
+
+    /// As [`reach`](Self::reach), with all that shaders move.
+    pub(crate) fn full_reach(&self) -> f32 {
+        let draws = self.draws.iter().map(|draw| {
+            let (centre, radius) = draw.sphere(&self.nodes.node_matrix(draw.node, None));
+            centre.length() + radius
+        });
+        draws.fold(self.reach(), f32::max)
+    }
+
     fn detail(&self, view: &View) -> f32 {
         if self.scaled { view.detail } else { 1.0 }
     }
@@ -780,10 +845,15 @@ impl GpuModel {
 }
 
 impl GpuDraw {
+    /// How far each of its levels of detail goes.
+    pub(crate) fn reaches(&self) -> impl Iterator<Item = f32> {
+        self.lod.iter().map(|range| range.nearer_than)
+    }
+
     /// The centre and radius of a sphere around it. `matrix` is from its node to the space around
     /// the camera.
     pub(crate) fn sphere(&self, matrix: &Mat4) -> (Vec3, f32) {
-        let radius = self.radius * stretch(matrix) + self.spread;
+        let radius = self.radius * stretch(&Mat3::from_mat4(*matrix)) + self.spread;
         (matrix.transform_point3(self.centre), radius)
     }
 
@@ -793,15 +863,15 @@ impl GpuDraw {
     }
 }
 
-/// How much longer than before a matrix can make anything, or a little more.
-fn stretch(matrix: &Mat4) -> f32 {
-    let axes = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.truncate());
+/// How much longer `axes` make anything at most.
+pub(crate) fn stretch(axes: &Mat3) -> f32 {
+    let axes = [axes.x_axis, axes.y_axis, axes.z_axis];
     // The longest axis if they are at right angles, and never too little if they are not.
-    let squared = axes
+    let most = axes
         .map(|axis| axes.iter().map(|other| axis.dot(*other).abs()).sum())
         .into_iter()
         .fold(0.0, f32::max);
-    squared.sqrt()
+    most.sqrt()
 }
 
 /// The distance beyond which none of the draws shows.

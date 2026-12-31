@@ -350,7 +350,9 @@ mod tests {
             placement: None,
             child_matrices: vec![],
             saved_light: None,
+            planting: None,
             volume: None,
+            tunnel: None,
         };
         let platform = Property {
             from: 400.0,

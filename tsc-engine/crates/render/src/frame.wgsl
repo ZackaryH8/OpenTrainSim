@@ -23,6 +23,9 @@ struct Frame {
     // Towards the back fill and the light from below, and their colours: black in deferred mode.
     fill_directions: array<vec3f, 2>,
     fill_colours: array<vec3f, 2>,
+    // The tile the camera is in, and where in it: metres from its south-west corner and up.
+    eye_tile: vec2i,
+    eye: vec3f,
     lamps: array<Lamp, 256>,
 }
 

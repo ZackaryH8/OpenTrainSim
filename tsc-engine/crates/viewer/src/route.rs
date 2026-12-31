@@ -16,7 +16,7 @@ use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use render::{
     Batch, Camera, Detail, GpuModel, Ground, GroundPictures, GroundPoint, GroundTile,
-    GroundTileData, GroundTileLayer, NodePose, PickMesh, Placement, Renderer, Scene,
+    GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene,
 };
 use script::TrackProfile;
 use world::{
@@ -83,6 +83,7 @@ mod source;
 mod stock;
 mod task_list;
 mod traffic;
+mod tufts;
 use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
@@ -119,6 +120,7 @@ struct SceneryTile {
     sounds: Vec<SceneSound>,
     lamps: Vec<lamps::Placed>,
     shelters: Vec<Shelter>,
+    groves: Vec<Grove>,
 }
 
 /// The scenario started: what a train of it needs.
@@ -213,12 +215,14 @@ pub struct RouteView {
     lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
     /// What keeps rain and snow out in the tiles in `scenery_tiles`.
     shelter_tiles: HashMap<Tile, Vec<Shelter>>,
+    grove_tiles: HashMap<Tile, Vec<Grove>>,
     /// The switch blades of the tiles in `scenery_tiles`.
     blades: HashMap<Tile, Vec<Blade>>,
     /// The junction levers in those tiles.
     levers: HashMap<Tile, Vec<Lever>>,
     /// All of `scenery_tiles`, except those that `backstage` is still sorting in.
     crowd: Crowd,
+    tufts: tufts::Tufts,
     backstage: Backstage,
     /// The tiles have changed since a crowd was last ordered.
     crowd_is_old: bool,
@@ -612,6 +616,9 @@ struct Source {
     mixes: Cache<GroundMix>,
     /// What the scenario has placed besides the route's own scenery.
     added: Mutex<HashMap<Tile, Vec<Entity>>>,
+    /// The textures on the ground of the loaded tiles, if something grows on any.
+    flora: Mutex<HashMap<Tile, Arc<GroundCells>>>,
+    openings: Mutex<tufts::Openings>,
     /// Whether a kind of volume keeps rain and snow out.
     shelters: Mutex<HashMap<BlueprintId, bool>>,
 }
@@ -665,6 +672,8 @@ impl RouteView {
             terrain: Mutex::default(),
             mixes: Mutex::default(),
             added: Mutex::default(),
+            flora: Mutex::default(),
+            openings: Mutex::default(),
             shelters: Mutex::default(),
         });
         let workers = {
@@ -688,9 +697,11 @@ impl RouteView {
             scenery_tiles: HashMap::new(),
             lamp_tiles: HashMap::new(),
             shelter_tiles: HashMap::new(),
+            grove_tiles: HashMap::new(),
             blades: HashMap::new(),
             levers: HashMap::new(),
             crowd: Crowd::default(),
+            tufts: tufts::Tufts::default(),
             backstage: Backstage::new(),
             crowd_is_old: false,
             clock: 0.0,
@@ -1024,6 +1035,8 @@ impl RouteView {
         let time = self.midnight_offset + self.clock;
         self.surroundings.update(time.rem_euclid(86400.0) as f32);
         self.surroundings.drift(seconds as f32);
+        let wind_speed = self.surroundings.conditions().wind_speed;
+        self.tufts.blow(wind_speed, seconds as f32);
         self.tell_train(seconds);
         self.crowd.advance(seconds as f32);
         self.crowd.set_time(time, &self.source.loader);
@@ -1233,9 +1246,11 @@ impl RouteView {
                     sounds,
                     lamps,
                     shelters,
+                    groves,
                 }) => {
                     self.lamp_tiles.insert(tile, lamps);
                     self.shelter_tiles.insert(tile, shelters);
+                    self.grove_tiles.insert(tile, groves);
                     // Those of a tile that is loaded anew are playing.
                     if !self.broken.remove(&tile) || !self.scenery_tiles.contains_key(&tile) {
                         self.place_sounds(tile, &sounds);
@@ -1273,6 +1288,7 @@ impl RouteView {
             take_out(&mut self.scenery_tiles, keep),
             take_out(&mut self.lamp_tiles, keep),
             take_out(&mut self.blades, keep),
+            take_out(&mut self.grove_tiles, keep),
         );
         self.backstage.drop(gone);
         self.levers.retain(|&tile, _| keep(tile));
@@ -1371,6 +1387,12 @@ impl RouteView {
         }
         for (model, _) in &self.crowd.models {
             renderer.prepare(model);
+        }
+        let season = self.surroundings.season();
+        self.tufts.update(&self.source, renderer, camera, season);
+        let groves: Vec<_> = self.grove_tiles.values().flatten().collect();
+        for grove in &groves {
+            renderer.prepare(grove.model());
         }
         let people = self.people.drawn(camera, self.seen_distance());
         people.models().for_each(|model| renderer.prepare(model));
@@ -1519,6 +1541,9 @@ impl RouteView {
         let scene = Scene {
             precipitation: precipitation.as_ref(),
             batches: &batches,
+            stills: self.crowd.stills.as_ref(),
+            groves: &groves,
+            meadow: Some(self.tufts.meadow()),
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,
             flares: &flares,

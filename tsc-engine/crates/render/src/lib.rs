@@ -7,6 +7,7 @@
 mod camera;
 mod clusters;
 mod detail;
+mod flora;
 mod ground;
 mod lamp;
 mod levels;
@@ -22,6 +23,7 @@ mod texture;
 
 pub use camera::Camera;
 pub use detail::Detail;
+pub use flora::{Meadow, Tuft};
 pub use ground::{
     Ground, GroundPictures, GroundPoint, GroundTile, GroundTileData, GroundTileLayer,
 };
@@ -32,8 +34,8 @@ pub use overlay::{Font, Image, Overlay};
 pub use pick::PickMesh;
 pub use precipitation::{Drop, DropKind, DropLight, MAX_KINDS, Precipitation};
 pub use renderer::{
-    Antialiasing, Batch, Environment, Light, REQUIRED_FEATURES, Renderer, Scene, Uploader,
-    most_samples,
+    Antialiasing, Batch, Environment, Grove, Light, REQUIRED_FEATURES, Renderer, Scene, Stills,
+    Uploader, most_samples,
 };
 pub use sky::{Sky, SkySprite};
 pub use texture::GpuTexture;

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
+use render::Uploader;
 use world::Guid;
 
 use crate::scenery::{Crowd, Object};
@@ -20,13 +21,19 @@ pub struct Cast {
     pub clock: f64,
     /// The objects that scripts may dress.
     pub scripted: Arc<HashMap<Guid, usize>>,
+    /// Puts what never moves on the GPU for good.
+    pub uploader: Option<Uploader>,
 }
 
 impl Cast {
     /// Sorts the objects by their models.
     pub fn crowd(&self) -> Crowd {
         let objects = self.tiles.iter().flat_map(|tile| tile.iter());
-        Crowd::new(objects, self.clock as f32, &self.scripted)
+        let mut crowd = Crowd::new(objects, self.clock as f32, &self.scripted);
+        if let Some(uploader) = &self.uploader {
+            crowd.keep_stills(uploader);
+        }
+        crowd
     }
 }
 
@@ -134,6 +141,7 @@ mod tests {
             tiles: Vec::new(),
             clock: 5.0,
             scripted: Arc::default(),
+            uploader: None,
         }
     }
 

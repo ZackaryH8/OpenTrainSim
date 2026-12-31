@@ -1,5 +1,8 @@
 //! Planning a frame: which batches draw with which matrices, and the bind groups and buffers it needs.
 
+use std::ops::Range;
+
+use super::still::Standing;
 use super::*;
 
 /// What to draw and in which order.
@@ -7,37 +10,103 @@ pub(super) struct Plan<'a> {
     pub calls: Vec<Call<'a>>,
     /// How many of the calls are for solid surfaces, which come first.
     pub solid: usize,
+    /// How many are for those and what lies on the ground.
+    pub over_ground: usize,
     pub instances: Vec<Instance>,
-    /// The matrices of the bones of what is skinned: see [`Instance::first_bone`].
+    /// The matrices of the bones of what is skinned: see [`Instance::extra`].
     pub bones: Vec<Mat4>,
     /// See `lamp_list` in `frame.wgsl`.
     pub lamp_list: Vec<u32>,
+}
+
+/// A copy of a model: how near it comes to the camera, where it is and its nodes.
+type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
+
+/// From how many placements on they are placed by several threads.
+const SHARED_FROM: usize = 40_000;
+
+/// The copies of each batch that can be seen, of those in `among`. Many of them are looked at
+/// side by side.
+fn places<'a>(
+    view: &View,
+    batches: &[Batch<'a>],
+    among: &[(usize, Range<usize>)],
+) -> Vec<(&'a GpuModel, Vec<Copy<'a>>)> {
+    let place = |batch: &Batch<'a>, from: usize, to: usize| -> Vec<Copy<'a>> {
+        let copies = batch.placements[from..to].iter().zip(from..);
+        let copies = copies.filter_map(|(placement, index)| {
+            let pose = batch.poses.get(index).copied().flatten();
+            let (distance, place) = batch.model.place(placement, view)?;
+            Some((distance, place, pose))
+        });
+        copies.collect()
+    };
+    let total: usize = among.iter().map(|(_, copies)| copies.len()).sum();
+    let mut near: Vec<_> = batches.iter().map(|b| (b.model, Vec::new())).collect();
+    let threads = if total < SHARED_FROM {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |count| count.get().min(8))
+    };
+    if threads == 1 {
+        for (number, copies) in among {
+            let found = place(&batches[*number], copies.start, copies.end);
+            near[*number].1.extend(found);
+        }
+        return near;
+    }
+    // Pieces of at most this many, each thread taking every `threads`th, so that they have
+    // about as much to do.
+    let size = total.div_ceil(threads * 8);
+    let pieces: Vec<(usize, usize, usize)> = among
+        .iter()
+        .flat_map(|(number, copies)| {
+            let end = copies.end;
+            (copies.start..end)
+                .step_by(size)
+                .map(move |from| (*number, from, end.min(from + size)))
+        })
+        .collect();
+    let mut placed: Vec<Vec<Copy<'a>>> = pieces.iter().map(|_| Vec::new()).collect();
+    std::thread::scope(|scope| {
+        let (pieces, place) = (&pieces, &place);
+        let workers: Vec<_> = (0..threads)
+            .map(|first| {
+                scope.spawn(move || {
+                    let mine = pieces.iter().enumerate().skip(first).step_by(threads);
+                    mine.map(|(at, &(number, from, to))| (at, place(&batches[number], from, to)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for worker in workers {
+            match worker.join() {
+                Ok(found) => found
+                    .into_iter()
+                    .for_each(|(at, copies)| placed[at] = copies),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    for (&(number, ..), copies) in pieces.iter().zip(placed) {
+        near[number].1.extend(copies);
+    }
+    near
 }
 
 /// Decides what to draw. `lamps` are the ones that are lit.
 pub(super) fn plan<'a>(
     view: &View,
     batches: &[Batch<'a>],
+    (stills, groves): (Option<&'a Stills>, &[&'a Grove]),
     night: bool,
     lamps: &[GpuLamp],
 ) -> Plan<'a> {
     let (mut calls, mut instances) = (Vec::new(), Vec::new());
     let lamp_list = clusters::lamp_list(view, lamps);
-    /// A copy of a model: how near it comes to the camera, where it is and its nodes.
-    type Copy<'a> = (f32, Mat4, Option<&'a NodePose>);
     let is_faded = |copy: &Copy| copy.2.is_some_and(|pose| pose.opacity() < 1.0);
-    let mut near: Vec<(&GpuModel, Vec<Copy<'a>>)> = batches
-        .iter()
-        .map(|batch| {
-            let copies = batch.placements.iter().enumerate();
-            let copies = copies.filter_map(|(index, placement)| {
-                let pose = batch.poses.get(index).copied().flatten();
-                let (distance, place) = batch.model.place(placement, view)?;
-                Some((distance, place, pose))
-            });
-            (batch.model, copies.collect())
-        })
-        .collect();
+    let standing = Standing::new(view, batches, stills, night);
+    let mut near = places(view, batches, &standing.apart);
     near.retain(|(_, places)| !places.is_empty());
     // What is near hides what is behind it, so that is not worked out in vain.
     for (_, places) in &mut near {
@@ -63,12 +132,7 @@ pub(super) fn plan<'a>(
         }
         let lamplit = lamps.iter().any(|lamp| lamp.reaches(centre, radius));
         let gone = 1.0 - pose.map_or(1.0, NodePose::opacity);
-        Some(Instance {
-            matrix,
-            lamplit: u32::from(lamplit) | ((gone * 255.0).round() as u32) << 8,
-            first_bone: first_bone as u32,
-            _padding: [0; 2],
-        })
+        Some(Instance::new(&matrix, lamplit, gone, first_bone as u32))
     };
 
     // Copies of a model share a draw call, except where they have to be sorted.
@@ -87,6 +151,7 @@ pub(super) fn plan<'a>(
                         draw,
                         key: draw.key,
                         instances: drawn,
+                        still: None,
                     });
                 }
             }
@@ -96,22 +161,22 @@ pub(super) fn plan<'a>(
     // none to take away, as marking every pixel costs a lot.
     let marks = |draw: &GpuDraw| draw.key.mark == Mark::SetUnlit;
     let solid = |draw: &GpuDraw| draw.stage == Stage::Solid;
-    shared(
-        &|draw| solid(draw) && !marks(draw),
-        &mut calls,
-        &mut instances,
-    );
-    shared(
-        &|draw| solid(draw) && marks(draw),
-        &mut calls,
-        &mut instances,
-    );
+    for marking in [false, true] {
+        let wanted = |draw: &GpuDraw| solid(draw) && marks(draw) == marking;
+        shared(&wanted, &mut calls, &mut instances);
+        standing.add_calls(&wanted, &mut calls);
+        grove::add_calls(groves, view, night, &wanted, &mut calls);
+    }
     let solid = calls.len();
     shared(
         &|draw| draw.stage == Stage::Decal,
         &mut calls,
         &mut instances,
     );
+    let over_ground = calls.len();
+    // They are not put in order with anything else, as one call has all of them.
+    let later = |draw: &GpuDraw| !matches!(draw.stage, Stage::Solid);
+    grove::add_calls(groves, view, night, &later, &mut calls);
     let mut wires = Vec::new();
     shared(
         &|draw| draw.stage == Stage::Wire,
@@ -153,12 +218,14 @@ pub(super) fn plan<'a>(
             draw,
             key,
             instances: index..index + 1,
+            still: None,
         });
     }
     calls.append(&mut wires);
     Plan {
         calls,
         solid,
+        over_ground,
         instances,
         bones,
         lamp_list,

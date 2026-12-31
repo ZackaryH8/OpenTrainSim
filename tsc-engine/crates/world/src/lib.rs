@@ -17,6 +17,7 @@ mod cab;
 mod consist_blueprint;
 mod crossing;
 mod error;
+mod flora;
 mod follow;
 mod ground;
 mod hash;
@@ -29,8 +30,10 @@ mod network;
 mod particle_look;
 mod passengers;
 mod path;
+mod planting;
 mod platform;
 mod projection;
+mod random;
 mod route;
 mod scenario;
 mod shelter;
@@ -62,6 +65,7 @@ pub use cargo::{Cargo, Hold, TransferPoint};
 pub use consist_blueprint::{ConsistBlueprint, ConsistEntry};
 pub use crossing::CrossingBlueprint;
 pub use error::Error;
+pub use flora::{Flora, Growth, PATCH, Seedling, growth, templates};
 pub use follow::{TrackFollower, TrackGraph};
 pub use ground::{CellLayer, GroundCells, GroundStyle, GroundTexture, HeightGrid};
 pub use input_mapper::{Action, InputMapper, MapEntry, Modifiers};
@@ -85,6 +89,7 @@ pub use path::{
     CurvePoint, Dropper, PathPoint, WireKind, curvature_at, height_at, path_points, path_points_of,
     point_at, signed_curvature_at, spaced_points, stretch,
 };
+pub use planting::{Plant, Planting, Plants};
 pub use platform::{PLATFORM_REACH, crossings, platform_beside};
 pub use projection::MapProjection;
 pub use route::{Layer, Route, RouteProperties};

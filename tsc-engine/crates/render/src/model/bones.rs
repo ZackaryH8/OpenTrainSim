@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use assets::Model;
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 
 use super::{NodePose, Nodes, stretch};
 
@@ -57,7 +57,7 @@ pub(crate) fn pose(
         if let Some((centre, radius)) = bone.around {
             // A corner lies between where each of its bones would put it, so within the box.
             let centre = matrix.transform_point3(centre);
-            let reach = Vec3::splat(radius * stretch(&matrix));
+            let reach = Vec3::splat(radius * stretch(&Mat3::from_mat4(matrix)));
             (min, max) = (min.min(centre - reach), max.max(centre + reach));
         }
         list.push(matrix);

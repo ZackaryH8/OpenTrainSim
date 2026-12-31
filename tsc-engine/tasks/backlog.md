@@ -39,6 +39,9 @@
   8 × 8 blocks of 8192 m; spec terrain.md "Distant terrain texture") and `DistantPatches` meshes are not read, because no installed
   route has them to test with; beyond 1.45 km the ground fades to `DistantTerrainColour`. The quality options (512-texel levels, 2 detail levels) are not offered;
   forward-lit `ModT1Detail` (detail added after lighting) is not used. Look at the ballast and grass close up by hand.
+- Planted areas and grass (asset-blocks.md, terrain.md "Flora"): not seen with real data, as no installed route has either. The
+  option `DetailProceduralFlora` is not offered, trees cast no shadows, and a tunnel (`cTunnelComponent`) keeps grass away but
+  does not open the ground yet, as the original's tunnel renderer does
 - Route map (`../tsc-spec/specs/route-map.md`): no joystick axes or pad shortcuts (the spec has no rule for them and the
   engine reads no such device). Arial and Verdana are the built-in Liberation Sans. Momentum after a drag is worked out
   in 60ths of a second, so it is the same at any frame rate; the original moves the map its speed each frame (spec 14),

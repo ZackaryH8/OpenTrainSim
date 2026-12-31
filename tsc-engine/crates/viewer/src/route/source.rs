@@ -3,6 +3,8 @@
 use super::*;
 use crate::points::Throw;
 
+mod planting;
+
 impl Source {
     /// The height of the ground.
     pub(super) fn height(&self, position: DVec3) -> Option<f64> {
@@ -33,6 +35,7 @@ impl Source {
         let cells = GroundCells::new(&self.style, &heights, |[east, north]| {
             mixes[east + 2 * north].as_deref()
         });
+        self.keep_flora([x, z], &cells);
         let size = Terrain::SIZE as i32;
         let points = (0..=size)
             .flat_map(|north| (0..=size).map(move |east| (east, north)))
@@ -77,10 +80,13 @@ impl Source {
         let mut sounds = Vec::new();
         let mut lights = Vec::new();
         let mut shelters = Vec::new();
+        let mut groves = Vec::new();
         // Not locked any longer than this, so that other threads can load their tiles.
         let added = lock(&self.added).get(&tile).cloned().unwrap_or_default();
         let own = placed.iter().chain(global).chain(&added);
-        for entity in own.chain(trackside).chain(&road_junctions) {
+        let own: Vec<_> = own.collect();
+        self.keep_openings(tile, own.iter().copied());
+        for entity in own.into_iter().chain(trackside).chain(&road_junctions) {
             let object = self.loader.object(entity);
             objects.extend(match (object, texts.get(&entity.id)) {
                 (Some(object), Some((primary, secondary))) => {
@@ -88,6 +94,7 @@ impl Source {
                 }
                 (object, _) => object,
             });
+            groves.extend(self.plant(entity));
             sounds.extend(self.loader.sounds(entity));
             lights.extend(self.lamps.placed(entity));
             shelters.extend(self.shelter(entity));
@@ -107,6 +114,7 @@ impl Source {
             sounds,
             lamps: lights,
             shelters,
+            groves,
         }
     }
 
@@ -526,6 +534,7 @@ impl Source {
     pub(super) fn forget(&self, keep: impl Fn(Tile) -> bool) {
         lock(&self.terrain).retain(|&tile, _| keep(tile));
         lock(&self.mixes).retain(|&tile, _| keep(tile));
+        self.forget_flora(&keep);
         self.loader.forget_unused();
     }
 }
@@ -667,7 +676,9 @@ mod tests {
             }),
             child_matrices: Vec::new(),
             saved_light: None,
+            planting: None,
             volume: None,
+            tunnel: None,
         }
     }
 

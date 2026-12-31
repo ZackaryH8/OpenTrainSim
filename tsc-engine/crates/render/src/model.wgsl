@@ -35,6 +35,12 @@ struct Material {
 @group(1) @binding(3) var third_map: texture_2d<f32>;
 @group(1) @binding(4) var fourth_map: texture_2d<f32>;
 
+// Of `VertexIn.flags`.
+const LAMPLIT = 1u;
+const STILL = 2u;
+// Metres.
+const TILE_SIZE = 1024.0;
+
 // From the meshes that are skinned to the space around the camera, for each of their bones.
 @group(0) @binding(4) var<storage, read> bones: array<mat4x4f>;
 
@@ -45,15 +51,18 @@ struct VertexIn {
     @location(3) uv1: vec2f,
     @location(4) tangent: vec3f,
     @location(5) colour: vec4f,
-    // The node's axes and origin, relative to the camera.
-    @location(6) axis_x: vec4f,
-    @location(7) axis_y: vec4f,
-    @location(8) axis_z: vec4f,
-    @location(9) origin: vec4f,
-    // 1 if any lamp reaches it, otherwise 0; and from the ninth bit how far it is faded out.
-    @location(10) lamplit: u32,
+    // The node's axes and origin, relative to the camera or, with STILL, to a tile's south-west
+    // corner.
+    @location(6) axis_x: vec3f,
+    @location(7) axis_y: vec3f,
+    @location(8) axis_z: vec3f,
+    @location(9) origin: vec3f,
+    // LAMPLIT if any lamp reaches it, and STILL; and from the ninth bit how far it is faded out.
+    @location(10) flags: u32,
     @location(11) uv2: vec2f,
     @location(12) uv3: vec2f,
+    // Where its bones begin, if it is skinned; with STILL its tile, 16 bits east and then 16 north.
+    @location(15) extra: u32,
 }
 
 struct VertexOut {
@@ -85,17 +94,26 @@ fn place(in: VertexIn, position: vec3f, normal: vec3f) -> VertexOut {
     out.uv2 = in.uv2;
     out.uv3 = in.uv3;
     out.colour = in.colour;
-    out.lamplit = in.lamplit;
+    // Nobody has looked whether a lamp reaches a still one. The answer only saves time.
+    out.lamplit = select(in.flags, min(frame.lamp_count, 1u), (in.flags & STILL) != 0u);
     out.wire = vec3f(0.0);
     return out;
 }
 
 fn to_world(in: VertexIn, direction: vec3f) -> vec3f {
-    return in.axis_x.xyz * direction.x + in.axis_y.xyz * direction.y + in.axis_z.xyz * direction.z;
+    return in.axis_x * direction.x + in.axis_y * direction.y + in.axis_z * direction.z;
 }
 
 fn own_position(in: VertexIn) -> vec3f {
-    return to_world(in, in.position) + in.origin.xyz;
+    var origin = in.origin;
+    if (in.flags & STILL) != 0u {
+        // Within the tiles first, so that what is near the camera is exact.
+        let packed = bitcast<i32>(in.extra);
+        let tile = vec2i((packed << 16u) >> 16u, packed >> 16u);
+        let between = vec2f(tile - frame.eye_tile) * TILE_SIZE;
+        origin = origin - frame.eye + vec3f(between.x, 0.0, between.y);
+    }
+    return to_world(in, in.position) + origin;
 }
 
 const UP = vec3f(0.0, 1.0, 0.0);
@@ -111,17 +129,17 @@ fn vertex_skinned(
     in: VertexIn,
     @location(13) weights: vec4f,
     @location(14) held_by: vec4u,
-    @location(15) first_bone: u32,
 ) -> VertexOut {
+    let first_bone = in.extra;
     let matrix = bones[first_bone + held_by.x] * weights.x
         + bones[first_bone + held_by.y] * weights.y
         + bones[first_bone + held_by.z] * weights.z
         + bones[first_bone + held_by.w] * weights.w;
     var moved = in;
-    moved.axis_x = matrix[0];
-    moved.axis_y = matrix[1];
-    moved.axis_z = matrix[2];
-    moved.origin = matrix[3];
+    moved.axis_x = matrix[0].xyz;
+    moved.axis_y = matrix[1].xyz;
+    moved.axis_z = matrix[2].xyz;
+    moved.origin = matrix[3].xyz;
     return place(moved, own_position(moved), in.normal);
 }
 

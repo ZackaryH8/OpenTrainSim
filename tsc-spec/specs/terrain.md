@@ -92,6 +92,41 @@ The route's `DistantPatches` folder (separate distant meshes, "Distant Terrain" 
 - The `FadeTex`, `TexTransform0` (level texture, `2^(7−l) / 4096` per metre) and `TexTransform1` (the window) are set per
   level by `SetTextureTransform`.
 
+## Flora
+From IDA (`cProceduralFlora`) and the game's `dev/Shaders/ProcFlora.fx`. No installed route has it, so nothing was compared with the running game.
+A palette texture has `FloraIndex` and `FloraDensity` (0 where nothing grows), and the terrain blueprint names a picture,
+`ProceduralFloraTextureID`: a 4 by 4 atlas whose pictures `FloraIndex` counts from 0, row by row (Muenster-Bremen: 12 is grain, 13 maize, 14 rape).
+
+1. **Where**: blocks of 8 m on the world's grid, 32 by 32 around the camera; drawn if the middle is within 90 m of it (height counts: half way
+   between the lowest and highest tuft plus 1 m).
+2. **What**: each corner of the block, in the order (0,0), (0,8), (8,8), (8,0) as x, z, takes its strongest texture (the first of equals). If one of
+   the four has no flora, the block is bare. The mean density picks a class: the first of 0.2, 0.4, 0.6, 0.8, 1.0 that is not below it; above 1.0 the block is bare.
+3. **Tufts**: each class has one template, the same in every block, made with C's `rand` after `srand(0)` (R = rand / 32767). First 64
+   numbers, one for each square metre, x first: something grows where 0.5 · class ≥ R. Then for each of those, in order:
+   - corner, by R · sum of the weights max(0, 1 − distance from (x/8, z/8) to the corner in blocks). It gives the picture and a factor for the height: 0.8, 1.2, 0.8, 1.2;
+   - place x + R, z + R; height 0.8 + 0.4 R; half width 0.8 + 0.4 R; turn R · π/2; brightness 1 − 0.3 R;
+   - five times rand & 3: which sway moves the top of the middle and of the four edges.
+4. A tuft is two crossed cards with the whole picture on each. It stands level at the terrain's height at its middle.
+5. **Sway**: w grows by wind speed · 10 · seconds. Tops with 1, 2 or 3 move by (sin aw · sin bw, cos aw · cos bw) · c in x and z, with a, b, c =
+   0.08, 0.01, 0.12; 0.01, 0.02, 0.05; 0.07, 0.08, 0.08 m. Those with 0 stand still.
+6. **Look**: picture × brightness × global light colour (environment.md rule 42). Alpha is whole up to 30 m from the camera and gone at 80 m. Blended, the furthest
+   blocks first, no fog. The `LOW` technique writes no depth.
+7. **Season**: the texture library's variants (formats/tgpcdx.md); nothing in winter.
+8. **Tunnels** (`cTunnelComponent`, a rectangle of `Width` by `Length` round its object) keep the blocks they reach into bare. The original fills its map of
+   blocks triangle by triangle; which it takes at the very edge was not worked out. Nothing else does: grass grows through track that lies on the ground.
+9. Only with option 28 `DetailProceduralFlora`. The engine has no such option and always grows it.
+
+| Rule | Function | Address |
+|---|---|---|
+| 1 | draw; block of the grid | `0x18096ff20`, `0x18096f6c0` |
+| 2, 8 | fills a block | `0x180971530`; `LandscapeGrid_GetTopTexture` `0x180a767d0` |
+| 3, 4 | templates; one tuft | `0x180972090`, `0x180974160`; classes `0x1808ce650`, 0.5 `0x18096eeb0` |
+| 5 | update | `0x18096f6c0` |
+| 6 | sets the light | `0x180776650` (`cLightManager::vf34`) |
+| 7 | season | `0x180971330`, `0x18083a6e0` |
+| 8 | `cTunnelRenderer::addTunnel`; map | `0x18094eaa0`, `0x18094f8b0`; rectangle `0x1809e8b50` |
+| 9 | option | `0x1805e6500` |
+
 ## Open questions
 - Which diagonal splits a cell into triangles.
 - The baked `tile_XX_YY` pictures of the distant atlas: their file type (`.TgPcDx` through the texture library, as the batch file suggests), the meaning of `XX_YY`, and the `DistantPatches` meshes. No installed route has either.

@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use crate::view::{View, read};
-use crate::{Error, GroundLayer, GroundMix, Terrain};
+use crate::{Error, Flora, GroundLayer, GroundMix, Terrain};
 
 /// A terrain blueprint: the palette of ground textures, and the rules for ground that is not
 /// painted.
@@ -20,6 +20,9 @@ pub struct GroundStyle {
     /// `DistantTerrainColour` and `WinterDistantTerrainColour`: what the ground fades to far
     /// away, red, green and blue.
     distant: [[f32; 3]; 2],
+    /// `ProceduralFloraTextureID`: the pictures of what grows on the ground, relative to
+    /// `Assets`.
+    pub flora_texture: Option<String>,
 }
 
 /// The colours of the game's own default terrain blueprint.
@@ -38,11 +41,12 @@ impl Default for GroundStyle {
             middle_to_high: Change::default(),
             to_rock: Change::default(),
             distant: DEFAULT_DISTANT,
+            flora_texture: None,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GroundTexture {
     /// Relative to `Assets`, with `\` between folders and no ending.
     pub name: String,
@@ -50,6 +54,8 @@ pub struct GroundTexture {
     pub seasons: [String; 4],
     /// The file name goes on with `_A` to `_H`: eight pictures that fit together at the edges.
     pub wang: bool,
+    /// What grows on it, if anything does.
+    pub flora: Option<Flora>,
 }
 
 impl GroundTexture {
@@ -105,6 +111,10 @@ impl GroundStyle {
                 low_to_middle: change("LowToMidHeightPoint", "LowToMidThreshold")?,
                 middle_to_high: change("MidToHighHeightPoint", "MidToHighThreshold")?,
                 to_rock: change("RockGradient", "RockThreshold")?,
+                flora_texture: style
+                    .find_text("ProceduralFloraTextureID")
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
                 distant: [
                     colour(style, "DistantTerrainColour", DEFAULT_DISTANT[0]),
                     colour(style, "WinterDistantTerrainColour", DEFAULT_DISTANT[1]),
@@ -185,6 +195,13 @@ fn read_texture(texture: View) -> Result<GroundTexture, Error> {
         ]
         .map(|field| texture.find_text(field).unwrap_or_default().to_owned()),
         wang: texture.find_text("Wang") == Some("eTrue"),
+        flora: texture
+            .find_f32("FloraDensity")
+            .filter(|&density| density > 0.0)
+            .and_then(|density| {
+                let picture = u8::try_from(texture.find_i32("FloraIndex")?).ok()?;
+                (picture < 16).then_some(Flora { picture, density })
+            }),
     })
 }
 
@@ -359,6 +376,7 @@ mod tests {
             middle_to_high: change(200.0, 64.0),
             to_rock: change(10.0, 6.4),
             distant: [[0.1, 0.2, 0.3], [0.7, 0.8, 0.9]],
+            flora_texture: None,
         }
     }
 

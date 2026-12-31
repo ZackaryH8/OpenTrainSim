@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use crate::placed_sound::Cycle;
 use assets::{Animation, Library, Model, Outline};
 use glam::{Mat3, Mat4, Quat, Vec3};
-use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Uploader};
+use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Stills, Uploader};
 use signalling::{Look, PlacedSound};
 use world::{
     BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, SectionBlueprint,
@@ -258,6 +258,10 @@ impl Loader {
         &self.library
     }
 
+    pub fn uploader(&self) -> &Uploader {
+        &self.uploader
+    }
+
     pub fn new(library: Arc<Library>, uploader: Uploader) -> Self {
         Self {
             library,
@@ -291,6 +295,28 @@ impl Loader {
             place,
             id: entity.id,
         })
+    }
+
+    /// The model that areas are planted with for a blueprint: only its own, without its children.
+    pub fn planted_model(&self, id: &BlueprintId) -> Option<Arc<GpuModel>> {
+        let read = || -> Result<ObjectBlueprint> {
+            let library = &self.library;
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
+            Ok(ObjectBlueprint::read(&bytes.ok_or("not installed")??)?)
+        };
+        let blueprint = read().inspect_err(|error| {
+            eprintln!("{}/{}/{}: {error}", id.provider, id.product, id.path);
+        });
+        Some(self.model(blueprint.ok()?.geometry.as_deref()?)?.0)
+    }
+
+    /// The pictures of what grows on the ground in a season.
+    pub fn flora_picture(&self, name: &str, season: i32) -> Option<GpuTexture> {
+        let find = |name: &str| self.library.find_texture("", name);
+        let path = assets::find_in_season(name, season, find)?;
+        let read = || -> Result<_> { Ok(assets::read_texture(&assets::read_file(&path)?)?) };
+        let texture = read().inspect_err(|error| eprintln!("{}: {error}", path.display()));
+        self.uploader.texture(&texture.ok()?)
     }
 
     /// Drops what lacks something the GPU had no room for, so that it is loaded anew.
@@ -363,6 +389,8 @@ pub struct Crowd {
     dressed: HashMap<usize, HashMap<usize, NodePose>>,
     /// The models that scripts write text on, by their index in `models`: each is one object's own.
     texted: HashMap<usize, TextModel>,
+    /// The copies that nothing ever moves, of `models`.
+    pub stills: Option<Stills>,
 }
 
 /// A model of one object that scripts write text on.

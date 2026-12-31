@@ -47,6 +47,7 @@ impl RouteView {
             tiles: self.scenery_tiles.values().cloned().collect(),
             clock: self.clock,
             scripted: signals.map_or_else(Arc::default, |signals| signals.objects().clone()),
+            uploader: Some(self.source.loader.uploader().clone()),
         }
     }
 

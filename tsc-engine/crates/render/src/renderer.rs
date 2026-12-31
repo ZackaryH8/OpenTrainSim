@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use assets::{AlphaBlend, NamedShaders};
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 
 use crate::camera::{Camera, View};
 use crate::clusters;
 use crate::detail::Detail;
+use crate::flora::{Flora, Meadow};
 use crate::ground::{Ground, GroundTile};
 use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
@@ -28,16 +29,20 @@ use crate::texture;
 mod environment;
 mod flares;
 mod frame;
+mod grove;
 mod pipelines;
 mod post;
+mod still;
 mod uploader;
 pub use environment::{Environment, Light};
 use flares::Flares;
 use frame::*;
+pub use grove::Grove;
 use pipelines::*;
 pub(crate) use pipelines::{layout, multisample_state};
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
+pub use still::Stills;
 pub use uploader::Uploader;
 
 /// Features the device must be created with. The game's textures are block-compressed, and decals
@@ -69,6 +74,8 @@ struct FrameUniform {
     _padding: u32,
     fill_directions: [[f32; 4]; 2],
     fill_colours: [[f32; 4]; 2],
+    eye_tile: [i32; 4],
+    eye: [f32; 4],
     lamps: [GpuLamp; MAX_LAMPS],
 }
 
@@ -86,11 +93,15 @@ pub struct Batch<'a> {
 #[derive(Clone, Copy, Default)]
 pub struct Scene<'a> {
     pub batches: &'a [Batch<'a>],
+    /// The copies in the first batches that never move, by the number of the batch.
+    pub stills: Option<&'a Stills>,
+    pub groves: &'a [&'a Grove],
     pub ground: Option<(&'a Ground, &'a [&'a GroundTile])>,
     /// Lights that shine from one place. The nearest few light the frame.
     pub lamps: &'a [Lamp],
     pub flares: &'a [Flare<'a>],
     pub precipitation: Option<&'a Precipitation>,
+    pub meadow: Option<&'a Meadow>,
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -108,14 +119,41 @@ pub(crate) struct Target<'a> {
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Instance {
-    /// From its node to the space around the camera.
-    matrix: Mat4,
-    /// 1 if any lamp reaches it, otherwise 0; and from the ninth bit how far it is faded out, 0 to
+    /// From its node to the space around the camera or, with `STILL`, around the south-west corner
+    /// of its tile: the axes and the origin.
+    matrix: [[f32; 3]; 4],
+    /// `LAMPLIT` and `STILL` of `model.wgsl`; and from the ninth bit how far it is faded out, 0 to
     /// 255.
-    lamplit: u32,
-    /// Where its bones begin in the list, if it is skinned.
-    first_bone: u32,
-    _padding: [u32; 2],
+    flags: u32,
+    /// Where its bones begin in the list, if it is skinned; with `STILL` its tile, 16 bits east and
+    /// then 16 north.
+    extra: u32,
+}
+
+impl Instance {
+    /// `gone` is how far it is faded out, 0 to 1.
+    fn new(matrix: &Mat4, lamplit: bool, gone: f32, first_bone: u32) -> Self {
+        Self {
+            matrix: matrix.to_cols_array_2d().map(|[x, y, z, _]| [x, y, z]),
+            flags: u32::from(lamplit) | ((gone * 255.0).round() as u32) << 8,
+            extra: first_bone,
+        }
+    }
+
+    /// One that stays where it is.
+    fn still(placement: &Placement, node: &Mat4) -> Self {
+        const STILL: u32 = 2;
+        let (tile, offset) = tile_of(placement.position);
+        let place = Mat4::from_mat3_translation(placement.axes, offset);
+        let [east, north] = tile.map(|at| {
+            let near = at.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
+            u32::from(near.cast_unsigned())
+        });
+        Self {
+            flags: STILL,
+            ..Self::new(&(place * node), false, 0.0, east | north << 16)
+        }
+    }
 }
 
 /// One draw call.
@@ -125,6 +163,33 @@ struct Call<'a> {
     /// That of the draw, or its faded form.
     key: PipelineKey,
     instances: std::ops::Range<u32>,
+    /// The buffer the instances are in, where it is not the frame's.
+    still: Option<&'a wgpu::Buffer>,
+}
+
+impl<'a> Call<'a> {
+    fn still(
+        model: &'a GpuModel,
+        draw: &'a GpuDraw,
+        instances: std::ops::Range<u32>,
+        copies: &'a wgpu::Buffer,
+    ) -> Self {
+        Self {
+            model,
+            draw,
+            key: draw.key,
+            instances,
+            still: Some(copies),
+        }
+    }
+}
+
+/// The tile a place is in, and where in it.
+fn tile_of(position: DVec3) -> ([i32; 2], Vec3) {
+    const SIZE: f64 = 1024.0;
+    let tile = [position.x, position.z].map(|metres| (metres / SIZE).floor());
+    let corner = DVec3::new(tile[0], 0.0, tile[1]) * SIZE;
+    (tile.map(|at| at as i32), (position - corner).as_vec3())
 }
 
 pub struct Renderer {
@@ -140,6 +205,7 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     flares: Flares,
     particles: Particles,
+    flora: Flora,
     sky_pipelines: SkyPipelines,
     sky_meshes: Option<SkyMeshes>,
     environment: Environment,
@@ -242,9 +308,11 @@ impl Renderer {
         );
         let sky_pipelines = SkyPipelines::new(&device, format, &frame_layout, antialiasing.samples);
         let particles = Particles::new(&device, format, &frame_layout, antialiasing.samples);
+        let flora = Flora::new(&device, format, &frame_layout, antialiasing.samples);
         Self {
             flares,
             particles,
+            flora,
             sky_pipelines,
             sky_meshes: None,
             instances: instance_buffer(&device, 1024),
@@ -317,6 +385,14 @@ impl Renderer {
                 antialiasing.samples,
             );
             self.particles.set_picture(picture);
+            let picture = self.flora.picture();
+            self.flora = Flora::new(
+                &self.uploader.device,
+                self.format,
+                &self.frame_layout,
+                antialiasing.samples,
+            );
+            self.flora.set_picture(picture);
             self.sky_pipelines = SkyPipelines::new(
                 &self.uploader.device,
                 self.format,
@@ -358,6 +434,11 @@ impl Renderer {
     pub fn set_precipitation_picture(&mut self, picture: Option<&assets::Texture>) {
         let picture = picture.and_then(|picture| self.uploader.texture(picture));
         self.particles.set_picture(picture);
+    }
+
+    /// The sixteen pictures of what grows on the ground.
+    pub fn set_flora_picture(&mut self, picture: Option<texture::GpuTexture>) {
+        self.flora.set_picture(picture);
     }
 
     /// The picture that shiny surfaces reflect.
@@ -440,6 +521,7 @@ impl Renderer {
         } else {
             1.0
         };
+        let (eye_tile, eye) = tile_of(camera.position);
         let uniform = FrameUniform {
             view_projection: seen.matrix,
             sun_direction: surroundings
@@ -462,6 +544,8 @@ impl Renderer {
             fill_directions: fill
                 .map(|light| light.towards.normalize_or_zero().extend(0.0).to_array()),
             fill_colours: fill.map(|light| pad(light.colour)),
+            eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
+            eye: pad(eye.to_array()),
             lamps,
         };
         let [r, g, b] = surroundings.background.map(f64::from);
@@ -472,12 +556,14 @@ impl Renderer {
         let Plan {
             calls,
             solid,
+            over_ground,
             instances,
             bones,
             lamp_list,
         } = plan(
             &seen,
             scene.batches,
+            (scene.stills, scene.groves),
             self.environment.night,
             &lamps[..lamp_count as usize],
         );
@@ -489,7 +575,7 @@ impl Renderer {
             |call: &Call| call.instances.len() * call.draw.range.index_count as usize / 3;
         self.counts = FrameCounts {
             calls: calls.len(),
-            copies: instances.len(),
+            copies: calls.iter().map(|call| call.instances.len()).sum(),
             triangles: calls.iter().map(triangles).sum(),
         };
         if size_of_val(lamp_list.as_slice()) as u64 > self.lamp_list.size() {
@@ -516,6 +602,7 @@ impl Renderer {
             .upload(&self.uploader.device, &self.uploader.queue, &flares.quads);
 
         self.particles.upload(&self.uploader, scene.precipitation);
+        self.flora.upload(&self.uploader, scene.meadow);
 
         if self
             .targets
@@ -585,7 +672,10 @@ impl Renderer {
             if let Some((meshes, sky)) = sky {
                 self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
-            self.draw_calls(&mut pass, &calls[solid..], time);
+            self.draw_calls(&mut pass, &calls[solid..over_ground], time);
+            // ASSUMPTION(Q145): it leaves no depth and goes under all that is sorted.
+            self.flora.draw(&mut pass);
+            self.draw_calls(&mut pass, &calls[over_ground..], time);
             self.particles.draw(&mut pass);
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
@@ -603,17 +693,18 @@ impl Renderer {
     }
 
     fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {
-        pass.set_vertex_buffer(INSTANCE_SLOT as u32, self.instances.slice(..));
         let pipelines = self.uploader.pipelines.made();
         // What is set already is left, as every change is checked and tracked anew.
         let mut pipeline_set: Option<(PipelineKey, &wgpu::RenderPipeline)> = None;
         let mut group_set: Option<&wgpu::BindGroup> = None;
         let mut mesh_set: Option<(&Mesh, PipelineKey)> = None;
+        let mut copies_set: Option<&wgpu::Buffer> = None;
         for Call {
             model,
             draw,
             key,
             instances,
+            still,
         } in calls
         {
             let same = pipeline_set.filter(|(set, _)| set == key);
@@ -638,6 +729,11 @@ impl Renderer {
             if !mesh_set.is_some_and(|(set, of)| std::ptr::eq(set, mesh) && of == *key) {
                 mesh.set(pass, key, &self.uploader.nothing);
                 mesh_set = Some((mesh, *key));
+            }
+            let copies = still.unwrap_or(&self.instances);
+            if copies_set != Some(copies) {
+                pass.set_vertex_buffer(INSTANCE_SLOT as u32, copies.slice(..));
+                copies_set = Some(copies);
             }
             let range = draw.range;
             let indices = range.first_index..range.first_index + range.index_count;
