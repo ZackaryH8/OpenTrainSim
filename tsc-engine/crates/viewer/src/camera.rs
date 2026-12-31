@@ -162,7 +162,12 @@ pub enum Arrow {
 #[derive(Debug, Clone, Copy)]
 enum Input {
     Select(View),
-    Press { arrow: Arrow, ctrl: bool },
+    Press {
+        arrow: Arrow,
+        ctrl: bool,
+    },
+    /// Has the outside camera go round something.
+    Follow(Subject),
     Release(Arrow),
 }
 
@@ -434,6 +439,10 @@ impl Rig {
                 Input::Select(view) => self.switch(view, scene),
                 Input::Press { arrow, ctrl } => self.pressed(arrow, ctrl, scene),
                 Input::Release(arrow) => self.released(arrow),
+                Input::Follow(subject) => {
+                    let vehicles = scene.map_or(0, |scene| scene.vehicles.len());
+                    self.external.follow(subject, vehicles);
+                }
             }
         }
         if self.view == View::Placed {
@@ -520,7 +529,15 @@ impl Rig {
                 } else {
                     End::Front
                 };
+                // Only from one vehicle to another it goes smoothly.
+                let from_elsewhere = !matches!(self.view, View::Front | View::Rear);
+                if from_elsewhere {
+                    self.external.start(scene.driver);
+                }
                 self.external.aim(end, scene.vehicles.len());
+                if from_elsewhere {
+                    self.external.start(scene.driver);
+                }
             }
             View::Trackside => self.trackside.start(),
             View::Coupling => self.coupling = Coupling::default(),
@@ -560,15 +577,6 @@ impl Rig {
                     .change_viewpoint(step, scene, |v| v.passenger.as_ref());
             }
             View::HeadOut => self.head_out.pressed(arrow),
-            View::Front | View::Rear if step != 0 && ctrl => {
-                // Left goes towards the front as the player's vehicle faces.
-                let step = if turned(scene, scene.driver) {
-                    -step
-                } else {
-                    step
-                };
-                self.external.step_target(step, scene.vehicles.len());
-            }
             View::Coupling => self.coupling.pressed(arrow, ctrl, scene),
             _ => {}
         }
@@ -751,12 +759,18 @@ pub(crate) mod test {
                 let got = seen(&mut rig);
                 assert!((got - z).abs() < 0.01, "{case:?} {view:?}: {got}");
             }
-            // Ctrl+Left goes from the rear towards the front, Ctrl+Right back.
-            for arrow in [Arrow::Left, Arrow::Right] {
-                rig.press(arrow, true);
-                let z = if arrow == Arrow::Left { -30.0 } else { rear };
+            // Ctrl+Right goes from the rear towards the front, Ctrl+Left back.
+            for left in [false, true] {
+                let held = Held {
+                    ctrl: true,
+                    left,
+                    right: !left,
+                    ..Held::default()
+                };
+                rig.update(0.5, held, Some(&scene));
+                let z = if left { rear } else { -30.0 };
                 let got = seen(&mut rig);
-                assert!((got - z).abs() < 0.01, "{case:?} {arrow:?}: {got}");
+                assert!((got - z).abs() < 0.01, "{case:?} {left}: {got}");
             }
         }
     }

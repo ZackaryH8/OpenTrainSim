@@ -131,7 +131,7 @@ impl Rig {
         });
         match view.unwrap_or(self.view) {
             View::Free => self.turn_to = Some(at),
-            View::Front | View::Rear => self.external.follow(subject),
+            View::Front | View::Rear => self.queue.push(super::Input::Follow(subject)),
             _ => {}
         }
     }
