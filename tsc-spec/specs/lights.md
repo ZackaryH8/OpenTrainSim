@@ -21,6 +21,10 @@ editor-only render component (the marker model, never drawn in a scene) and a `L
 | `cPointLightComponentBlueprint` | `Radius` m; `Colour` (`cHcColour`: `Red`, `Green`, `Blue`, `Alpha` unused); `CastShadow`; `DayNightCycle`; `AnimTexture`; `ProjectedTexture` |
 | `cSpotLightComponentBlueprint` | as above, and `Phi`, `Theta` (degrees: outer and inner cone) |
 
+Values for missing fields (constructors, point `0x180673040`, spot `0x180673680`): `DayNightCycle` **true**, `CastShadow` false,
+`Radius` 10. Older files lack `DayNightCycle`, among them `Kuju/RailSimulatorCore/Lights/PointLight`, which route builders
+use for street lamps (Köln - Koblenz saves 111 of them in one tile, 35 m): they are lit at night only.
+
 A `cHeadLightBlueprint` is a spot light with a `HeadLightFlareComponent` (`cHeadLightFlareComponentBlueprint`):
 `FlareTextureID` (the glow), `FlareSizeX/Y` m, `FlareStartSizeX/Y` m, `FadeStartDistance`, `FadeEndDistance` m,
 `LensFlareTextureID` with `NumFlareTextures` pictures side by side, `LensFlareIntensity`, `ExtrusionOffset` m and a list
@@ -54,6 +58,16 @@ and stand at the front end (z ≈ +10 m of a 20 m car).
      v = round(value). If the control's maximum is not 2: 0 all off; 1 tail lights state 0 at both ends; 2 or more, head
      light state v − 2 at the leading end (reverser ≥ 0 decides which) and tail state 0 at the rear. If it is 2: 0 off,
      1 is driving forwards and 2 backwards, state 0.
+   - A train the dispatcher drives does not go by its control. Every frame of its way, over whatever scripts did, it is
+     asked for head light state 1 at the leading end if the maximum of `Headlights` on its driver's vehicle is not 2, or
+     state 0 if it is 2 or that vehicle is no engine, and for tail state 0 at the rear. Before it sets off all are off; when
+     its way ends they stay as they were.
+   - **Lamp nodes**: nodes of the vehicle's own model (not of its children) with `_fwdhead`, `_fwdtail`, `_revhead` or
+     `_revtail` in their name show and hide with the same four channels. Their state number is the up to two digits after
+     that, if at least two characters follow; otherwise 0. Installed: `lights_fwdhead`, `taillamp_revtail` and the like,
+     in 93 loose models (Kuju stock, Class 465, 66, 91, Mk4 DVT, 170), all state 0. Scripts reach them with
+     `ActivateNode`; the last to set one wins. Every request sets the lamps of the whole train, also of vehicles whose
+     channels stay the same (`cConsist::SetLightState` first puts all to -1).
    - A channel change only switches on and off: `DayNightCycle` stays, and such a light otherwise follows the night flag.
 
    Colour, range and angles are those of
@@ -132,6 +146,8 @@ Only with shadow mapping on and the light nearer than the distance of graphics o
 | Vehicle light cache | `cRailVehicle::RefreshLightsAndAttachMatrix_o8` 0x180C070E0 (component slot 16, flag arg). With the flag set it clears and refills the vehicle's cached light list (vector at +848, 24-byte entries) by enumerating the model's children named `Fwd_Headlight` (type 0), `Fwd_Taillight` (1), `Bwd_Headlight` (2), `Bwd_Taillight` (3), resets the entity's light state to -1 on all four channels, then pushes a has-lights bool back to the entity. Always (flag or not) it then recomputes the attach matrix (+464, with +460 the start node): the product of the node transforms from the blueprint's named node (blueprint +488) along the skeleton chain, then rigidly inverted. Helpers: `Matrix44_MulInPlace` 0x1807894D0, `Matrix44_InvertRigid` 0x180962210, `cRailVehicle::GetBlueprintDeref` 0x180C16170 |
 | Named light states | `cConsist::SetLightState`, `cConsist::vf123`, `cRailVehicle::SetLightChannel` | 0x180C39FF0, 0x180C27880, 0x180C13DE0 |
 | `Headlights` control to states | `cEngineSimController::UpdateHeadlights`, name parser `cRailVehicle::getLights::Enumerator::Visit` | 0x180C41230, 0x180C14040 |
+| Lamp nodes | `cRailVehicle::InitNodeLightsAndNumberText`, `cRailVehicle::FindNodeLights`, set in `SetLightChannel` | 0x180C0C2F0, 0x180C13B20, 0x180C13DE0 |
+| Trains the dispatcher drives | `DispatcherV1::cPathFollower::Update`, the call at 0x18087D801 | 0x18087C3C0 |
 | Script setters | `cPointLightComponent::Lua_Activate`, `cSpotLightComponent::Lua_Activate` / `Lua_SetRange` / `Lua_SetUmbraAngle` / `Lua_SetPenumbraAngle` (offsets +100 range, +104 umbra, +108 penumbra) |
 
 ## Open questions

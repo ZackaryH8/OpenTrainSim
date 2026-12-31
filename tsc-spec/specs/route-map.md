@@ -45,7 +45,7 @@ On black, from the bottom; in a layer lines come before pictures, and those befo
 | 6 | The way of the train, (.5, .5, 1): the ribbon under its front, then whole ribbons each way until 3000 m are passed |
 | 7 | Names of platforms, sidings and destinations: Verdana 12 along the marker, never upside down; drawn from 2000 m off screen |
 | 8 | The stretches of those markers in the marker's colour |
-| 10 | Reversing points of a dispatcher's search |
+| 10 | `ReversingPointDescriptor`, not turned, no text: where the way of the **player's** train turns round (rule 8a) |
 | 11 | Mileposts with their number, whistle signs |
 | 12 | Signals, turned; id (area, number) at `TextOffset` times the way it faces |
 | 13 | Points: all in a free roam scenario, else those worked by hand. Highlighted under the pointer |
@@ -60,6 +60,10 @@ On black, from the bottom; in a layer lines come before pictures, and those befo
    connection; others: 25 m of each of the four ribbons at the middle node. Double slip, states 0 and 1: 40 m of
    both curves; 2 and 3: 25 m of the second connection of each of the four outer nodes.
    Turntables, traversers and road junctions draw no way and no points picture (their track is drawn as usual).
+   * 8a. **Reversing points** (`c2DMap::drawTrackAndLinkedObjects` 0x18099C990): of the player's driver only (`cDriverManager::vf8` 0x180897CB0), for each
+     target with `HandleOffPath` of each instruction with `Active`, every node of its search path that turns the train round, at the node's own place: the train's
+     length + 30 m past the points (0x181195CF0), or the stop. Other trains have no marks. Not known: whether a mark goes once the train has turned; the engine drops it.
+     The ways themselves are not drawn in play: `c2DMap::drawSearchPaths` 0x18099DAB0 serves the scenario editor's timetable view only.
 
 ### Signals
 9. The pro state decides if it is not −1, else the basic one. `SignalDescriptor` pictures:

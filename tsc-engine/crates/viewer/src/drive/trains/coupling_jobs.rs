@@ -65,6 +65,7 @@ impl Drive {
             consist,
             fleet,
             awake,
+            settling: 0,
             moved: 0.0,
             manned: false,
             last_speed: 0.0,

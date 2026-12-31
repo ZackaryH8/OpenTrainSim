@@ -289,6 +289,7 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
     let mut data = shared.data.borrow_mut();
     let (handled, origin) = (data.handled, data.origin);
     let data = &mut *data;
+    let night = data.night;
     let signal = &mut data.signals[me];
     let setup = &signal.setup;
     // Links past the first have a record in the route.
@@ -380,14 +381,16 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
                 return Vec::new();
             };
             let on = num(args, 0) == Some(1.0);
-            if signal.look.switch(&setup.parts, &part, on) {
+            if signal.look.switch(&setup.parts, &part, on, night) {
                 data.changed.insert(me);
             }
         }
-        // IDA `cSoundComponent::Lua_SetParameter` 0x180d1d5e0: a plain set of the controller.
+        // IDA `cSoundComponent::Lua_SetParameter` 0x180d1d5e0: a plain set of the controller, and
+        // nothing for a sound that is switched off.
         "SetParameter" => {
             if let Some(value) = num(args, 1)
                 && let Some(part) = setup.part(child, |part| part.sound)
+                && !signal.look.inactive.contains(&part)
             {
                 signal.look.sounds.insert((part, text(args, 0)), value);
             }

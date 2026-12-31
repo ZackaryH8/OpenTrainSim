@@ -1,7 +1,7 @@
 //! What a scenery or track object is made of, read from its blueprint (spec: `formats/bin-blueprint.md`).
 
 use crate::view::{View, read};
-use crate::{BlueprintId, Error, WireKind};
+use crate::{BlueprintId, Error, PlatformPeople, WireKind};
 
 /// What an object is made of, from its blueprint (spec: `bin-blueprint.md`).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -22,10 +22,15 @@ pub struct ObjectBlueprint {
     pub pickable: bool,
     /// The model is only seen from inside (`ViewType` `InternalView`).
     pub internal_view: bool,
+    /// It is drawn by `cAnimObjectRender` and has animations: its nodes are found by the start of
+    /// their names ([`Child::parent_node`]).
+    pub animated_model: bool,
     /// The model is seen from inside and outside (`ViewType` `AllViews`).
     pub all_views: bool,
     /// Set if the object is a point light, a spot light or a headlight.
     pub light: Option<LightSpec>,
+    /// A particle emitter's `_fEmissionRate`.
+    pub emission_rate: Option<f32>,
     pub children: Vec<Child>,
 }
 
@@ -84,6 +89,20 @@ pub struct LensGhost {
     pub picture: i32,
     pub scale: [f32; 2],
     pub offset: f32,
+}
+
+/// The emission rate in an emitter's `cEmitterComponentBlueprint`.
+fn emission_rate(parts: &[View]) -> Option<f32> {
+    let emitter = parts
+        .iter()
+        .find(|part| part.class() == "cEmitterComponentBlueprint")?;
+    let properties = emitter.find("_sEmitterProperties")?;
+    // The properties may be held one object down.
+    properties.find_f32("_fEmissionRate").or_else(|| {
+        properties
+            .direct_objects()
+            .find_map(|inner| inner.find_f32("_fEmissionRate"))
+    })
 }
 
 impl LightSpec {
@@ -150,7 +169,8 @@ impl LightSpec {
             shape,
             radius: light.find_f32("Radius").unwrap_or(10.0),
             colour,
-            day_night: light.flag("DayNightCycle"),
+            // On in the game's own constructor, and older files do not have the field.
+            day_night: light.find_flag("DayNightCycle").unwrap_or(true),
             projected_texture: text(light, "ProjectedTexture"),
             anim_texture: text(light, "AnimTexture"),
             flare,
@@ -191,6 +211,9 @@ impl ObjectBlueprint {
             let marker = object.class() == "cLevelCrossingBlueprint";
             let geometry = parts()
                 .filter(|_| !marker)
+                // The model of an editor render part is what only the editor shows, such as the
+                // camera icon where a scenario places a cinematic camera.
+                .filter(|part| part.class() != "cEditorSceneryRenderBlueprint")
                 .find_map(|part| part.find_text("GeometryID"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned);
@@ -225,8 +248,14 @@ impl ObjectBlueprint {
                     (!id.is_empty() && !path.is_empty()).then(|| (id.to_owned(), path.to_owned()))
                 })
                 .collect();
+            // The game makes the part that moves nodes only if there is an animation (0x1808edfc0).
+            let animated_model = parts().any(|part| {
+                part.class() == "cAnimObjectRenderBlueprint"
+                    && part.objects("AnimSet").next().is_some()
+            });
             let all_parts: Vec<View> = parts().collect();
             let light = LightSpec::read(&all_parts);
+            let emission_rate = emission_rate(&all_parts);
             let children = parts()
                 .filter(|part| part.class() == "cEntityContainerBlueprint")
                 .flat_map(|container| container.objects("Children"))
@@ -254,9 +283,11 @@ impl ObjectBlueprint {
                 named_animations,
                 clock,
                 internal_view,
+                animated_model,
                 pickable,
                 all_views,
                 light,
+                emission_rate,
                 children,
             })
         })
@@ -315,6 +346,8 @@ pub struct SectionBlueprint {
     pub wire: WireKind,
     /// A platform (`cPlatformSectionBlueprint`): the doors open towards it.
     pub platform: bool,
+    /// Its people, if it is a platform with any.
+    pub people: Option<PlatformPeople>,
     /// The models that stand along it.
     pub standing: StandingModels,
 }
@@ -415,9 +448,11 @@ impl SectionBlueprint {
             let object = root.expect("cBlueprintLoader")?.object("Blueprint")?;
             let default_rumble = BlueprintId::find(object, "DefaultBedRumbleSound");
             let platform = object.class() == "cPlatformSectionBlueprint";
+            let people = PlatformPeople::read(object).filter(|_| platform);
             let Some(render) = object.find("Render") else {
                 return Ok(Self {
                     platform,
+                    people,
                     default_rumble,
                     tunnel: object.flag("isTunnel"),
                     ..Self::default()
@@ -425,6 +460,7 @@ impl SectionBlueprint {
             };
             Ok(Self {
                 platform,
+                people,
                 cross_section: render
                     .find_text("CrossSectionID")
                     .filter(|name| !name.is_empty())
@@ -520,6 +556,28 @@ pub fn read_sound_blueprint(bytes: &[u8]) -> Result<Option<SoundBlueprint>, Erro
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_emitter_gives_its_emission_rate() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta" d:version="1.0">
+ <Blueprint>
+  <cEmitterBlueprint>
+   <EmitterComponentBP>
+    <cEmitterComponentBlueprint>
+     <_sEmitterProperties>
+      <sEmitterBPProp>
+       <_fEmissionRate d:type="sFloat32">12.5</_fEmissionRate>
+      </sEmitterBPProp>
+     </_sEmitterProperties>
+    </cEmitterComponentBlueprint>
+   </EmitterComponentBP>
+  </cEmitterBlueprint>
+ </Blueprint>
+</cBlueprintLoader>"#;
+        let object = super::ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(object.emission_rate, Some(12.5));
+    }
+
     use super::*;
     use crate::testing::floats;
 
@@ -576,6 +634,34 @@ mod tests {
         assert_eq!(blueprint.children[0].matrix[13], 13.0);
         assert_eq!(blueprint.children[0].parent_node.as_deref(), Some("seat"));
         assert!(!blueprint.is_editor_only());
+    }
+
+    #[test]
+    fn a_road_junction_has_a_model_beside_its_section() {
+        let xml = r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+            <cFixedNetworkBlueprint>
+                <Render><cSectionRenderBlueprint><CrossSectionID></CrossSectionID>
+                </cSectionRenderBlueprint></Render>
+                <_object><cAnimObjectRenderBlueprint><GeometryID>P\Q\[00]T</GeometryID>
+                </cAnimObjectRenderBlueprint></_object>
+            </cFixedNetworkBlueprint></Blueprint></cBlueprintLoader>"#;
+        let object = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(object.geometry.as_deref(), Some(r"P\Q\[00]T"));
+        assert!(!object.is_editor_only());
+        // Nothing is swept along its arms.
+        let section = SectionBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(section.cross_section, None);
+    }
+
+    #[test]
+    fn an_editor_render_model_is_not_drawn() {
+        let xml = r#"<cBlueprintLoader><Blueprint><cCinematicCameraBlueprint>
+            <RenderComponent><cEditorSceneryRenderBlueprint>
+            <GeometryID>P\Q\[00]icon_camera</GeometryID>
+            </cEditorSceneryRenderBlueprint></RenderComponent>
+            </cCinematicCameraBlueprint></Blueprint></cBlueprintLoader>"#;
+        let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(blueprint.geometry, None);
     }
 
     #[test]
@@ -646,6 +732,24 @@ mod tests {
         assert_eq!(flare.lens.len(), 1);
         assert_eq!(flare.lens[0].picture, 2);
         assert_eq!(flare.lens[0].offset, 0.25);
+    }
+
+    #[test]
+    fn a_light_that_does_not_say_is_off_by_day() {
+        let day_night = |field: &str| {
+            let xml = format!(
+                r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+                <cPointLightBlueprint><LightComponent><cPointLightComponentBlueprint>{field}
+                </cPointLightComponentBlueprint></LightComponent></cPointLightBlueprint>
+                </Blueprint></cBlueprintLoader>"#
+            );
+            let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+            blueprint.light.unwrap().day_night
+        };
+        assert!(day_night(""));
+        assert!(!day_night(
+            r#"<DayNightCycle d:type="bool">0</DayNightCycle>"#
+        ));
     }
 
     #[test]

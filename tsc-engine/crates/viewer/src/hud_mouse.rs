@@ -91,9 +91,6 @@ pub fn on_dash(
     if !within([x, y], [0.0, 0.0, wide, 96.0]) {
         return None;
     }
-    if !full {
-        return Some(Spot::Panel);
-    }
     let reading = &situation.reading;
     let levers = [
         (HudLever::Power, dash::POWER, reading.power),
@@ -128,7 +125,9 @@ pub fn on_pictures(
     // The band behind it all goes right across the window.
     let from = if mode == Mode::Full { 0.0 } else { 26.0 };
     if y < from {
-        return None;
+        // The minimal HUD's lever readouts stand above the band.
+        let readouts = mode == Mode::Minimal && within(at_page, [398.0, 0.0, 240.0, 32.0]);
+        return readouts.then_some(Spot::Panel);
     }
     let pause = |top: f32| within(at_page, [989.0, top, 33.0, 35.0]);
     let tasks = |left: f32, top: f32| within(at_page, [left, top + 28.0, 53.0, 27.0]);
@@ -269,6 +268,20 @@ mod tests {
         assert_eq!(dash(-5.0, 50.0), None);
         let off = on_dash((884, 600), 1.0, Mode::Off, &situation(), [300.0, 550.0]);
         assert_eq!(off, None);
+    }
+
+    #[test]
+    fn our_minimal_bar_has_the_levers_too() {
+        let at = |x: f32, y: f32| {
+            let at = [12.0 + x, 492.0 + y];
+            on_dash((884, 600), 1.0, Mode::Minimal, &situation(), at)
+        };
+        assert!(matches!(
+            at(221.0, 50.0),
+            Some(Spot::Lever(HudLever::Power, _))
+        ));
+        assert_eq!(at(335.0, 45.0), Some(Spot::Direction(1.0)));
+        assert_eq!(at(460.0, 50.0), Some(Spot::Panel));
     }
 
     #[test]

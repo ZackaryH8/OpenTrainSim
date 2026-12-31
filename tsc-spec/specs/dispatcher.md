@@ -13,9 +13,18 @@ The running game uses `DispatcherV1` (saved games say so in their header). `Disp
 ## Setting the points
 
 1. Each driver's way goes from the train through the targets of all instructions in order.
-2. **Player**: from 1 s after points were last forced, every junction along the whole way is set to lead along it, if the first train
-   to have it reserved is this one. A junction the way crosses twice is set for the first time only. **Junctions worked by
-   hand (`Manual`) are left alone.** A junction already set right is not touched.
+2. **Every train, the player's and the computer's**: from 1 s after points were last forced, every junction along the whole way
+   is set to lead along it, if this train is the next to use it (rule 2a). A junction the way crosses twice is set for the
+   first time only. A junction already set right is not touched. **Junctions worked by hand (`Manual`) are left alone** for the
+   player's train, and set for the others.
+   * 2a. **Who is next**: each junction has a list of bookings in order of time, made when the ways are. Those that ended before now
+     are passed over. The first left decides: if it is another train's, the points are not set for this one, however far off
+     that train still is. So a starting signal whose road crosses the path of an earlier train is at danger long before that
+     train is in sight.
+   * 2b. **Bookings** are made for the whole timetable at once, from signal to signal: from when the train would have to brake for the
+     signal before the stretch until it has left it. The player's train is taken to go now, or at its `EarliestDepartureTime`.
+   * 2c. **Clashes**: a later request takes a booking over only with a strictly higher priority (by `ServiceClass`), and never one of a train
+     already let in. Else it looks for the next free time.
 3. The way is found again every second from where the train is (AI trains: every 30 s). So points the player throws elsewhere
    on the way are set back within a second, unless they are worked by hand.
 4. **Off the way.** If no way can be found from where the train is, it is tried again every second. If the current target has
@@ -55,6 +64,9 @@ rescheduling, 12 to 14 temporary, 15 at the destination, 16 all done, 17 deraile
 | | `DispatcherV1` dispatcher, `cDriver`, `cPathFollower` vtables | 0x1813E3008, 0x1812602A8, 0x18125A5A0 |
 | 1, 3 | `cDriver::UpdatePathing`, `CreatePathRequest` | 0x1808B5E80, 0x1808B48D0 |
 | 2 | `cPathFollower::UpdateJunctions`, `SetJunctionStatesToPath`, `ForceJunctionStates` | 0x18087D8C0, 0x18087E370, 0x18087DA00 |
+| 2a | the visitor of a junction's bookings in `SetJunctionStatesToPath` | 0x180881750 |
+| 2b | `EnumeratePath` | 0x18119D7B0 |
+| 2c | `cOccupancyEnumerator::CanTakeOver`, `ResolveClash`, search for a free time, `cDriver::GetPriority` | 0x1811AEA40, 0x1811AE910, 0x1811AE150, 0x1808AE0E0 |
 | 4 | `cDriver::UpdateOffPathTimer`, `ShowOffPathMessage`, `IsOffPathTooLong` | 0x1808AC980, 0x1808B64D0, 0x1808BFDD0 |
 | 5 | `cDriver::SetTrailingJunctions` | 0x1808B67F0 |
 | 7 | `cPathFinder::Step`, `GetCost`, `GetNextNode` | 0x181190F40, 0x181190830, 0x181194B80 |

@@ -72,3 +72,23 @@ fn holes_are_left_out() {
     assert_eq!(without([6.0, 8.0], &holes), Vec::<[f32; 2]>::new());
     assert_eq!(without([0.0, 1.0], &holes), [[0.0, 1.0]]);
 }
+
+#[test]
+fn only_see_through_sections_are_cut_out() {
+    let cut = |shader: &str| {
+        let outline = Outline {
+            name: String::new(),
+            shader: shader.to_owned(),
+            textures: Vec::new(),
+            stride: 1.0,
+            visible: [0.0, 100.0],
+            two_sided: true,
+            segments: Vec::new(),
+        };
+        let material = material(&outline);
+        (material.alpha_test, material.blend == AlphaBlend::Blend)
+    };
+    assert_eq!(cut("LoftPostDPPTexDiffSpec.fx"), (Some(127), false));
+    assert_eq!(cut("LoftTexDiffTrans.fx"), (Some(8), true));
+    assert_eq!(cut("LoftTexDiffSpec.fx"), (None, false));
+}

@@ -312,20 +312,32 @@ impl View {
         let volumes = self.ui.settings.volumes();
         let coupling = self.ui.settings.coupling();
         let levels = [self.ui.settings.brightness, self.ui.settings.contrast];
+        let passengers = self.ui.settings.passengers;
         if let Some(route) = self.content.route_mut() {
             route.set_distance(self.args.distance);
             route.set_exit_on_spad(exit_on_spad);
             route.set_coupling(coupling);
             route.set_volumes(volumes);
             route.set_levels(levels);
+            route.set_passengers(passengers);
         }
         self.dirty = true;
     }
 
     /// Loads the route if it is not the one shown, and puts the train on it.
     fn start(&mut self, start: &Start) -> Result<()> {
-        let same = self.content.route_mut().is_some()
-            && std::path::absolute(&self.args.path)? == start.route;
+        // What a route has loaded has the textures of its season, so for another season, or for
+        // a saved drive, whose season is in the save, it is opened anew.
+        let season = match start.from {
+            From::Saved => None,
+            _ => match start.season {
+                Some(season) => Some(season.to_owned()),
+                None => Some(world::Scenario::open(&start.scenario)?.properties.season),
+            },
+        };
+        let same = self.content.route_mut().is_some_and(|route| {
+            season.is_some_and(|season| route.season() == crate::surroundings::season_of(&season))
+        }) && std::path::absolute(&self.args.path)? == start.route;
         if !same {
             let mut args = self.args.clone();
             args.path.clone_from(&start.route);
@@ -347,6 +359,7 @@ impl View {
         route.set_coupling(self.ui.settings.coupling());
         route.set_volumes(self.ui.settings.volumes());
         route.set_levels([self.ui.settings.brightness, self.ui.settings.contrast]);
+        route.set_passengers(self.ui.settings.passengers);
         // They show the drive before.
         self.map = None;
         self.tasks = None;
