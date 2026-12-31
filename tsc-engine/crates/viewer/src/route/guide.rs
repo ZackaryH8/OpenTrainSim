@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use dispatcher::{Call, Journey, Place};
+use dispatcher::{Call, Journey, Place, Turn};
 use world::{End, Leg, LineUse, Router, Stop, Traffic, points_along};
 
 use super::*;
@@ -38,6 +38,8 @@ pub(super) struct Guide {
     /// The calls the way was looked for by, and how many legs lead to each that can be reached.
     calls: Vec<Call>,
     reached: Vec<usize>,
+    /// Where the train turns round on the way to a target that has to be kept to.
+    turns: Vec<Turn>,
     /// The `ServiceClass` of the driver.
     class: i32,
     /// How many of the calls the timetable had left at the last look.
@@ -65,6 +67,11 @@ impl Guide {
     /// The way still to go, from the ribbon the train is on.
     pub fn ahead(&self) -> &[Leg] {
         self.way.get(self.gone..).unwrap_or_default()
+    }
+
+    /// The turns ahead that the route map marks.
+    pub fn turns_ahead(&self) -> impl Iterator<Item = &Turn> {
+        self.turns.iter().filter(|turn| turn.leg >= self.gone)
     }
 
     /// Whether the driver has somewhere to go and the way there has yet to be looked for.
@@ -222,7 +229,7 @@ impl Train {
         if self.guide.lines.is_empty() {
             self.guide.lines = line_uses(&self.graph, &self.properties, &self.rules);
         }
-        let calls: Vec<_> = stops_of(task).collect();
+        let (calls, kept): (Vec<_>, Vec<_>) = stops_of(task).unzip();
         let stops = calls.iter().map(|call| Stop {
             ribbons: call.stretches.iter().map(|part| part.0).collect(),
             reversing: call.reversing,
@@ -237,6 +244,14 @@ impl Train {
         };
         let starts = [lead, tail];
         let (way, reached) = router.way_by_stop(&starts[..if stands { 2 } else { 1 }], &stops);
+        let length = self.stock.length();
+        let mut turns = dispatcher::turns(&way, &reached, &calls, &self.graph, length);
+        turns.retain(|turn| {
+            // Turning round at a stop is part of the way to the next.
+            let leads_to = reached.iter().position(|&count| count > turn.leg + 1);
+            leads_to.is_some_and(|call| kept[call])
+        });
+        self.guide.turns = turns;
         self.guide.way = way;
         self.guide.reached = reached;
         self.guide.left = calls.len();
@@ -303,8 +318,9 @@ impl Train {
     }
 }
 
-/// The calls the driver still has to make, at the places that are on the track.
-fn stops_of(task: &Task) -> impl Iterator<Item = Call> {
+/// The calls the driver still has to make, at the places that are on the track, and whether an
+/// instruction has the driver keep to the way there.
+fn stops_of(task: &Task) -> impl Iterator<Item = (Call, bool)> {
     task.timetable.places_left().filter_map(|(kind, target)| {
         let marker = task.timetable.marker(target);
         let place = Place {
@@ -313,7 +329,8 @@ fn stops_of(task: &Task) -> impl Iterator<Item = Call> {
             plain_length: marker.plain_length,
             portal: false,
         };
-        Some(dispatcher::call(kind, target, place))
+        let kept = kind.is_some() && target.keep_to_way;
+        Some((dispatcher::call(kind, target, place), kept))
     })
 }
 
