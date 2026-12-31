@@ -18,7 +18,7 @@ use crate::texture::{self, GpuTexture};
 #[derive(Clone)]
 pub struct Uploader {
     pub(super) device: wgpu::Device,
-    pub(super) queue: wgpu::Queue,
+    pub(crate) queue: wgpu::Queue,
     pub(super) material_layout: wgpu::BindGroupLayout,
     pub(crate) pipelines: Arc<ModelPipelines>,
     pub(crate) grey: GpuTexture,

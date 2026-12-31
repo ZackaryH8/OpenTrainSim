@@ -26,6 +26,7 @@ fn pattern() -> WeatherBlueprint {
     WeatherBlueprint::Pattern(WeatherPattern {
         types,
         events: vec![event(CLEAR, 10.0), event(RAIN, 10.0)],
+        ..Default::default()
     })
 }
 
@@ -128,7 +129,7 @@ fn falling(kind: i32, wet_snow: bool, rate: f32) -> CloudLayer {
 
 #[test]
 fn what_falls_shortens_the_view() {
-    let end = |layers: &[CloudLayer]| fall_fog_end(layers.iter().map(|layer| (layer, 1.0)));
+    let end = |layers: &[CloudLayer]| Falls::of(layers.iter().map(|layer| (layer, 1.0))).fog_end();
     let rain = |rate| falling(PRECIPITATION_RAIN, false, rate);
     // The library's 2.1 km of sight in 15 mm an hour, 1.36 km in 30.
     assert!((end(&[rain(15.0)]) - 700.3).abs() < 1.0);
@@ -181,7 +182,7 @@ fn the_nearest_layer_makes_the_fog_of_a_change() {
     };
     let of = |rate, faded_in| {
         let layer = falling(PRECIPITATION_RAIN, false, rate);
-        fall_fog_end([(&layer, faded_in)].into_iter())
+        Falls::of([(&layer, faded_in)].into_iter()).fog_end()
     };
     // Equally high: the later in the file.
     let level = [1000.0; 2];
@@ -270,4 +271,30 @@ fn a_saved_chain_goes_on_where_it_was() {
         assert_eq!(density(&mut first, minute), density(&mut second, minute));
     }
     assert_eq!(second.running.as_ref().map(|r| r.chain), Some(1));
+}
+
+#[test]
+fn a_shelter_stops_what_falls() {
+    let kind = SilverLiningType {
+        precipitation_density: 1.0,
+        layers: vec![CloudLayer {
+            base_altitude: 2000.0,
+            ..falling(PRECIPITATION_RAIN, false, 30.0)
+        }],
+        ..SilverLiningType::default()
+    };
+    let weather = WeatherBlueprint::SilverLining(SilverLiningWeather {
+        types: vec![kind],
+        ..SilverLiningWeather::default()
+    });
+    let mut weather = WeatherController::new(weather, WeatherExtension::default(), 0.0);
+    weather.update(0.0, SKY);
+    assert_eq!(weather.update(2.0, SKY).precipitation_density, 1.0);
+    weather.look_from(0.0, true);
+    let inside = weather.update(2.5, SKY);
+    assert_eq!(inside.precipitation_density, 0.5);
+    // The fog stays.
+    assert_eq!(inside.falls.rain, 30.0);
+    weather.look_from(0.0, false);
+    assert_eq!(weather.update(3.0, SKY).precipitation_density, 1.0);
 }

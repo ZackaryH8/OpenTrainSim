@@ -203,10 +203,17 @@ fn diffuse_texel(in: VertexOut) -> vec4f {
     return texel;
 }
 
+// What `diffuse` gives, with the back fill and the light from below: the game's object shaders
+// take three directional lights.
+fn lit_model(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reaching: vec2u) -> vec3f {
+    return diffuse(albedo, normal, openness, position, reaching) + albedo * fill_light(normal);
+}
+
 // The mirrored surroundings: a fixed picture, scaled by the game's "global light colour": the ambient
-// light plus the one light in use (sun or moon) divided by 1.33, at most 1. So it darkens at night.
+// light plus the lights in use, divided by 1.33 times their number, at most 1. So it darkens at night.
 fn surroundings(direction: vec3f) -> vec3f {
-    let global_light = min(frame.ambient + frame.sun_colour / 1.33, vec3f(1.0));
+    let lights = frame.sun_colour + frame.fill_colours[0] + frame.fill_colours[1];
+    let global_light = min(frame.ambient + lights * frame.reflection_share, vec3f(1.0));
     return textureSample(surroundings_map, texture_sampler, direction).rgb * global_light;
 }
 
@@ -219,9 +226,10 @@ fn highlight(view: vec3f, normal: vec3f) -> f32 {
 
 fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
     let view = normalize(position);
-    var colour = diffuse(texel.rgb, normal, 1.0, position, lamps);
+    var colour = lit_model(texel.rgb, normal, 1.0, position, lamps);
     if material.specular_exponent > 0.0 {
         // No highlight on the side facing away from the sun.
+        // ASSUMPTION(Q144): the back fill and the light from below give none.
         colour += mix(1.0, texel.a, material.highlight_mask) * highlight(view, normal)
             * saturate(16.0 * sunlight(normal)) * frame.sun_colour;
         colour += mix(1.0, texel.a, material.highlight_mask) * material.specular_power
@@ -234,7 +242,7 @@ fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
 @fragment
 fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+    let colour = lit_model(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
 }
 
@@ -242,14 +250,14 @@ fn fragment_lit(in: VertexOut) -> @location(0) vec4f {
 fn fragment_light_mapped(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let openness = textureSample(second_map, texture_sampler, in.uv1).r;
-    let colour = diffuse(texel.rgb, normalize(in.normal), openness, in.position, own_lamps(in));
+    let colour = lit_model(texel.rgb, normalize(in.normal), openness, in.position, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
 }
 
 @fragment
 fn fragment_wire(in: VertexOut) -> @location(0) vec4f {
     let texel = textureSample(first_map, texture_sampler, in.uv0);
-    let colour = diffuse(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+    let colour = lit_model(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
     // In pixels: how much of this one lies between the wire's edges.
     let pixel = max(in.wire.z, 1e-6);
     let at = in.wire.x / pixel;
@@ -300,7 +308,8 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     let view = normalize(in.position);
     let light = frame.ambient
         + (sunlight(normal) + highlight(view, normal)) * frame.sun_colour
-        + lamplight(in.position, normal, own_lamps(in));
+        + lamplight(in.position, normal, own_lamps(in))
+        + fill_light(normal);
     // Seen at a shallow angle, glass reflects more and lets less through.
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
     let colour = mix(texel.rgb * light, surroundings(reflect(view, normal)), mirror);
@@ -417,7 +426,7 @@ fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     // The vertex colour, lit by the fixed-function lights if the shader has them.
     var vertex_colour = in.colour;
     if material.stage_lit != 0u {
-        let lit = diffuse(in.colour.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
+        let lit = lit_model(in.colour.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
         vertex_colour = vec4f(saturate(lit), in.colour.a);
     }
     var current = vertex_colour;

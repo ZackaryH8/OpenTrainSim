@@ -120,6 +120,35 @@ CONFIRMED in code (static reading, 2026-12-30), not compared with the running ga
 - Infinite cirrus and cirrocumulus layers do not visibly move (`CreateCloudLayer` clears layer +0x51 for them).
 - The core files have winds of 2 to 25; the legacy `RW_*` files 0 to 3.5, mostly 0 or 0.3.
 
+## Rain, sleet and snow
+CONFIRMED in code (`SilverLining::Rain`, `Sleet`, `Snow`: `vf1` rates `0x1810c5e50`, `0x1810cc2c0`, `0x1810c8dd0`; `vf2` drawing `0x1810c4600`,
+`0x1810caf20`, `0x1810c7c70`), with the numbers of `data/SilverLining/SilverLining.config`; not compared with the running game.
+- Each falls at the rate R of the last layer seen with it (× its fade, at most 30 mm/h; see "Fog"), not by the ramped amount.
+- They are in a shell between 5 and 20 m from the camera: `CreateCloudLayer` passes these two in place of the config's radii, and has depth
+  tested, whatever `…-use-depth-buffer` says. One that leaves it is put at a random place in it, moved on by the camera's last step.
+- Step: the frame's time, kept between 1/60 and 0.05 s (`precip-min-dt`, `precip-max-dt`).
+- Wind goes (sin φ, cos φ) in (x, z). Drops take 0.2 of it, flakes 0.05 · d.
+
+| | Rain | Sleet | Snow |
+|---|---|---|---|
+| Sizes d, mm | 1 to 5 by 0.5 | 0.5 to 3 by 0.5 | 1 to 6 by 1 |
+| In all | 30000 · R/30 | 50000 · R/30 | 100000 · R/30 |
+| Share of a size | ∝ exp(−0.041 · R^−0.21 · d) | the same | ∝ exp(0.1 · d) |
+| At most of a size | 1500 | 2000 | 30000 |
+| Fall, m/s | (3.778 d)^0.67 | the same | dry 1, wet 2 |
+| Width, mm | 3 d | 2 d | 15 d |
+| Length | speed · 0.016667 s | speed · 0.01 s | 15 d |
+| Alpha | 0.002 d / (fall · 0.016667) · 2 | 0.6 | 1 |
+
+- Drops lie along the way they go, seen from the camera; the camera's own speed does not slant them (`…-streak-camera-coords` no). Flakes stand upright.
+- Pictures: `rain/cv<A>_osc<N>.TGA`, A = 0, 20 … 80 by how steeply the camera looks down (the last with cos of the angle between its
+  line of sight and straight down above cos(90° − A)), N = 0 to 9 a tenth of the drops each, × `rain/normalized_env_max.txt` (row A, column N);
+  `sleet/cv0_osc<N>.TGA`; `snow/Snowflake.TGA` × 0.9.
+- Colour: ambient + sun (`precipitation-direct-light` 1), at most 1; no fog of its own.
+- `…-minimum-pixels` holds at the camera's near plane only, so it does nothing to see.
+- Nothing is drawn while the camera is in a volume that blocks precipitation (environment rule 43) or under water, and the target of the ramp is 0
+  (`cObjectPass::vf1` `0x180a2a880`, flag +0x38 from `Update`).
+
 ## Rendering
 - CONFIRMED (location only): the library draws the sky box (`sky-box-size 100000`, resolution 40, Preetham/Hosek gamma keys), the sun and moon (`sun-width-degrees`,
   glow sizes), the clouds from `CloudAtlas.tga` and the `Clouds` folder, and rain, sleet and snow from `rain`, `sleet`, `snow` in the resource folder. `cSilverLiningWeather::vf1` triggers the draw.
@@ -168,7 +197,7 @@ CONFIRMED in code unless marked; not compared with a capture.
 
 ## Unknowns
 - The atmosphere colour model (sun, moon, ambient) — location known, equations not read. The engine keeps the stand-in of DIFFERENCES D02.
-- Cloud drawing and shading, precipitation drawing, the effect of `CrepuscularEffect`, `TerrainShadows`, `NearClipAdjustment`.
+- Cloud drawing and shading, the effect of `CrepuscularEffect`, `TerrainShadows`, `NearClipAdjustment`.
 - Whether the precipitation step is scaled by the time scale, location-event interplay, in-cab behaviour of the gating call at `iWeatherController` vf +184.
 
 ## Implementation requirements

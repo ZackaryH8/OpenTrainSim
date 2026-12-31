@@ -23,10 +23,12 @@
   like is unknown. Clicks also reach models added right on the vehicle, which the game never tests (made for `tasks/E48.md`).
   `../tsc-spec/specs/cab-input.md` rule 3
 - Passenger view: children of children that are only seen from inside are not drawn (`text_geometry`); the cab has them
-- Environment (`environment.md`): no rain or snow drawing, lightning or location events. The
-  cloud layers' turn is not saved. Only the Deferred
-  Mode light (not the back fill and up light of rule 8). Weather extension blueprints: none installed loose, parser untried
-  on a real one
+- Environment (`environment.md`): no lightning or location events. Weather extension blueprints: none installed loose, parser
+  untried on a real one. The cloud layers' turn is saved, which the original was not found to do. Occlusion volumes keep rain
+  and snow out but do not darken (`lights.md`); a chain's own rain look is not blended in (`BlendEventWeather` 0x1809AFFF0 not read)
+- Light without Deferred Mode (rule 8, `--forward-lighting` only, not on the settings page): the near ground still takes
+  one light (the original's slot count was not traced); highlights, cloud layers and headlight glare as in deferred mode
+  (not specified). Not compared with the running game
 - Lights (`lights.md`): matches the original's falloff, half-angles, night flag, glare, specular and `AnimTexture` (IDA-confirmed). Missing: projected textures (`ProjectedTexture`, scenery
   `ProjectedLight`), shadows, graphics option 37 (glare on or off), the lights of road vehicles and of cars not in the driven
   train's scripts' reach (they stay off until a script activates them), a cap of 256 lamps per frame (the original has none)

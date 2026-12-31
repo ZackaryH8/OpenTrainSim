@@ -54,10 +54,7 @@ impl Source {
         })
     }
 
-    pub(super) fn scenery(
-        &self,
-        tile: Tile,
-    ) -> (Vec<Object>, Moved, Vec<SceneSound>, Vec<lamps::Placed>) {
+    pub(super) fn scenery(&self, tile: Tile) -> SceneryTile {
         let placed = self.route.scenery(tile);
         let placed = placed
             .inspect_err(|error| eprintln!("{error}"))
@@ -79,6 +76,7 @@ impl Source {
         let mut objects = Vec::new();
         let mut sounds = Vec::new();
         let mut lights = Vec::new();
+        let mut shelters = Vec::new();
         // Not locked any longer than this, so that other threads can load their tiles.
         let added = lock(&self.added).get(&tile).cloned().unwrap_or_default();
         let own = placed.iter().chain(global).chain(&added);
@@ -92,6 +90,7 @@ impl Source {
             });
             sounds.extend(self.loader.sounds(entity));
             lights.extend(self.lamps.placed(entity));
+            shelters.extend(self.shelter(entity));
         }
         let (graph, junctions) = self.junctions();
         let levers = objects
@@ -102,7 +101,33 @@ impl Source {
             })
             .collect();
         objects.extend(track);
-        (objects, (blades, levers), sounds, lights)
+        SceneryTile {
+            objects,
+            moved: (blades, levers),
+            sounds,
+            lamps: lights,
+            shelters,
+        }
+    }
+
+    /// The volume that keeps rain and snow out that an object is, if it is one.
+    fn shelter(&self, entity: &Entity) -> Option<Shelter> {
+        // Every one that is placed has a size of its own, and hardly anything else has.
+        let (id, size) = (entity.blueprint.as_ref()?, entity.volume?);
+        let placement = entity.placement?;
+        let blocks = *lock(&self.shelters).entry(id.clone()).or_insert_with(|| {
+            let library = self.loader.library();
+            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
+            let read = bytes.and_then(|bytes| world::read_shelter(&bytes.ok()?).ok());
+            read.flatten().is_some()
+        });
+        let [x, z] = placement.position.metres();
+        let scale = Mat3::from_diagonal(placement.scale.into());
+        blocks.then(|| Shelter {
+            centre: DVec3::new(x, placement.height.into(), z),
+            axes: Mat3::from_cols_array_2d(&placement.axes) * scale,
+            half: Vec3::from(size) / 2.0,
+        })
     }
 
     /// Has the scenery of a scenario stand on the route, in place of the last one's. Returns the

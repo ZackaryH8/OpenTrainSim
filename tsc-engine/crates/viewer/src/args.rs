@@ -23,6 +23,8 @@ usage: viewer [options]                    choose a route and train in the windo
                              settings page, or by default 75 across on every screen
   --antialiasing LEVEL       the game's levels: 0 off, 1 FXAA, 2 and 3 with 4 or 8 x MSAA, 4 to 11 with SSAA
                              1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2. Without it, the one on the settings page (2)
+  --forward-lighting         light as the game does without its Deferred Mode: the sun or moon, a back
+                             fill and a light from below, and no lamps (routes only)
   --hide NODE[,NODE...]      leave out these nodes of a model and everything attached to them
   --set CONTROL=VALUE        set a control of the driven vehicle at the start (e.g. DoorsOpenCloseLeft=1);
                              may be given more than once
@@ -122,6 +124,8 @@ pub struct Args {
     pub scenario: Option<String>,
     /// Go on from the saved game of the scenario.
     pub resume: bool,
+    /// Light as the game does without its "Deferred Mode".
+    pub forward_lighting: bool,
     /// The running number of the vehicle driven in `consist`.
     pub number: Option<String>,
     /// Which spawn point of the scenario.
@@ -264,6 +268,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     let (mut train, mut speed, mut loco, mut throttle) = (None, 20.0, None, 0.0);
     let (mut consist, mut scenario, mut spawn) = (None, None, 0);
     let mut resume = false;
+    let mut forward_lighting = false;
     let (mut clock, mut ui) = (None, None);
     let mut season = None;
     let mut weather = None;
@@ -342,6 +347,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             "--number" => number = Some(value()?),
             "--scenario" => scenario = Some(value()?),
             "--resume" => resume = true,
+            "--forward-lighting" => forward_lighting = true,
             "--spawn" => spawn = parse_number("--spawn", &value()?)?.max(0.0) as usize,
             "--panel" => {
                 let text = value()?;
@@ -432,6 +438,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         consist,
         scenario,
         resume,
+        forward_lighting,
         spawn,
         clock,
         season,

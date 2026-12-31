@@ -49,7 +49,7 @@ use crate::popup::{Next, Popups, Words};
 use crate::route_map::Chart;
 use crate::scenery::{Crowd, Loader, Object, SceneSound, without_copies};
 use crate::signals::{self, Signals};
-use crate::surroundings::Surroundings;
+use crate::surroundings::{Shelter, Surroundings};
 use crate::timetable::Timetable;
 use crate::track::{self, Junctions, Piece};
 use crate::track_ahead::{Line, Signs};
@@ -109,7 +109,16 @@ enum Job {
 
 enum Done {
     Ground(Option<GroundTileData>),
-    Scenery(Vec<Object>, Moved, Vec<SceneSound>, Vec<lamps::Placed>),
+    Scenery(SceneryTile),
+}
+
+/// What stands on a tile.
+struct SceneryTile {
+    objects: Vec<Object>,
+    moved: Moved,
+    sounds: Vec<SceneSound>,
+    lamps: Vec<lamps::Placed>,
+    shelters: Vec<Shelter>,
 }
 
 /// The scenario started: what a train of it needs.
@@ -202,6 +211,8 @@ pub struct RouteView {
     scenery_tiles: HashMap<Tile, Arc<Vec<Object>>>,
     /// The lights of the tiles in `scenery_tiles`.
     lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
+    /// What keeps rain and snow out in the tiles in `scenery_tiles`.
+    shelter_tiles: HashMap<Tile, Vec<Shelter>>,
     /// The switch blades of the tiles in `scenery_tiles`.
     blades: HashMap<Tile, Vec<Blade>>,
     /// The junction levers in those tiles.
@@ -601,6 +612,8 @@ struct Source {
     mixes: Cache<GroundMix>,
     /// What the scenario has placed besides the route's own scenery.
     added: Mutex<HashMap<Tile, Vec<Entity>>>,
+    /// Whether a kind of volume keeps rain and snow out.
+    shelters: Mutex<HashMap<BlueprintId, bool>>,
 }
 
 /// What stands beside the track, by tile, and what each speed sign among it shows.
@@ -652,18 +665,17 @@ impl RouteView {
             terrain: Mutex::default(),
             mixes: Mutex::default(),
             added: Mutex::default(),
+            shelters: Mutex::default(),
         });
         let workers = {
             let source = source.clone();
             Workers::new(move |job| match job {
                 Job::Ground(tile) => Done::Ground(source.ground(tile)),
-                Job::Scenery(tile) => {
-                    let (objects, moved, sounds, lamps) = source.scenery(tile);
-                    Done::Scenery(objects, moved, sounds, lamps)
-                }
+                Job::Scenery(tile) => Done::Scenery(source.scenery(tile)),
             })
         };
-        let surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
+        let mut surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
+        surroundings.set_deferred(!args.forward_lighting);
         load_reflection(renderer, root);
         let ground_season = surroundings.season();
         let pictures = ground_pictures(&library, &source.style, ground_season);
@@ -675,6 +687,7 @@ impl RouteView {
             ground_tiles: HashMap::new(),
             scenery_tiles: HashMap::new(),
             lamp_tiles: HashMap::new(),
+            shelter_tiles: HashMap::new(),
             blades: HashMap::new(),
             levers: HashMap::new(),
             crowd: Crowd::default(),
@@ -1164,7 +1177,12 @@ impl RouteView {
 
     fn load(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
         self.seen_from = Some(camera.position);
-        self.surroundings.look_from(camera.position.y as f32);
+        /// Metres from the camera within which the game looks for them.
+        const SHELTERS: f32 = 40.0;
+        let shelters = self.shelter_tiles.values().flatten();
+        let near = |shelter: &&Shelter| shelter.is_near(camera.position, SHELTERS);
+        self.surroundings
+            .look_from(camera.position, shelters.filter(near).copied().collect());
         self.wake_trains(camera.position, wait);
         self.origin.follow([camera.position.x, camera.position.z]);
         if let Some(train) = &mut self.train {
@@ -1209,8 +1227,15 @@ impl RouteView {
                         self.ground_tiles.insert(tile, uploaded.flatten());
                     }
                 }
-                Done::Scenery(objects, (mut blades, mut levers), sounds, lamps) => {
+                Done::Scenery(SceneryTile {
+                    objects,
+                    moved: (mut blades, mut levers),
+                    sounds,
+                    lamps,
+                    shelters,
+                }) => {
                     self.lamp_tiles.insert(tile, lamps);
+                    self.shelter_tiles.insert(tile, shelters);
                     // Those of a tile that is loaded anew are playing.
                     if !self.broken.remove(&tile) || !self.scenery_tiles.contains_key(&tile) {
                         self.place_sounds(tile, &sounds);
@@ -1251,6 +1276,7 @@ impl RouteView {
         );
         self.backstage.drop(gone);
         self.levers.retain(|&tile, _| keep(tile));
+        self.shelter_tiles.retain(|&tile, _| keep(tile));
         self.broken.retain(|&tile| keep(tile));
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
             drive.keep_sound_tiles(keep);
@@ -1350,6 +1376,8 @@ impl RouteView {
         people.models().for_each(|model| renderer.prepare(model));
         let people_poses = people.poses();
         self.surroundings.prepare_sky(&self.library, renderer);
+        self.surroundings
+            .prepare_precipitation(&self.library, renderer);
         renderer.set_environment(self.surroundings.environment());
         renderer.set_detail(detail_at(self.distance));
         let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
@@ -1487,7 +1515,9 @@ impl RouteView {
                 &mut flares,
             );
         }
+        let precipitation = self.surroundings.precipitation(camera);
         let scene = Scene {
+            precipitation: precipitation.as_ref(),
             batches: &batches,
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,

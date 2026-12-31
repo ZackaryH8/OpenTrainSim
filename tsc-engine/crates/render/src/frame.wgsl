@@ -18,6 +18,11 @@ struct Frame {
     lamp_count: u32,
     // Metres across a pixel, one metre ahead.
     pixel: f32,
+    // The part of each light's colour that reflections take.
+    reflection_share: f32,
+    // Towards the back fill and the light from below, and their colours: black in deferred mode.
+    fill_directions: array<vec3f, 2>,
+    fill_colours: array<vec3f, 2>,
     lamps: array<Lamp, 256>,
 }
 
@@ -119,6 +124,13 @@ fn lampshine(position: vec3f, normal: vec3f, view: vec3f, exponent: f32, reachin
         }
     }
     return total;
+}
+
+// What the back fill and the light from below add, without deferred mode. Only models take them.
+// ASSUMPTION(Q144): the near ground takes one light, as the distant terrain does.
+fn fill_light(normal: vec3f) -> vec3f {
+    return saturate(dot(normal, frame.fill_directions[0])) * frame.fill_colours[0]
+        + saturate(dot(normal, frame.fill_directions[1])) * frame.fill_colours[1];
 }
 
 // `openness` is how much of the ambient light gets there. `position` is relative to the camera.

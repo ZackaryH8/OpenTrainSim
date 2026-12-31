@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use assets::{AlphaBlend, NamedShaders};
 use bytemuck::{Pod, Zeroable};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 use crate::camera::{Camera, View};
 use crate::clusters;
@@ -21,6 +21,7 @@ use crate::model::{
     GpuDraw, GpuModel, INSTANCE_SLOT, Look, Mark, Mesh, NodePose, PipelineKey, Placement, Shape,
     Stage, layouts, pose_bones,
 };
+use crate::precipitation::{Particles, Precipitation};
 use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
 use crate::texture;
 
@@ -33,8 +34,8 @@ mod uploader;
 pub use environment::{Environment, Light};
 use flares::Flares;
 use frame::*;
-pub(crate) use pipelines::layout;
 use pipelines::*;
+pub(crate) use pipelines::{layout, multisample_state};
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
 pub use uploader::Uploader;
@@ -63,7 +64,11 @@ struct FrameUniform {
     fog_density: f32,
     lamp_count: u32,
     pixel: f32,
-    _padding: [u32; 2],
+    /// The part of each light's colour that reflections take.
+    reflection_share: f32,
+    _padding: u32,
+    fill_directions: [[f32; 4]; 2],
+    fill_colours: [[f32; 4]; 2],
     lamps: [GpuLamp; MAX_LAMPS],
 }
 
@@ -85,6 +90,7 @@ pub struct Scene<'a> {
     /// Lights that shine from one place. The nearest few light the frame.
     pub lamps: &'a [Lamp],
     pub flares: &'a [Flare<'a>],
+    pub precipitation: Option<&'a Precipitation>,
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -133,6 +139,7 @@ pub struct Renderer {
     bones: wgpu::Buffer,
     sampler: wgpu::Sampler,
     flares: Flares,
+    particles: Particles,
     sky_pipelines: SkyPipelines,
     sky_meshes: Option<SkyMeshes>,
     environment: Environment,
@@ -234,8 +241,10 @@ impl Renderer {
             antialiasing.samples,
         );
         let sky_pipelines = SkyPipelines::new(&device, format, &frame_layout, antialiasing.samples);
+        let particles = Particles::new(&device, format, &frame_layout, antialiasing.samples);
         Self {
             flares,
+            particles,
             sky_pipelines,
             sky_meshes: None,
             instances: instance_buffer(&device, 1024),
@@ -300,6 +309,14 @@ impl Renderer {
                 &self.uploader.material_layout,
                 antialiasing.samples,
             );
+            let picture = self.particles.picture();
+            self.particles = Particles::new(
+                &self.uploader.device,
+                self.format,
+                &self.frame_layout,
+                antialiasing.samples,
+            );
+            self.particles.set_picture(picture);
             self.sky_pipelines = SkyPipelines::new(
                 &self.uploader.device,
                 self.format,
@@ -335,6 +352,12 @@ impl Renderer {
     ) {
         let meshes = SkyMeshes::new(&self.uploader, model, textures, sun, moon);
         self.sky_meshes = Some(meshes);
+    }
+
+    /// The picture that the drops of rain or snow are parts of.
+    pub fn set_precipitation_picture(&mut self, picture: Option<&assets::Texture>) {
+        let picture = picture.and_then(|picture| self.uploader.texture(picture));
+        self.particles.set_picture(picture);
     }
 
     /// The picture that shiny surfaces reflect.
@@ -398,7 +421,25 @@ impl Renderer {
         let limit = self.device().limits().max_texture_dimension_2d;
         let drawn = self.antialiasing.scene_size(size, limit);
         let surroundings = &self.environment;
-        let (lamp_count, lamps) = lamp::choose(&seen, scene.lamps);
+        // Without deferred mode the game has no point or spot lights.
+        let lit_by: &[_] = match surroundings.fill {
+            None => scene.lamps,
+            Some(_) => &[],
+        };
+        let (lamp_count, lamps) = lamp::choose(&seen, lit_by);
+        let fill = surroundings.fill.unwrap_or(
+            [Light {
+                towards: Vec3::ZERO,
+                colour: [0.0; 3],
+            }; 2],
+        );
+        // The game divides the sum of the lights in use by 1.33 times their number.
+        // Without deferred mode those are the three that object shaders take.
+        let lights = if surroundings.fill.is_some() {
+            3.0
+        } else {
+            1.0
+        };
         let uniform = FrameUniform {
             view_projection: seen.matrix,
             sun_direction: surroundings
@@ -416,7 +457,11 @@ impl Renderer {
             fog_density: surroundings.fog_density,
             lamp_count,
             pixel: seen.pixel(drawn),
-            _padding: [0; 2],
+            reflection_share: 1.0 / (1.33 * lights),
+            _padding: 0,
+            fill_directions: fill
+                .map(|light| light.towards.normalize_or_zero().extend(0.0).to_array()),
+            fill_colours: fill.map(|light| pad(light.colour)),
             lamps,
         };
         let [r, g, b] = surroundings.background.map(f64::from);
@@ -469,6 +514,8 @@ impl Renderer {
         let flares = lamp::plan_flares(&seen, size.0 as f32 / size.1 as f32, scene.flares);
         self.flares
             .upload(&self.uploader.device, &self.uploader.queue, &flares.quads);
+
+        self.particles.upload(&self.uploader, scene.precipitation);
 
         if self
             .targets
@@ -539,6 +586,7 @@ impl Renderer {
                 self.sky_pipelines.draw(&mut pass, meshes, sky);
             }
             self.draw_calls(&mut pass, &calls[solid..], time);
+            self.particles.draw(&mut pass);
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
         }

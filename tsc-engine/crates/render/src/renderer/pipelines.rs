@@ -284,7 +284,7 @@ pub(super) fn depth_state(write: bool, mark: Mark) -> wgpu::DepthStencilState {
     }
 }
 
-pub(super) fn multisample_state(samples: u32) -> wgpu::MultisampleState {
+pub(crate) fn multisample_state(samples: u32) -> wgpu::MultisampleState {
     wgpu::MultisampleState {
         count: samples,
         ..Default::default()

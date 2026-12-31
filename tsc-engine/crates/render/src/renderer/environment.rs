@@ -18,6 +18,9 @@ pub struct Environment {
     /// The sun or the moon.
     pub light: Light,
     pub ambient: [f32; 3],
+    /// `None` for the game's "Deferred Mode". Without it, models are also lit by these two, a
+    /// back fill and a light from below, and no lamps light anything.
+    pub fill: Option<[Light; 2]>,
     /// What shows where nothing is drawn.
     pub background: [f32; 3],
     pub fog_colour: [f32; 3],
@@ -38,6 +41,7 @@ impl Default for Environment {
                 colour: [0.75, 0.72, 0.66],
             },
             ambient: [0.42, 0.44, 0.48],
+            fill: None,
             background: [0.62, 0.72, 0.82],
             fog_colour: [0.0; 3],
             fog_density: 0.0,

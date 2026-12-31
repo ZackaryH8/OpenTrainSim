@@ -197,8 +197,8 @@ pub struct Entity {
     pub child_matrices: Vec<[f32; 16]>,
     /// What the route saved for the object's own light, which replaces its blueprint's.
     pub saved_light: Option<SavedLight>,
-    /// Metres across, up and along of a collision volume, where the route saved its own in place of
-    /// the blueprint's.
+    /// Metres across, up and along of a collision or occlusion volume, where the route saved its own
+    /// in place of the blueprint's.
     pub volume: Option<[f32; 3]>,
 }
 
@@ -285,13 +285,15 @@ impl SavedLight {
 }
 
 fn saved_volume(view: View) -> Option<[f32; 3]> {
-    let volume = view
-        .objects("Component")
-        .find(|component| component.class() == "cCollisionVolumeComponent")?;
+    let part = |class: &str| {
+        let mut parts = view.objects("Component");
+        parts.find(|component| component.class() == class)
+    };
+    let volume = part("cCollisionVolumeComponent").or_else(|| part("cVolume"))?;
     volume.flag("Saved").then(|| volume_size(volume))
 }
 
-/// The size a collision volume or its blueprint gives, 0 for what it leaves out.
+/// The size a volume or its blueprint gives, 0 for what it leaves out.
 pub(crate) fn volume_size(view: View) -> [f32; 3] {
     ["Width", "Height", "Length"].map(|side| view.find_f32(side).unwrap_or_default())
 }

@@ -26,12 +26,14 @@ mod junction;
 mod map_blueprint;
 mod metadata;
 mod network;
+mod particle_look;
 mod passengers;
 mod path;
 mod platform;
 mod projection;
 mod route;
 mod scenario;
+mod shelter;
 mod signal;
 mod silver;
 mod sky;
@@ -74,6 +76,7 @@ pub use network::{
     Connection, Curve, CurveShape, End, HeightPoint, Junction, Network, Node, Property,
     PropertyKind, Ribbon, read_curve_tile, read_network,
 };
+pub use particle_look::ParticleLook;
 pub use passengers::{
     CollisionBox, DensityBand, Doorway, Gate, PlatformCharacter, PlatformCharacters,
     PlatformDescriptor, PlatformPeople, PointRow, Solid,
@@ -91,6 +94,7 @@ pub use scenario::{
     ScenarioProperties, Shot, SpawnPoint, Target, Vehicle, VehicleKind, read_consists,
     read_junction_saves, read_network_changes,
 };
+pub use shelter::read_shelter;
 pub use signal::{LinkData, SignalBlueprint, SignalData, signal_name};
 pub use silver::{CloudLayer, CloudType, precipitation_target};
 pub use sky::{Rgb, SkyBlueprint, SkyBody, SkyColours, SkySprite};
