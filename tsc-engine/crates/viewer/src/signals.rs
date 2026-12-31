@@ -38,7 +38,7 @@ pub struct Signals {
     /// Per junction, the seconds its points take.
     motors: Vec<f32>,
     logged: usize,
-    /// The route's speeds are in km/h, not mph.
+    /// The speeds where the driven train is are in km/h, not mph.
     metric: bool,
     /// Signals whose lamps or arms changed and have not been drawn.
     changed: Vec<usize>,
@@ -93,6 +93,10 @@ impl Signals {
         };
         signals.collect();
         signals
+    }
+
+    pub fn set_metric(&mut self, metric: bool) {
+        self.metric = metric;
     }
 
     /// A saved game goes on: the controlled signals are told their mode.

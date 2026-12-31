@@ -660,6 +660,9 @@ impl View {
         }
         self.overlay.clear();
         let map_open = self.map_open();
+        if let Some(route) = self.content.route_mut() {
+            route.show_hud(self.ui.settings.hud);
+        }
         if shows_the_drive && map_open {
             self.draw_map();
         } else if shows_the_drive

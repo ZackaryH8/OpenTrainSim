@@ -248,8 +248,8 @@ pub struct RouteView {
     people: People,
     /// Where the camera last was.
     seen_from: Option<DVec3>,
-    /// The route shows kilometres.
-    metric: bool,
+    /// The HUD the driver has now.
+    hud: Option<hud::Mode>,
     surroundings: Surroundings,
     /// The season whose pictures `ground` has.
     ground_season: i32,
@@ -459,8 +459,8 @@ struct Train {
     /// The origin tile as the camera last left it.
     origin: world::NearOrigin,
     signs: Signs,
-    /// The route shows kilometres.
-    metric: bool,
+    /// Whether the HUD shows kilometres, once it has looked.
+    metric: Option<bool>,
     /// The driver's `ServiceClass` is freight (4 to 7): the secondary speed limits apply.
     secondary: bool,
     /// The line read for the scripts, and the metres moved since.
@@ -583,19 +583,6 @@ fn detail_at(distance: f64) -> Detail {
     }
 }
 
-fn route_metric(route: &Route) -> bool {
-    route.properties.origin.is_some_and(|at| !uses_miles(at))
-}
-
-/// Whether a route at this latitude and longitude signs its speeds in miles per hour: Great
-/// Britain and the contiguous United States. ASSUMPTION(Q63): the files do not say.
-fn uses_miles([latitude, longitude]: [f32; 2]) -> bool {
-    let within = |south: f32, north: f32, west: f32, east: f32| {
-        (south..north).contains(&latitude) && (west..east).contains(&longitude)
-    };
-    within(49.8, 61.0, -8.7, 1.8) || within(24.0, 49.5, -125.0, -66.0)
-}
-
 /// What the workers read from.
 struct Source {
     route: Route,
@@ -643,7 +630,6 @@ impl RouteView {
             library.use_pack(&pack.provider, &pack.product);
         }
         println!("{}", route.properties.name.any());
-        let metric = route_metric(&route);
         let style = ground_style(&library, route.properties.terrain.as_ref())?;
         // A route before this one may have left its season, and the train loads by it.
         renderer
@@ -716,7 +702,7 @@ impl RouteView {
             task: None,
             saved_camera: None,
             popups: Popups::default(),
-            metric,
+            hud: None,
             surroundings,
             library,
         })
@@ -872,12 +858,22 @@ impl RouteView {
         }
     }
 
+    /// The driver has this HUD now. The unit is read anew when it is another one.
+    pub fn show_hud(&mut self, mode: hud::Mode) {
+        let changed = self.hud.replace(mode) != Some(mode);
+        if let Some(train) = &mut self.train
+            && (changed || train.metric.is_none())
+        {
+            train.read_unit();
+        }
+    }
+
     /// What the HUD shows, if a train is driven.
     pub fn situation(&self) -> Option<hud::Situation> {
         let train = self.train.as_ref()?;
         Some(hud::Situation {
             clock: self.midnight_offset + self.clock,
-            metric: self.metric,
+            metric: train.metric.unwrap_or_default(),
             reading: train.drive.as_ref()?.reading(),
             track: train.line(),
             uncoupling: self.uncoupling,

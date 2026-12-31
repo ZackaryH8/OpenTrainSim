@@ -45,6 +45,29 @@ pub(super) fn limit_at(
     })
 }
 
+/// Whether the speeds at `place` are in km/h: what its track rules say (`SpeedUnitValue`).
+/// `None` without any.
+pub(super) fn metric_at(
+    properties: &Properties,
+    rules: &Rules,
+    place: &TrackFollower,
+) -> Option<bool> {
+    let properties = properties.get(&place.ribbon).into_iter().flatten();
+    let mut covering = properties.filter(|p| p.from <= place.at && place.at <= p.to);
+    covering.find_map(|property| match &property.kind {
+        PropertyKind::TrackRule(Some(id)) => rules.get(id).map(|rules| rules.metric),
+        _ => None,
+    })
+}
+
+/// What a speed at `place` is times, to be in metres per second. Miles per hour without rules.
+pub(super) fn unit_at(properties: &Properties, rules: &Rules, place: &TrackFollower) -> f32 {
+    match metric_at(properties, rules, place) {
+        Some(true) => 1.0 / 3.6,
+        _ => 0.447_04,
+    }
+}
+
 /// Goes `reach` metres from `from` the way it faces, handing each stretch of ribbon gone
 /// over to `visit`: the ribbon, where on it from and to, and the metres gone before it.
 /// Ribbons `wanted` accepts are taken where the track branches, else the points are followed.
@@ -266,6 +289,40 @@ pub(crate) fn marker_kind(entity: &world::Entity) -> Option<hud::MarkerKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_track_rules_say_the_unit() {
+        let ribbon = Guid([1, 0]);
+        let id = BlueprintId::default();
+        let rule = Property {
+            from: 0.0,
+            to: 100.0,
+            kind: PropertyKind::TrackRule(Some(id.clone())),
+        };
+        let properties = Properties::from([(ribbon, vec![rule])]);
+        let rules = |metric| {
+            let rules = world::TrackRules {
+                metric,
+                ..Default::default()
+            };
+            Rules::from([(id.clone(), rules)])
+        };
+        let at = |at| TrackFollower {
+            ribbon,
+            at,
+            forward: true,
+        };
+        for metric in [true, false] {
+            assert_eq!(
+                metric_at(&properties, &rules(metric), &at(50.0)),
+                Some(metric)
+            );
+        }
+        // Past the rules, or with their blueprint missing.
+        assert_eq!(metric_at(&properties, &rules(true), &at(150.0)), None);
+        assert_eq!(metric_at(&properties, &Rules::new(), &at(50.0)), None);
+        assert_eq!(unit_at(&properties, &Rules::new(), &at(50.0)), 0.447_04);
+    }
 
     #[test]
     fn a_train_moves_through_a_platform_stretch() {
