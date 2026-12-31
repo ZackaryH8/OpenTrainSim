@@ -8,7 +8,9 @@ use crate::network::read_property;
 use crate::route::{load, read_products};
 use crate::types::BlueprintSet;
 use crate::view::{View, read, read_records};
-use crate::{BlueprintId, Direction, Entity, Error, Guid, LocalisedText, Property};
+use crate::{
+    BlueprintId, Direction, Entity, Error, Guid, LocalisedText, Property, RibbonReplacement,
+};
 
 mod career;
 mod places;
@@ -320,8 +322,8 @@ pub enum SavedState {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NetworkChanges {
     pub added: Vec<(Guid, Property)>,
-    /// The ribbon's speed limits, electrification and other plain values become these.
-    pub replaced: Vec<(Guid, Vec<Property>)>,
+    /// Ribbons whose speed limits, electrification and other plain values are the scenario's.
+    pub replaced: Vec<RibbonReplacement>,
     /// Where a player or the game puts a train on the track.
     pub spawn_points: Vec<SpawnPoint>,
 }

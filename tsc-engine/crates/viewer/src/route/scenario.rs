@@ -89,6 +89,7 @@ impl RouteView {
             rolling: scenario.rolling,
             others,
             added: scenario.network.added,
+            replaced: scenario.network.replaced,
             words: Rc::new(words),
             places,
             began: self.clock,

@@ -324,13 +324,7 @@ pub fn read_network_changes(bytes: &[u8]) -> Result<NetworkChanges, Error> {
                 changes.added.push((ribbon, property));
             }
             for ribbon in record.objects("SimpleValuePropertyReplacement") {
-                let properties = ribbon
-                    .objects("Property")
-                    .map(read_property)
-                    .collect::<Result<_, _>>()?;
-                changes
-                    .replaced
-                    .push((Guid::read(ribbon, "ID")?, properties));
+                changes.replaced.push(RibbonReplacement::read(ribbon)?);
             }
         }
         Ok(changes)

@@ -21,6 +21,7 @@ fn network(lengths: [f32; 6]) -> Network {
         curves: vec![],
         superelevated: false,
         one_way: None,
+        edits: 0,
     });
     let node = |ends: [(u64, End); 3], junction| Node {
         connections: ends

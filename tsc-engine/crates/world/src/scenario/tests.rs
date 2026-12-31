@@ -197,7 +197,11 @@ fn network_changes() {
     let xml = records(&format!(
         "<cScenarioNetworkProperties>
         <Property><pair><ID>{0}</ID><Property>{property}</Property></pair></Property>
-        <SimpleValuePropertyReplacement><r><ID>{0}</ID><Property>{property}{property}</Property>
+        <SimpleValuePropertyReplacement><r><ID>{0}</ID>
+        <SimpleValuePropertyEditFlag d:type=\"sUInt32\">29</SimpleValuePropertyEditFlag>
+        <RibbonLength d:type=\"sFloat32\">18.5</RibbonLength><RibbonExplicitDirection>
+        <Network-cDirection><_dir>backwards</_dir></Network-cDirection></RibbonExplicitDirection>
+        <Property>{property}{property}</Property>
         </r></SimpleValuePropertyReplacement></cScenarioNetworkProperties>",
         guid(3)
     ));
@@ -207,7 +211,12 @@ fn network_changes() {
         changes.added[0].1.kind,
         PropertyKind::LineType("Yard".into())
     );
-    assert_eq!(changes.replaced[0].1.len(), 2);
+    let [replaced] = &changes.replaced[..] else {
+        panic!("{changes:?}")
+    };
+    assert_eq!((replaced.ribbon, replaced.edits), (Guid([3, 0]), 29));
+    assert_eq!((replaced.length, replaced.one_way), (18.5, Some(false)));
+    assert_eq!(replaced.properties.len(), 2);
 }
 
 #[test]

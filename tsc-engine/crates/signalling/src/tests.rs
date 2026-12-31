@@ -45,6 +45,7 @@ fn ribbon(id: u64) -> Ribbon {
         curves: Vec::new(),
         superelevated: false,
         one_way: None,
+        edits: 0,
     }
 }
 
