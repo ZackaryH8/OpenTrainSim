@@ -15,8 +15,6 @@ const GRAVITY: f32 = 9.81;
 const DAMPING: f32 = 0.05;
 /// The torque that resists rolling against each bogie, kN·m.
 const FRICTION: f32 = 0.05;
-/// Passes over the limits in a step.
-const PASSES: usize = 7;
 
 /// What of a vehicle decides how it rolls.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,7 +56,7 @@ impl Body {
 /// A bogie under the body.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Support {
-    /// Radians.
+    /// Radians, at the start of the step.
     pub roll: f32,
     /// Radians a second.
     pub rate: f32,
@@ -94,35 +92,48 @@ impl Roll {
         self.rate += dt * body.height * (GRAVITY * sin + sideways * cos) / arm;
         self.rate *= 1.0 - DAMPING * dt;
 
-        // The spring at a limit, as a softness and the share of the overshoot taken back.
-        let give = 1.0 / (dt * body.damping + dt * dt * body.stiffness);
-        let back = body.stiffness / (body.damping + dt * body.stiffness);
         let most_friction = FRICTION * dt / (body.mass * arm);
-        let mut friction = [0.0_f32; 2];
-        let mut pushed = [0.0_f32; 2];
-        for _ in 0..PASSES {
-            for (at, support) in supports.iter().enumerate() {
-                let wanted = friction[at] - (self.rate - support.rate);
-                let total = wanted.clamp(-most_friction, most_friction);
-                self.rate += total - friction[at];
-                friction[at] = total;
-
-                let apart = self.angle - support.roll;
-                let over = apart.abs() - PLAY;
-                if over <= 0.0 {
-                    continue;
-                }
-                let side = 1.0_f32.copysign(apart);
-                let closing = side * (self.rate - support.rate);
-                let change = -(closing + back * over + give * pushed[at]) / (1.0 + give);
-                // It only ever pushes back.
-                let total = (pushed[at] + change).min(0.0);
-                self.rate += side * (total - pushed[at]);
-                pushed[at] = total;
-            }
+        for support in supports {
+            self.rate += (support.rate - self.rate).clamp(-most_friction, most_friction);
         }
+        self.rate = held(body, supports, *self);
         self.angle += self.rate * dt;
     }
+}
+
+// ASSUMPTION(Q124): between two stops that both push, the body hangs midway.
+/// The rate at the end of a step of a body that would go on as `free`, with the springs of both
+/// bogies' limits as they are at that end. The two are solved as one: on a twisted track the
+/// bogies can be further apart than the play, and then the body hangs between two stops that both
+/// push. Solved in turns, or only once it is past them, it is thrown from one to the other.
+fn held(body: &Body, supports: [Support; 2], free: Roll) -> f32 {
+    let [stiffness, damping] = [body.stiffness, body.damping].map(f64::from);
+    // What a spring takes off the rate for each rad/s, and for each radian the body is past.
+    let (by_rate, by_angle) = (STEP * (damping + STEP * stiffness), STEP * stiffness);
+    // The rates below and above which each bogie pushes: it only ever pushes back.
+    let ends = supports.map(|support| {
+        [-1.0, 1.0].map(|side| {
+            let past = f64::from(free.angle) - f64::from(support.roll) - side * f64::from(PLAY);
+            f64::from(support.rate) - past * by_angle / by_rate
+        })
+    });
+    // How far a rate is above the one the pushes at that rate lead to. It rises evenly between
+    // the ends, so the rate sought is where a line between two of them crosses 0.
+    let excess = |rate: f64| {
+        let pushes = ends.map(|[low, high]| (rate - high).max(0.0) - (low - rate).max(0.0));
+        rate - f64::from(free.rate) + by_rate * (pushes[0] + pushes[1])
+    };
+    let mut ends = [ends[0][0], ends[0][1], ends[1][0], ends[1][1]];
+    ends.sort_by(f64::total_cmp);
+    let below = ends.iter().rposition(|&rate| excess(rate) <= 0.0);
+    let from = below.map_or(ends[0] - 1.0, |at| ends[at]);
+    let to = ends.get(below.map_or(0, |at| at + 1)).copied();
+    let to = to.unwrap_or(from + 1.0);
+    if to <= from {
+        return from as f32;
+    }
+    let (under, over) = (excess(from), excess(to));
+    (from - under * (to - from) / (over - under)) as f32
 }
 
 #[cfg(test)]
@@ -202,5 +213,49 @@ mod tests {
             roll.step(&coach(), [support(0.02), support(-0.02)], 0.0);
         }
         assert!(roll.angle.abs() < 0.02, "{}", roll.angle);
+    }
+
+    #[test]
+    fn a_body_between_bogies_twisted_beyond_the_play_is_not_thrown_about() {
+        // The front bogie runs up a cant while the rear one is still on level track.
+        let mut roll = Roll {
+            angle: PLAY,
+            rate: 0.0,
+        };
+        let mut front = Support {
+            roll: 0.0,
+            rate: 0.1,
+        };
+        let level = Support {
+            roll: 0.0,
+            rate: 0.0,
+        };
+        for step in 0..50 {
+            let before = roll.angle;
+            roll.step(&coach(), [front, level], 0.0);
+            front.roll += front.rate * STEP as f32;
+            let turned = (roll.angle - before).abs();
+            assert!(turned < 1.5e-3, "{turned} at step {step}");
+        }
+        // Midway: both bogies are alike.
+        assert!((roll.angle - front.roll / 2.0).abs() < 1e-3, "{roll:?}");
+    }
+
+    #[test]
+    fn a_body_goes_with_bogies_that_roll_evenly() {
+        let mut roll = Roll {
+            angle: PLAY,
+            rate: 0.0,
+        };
+        let mut support = Support {
+            roll: 0.0,
+            rate: 0.1,
+        };
+        for _ in 0..50 {
+            roll.step(&coach(), [support; 2], 0.0);
+            support.roll += support.rate * STEP as f32;
+        }
+        let ahead = roll.angle - support.roll;
+        assert!((ahead - PLAY).abs() < 2e-4, "{ahead}");
     }
 }

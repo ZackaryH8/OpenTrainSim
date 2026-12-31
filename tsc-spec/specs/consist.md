@@ -378,6 +378,8 @@ Readers differ in which speed they take.
 ## Engine notes
 **Suspension.** Bogies stand on their axles as rule 9 (they sit tight on the supports); the car's roll is solved alone
 (`physics`, `sway.rs`), driven by the pivots' sideways acceleration and the bogies' roll, and blended between steps.
+Both bogies' stops are solved together: where a cant runs in over less than the bogie spacing they are further apart than
+the play, and a body stopped by one at a time jumps between them (Q124: midway is assumed, not seen in the game).
 Left out: the 1 mm along, pitch play, the couplers' pull on the bodies, cargo in the friction.
 
 The engine has no rigid-body physics, so build E10 on rule 9 (the game's own non-physics path): put a track follower at each

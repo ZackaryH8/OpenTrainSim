@@ -99,11 +99,11 @@ impl Ride {
         let sideways = last
             .and_then(|from| Some((velocity? - from.velocity?) / ((over + from.over) / 2.0)))
             .map_or(0.0, |change| change.dot(right) as f32);
-        let supports = std::array::from_fn(|at| Support {
-            roll: held.supports[at],
-            rate: last.map_or(0.0, |from| {
-                (held.supports[at] - from.supports[at]) / over as f32
-            }),
+        // The bogies roll evenly from where they were to where they are now.
+        let was = last.map_or(held.supports, |from| from.supports);
+        let mut supports: [_; 2] = std::array::from_fn(|at| Support {
+            roll: was[at],
+            rate: (held.supports[at] - was[at]) / over as f32,
         });
         let roll = self.roll.get_or_insert(Roll {
             angle: held.supports[0],
@@ -111,6 +111,9 @@ impl Ride {
         });
         for _ in 0..(steps as u32).min((GAP / STEP) as u32) {
             roll.step(&body, supports, sideways);
+            for support in &mut supports {
+                support.roll += support.rate * STEP as f32;
+            }
         }
         self.sample = Some(Sample {
             point,
@@ -155,6 +158,43 @@ impl Stock {
             car.ride.advance(&held, &car.gear, seconds);
             car.between = share.and_then(|share| car.ride.between(share));
             car.place = Some(car.drawn(&held));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_rolls_alike_however_many_steps_a_frame_has() {
+        // The front bogie runs up a cant of 0.08 rad in a second, the rear one follows later.
+        let gear = RunningGear {
+            body: Some((
+                physics::sway::Body::new(48.0, [2.5, 2.0], 2.0, 0.4375, [8e9, 6e7]),
+                0.0,
+            )),
+            ..RunningGear::default()
+        };
+        let roll_after = |steps: u32| {
+            let mut ride = Ride::default();
+            for frame in 0..=60 / steps {
+                let share = (frame * steps) as f32 / 60.0;
+                let supports = [0.08 * share, 0.0];
+                let held = Held {
+                    place: Placement {
+                        position: DVec3::ZERO,
+                        axes: Mat3::from_rotation_z(supports[0]),
+                    },
+                    supports,
+                };
+                ride.advance(&held, &gear, f64::from(steps) * STEP);
+            }
+            ride.roll.map_or(0.0, |roll| roll.angle)
+        };
+        for steps in [1, 2, 3, 5] {
+            let roll = roll_after(steps);
+            assert!((roll - 0.04).abs() < 2e-3, "{roll} at {steps} steps");
         }
     }
 }
