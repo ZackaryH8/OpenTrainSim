@@ -30,7 +30,7 @@ impl RouteView {
         let (kind, target) = task.timetable.target(marked)?;
         let marker = task.markers.get(&target.entity)?;
         Some(TargetSign {
-            // ASSUMPTION(Q145): the start of the marker's stretch.
+            // ASSUMPTION(Q149): the start of the marker's stretch.
             at: train.place_of(main_stretch(marker)?)?,
             icon: self.icon_of(kind, target),
             name: target.name.clone(),
@@ -47,7 +47,7 @@ impl RouteView {
                 _ => Icon::Freight,
             },
             InstructionKind::ConsistOperations => Icon::Couple,
-            // ASSUMPTION(Q145): the number the game goes by here is the speed to pass at.
+            // ASSUMPTION(Q149): the number the game goes by here is the speed to pass at.
             InstructionKind::StopAt if target.min_speed > 0 => Icon::Pass,
             InstructionKind::StopAt | InstructionKind::Trigger { .. } => Icon::Stop,
         }

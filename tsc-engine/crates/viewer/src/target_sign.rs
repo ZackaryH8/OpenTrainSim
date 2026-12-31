@@ -199,7 +199,7 @@ impl TargetSign {
         };
         pen.sprite(Sheet::Targets, self.icon.uv(), disc, WHITE);
         pen.sprite(Sheet::Targets, POINT, point, WHITE);
-        // ASSUMPTION(Q145): the lines stand around the middle of the disc, on a shadow.
+        // ASSUMPTION(Q149): the lines stand around the middle of the disc, on a shadow.
         let top = disc[1] + (disc[3] - line * rows.len() as f32) / 2.0;
         for (row, text) in rows.iter().enumerate() {
             let area = [disc[0], top + line * row as f32, disc[2], line];
