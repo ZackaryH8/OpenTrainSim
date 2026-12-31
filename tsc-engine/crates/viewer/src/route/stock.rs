@@ -513,7 +513,7 @@ impl Stock {
                     position: place.position + DVec3::from(offset),
                     axes: place.axes * Mat3::from_mat4(to_car),
                     // For those seated in it. The car moves, so its number stands for the place.
-                    palettes: palettes([None; 2], DVec3::ZERO, &[index, number]),
+                    palettes: palettes(child.palettes, DVec3::ZERO, &[index, number]),
                 };
                 drawn.add(model, placement, child.pose.as_ref());
             }

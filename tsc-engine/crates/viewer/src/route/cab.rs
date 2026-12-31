@@ -116,6 +116,7 @@ pub(super) fn text_geometry(
                 path,
                 digits,
                 text: None,
+                palettes: [child_blueprint.palettes[0], child_blueprint.palettes[1]],
                 model: None,
                 lettered: None,
                 plain: !is_text,

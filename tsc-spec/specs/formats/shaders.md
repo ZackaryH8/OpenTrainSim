@@ -76,6 +76,8 @@ one ramp side by side. Drawn without the palettes, people are red and green.
 2. p = palette of width w and height h at u = lerp(0.5/w, 1 − 0.5/w, l), v = (index mod h)/h + 0.5/h.
 3. The index (0–255) belongs to the copy: `Palette0Index` and `Palette1Index` of its render component, saved with a
    placed object. When the game makes the object it takes the blueprint's number, or for −1 a random one from 0 to 254.
+   Only if the blueprint is `Palettised` (`eTrue`): else its numbers are ignored and the index is 0. A saved object keeps
+   what was saved.
 4. The effect says that it has palettes, and in which textures, by annotations of `RWRenderInfo` (`Palletised`,
    `Pallete0TextureIndex` to `Pallete2TextureIndex`); the u, v pairs go to its `PALLETE_DATA`.
 
@@ -159,10 +161,10 @@ The ops the file uses are 2, 4, 5, 7, 12, 13, 16 and 18 (`SELECTARG1`, `MODULATE
 ## IDA references
 | Rule | Function | Address | What is there |
 |---|---|---|---|
-| Palettes 2 | effect virtual (slot +0x90), no name yet | `0x180777ec0` | u, v from the index and the texture's size; the size and half texels are set at `0x18076499f` |
-| Palettes 2 | the same class, no name yet | `0x180775ba0` | sets `PALLETE_DATA` from the three indices |
-| Palettes 3 | render component made from its blueprint, no name yet | `0x1808e4fa0`, `0x1808e5487` | −1: random mod 255 |
-| Palettes 4 | reads the annotations, no name yet | `0x180779665` | texture indices at +0x5F0 to +0x5F2 |
+| Palettes 2 | `cHcEffectMaterialDx::vf18` | `0x180777ec0` | u, v from the index and the texture's size; the size and half texels are set at `0x18076499f` |
+| Palettes 2 | `cHcEffectMaterialDx::vf13` | `0x180775ba0` | sets `PALLETE_DATA` from the three indices |
+| Palettes 3 | `cSceneryRender::preSetup`, `vf1_o8` | `0x1808e4d00`, `0x1808e5290` | only if `Palettised`; −1: random mod 255 |
+| Palettes 4 | `cHcEffectMaterialDx::vf19` | `0x180779665` | texture indices at +0x5F0 to +0x5F2 |
 | Replacement | `cHcGeometry::ReplaceLegacyMaterials` | `0x180760a90` | choice by vertex format |
 | Replacement | `cHcGeometry::IsMaterialUnderZSorter` | `0x180762070` | which materials keep their shader |
 | Named shaders | `LoadNamedShaderFile` | `0x180785dd0` | reads `<root><dir>\<name>.shaders`, keeps `Platform="PC"` |

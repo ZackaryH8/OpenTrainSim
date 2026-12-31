@@ -27,7 +27,8 @@ pub struct ObjectBlueprint {
     pub animated_model: bool,
     /// The model is seen from inside and outside (`ViewType` `AllViews`).
     pub all_views: bool,
-    /// Which rows of its three palettes the model has its colours from; `None` for any (−1).
+    /// Which rows of its three palettes the model has its colours from; `None` for any (−1). The
+    /// first ones unless the blueprint is `Palettised`.
     pub palettes: [Option<u8>; 3],
     /// Set if the object is a point light, a spot light or a headlight.
     pub light: Option<LightSpec>,
@@ -203,6 +204,18 @@ pub struct Child {
     pub parent_node: Option<String>,
 }
 
+/// The palette rows of a render component's blueprint (IDA: `cSceneryRender::preSetup`).
+fn palette_rows(render: Option<View>) -> [Option<u8>; 3] {
+    let Some(render) = render.filter(|part| part.find_text("Palettised") == Some("eTrue")) else {
+        return [Some(0); 3];
+    };
+    ["Palette0Index", "Palette1Index", "Palette2Index"].map(|field| match render.find_i32(field) {
+        None | Some(-1) => None,
+        // The game keeps the lowest byte.
+        Some(row) => Some(row.to_le_bytes()[0]),
+    })
+}
+
 impl ObjectBlueprint {
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
         read(bytes, |root| {
@@ -255,8 +268,8 @@ impl ObjectBlueprint {
                 part.class() == "cAnimObjectRenderBlueprint"
                     && part.objects("AnimSet").next().is_some()
             });
-            let palettes = ["Palette0Index", "Palette1Index", "Palette2Index"]
-                .map(|field| u8::try_from(parts().find_map(|part| part.find_i32(field))?).ok());
+            let render = parts().find(|part| part.has("Palettised"));
+            let palettes = palette_rows(render);
             let all_parts: Vec<View> = parts().collect();
             let light = LightSpec::read(&all_parts);
             let emission_rate = emission_rate(&all_parts);
@@ -622,6 +635,7 @@ mod tests {
             r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
             <cSignalBlueprint>
                 <_object><cSceneryRenderBlueprint><GeometryID>P\Q\[00]Post</GeometryID>
+                <Palettised d:type="cDeltaString">eTrue</Palettised>
                 <Palette0Index d:type="sInt32">-1</Palette0Index>
                 <Palette1Index d:type="sInt32">3</Palette1Index>
                 </cSceneryRenderBlueprint></_object>
@@ -636,6 +650,9 @@ mod tests {
         let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
         assert_eq!(blueprint.class, "cSignalBlueprint");
         assert_eq!(blueprint.palettes, [None, Some(3), None]);
+        let plain = xml.replace(">eTrue</Palettised>", ">eFalse</Palettised>");
+        let plain = ObjectBlueprint::read(plain.as_bytes()).unwrap();
+        assert_eq!(plain.palettes, [Some(0); 3]);
         assert_eq!(blueprint.geometry.as_deref(), Some(r"P\Q\[00]Post"));
         assert_eq!(blueprint.children.len(), 1);
         assert_eq!(blueprint.children[0].blueprint.path, "lamp.xml");

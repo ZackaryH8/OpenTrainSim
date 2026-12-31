@@ -412,6 +412,8 @@ struct TextModel {
     on_animated: bool,
     digits: HashMap<String, String>,
     text: Option<String>,
+    /// What its blueprint says of its [`Placement::palettes`]; `None` for any.
+    palettes: [Option<u8>; 2],
     /// Where its file is.
     path: std::path::PathBuf,
     /// `None` until the train is put together, or if the file cannot be read.
