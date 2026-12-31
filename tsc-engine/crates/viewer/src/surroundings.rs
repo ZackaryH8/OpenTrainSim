@@ -172,9 +172,9 @@ impl Surroundings {
 
     /// Gives the renderer the dome this sky is drawn on, if it has not got it.
     pub fn prepare_sky(&mut self, library: &Library, renderer: &mut Renderer) {
-        let key = dome::key(&self.sky);
+        let key = dome::key(&self.sky, self.season());
         if self.given.as_ref() != Some(&key) {
-            dome::load(library, &self.sky, renderer);
+            dome::load(library, &self.sky, self.season(), renderer);
             self.given = Some(key);
         }
     }

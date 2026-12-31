@@ -215,11 +215,11 @@ impl Kit {
         if name.is_empty() {
             return None;
         }
-        let Some(path) = self.library.find_texture("", name) else {
+        let find = |name: &str| self.library.find_texture("", name);
+        let Some(path) = assets::find_in_season(name, self.uploader.season(), find) else {
             eprintln!("flare texture {name}: not found");
             return None;
         };
-        let path = self.library.seasonal_texture(path, self.uploader.season());
         let read = || -> crate::loader::Result<_> {
             let texture = assets::read_texture(&assets::read_file(&path)?)?;
             Ok(self

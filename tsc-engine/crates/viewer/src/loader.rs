@@ -348,8 +348,8 @@ fn load_texture(uploader: &Uploader, folder: &Path, name: &str) -> Result<GpuTex
                 .is_some_and(|name| name.eq_ignore_ascii_case("Assets"))
         })
         .map(library_of);
-    let path = assets::resolve_texture(&folder, name)
-        .or_else(|| {
+    let find = |name: &str| {
+        assets::resolve_texture(&folder, name).or_else(|| {
             // Beside the model in a folder that differs only in case, else from `Assets`.
             let library = library.as_ref()?;
             let inside = folder.strip_prefix(library.root()).ok()?.to_str()?;
@@ -357,11 +357,8 @@ fn load_texture(uploader: &Uploader, folder: &Path, name: &str) -> Result<GpuTex
                 .find_texture(inside, name)
                 .or_else(|| library.find_texture("", name))
         })
-        .ok_or("not found")?;
-    let path = match &library {
-        Some(library) => library.seasonal_texture(path, uploader.season()),
-        None => path,
     };
+    let path = assets::find_in_season(name, uploader.season(), find).ok_or("not found")?;
     uploader.file_texture(&path, || {
         let texture = assets::read_texture(&assets::read_file(&path)?)?;
         Ok(uploader.texture(&texture).ok_or("does not fit the GPU")?)

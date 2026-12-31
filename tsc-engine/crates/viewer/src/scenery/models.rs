@@ -151,10 +151,12 @@ impl Loader {
         Ok((Arc::new(gpu), Arc::new(pick)))
     }
 
-    /// Beside the model, or else from `Assets`, as the names in a texture set are.
+    /// Beside the model, or else from `Assets`, as the names in a texture set are; for the season.
     pub(super) fn find_texture(&self, folder: &str, name: &str) -> Option<PathBuf> {
-        let beside = self.library.find_texture(folder, name);
-        beside.or_else(|| self.library.find_texture("", name))
+        assets::find_in_season(name, self.uploader.season(), |name| {
+            let beside = self.library.find_texture(folder, name);
+            beside.or_else(|| self.library.find_texture("", name))
+        })
     }
 
     pub(super) fn texture(&self, folder: &str, name: &str) -> Option<GpuTexture> {
@@ -167,7 +169,6 @@ impl Loader {
             return None;
         };
         self.textures.get(path.clone(), || {
-            let path = self.library.seasonal_texture(path, self.uploader.season());
             let read = || -> Result<_> {
                 let texture = assets::read_texture(&assets::read_file(&path)?)?;
                 Ok(self
