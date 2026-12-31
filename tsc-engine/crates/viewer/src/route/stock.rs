@@ -469,8 +469,8 @@ impl Stock {
         }
     }
 
-    /// Adds its models that are on the GPU to what is drawn, but not the outside of the car the
-    /// camera is `inside`, in its cab if the second is set. In the passenger view that car's
+    /// Adds its models that are on the GPU to what is drawn. Of the car the camera is `inside`, in
+    /// its cab if the second is set, a model only made for the outside is left out. In the passenger view that car's
     /// children for the inside are drawn; the cab draws its own.
     pub fn add_places<'a>(&'a self, inside: Option<(usize, bool)>, drawn: &mut Drawn<'a>) {
         for (index, car) in self.cars.iter().enumerate() {
@@ -478,7 +478,7 @@ impl Stock {
             let seated = inside == Some((index, false));
             let Some(place) = car.place else { continue };
             let own = || car.lettered.clone().or_else(|| car.model.as_ref()?.model());
-            if let (false, Some(model)) = (hidden, own()) {
+            if let (true, Some(model)) = (car.views.body.drawn(hidden), own()) {
                 drawn.add(model, place, car.pose.as_ref());
             }
             for child in car.text_models.iter().filter(|child| match child.internal {
@@ -491,7 +491,8 @@ impl Stock {
                 };
                 let nodes = car.model.as_ref().and_then(|model| model.nodes());
                 let nodes = nodes.map(|nodes| (&**nodes, car.pose.as_ref()));
-                let to_car = to_vehicle(child.matrix, child.parent_node.as_deref(), nodes);
+                let name = child.parent_node.as_deref();
+                let to_car = to_vehicle(child.matrix, name, child.on_animated, nodes);
                 let offset = place.axes * to_car.w_axis.truncate();
                 let placement = Placement {
                     position: place.position + DVec3::from(offset),

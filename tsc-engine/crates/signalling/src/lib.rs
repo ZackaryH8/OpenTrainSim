@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use animation::Clips;
 use assets::Animation;
-use lua::{Lua, Table, Value};
+use lua::{Lua, OpenCalls, Table, Value};
 use script::ScenarioRef;
 use world::{End, Guid, NearOrigin, TrackFollower, TrackGraph};
 
@@ -202,6 +202,8 @@ const CURRENT_MODE: f32 = 0.0;
 struct Signal {
     setup: Setup,
     globals: Rc<RefCell<Table>>,
+    /// The calls open in its script while that of another signal runs.
+    open_calls: OpenCalls,
     wants_update: bool,
     /// What `SetSignalState`, `Set2DMapSignalState` and `Set2DMapProSignalState` were given.
     state: i32,
@@ -372,6 +374,7 @@ impl Signalling {
                 data.signals.push(Signal {
                     setup,
                     globals,
+                    open_calls: OpenCalls::default(),
                     wants_update: false,
                     state: 0,
                     // As the game starts them: nothing shown yet.
@@ -499,6 +502,7 @@ impl Signalling {
             return;
         }
         self.moving.retain(|&(_, moving)| moving != junction);
+        self.shared.data.borrow_mut().links.moving.insert(junction);
         self.junction_changed(junction, "1");
         self.moving
             .push((self.time + f64::from(seconds.max(0.0)), junction));
@@ -560,7 +564,7 @@ impl Signalling {
         for start in [rear, back_from_front] {
             let told: Vec<(LinkId, bool)> = {
                 let data = self.shared.data.borrow();
-                let mut walk = data.links.walk(start, f32::INFINITY);
+                let mut walk = data.links.walk(start, f32::INFINITY).heeding_points();
                 let mut told = Vec::new();
                 while let Some(found) = walk.next(&data.links, &data.graph) {
                     if found.same_way != same_way {
@@ -658,6 +662,7 @@ impl Signalling {
             .collect();
         self.moving.retain(|&(at, _)| at > time);
         for junction in arrived {
+            self.shared.data.borrow_mut().links.moving.remove(&junction);
             self.junction_changed(junction, "0");
         }
         let dt = seconds.clamp(0.0, MAX_DT) as f32;
@@ -890,6 +895,18 @@ fn own_globals(base: &Rc<RefCell<Table>>, address: usize) -> Rc<RefCell<Table>> 
     globals
 }
 
+/// Goes from the Lua state of one signal's script to that of another, as each has its own in the
+/// game. Returns the calls open in the first, to go back with.
+fn switch_state(lua: &mut Lua, shared: &Shared, from: usize, to: usize) -> OpenCalls {
+    let signals = &mut shared.data.borrow_mut().signals;
+    let left = lua.switch_state(OpenCalls::default());
+    if let Some(from) = signals.get_mut(from) {
+        from.open_calls = left.of_main_thread();
+    }
+    lua.switch_state(signals[to].open_calls);
+    left
+}
+
 /// Calls a signal's function, if its script has it, with that signal current. Errors are
 /// logged, never raised.
 fn run(
@@ -906,7 +923,9 @@ fn run(
     }
     let outer_globals = std::mem::replace(&mut lua.globals, globals);
     let outer = shared.current.replace(signal);
+    let outer_calls = switch_state(lua, shared, outer, signal);
     let result = lua.call(found, args);
+    lua.switch_state(outer_calls);
     lua.globals = outer_globals;
     shared.current.set(outer);
     match result {

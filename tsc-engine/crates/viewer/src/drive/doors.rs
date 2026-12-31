@@ -64,9 +64,32 @@ impl Drive {
         }
     }
 
-    /// Shuts every door of the train, as when the passengers are in.
+    /// The doors passengers use on a vehicle.
+    pub fn doorways(&self, train: Option<usize>, vehicle: usize) -> &[world::Doorway] {
+        let unit = self.units(train).get(vehicle);
+        unit.map_or(&[], |unit| &unit.opened.doorways)
+    }
+
+    /// Opens the doors of a vehicle on its right or its left.
+    pub fn open_doors(&mut self, train: Option<usize>, vehicle: usize, right: bool) {
+        let Some(unit) = self.units(train).get(vehicle) else {
+            return;
+        };
+        let name = DOORS[usize::from(!right)];
+        let controls = &mut unit.object.borrow_mut().controls;
+        if controls.exists(name) {
+            controls.set_value(name, 1.0);
+        }
+    }
+
+    /// Shuts every door of the player's train, as when the passengers are in.
     pub fn shut_doors(&mut self) {
-        for unit in &self.fleet {
+        self.shut_doors_of(None);
+    }
+
+    /// Shuts every door of a train.
+    pub fn shut_doors_of(&mut self, train: Option<usize>) {
+        for unit in self.units(train) {
             let mut object = unit.object.borrow_mut();
             for name in DOORS {
                 if object.controls.exists(name) {

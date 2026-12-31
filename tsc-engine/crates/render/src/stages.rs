@@ -52,8 +52,8 @@ impl StageProgram {
                 |o: assets::Operation| o.op & 0xff | (o.arg1 & 0xff) << 8 | (o.arg2 & 0xff) << 16;
             let (coordinates, moves) = match stage.coordinates {
                 Coordinates::Set(set) => (set.min(3), stage.transform_flags == COUNT2),
-                // ASSUMPTION(Q110): the texture matrix of generated coordinates is the identity,
-                // so they do not move with the material.
+                // The game sets these a texture matrix of its own (in the shader), over the
+                // material's, so they do not scroll.
                 Coordinates::Normal => (FROM_NORMAL, false),
                 Coordinates::Reflection => (FROM_REFLECTION, false),
             };
@@ -73,8 +73,18 @@ impl StageProgram {
     }
 }
 
+/// The blend that the first pass gives a material without an alpha mode, if any. The game's
+/// file only has `BLEND` there, so the factors that are lacking here give `None`.
+pub(crate) fn first_pass_blend(technique: &Technique) -> Option<AlphaBlend> {
+    match technique.passes.first()?.blend {
+        PassBlend::Blend => Some(AlphaBlend::Blend),
+        PassBlend::Add => Some(AlphaBlend::Add),
+        _ => None,
+    }
+}
+
 /// How each pass after the first is blended over the first, by number. The first blends as the
-/// material says.
+/// material says, or else as [`first_pass_blend`].
 pub(crate) fn later_passes(technique: &Technique) -> Vec<(u8, AlphaBlend)> {
     (1..)
         .zip(technique.passes.iter().skip(1))

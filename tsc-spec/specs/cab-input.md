@@ -72,8 +72,12 @@ Cursor files (`kWin::cGameCursor::cGameCursor`): index 0 is the Windows arrow; 1
      tested, plus the children past the distances, whatever the camera distance.
    - Parts hidden at run time (`cInteriorVisibilityObject`) are **still hit**: hiding sets a per-node
      flag that drawing reads and the ray does not.
-   - Skipped: materials named `NONCOLLIDABLE` or with `StartNoncollidable`, and named objects with
-     `StartNoncollidable`. No installed loose-file cab has either (the engine does not read them).
+   - Skipped: what is below a material with `Collidable` false, and geometry whose `NamedObject` has it false
+     (properties of both, true unless stored; they set bit 2 of the flags, which the ray's visitor asks for). Of the
+     installed loose models 19 store it, among them the Class 166 and BR 101 cabs, always as true.
+     Models in XML form have `StartNoncollidable` instead. A material *named* `NONCOLLIDABLE` is not skipped: the
+     XML reader compares that word with the `CollisionSurface` text, which nothing fills in.
+   - Only the cab interior model is tested, never the models of children (0x180bac9c0, 0x180baf060).
    - A model with a collision scene graph would be tested against that instead of the drawn one.
      No installed loose-file cab has a `cHcSGCollisionNode`.
 4. The node's name is compared with `PickTransformName` of each input element, in blueprint order.
@@ -185,7 +189,9 @@ Cursor files (`kWin::cGameCursor::cGameCursor`): index 0 is the Windows arrow; 1
 | 3 | `cHcCollisionRay::VisitLODSelector` | 0x18076c1e0 | skips every level but the override, by default the last |
 | 3 | `cHcCollisionRay::RecordHit` | 0x18076c520 | shortens the ray to the hit (flag +100); back-face test off (flag +101) |
 | 3 | `cHcSGNodeMaterial::vf8`, `cHcGeometryNode::vf8` | 0x18076ef40, 0x18076d430 | the noncollidable flags; material +48 bit 2, named object +32 bit 2 |
-| 3 | `cHcAnimatedMaterial::LoadFromXml` | 0x1807735a0 | where the material flag is set |
+| 3 | `cHcAnimatedMaterial::LoadFromXml` | 0x1807735a0 | where the material flag is set from XML |
+| 3 | `Collidable` setters | 0x180756c30, 0x1807584d0 | the flag of a material (+0x30) and a named object (+0x20) |
+| 3 | `cHcSGNodeMaterial::vf8`, `cHcGeometryNode::vf8` | 0x18076ef40, 0x18076d430 | whether the ray goes on |
 | 3 | `cHcGeometry::SetTransformVisible` | 0x180761470 | visibility bytes at +136; drawing only |
 | 2-3 | `cControlContainer::SetCabTransforms` | 0x180bac4a0 | container slot +200; model matrix at +0x140, ray matrix at +0x180 |
 | 9 | `cControlContainer::AdvanceControls` | 0x180bab940 | stores `dt` at +0x2B8, then advances moving controls |

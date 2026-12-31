@@ -171,7 +171,7 @@ pub fn take_from(model: &mut Model) {
         let shader = material
             .shader
             .eq_ignore_ascii_case("TrainBasicObjectDiffuse.fx");
-        if !(plain && still && shader && draw.sort.is_none()) {
+        if !(plain && still && shader && draw.sort.is_none() && draw.bones.is_empty()) {
             continue;
         }
         let source = &model.vertex_buffers[draw.vertex_buffer].vertices;
@@ -207,7 +207,10 @@ pub fn take_from(model: &mut Model) {
         model.indices[at..at + 3].fill(corner);
     }
     let buffer = model.vertex_buffers.len();
-    model.vertex_buffers.push(assets::VertexBuffer { vertices });
+    model.vertex_buffers.push(assets::VertexBuffer {
+        vertices,
+        skin: Vec::new(),
+    });
     let start = model.indices.len() as u32;
     model.indices.extend(wire_indices);
     for (number, from, count) in draws {
@@ -540,18 +543,24 @@ mod tests {
                 custom: [0.0; 6],
                 scroll: [0.0; 2],
                 frames: None,
+                animated: false,
             }],
             transforms: Vec::new(),
-            vertex_buffers: vec![assets::VertexBuffer { vertices }],
+            vertex_buffers: vec![assets::VertexBuffer {
+                vertices,
+                skin: Vec::new(),
+            }],
             draws: vec![Draw {
                 material: 0,
                 transform: None,
+                bones: Vec::new(),
                 vertex_buffer: 0,
                 base_vertex: 0,
                 first_index: 0,
                 index_count: indices.len() as u32,
                 lod: Vec::new(),
                 sort: None,
+                collidable: true,
             }],
             indices,
             min: [0.0; 3],

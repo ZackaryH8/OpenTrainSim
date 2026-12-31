@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::garage;
+use crate::lettering::UNWRITTEN;
 
 impl Train {
     /// Applies script text to the vehicles' own number materials and named text children, of the
@@ -17,15 +18,18 @@ impl Train {
         let texts = drive.texts(None, self.driver);
         let children = drive.children(None, self.driver);
         for part in &mut self.cab_parts {
+            // Without characters to write with, the model stays as it is.
+            let mute = part.primary.is_empty() && part.secondary.is_empty();
             let wanted = if let Some(seconds) = part.clock {
                 let [primary, secondary] = crate::scenery::clock_texts(second);
                 [Some(primary), seconds.then_some(secondary)]
             } else {
-                let own = script::child_key(children.as_deref(), &[part.index], &part.name);
+                let own = script::child_key(children.as_deref(), &part.child, &part.name);
                 [0, 1].map(|set| {
-                    texts.iter().find_map(|((name, at), text)| {
+                    let written = texts.iter().find_map(|((name, at), text)| {
                         (*at == set && name.eq_ignore_ascii_case(&own)).then(|| text.clone())
-                    })
+                    });
+                    written.or_else(|| (!mute).then(|| UNWRITTEN.to_owned()))
                 })
             };
             if part.texts == wanted {
@@ -119,13 +123,14 @@ impl TrainCar {
         garage: &Garage,
     ) {
         let root = texts.get(&(String::new(), 0));
-        if let (Some(model), Some(text)) = (&self.model, root)
+        let text = root.map_or(UNWRITTEN, String::as_str);
+        if let Some(model) = &self.model
             && !self.root_digits.is_empty()
-            && self.root_text.as_ref() != Some(text)
+            && self.root_text.as_deref() != Some(text)
             && let Some(lettered) = garage.write(model, &[primary(text, &self.root_digits)])
         {
             self.lettered = Some(lettered);
-            self.root_text = Some(text.clone());
+            self.root_text = Some(text.to_owned());
         }
         for child in &mut self.text_models {
             // The lights and the like have no text.
@@ -133,15 +138,13 @@ impl TrainCar {
                 continue;
             };
             let name = script::child_key(children, &[child.index], &child.name);
-            let Some(text) = text_of(&name, texts) else {
-                continue;
-            };
+            let text = text_of(&name, texts).map_or(UNWRITTEN, String::as_str);
             garage.want(model);
-            if child.text.as_ref() != Some(text)
+            if child.text.as_deref() != Some(text)
                 && let Some(lettered) = garage.write(model, &[primary(text, &child.digits)])
             {
                 child.lettered = Some(lettered);
-                child.text = Some(text.clone());
+                child.text = Some(text.to_owned());
             }
         }
     }

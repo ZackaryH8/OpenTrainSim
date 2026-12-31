@@ -20,6 +20,8 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
+Sets the number `GetRVNumber` returns and pushes the same string to the vehicle's `PrimaryText`, as
+when the vehicle is first given its number (consist.md, `SetRVNumber` / `InitNodeLightsAndNumberText`).
 Also used to change destination boards.
 
 ## Timing

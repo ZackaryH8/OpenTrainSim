@@ -11,86 +11,126 @@ pub(super) struct Children {
     list: Rc<[Child]>,
     /// The animations of those that have any, by the child's place in the list.
     animations: Vec<(usize, String, Arc<assets::Animation>)>,
-    /// Those that go along with a node of the vehicle's own model.
-    on_nodes: Vec<OnNode>,
+    /// Those that play all the time by themselves, such as a driver at the controls: the child's
+    /// place in the list, and the animation.
+    playing: Vec<(usize, String)>,
+    /// Where they are, with nothing moved.
+    places: Places,
 }
 
-/// A child on a node of the vehicle's model, or inside one that is.
+/// How a child stands in what holds it.
 #[derive(Clone)]
-struct OnNode {
-    child: usize,
-    node: String,
-    /// The vehicle's model is an animated one.
-    animated: bool,
-    /// From the child to the node.
-    from_node: Mat4,
+struct Stand {
+    /// Which child it is in, if not right in the vehicle.
+    holder: Option<usize>,
+    /// The model of its holder and the node there that it stands on.
+    node: Option<(usize, usize)>,
+    /// From the child to that node, or to its holder.
+    matrix: Mat4,
 }
 
-impl Children {
-    /// Tells a vehicle where its children on nodes are, with the nodes as `pose` has them.
-    pub fn follow(&self, object: &mut VehicleObject, nodes: &Nodes, pose: &NodePose) {
-        for on in &self.on_nodes {
-            if let Some(node) = find(nodes, &on.node, on.animated) {
-                let matrix = nodes.node_matrix(Some(node), Some(pose)) * on.from_node;
-                let place = matrix.w_axis.truncate().into();
-                object.moved_places.insert(on.child, place);
+/// A model with children on its nodes.
+#[derive(Clone)]
+struct Carrier {
+    /// The key in [`VehicleObject::parts`] of the child it is of. `None` for the vehicle's own.
+    part: Option<String>,
+    nodes: Arc<Nodes>,
+    pose: NodePose,
+}
+
+/// Where the children of one vehicle are.
+#[derive(Clone, Default)]
+struct Places {
+    stands: Vec<Stand>,
+    carriers: Vec<Carrier>,
+}
+
+impl Places {
+    fn to_vehicle(&self, child: usize) -> Mat4 {
+        let stand = &self.stands[child];
+        let holder = stand
+            .holder
+            .map_or(Mat4::IDENTITY, |of| self.to_vehicle(of));
+        let node = stand.node.map_or(Mat4::IDENTITY, |(model, node)| {
+            let carrier = &self.carriers[model];
+            carrier.nodes.node_matrix(Some(node), Some(&carrier.pose))
+        });
+        holder * node * stand.matrix
+    }
+}
+
+impl script::Follower for Places {
+    fn settle(&mut self, own: &animation::Clips, parts: &HashMap<String, script::ModelPart>) {
+        for carrier in &mut self.carriers {
+            let clips = match &carrier.part {
+                None => Some(own),
+                Some(part) => parts.get(part).map(|part| &part.clips),
+            };
+            let changes = clips.map(animation::Clips::pending).unwrap_or_default();
+            if !changes.is_empty() {
+                crate::animate::move_to(&carrier.nodes, &mut carrier.pose, &changes);
+                carrier.nodes.solve(&mut carrier.pose);
             }
         }
     }
 
+    fn matrix(&self, child: usize) -> [[f32; 4]; 4] {
+        self.to_vehicle(child).to_cols_array_2d()
+    }
+}
+
+impl Children {
     /// Tells a vehicle of this kind what it holds. Each child that has a model has its own nodes
     /// and animations: the game gives each its own renderer (`cSceneryRender::Lua_ActivateNode`
     /// works on the one `Call("child:...")` reaches).
-    pub fn give(&self, object: &mut VehicleObject) {
+    /// `seed` is for where in them the animations start.
+    pub fn give(&self, object: &mut VehicleObject, seed: &mut u32) {
         object.children = Some(self.list.clone());
+        if !self.places.carriers.is_empty() {
+            object.follower = Some(Box::new(self.places.clone()));
+        }
         let models = self
             .list
             .iter()
             .filter(|child| child.kind == ChildKind::Model);
         for child in models {
-            let key = script::child_key(Some(&self.list), &child.path, &child.name);
-            object.parts.entry(key.to_ascii_lowercase()).or_default();
+            object.parts.entry(part_key(&self.list, child)).or_default();
         }
         for (child, name, animation) in &self.animations {
-            let child = &self.list[*child];
-            let key = script::child_key(Some(&self.list), &child.path, &child.name);
-            let part = key.to_ascii_lowercase();
+            let part = part_key(&self.list, &self.list[*child]);
             let part = object.parts.entry(part).or_default();
             part.clips.add(name, animation.clone());
+        }
+        for (child, name) in &self.playing {
+            let part = part_key(&self.list, &self.list[*child]);
+            let clips = &mut object.parts.entry(part).or_default().clips;
+            // The game starts each somewhere in its first minute (IDA: `cAutoAnimation`).
+            clips.set_wrapped(name, next_random(seed) as f32 / 32768.0 * 60.0);
+            clips.play(name, true, 1.0);
         }
     }
 }
 
-/// The colour and range a light's blueprint gives it.
+/// The emission rate an emitter starts with. The game puts 0.0001 where the blueprint has 0.
+fn emitter_rate(rate: f32) -> f32 {
+    if rate == 0.0 { 0.0001 } else { rate }
+}
+
+/// The colour, range and cone a light's blueprint gives it.
 fn light_defaults(light: &world::LightSpec) -> LightDefaults {
     LightDefaults {
+        cone: match light.shape {
+            world::LightShape::Spot { outer, inner } => Some([outer, inner]),
+            world::LightShape::Point => None,
+        },
         colour: light.colour,
         range: light.radius,
     }
 }
 
-/// From a child to the object that holds it. A child with a `ParentNodeName` that the parent's
-/// model has stands on that node: on an animated model the first whose name starts so, on a plain
-/// one the one of that name, ignoring case either way (spec: `lua-api/getNearPosition.md`).
-fn in_parent(
-    matrix: Mat4,
-    parent_node: Option<&str>,
-    nodes: Option<&Nodes>,
-    animated: bool,
-) -> Mat4 {
-    let on_node = parent_node.zip(nodes).and_then(|(name, nodes)| {
-        let node = find(nodes, name, animated)?;
-        Some(nodes.node_matrix(Some(node), None) * matrix)
-    });
-    on_node.unwrap_or(matrix)
-}
-
-/// The node a `ParentNodeName` means.
-fn find(nodes: &Nodes, name: &str, animated: bool) -> Option<usize> {
-    match animated {
-        true => nodes.find_node_starting(name),
-        false => nodes.find_node(name),
-    }
+/// The key of a child in [`VehicleObject::parts`].
+fn part_key(list: &[Child], child: &Child) -> String {
+    script::child_key(Some(list), &child.path, &child.name).to_ascii_lowercase()
 }
 
 /// Reads what a vehicle's blueprint holds, to any depth. `None` if it cannot be read.
@@ -99,24 +139,25 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
         library: &'a Library,
         list: Vec<Child>,
         animations: Vec<(usize, String, Arc<assets::Animation>)>,
+        playing: Vec<(usize, String)>,
         /// The blueprints it is in at the moment.
         above: Vec<world::BlueprintId>,
         /// Where in each of their children it is.
         path: Vec<usize>,
-        on_nodes: Vec<OnNode>,
+        stands: Vec<Stand>,
+        /// The models with children on their nodes: whose each is, and its nodes.
+        carriers: Vec<(Option<usize>, Nodes)>,
     }
 
     impl Found<'_> {
-        /// `carried` is the node of the vehicle's model that `object` goes along with: its name,
-        /// and the inverse of where it is at rest.
-        fn add(
-            &mut self,
-            object: world::ObjectBlueprint,
-            to_vehicle: Mat4,
-            carried: Option<(&str, bool, Mat4)>,
-        ) {
+        /// Adds what is in `object`, which is the child `holder` or the vehicle.
+        fn add(&mut self, object: world::ObjectBlueprint, holder: Option<usize>) {
             let on_nodes = object.children.iter().any(|c| c.parent_node.is_some());
             let nodes = on_nodes.then(|| self.nodes(&object)).flatten();
+            let carrier = nodes.map(|nodes| {
+                self.carriers.push((holder, nodes));
+                self.carriers.len() - 1
+            });
             for (index, child) in object.children.into_iter().enumerate() {
                 let id = &child.blueprint;
                 // The game makes no child of a blueprint it cannot find, nor of one that the
@@ -132,20 +173,33 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
                 else {
                     continue;
                 };
-                let matrix = to_vehicle
-                    * in_parent(
-                        Mat4::from_cols_array(&child.matrix),
-                        child.parent_node.as_deref(),
-                        nodes.as_ref(),
-                        object.animated_model,
-                    );
+                let node = carrier.zip(child.parent_node.as_deref());
+                let node = node.and_then(|(carrier, name)| {
+                    let nodes = &self.carriers[carrier].1;
+                    Some((carrier, nodes.find_parent(name, object.animated_model)?))
+                });
+                self.stands.push(Stand {
+                    holder,
+                    node,
+                    matrix: Mat4::from_cols_array(&child.matrix),
+                });
                 let kind = match inner.class.as_str() {
                     "cSoundBlueprint" => ChildKind::Sound,
                     "cEmitterBlueprint" => ChildKind::Emitter,
                     _ if inner.light.is_some() => ChildKind::Light,
                     _ => ChildKind::Model,
                 };
-                for (name, path) in &inner.named_animations {
+                let own = inner.animation.as_ref();
+                let named = &inner.named_animations;
+                // One without a name still plays, so its path stands in.
+                let unnamed = own.filter(|own| named.iter().all(|(_, path)| path != *own));
+                let unnamed = unnamed.map(|path| (path.clone(), path.clone()));
+                if let Some(own) = own {
+                    let name = named.iter().find(|(_, path)| path == own);
+                    let name = name.map_or(own, |(name, _)| name);
+                    self.playing.push((self.list.len(), name.clone()));
+                }
+                for (name, path) in named.iter().chain(&unnamed) {
                     match self.library.read_animation(path) {
                         Some(Ok(animation)) => {
                             let animation = (self.list.len(), name.clone(), Arc::new(animation));
@@ -155,36 +209,19 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
                         None => eprintln!("animation {path}: not found"),
                     }
                 }
-                // Only the vehicle's own nodes are followed; a child's are taken at rest.
-                let own = child
-                    .parent_node
-                    .as_deref()
-                    .filter(|_| self.above.is_empty());
-                let own = own.zip(nodes.as_ref()).and_then(|(name, nodes)| {
-                    let node = find(nodes, name, object.animated_model)?;
-                    let rest = nodes.node_matrix(Some(node), None);
-                    Some((name, object.animated_model, rest.inverse()))
-                });
-                let carried = own.or(carried);
-                if let Some((node, animated, to_node)) = carried {
-                    self.on_nodes.push(OnNode {
-                        child: self.list.len(),
-                        node: node.to_owned(),
-                        animated,
-                        from_node: to_node * matrix,
-                    });
-                }
                 self.path.push(index);
+                let this = self.list.len();
                 self.list.push(Child {
                     name: child.name,
                     kind,
                     depth: self.above.len(),
                     path: self.path.clone(),
-                    place: matrix.w_axis.truncate().into(),
+                    place: [0.0; 3],
                     light: inner.light.as_ref().map(light_defaults),
+                    emitter_rate: inner.emission_rate.map(emitter_rate),
                 });
                 self.above.push(child.blueprint);
-                self.add(inner, matrix, carried);
+                self.add(inner, Some(this));
                 self.above.pop();
                 self.path.pop();
             }
@@ -208,49 +245,200 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
         library,
         list: Vec::new(),
         animations: Vec::new(),
+        playing: Vec::new(),
         above: Vec::new(),
         path: Vec::new(),
-        on_nodes: Vec::new(),
+        stands: Vec::new(),
+        carriers: Vec::new(),
     };
-    found.add(object, Mat4::IDENTITY, None);
+    found.add(object, None);
+    let mut list = found.list;
+    let carriers = found.carriers.into_iter().map(|(of, nodes)| Carrier {
+        part: of.map(|of| part_key(&list, &list[of])),
+        pose: nodes.rest_pose(),
+        nodes: Arc::new(nodes),
+    });
+    let places = Places {
+        carriers: carriers.collect(),
+        stands: found.stands,
+    };
+    for (index, child) in list.iter_mut().enumerate() {
+        child.place = places.to_vehicle(index).w_axis.truncate().into();
+    }
     Some(Children {
-        list: found.list.into(),
+        list: list.into(),
         animations: found.animations,
-        on_nodes: found.on_nodes,
+        places,
+        playing: found.playing,
     })
 }
 
-/// The children of a vehicle's blueprint that have a model seen only from inside: each with
-/// its place among the vehicle's children and its blueprint file.
-pub(crate) fn cab_children(
-    library: &Library,
-    blueprint: &[u8],
-) -> Vec<(usize, world::Child, Vec<u8>, world::ObjectBlueprint)> {
+/// A child of a vehicle that is only seen from inside.
+pub(crate) struct CabChild {
+    /// Its matrix is to the vehicle.
+    pub child: world::Child,
+    /// The blueprint file, and what was read from it.
+    pub bytes: Vec<u8>,
+    pub part: world::ObjectBlueprint,
+    /// Which entry of each blueprint's children leads to it, as in [`Child`]. More than one for a
+    /// child of another child.
+    pub path: Vec<usize>,
+}
+
+/// The children of a vehicle's blueprint, to any depth, that have a model seen only from inside.
+pub(crate) fn cab_children(library: &Library, blueprint: &[u8]) -> Vec<CabChild> {
     let Ok(vehicle) = world::ObjectBlueprint::read(blueprint) else {
         return Vec::new();
     };
-    let children = vehicle.children.into_iter().enumerate();
-    children
-        .filter_map(|(index, child)| {
-            let id = &child.blueprint;
-            let bytes = library
-                .read_blueprint(&id.provider, &id.product, &id.path)?
-                .ok()?;
-            let part = world::ObjectBlueprint::read(&bytes).ok()?;
-            let seen = part.internal_view && !part.is_editor_only() && part.geometry.is_some();
-            seen.then_some((index, child, bytes, part))
-        })
-        .collect()
+    let mut found = Vec::new();
+    let (mut above, to_vehicle) = ((Vec::new(), Vec::new()), Mat4::IDENTITY);
+    add_cab_children(
+        library,
+        vehicle.children,
+        to_vehicle,
+        &mut above,
+        &mut found,
+    );
+    found
+}
+
+/// Adds those of `children`, and of theirs, that [`cab_children`] wants. `above` has the
+/// blueprints they are in, and which entry of each blueprint's children leads there.
+fn add_cab_children(
+    library: &Library,
+    children: Vec<world::Child>,
+    to_vehicle: Mat4,
+    above: &mut (Vec<world::BlueprintId>, Vec<usize>),
+    found: &mut Vec<CabChild>,
+) {
+    for (index, mut child) in children.into_iter().enumerate() {
+        let id = &child.blueprint;
+        // As in `children_of`: the game makes no child of a blueprint that it would be inside.
+        if above.0.contains(id) {
+            continue;
+        }
+        let bytes = library.read_blueprint(&id.provider, &id.product, &id.path);
+        let Some(Ok(bytes)) = bytes else {
+            continue;
+        };
+        let Ok(mut part) = world::ObjectBlueprint::read(&bytes) else {
+            continue;
+        };
+        let matrix = to_vehicle * Mat4::from_cols_array(&child.matrix);
+        let inner = std::mem::take(&mut part.children);
+        above.0.push(child.blueprint.clone());
+        above.1.push(index);
+        if part.internal_view && !part.is_editor_only() && part.geometry.is_some() {
+            child.matrix = matrix.to_cols_array();
+            found.push(CabChild {
+                child,
+                bytes,
+                part,
+                path: above.1.clone(),
+            });
+        }
+        add_cab_children(library, inner, matrix, above, found);
+        above.0.pop();
+        above.1.pop();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cab_children_are_found_at_any_depth() {
+        let root = std::env::temp_dir().join(format!("viewer-cab-{}", std::process::id()));
+        let folder = root.join("P/Q");
+        std::fs::create_dir_all(&folder).unwrap();
+        // A blueprint with children, each `x` metres along from it.
+        let blueprint = |internal: bool, children: &[(&str, f32)]| {
+            let view = if internal { "InternalView" } else { "AllViews" };
+            let children: String = children
+                .iter()
+                .map(|&(path, x)| {
+                    let matrix = Mat4::from_translation(glam::Vec3::X * x).to_cols_array();
+                    let matrix = matrix.map(|number| number.to_string()).join(" ");
+                    format!(
+                        r#"<c><ChildName>{path}</ChildName><BlueprintID><a><BlueprintSetID><b>
+                        <Provider>P</Provider><Product>Q</Product></b></BlueprintSetID>
+                        <BlueprintID>{path}.xml</BlueprintID></a></BlueprintID>
+                        <Matrix d:numElements="16" d:elementType="sFloat32">{matrix}</Matrix></c>"#
+                    )
+                })
+                .collect();
+            format!(
+                r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
+                <cSceneryBlueprint>
+                <_object><cSceneryRenderBlueprint><GeometryID>P\Q\Box</GeometryID>
+                <ViewType>{view}</ViewType></cSceneryRenderBlueprint></_object>
+                <_container><cEntityContainerBlueprint><Children>{children}</Children>
+                </cEntityContainerBlueprint></_container>
+                </cSceneryBlueprint></Blueprint></cBlueprintLoader>"#
+            )
+        };
+        let write = |name: &str, text: String| {
+            std::fs::write(folder.join(format!("{name}.xml")), text).unwrap();
+        };
+        write("desk", blueprint(true, &[("knob", 2.0)]));
+        // The knob holds the desk again, which is not made.
+        write("knob", blueprint(true, &[("desk", 4.0)]));
+        // A child only seen from inside of one that is seen from everywhere.
+        write("body", blueprint(false, &[("lamp", 8.0)]));
+        write("lamp", blueprint(true, &[]));
+        let vehicle = blueprint(false, &[("desk", 1.0), ("body", 16.0)]);
+
+        let found = cab_children(&Library::new(&root), vehicle.as_bytes());
+        std::fs::remove_dir_all(&root).unwrap();
+        let found: Vec<_> = found
+            .iter()
+            .map(|found| (&*found.child.name, found.child.matrix[12], &*found.path))
+            .collect();
+        let expected = [
+            ("desk", 1.0, &[0][..]),
+            ("knob", 3.0, &[0, 0]),
+            ("lamp", 24.0, &[1, 0]),
+        ];
+        assert_eq!(found, expected);
+    }
+
     use world::LightShape;
 
     #[test]
+    fn a_driver_plays_without_a_script() {
+        let animation = assets::Animation {
+            name: "sit".to_owned(),
+            duration: 2.0,
+            tracks: Vec::new(),
+        };
+        let driver = Child {
+            name: "Driver".to_owned(),
+            kind: ChildKind::Model,
+            depth: 1,
+            path: vec![0],
+            place: [0.0; 3],
+            light: None,
+            emitter_rate: None,
+        };
+        let children = Children {
+            list: [driver].into(),
+            animations: vec![(0, "Drive".to_owned(), Arc::new(animation))],
+            playing: vec![(0, "Drive".to_owned())],
+            places: Places::default(),
+        };
+        let mut object = VehicleObject::new(ControlSet::new(Vec::new()));
+        children.give(&mut object, &mut 1);
+        let clips = &mut object.parts.get_mut("driver").unwrap().clips;
+        let before = clips.time("Drive").unwrap();
+        clips.advance(0.5);
+        let after = clips.time("Drive").unwrap();
+        assert!(((after - before).rem_euclid(2.0) - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
     fn a_light_gives_the_colour_and_range_of_its_blueprint() {
-        let spec = world::LightSpec {
+        let mut spec = world::LightSpec {
             shape: LightShape::Point,
             radius: 40.0,
             colour: [0.5, 0.25, 0.0],
@@ -264,80 +452,46 @@ mod tests {
             LightDefaults {
                 colour: [0.5, 0.25, 0.0],
                 range: 40.0,
+                cone: None,
             }
         );
-    }
-
-    #[test]
-    fn a_child_stands_on_the_node_its_parent_model_has() {
-        let node = |name: &str, x: f32| assets::Transform {
-            name: name.into(),
-            parent: None,
-            local: Mat4::from_translation(glam::Vec3::new(x, 0.0, 0.0)).to_cols_array(),
+        spec.shape = LightShape::Spot {
+            outer: 45.0,
+            inner: 30.0,
         };
-        let nodes = Nodes::new(&assets::Model {
-            materials: Vec::new(),
-            transforms: vec![node("Panto_3_arm", 4.0), node("panto_3", 7.0)],
-            vertex_buffers: Vec::new(),
-            indices: Vec::new(),
-            draws: Vec::new(),
-            min: [0.0; 3],
-            max: [0.0; 3],
-        });
-        let own = Mat4::from_translation(glam::Vec3::new(0.0, 1.0, 0.0));
-        let x = |name, animated| {
-            let placed = in_parent(own, name, Some(&nodes), animated);
-            placed.w_axis.truncate().to_array()
-        };
-        // An animated model takes the first node that starts with the name.
-        assert_eq!(x(Some("PANTO_3"), true), [4.0, 1.0, 0.0]);
-        assert_eq!(x(Some("PANTO_3"), false), [7.0, 1.0, 0.0]);
-        assert_eq!(x(Some("panto"), false), [0.0, 1.0, 0.0]);
-        assert_eq!(x(None, true), [0.0, 1.0, 0.0]);
+        let spot = light_defaults(&spec);
+        assert_eq!(spot.cone, Some([45.0, 30.0]));
+        assert_eq!((emitter_rate(0.0), emitter_rate(20.0)), (0.0001, 20.0));
     }
 
-    fn nodes(named: &[(&str, f32)]) -> Nodes {
-        let transforms = named.iter().map(|&(name, x)| assets::Transform {
-            name: name.into(),
-            parent: None,
-            local: Mat4::from_translation(glam::Vec3::new(x, 0.0, 0.0)).to_cols_array(),
-        });
-        Nodes::new(&assets::Model {
-            materials: Vec::new(),
-            transforms: transforms.collect(),
-            vertex_buffers: Vec::new(),
-            indices: Vec::new(),
-            draws: Vec::new(),
-            min: [0.0; 3],
-            max: [0.0; 3],
-        })
-    }
-
-    fn lamps(index: usize) -> Child {
+    fn part(name: &str, path: &[usize]) -> Child {
         Child {
-            name: "Lamps".into(),
+            name: name.into(),
             kind: ChildKind::Model,
-            depth: 0,
-            path: vec![index],
+            depth: path.len() - 1,
+            path: path.to_vec(),
             place: [0.0; 3],
             light: None,
+            emitter_rate: None,
         }
     }
 
-    fn holds(on_nodes: Vec<OnNode>) -> (Children, VehicleObject) {
+    fn holds(list: Vec<Child>, places: Places) -> (Children, VehicleObject) {
         let children = Children {
-            list: [lamps(0), lamps(1)].into(),
+            list: list.into(),
             animations: Vec::new(),
-            on_nodes,
+            playing: Vec::new(),
+            places,
         };
         let mut object = VehicleObject::new(controls::ControlSet::new(Vec::new()));
-        children.give(&mut object);
+        children.give(&mut object, &mut 1);
         (children, object)
     }
 
     #[test]
     fn children_of_one_name_have_their_own_parts() {
-        let (children, object) = holds(Vec::new());
+        let twins = vec![part("Lamps", &[0]), part("Lamps", &[1])];
+        let (children, object) = holds(twins, Places::default());
         assert_eq!(object.parts.len(), 2);
         let key = |index| script::child_key(Some(&children.list), &[index], "Lamps");
         assert!(object.parts.contains_key(&key(1).to_ascii_lowercase()));
@@ -345,25 +499,67 @@ mod tests {
     }
 
     #[test]
-    fn a_child_goes_along_with_its_node() {
-        let nodes = nodes(&[("panto_3", 4.0)]);
-        let (children, mut object) = holds(vec![OnNode {
-            child: 1,
-            node: "panto".into(),
-            animated: true,
-            from_node: Mat4::from_translation(glam::Vec3::new(0.0, 1.0, 0.0)),
-        }]);
-        let mut pose = nodes.rest_pose();
-        nodes.pose_node(
-            &mut pose,
-            "panto_3",
-            Some(glam::Vec3::new(9.0, 0.0, 0.0)),
-            None,
-            None,
-        );
-        nodes.solve(&mut pose);
-        children.follow(&mut object, &nodes, &pose);
-        assert_eq!(object.moved_places.get(&1), Some(&[9.0, 1.0, 0.0]));
-        assert_eq!(object.moved_places.len(), 1);
+    fn children_go_along_with_the_nodes_of_what_holds_them() {
+        let shift = |x, y| Mat4::from_translation(glam::Vec3::new(x, y, 0.0));
+        let carrier = |part: Option<&str>, x| {
+            let nodes = Nodes::new(&assets::Model {
+                materials: Vec::new(),
+                transforms: vec![assets::Transform {
+                    name: "arm".into(),
+                    parent: None,
+                    local: shift(x, 0.0).to_cols_array(),
+                }],
+                vertex_buffers: Vec::new(),
+                indices: Vec::new(),
+                draws: Vec::new(),
+                min: [0.0; 3],
+                max: [0.0; 3],
+            });
+            Carrier {
+                part: part.map(str::to_owned),
+                pose: nodes.rest_pose(),
+                nodes: Arc::new(nodes),
+            }
+        };
+        let stand = |holder, node, y| Stand {
+            holder,
+            node: Some((node, 0)),
+            matrix: shift(0.0, y),
+        };
+        // The sparks stand on the pantograph's arm, and that on the vehicle's.
+        let places = Places {
+            stands: vec![stand(None, 0, 1.0), stand(Some(0), 1, 2.0)],
+            carriers: vec![carrier(None, 4.0), carrier(Some("panto"), 10.0)],
+        };
+        let list = vec![part("Panto", &[0]), part("Sparks", &[0, 0])];
+        let (_, mut object) = holds(list, places);
+        let moves = |x| {
+            Arc::new(assets::Animation {
+                name: "move".into(),
+                duration: 1.0,
+                tracks: vec![assets::Track {
+                    node: "arm".into(),
+                    mirrored: false,
+                    translations: vec![[0.0; 3], [x, 0.0, 0.0]],
+                    rotations: Vec::new(),
+                }],
+            })
+        };
+        object.clips.add("move", moves(5.0));
+        let clips = &mut object.parts.get_mut("panto").unwrap().clips;
+        clips.add("move", moves(20.0));
+        let place = |object: &mut VehicleObject, child: usize| {
+            object.settle();
+            let [x, y, ..] = object.follower.as_ref().unwrap().matrix(child)[3];
+            [x, y]
+        };
+        assert_eq!(place(&mut object, 0), [4.0, 1.0]);
+        assert_eq!(place(&mut object, 1), [14.0, 3.0]);
+        object.clips.set_time("move", 1.0);
+        assert_eq!(place(&mut object, 1), [15.0, 3.0]);
+        let clips = &mut object.parts.get_mut("panto").unwrap().clips;
+        clips.set_time("move", 1.0);
+        assert_eq!(place(&mut object, 0), [5.0, 1.0]);
+        assert_eq!(place(&mut object, 1), [25.0, 3.0]);
     }
 }

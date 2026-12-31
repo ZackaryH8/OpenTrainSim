@@ -1,6 +1,6 @@
 //! A vehicle's scripted half: its object, levers and animations, and reading them from its blueprint.
 
-use world::CouplingBlueprint;
+use world::{CouplingBlueprint, Doorway};
 
 use super::*;
 
@@ -10,6 +10,8 @@ pub struct Unit {
     /// Faces the back of the train.
     pub(super) flipped: bool,
     pub(super) animator: Animator,
+    /// How the lamp nodes of its model were last set.
+    pub(super) lamps: Option<headlights::LampNodes>,
     /// Its right, up and forward in the world.
     pub(super) axes: Mat3,
     pub(super) path: PathBuf,
@@ -28,8 +30,10 @@ pub(super) struct Opened {
     pub stores: Stores,
     pub dials: Dials,
     /// What it holds, and the animations of each of those.
-    pub(super) children: Option<Children>,
+    children: Option<Children>,
     wheels: Vec<(String, f32)>,
+    /// The doors its passengers use.
+    pub doorways: Vec<Doorway>,
     /// At its own front and back.
     couplings: [Option<CouplingBlueprint>; 2],
 }
@@ -63,6 +67,7 @@ impl Opener {
         let (car, blueprint, sim_script, stores, dials) = open_car(library, path)?;
         let opened = Rc::new(Opened {
             children: children_of(library, path),
+            doorways: doorways_of(path),
             wheels: wheels_of(library, &blueprint),
             couplings: blueprint
                 .couplings
@@ -123,10 +128,10 @@ impl Opener {
         let animator = {
             let mut object = object.borrow_mut();
             if let Some(number) = number {
-                object.rv_number = number;
+                object.set_rv_number(number);
             }
             if let Some(children) = &opened.children {
-                children.give(&mut object);
+                children.give(&mut object, &mut self.seed);
             }
             object.state.is_engine = opened.car.engine.is_some();
             object.state.is_dead = vehicle.disabled;
@@ -141,6 +146,7 @@ impl Opener {
             object,
             flipped: vehicle.flipped,
             animator,
+            lamps: None,
             axes: Mat3::IDENTITY,
             path: vehicle.blueprint.clone(),
             rpm: opened.dials.units.iter().map(|u| u.idle_rpm).collect(),
@@ -192,6 +198,13 @@ impl Unit {
             }
         }
     }
+}
+
+/// None if the blueprint says nothing of them.
+fn doorways_of(path: &Path) -> Vec<Doorway> {
+    let bytes = assets::read_file(path).ok();
+    let doors = bytes.and_then(|bytes| Doorway::read_all(&bytes).ok());
+    doors.unwrap_or_default()
 }
 
 /// What joins two vehicles: the coupling at the back of the first and at the front of the next.

@@ -216,7 +216,8 @@ impl Train {
         let Some(drive) = &mut self.drive else { return };
         for (train, vehicle, update) in drive.take_updates() {
             let children = drive.children(train, vehicle);
-            let key = |index, name: &str| script::child_key(children.as_deref(), &[index], name);
+            let key =
+                |path: &[usize], name: &str| script::child_key(children.as_deref(), path, name);
             let stock = match train {
                 None => Some(&mut self.stock),
                 Some(other) => self.others.get_mut(other),
@@ -227,14 +228,13 @@ impl Train {
             if let Some(nodes) = car.model.as_ref().and_then(|model| model.nodes()) {
                 let pose = car.pose.get_or_insert_with(|| nodes.rest_pose());
                 animate::apply(nodes, pose, &update);
-                drive.follow_nodes(train, vehicle, nodes, pose);
             }
-            for child in car.text_models.iter_mut().filter(|child| child.plain) {
+            for child in &mut car.text_models {
                 let Some(nodes) = child.model.as_ref().and_then(|model| model.nodes()) else {
                     continue;
                 };
                 let pose = child.pose.get_or_insert_with(|| nodes.rest_pose());
-                let name = key(child.index, &child.name);
+                let name = key(&[child.index], &child.name);
                 animate::apply_child(nodes, pose, &name, &update);
             }
             if train.is_some() || vehicle != self.driver {
@@ -245,8 +245,13 @@ impl Train {
                 animate::apply_cab(cab.nodes(), pose, &update);
             }
             for part in &mut self.cab_parts {
-                let name = key(part.index, &part.name);
+                let name = key(&part.child, &part.name);
                 animate::apply_part(part.model.nodes(), &mut part.pose, &name, &update);
+            }
+        }
+        for part in &mut self.cab_parts {
+            if let Some(place) = drive.child_place(self.driver, &part.child) {
+                part.matrix = place;
             }
         }
     }

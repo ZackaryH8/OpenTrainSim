@@ -21,13 +21,19 @@ pub struct Child {
     pub place: [f32; 3],
     /// What the blueprint gives a light, which its getters answer until a script sets it.
     pub light: Option<LightDefaults>,
+    /// The emission rate an emitter's blueprint gives it, which `GetEmitterRate` answers until
+    /// a script sets one.
+    pub emitter_rate: Option<f32>,
 }
 
-/// A light's colour and range as its blueprint gives them.
+/// A light's colour, range and cone as its blueprint gives them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightDefaults {
     pub colour: [f32; 3],
     pub range: f32,
+    /// A spot light's `Phi` and `Theta` in degrees. `None` for a point light, which does not
+    /// have the functions for them.
+    pub cone: Option<[f32; 2]>,
 }
 
 /// What the state of the child at `index` is kept under: its name, and for a later child of the
@@ -97,7 +103,8 @@ pub struct Emitter {
 impl Default for Emitter {
     fn default() -> Self {
         Emitter {
-            active: false,
+            // As its constructor leaves it (0x180b546c0).
+            active: true,
             rate: 0.0,
             colour: [1.0; 4],
             restarts: 0,
@@ -132,9 +139,20 @@ pub struct ModelPart {
     pub inactive: bool,
 }
 
+/// Where a vehicle's children are while animations move the nodes that some stand on
+/// (spec: `lua-api/getNearPosition.md`). The game moves them as part of the change of animation,
+/// so a script finds them at the new place at once.
+pub trait Follower {
+    /// Takes in what has changed in the clips of the vehicle's own model and of its parts.
+    fn settle(&mut self, own: &animation::Clips, parts: &HashMap<String, ModelPart>);
+
+    /// From the child at this place in [`VehicleObject::children`] to the vehicle, by columns.
+    fn matrix(&self, child: usize) -> [[f32; 4]; 4];
+}
+
 impl VehicleObject {
-    /// The keys of the children that a call to `target` tries, in order.
-    fn reached(&self, target: &str, kind: Option<ChildKind>) -> Vec<String> {
+    /// The keys of the children that a call of `func` to `target` tries, in order.
+    fn reached(&self, target: &str, kind: Option<ChildKind>, func: &str) -> Vec<String> {
         let Some(children) = &self.children else {
             return (target != "*")
                 .then(|| target.to_owned())
@@ -144,8 +162,27 @@ impl VehicleObject {
         (children.iter().enumerate())
             .filter(|(_, child)| target == "*" || child.name == target)
             .filter(|(_, child)| kind.is_none_or(|kind| child.kind == kind))
+            .filter(|(_, child)| {
+                !func.ends_with("mbraAngle") || child.light.is_none_or(|light| light.cone.is_some())
+            })
             .map(|(index, _)| key_at(children, index))
             .collect()
+    }
+
+    /// The child of this kind whose state is kept under `key`.
+    fn child_with(&self, kind: ChildKind, key: &str) -> Option<&Child> {
+        let children = self.children.as_deref()?;
+        let index = (0..children.len())
+            .find(|&index| children[index].kind == kind && key_at(children, index) == key)?;
+        Some(&children[index])
+    }
+
+    /// Moves the children that stand on nodes to where the animations have those now. To be done
+    /// before what the animations changed is taken from them.
+    pub fn settle(&mut self) {
+        if let Some(follower) = &mut self.follower {
+            follower.settle(&self.clips, &self.parts);
+        }
     }
 
     /// `place`, along the vehicle's axes from its origin, as scripts are given positions
@@ -223,23 +260,32 @@ impl VehicleObject {
                 return Some(self.near([0.0; 3]));
             };
             let index = children.iter().position(|child| child.name == target)?;
-            let moved = self.moved_places.get(&index);
-            return Some(self.near(*moved.unwrap_or(&children[index].place)));
+            let at_rest = children[index].place;
+            self.settle();
+            let moved = self.follower.as_ref().map(|follower| {
+                let [x, y, z, _] = follower.matrix(index)[3];
+                [x, y, z]
+            });
+            return Some(self.near(moved.unwrap_or(at_rest)));
         }
         let Some(kind) = ChildKind::with(func) else {
-            let models = self.reached(target, Some(ChildKind::Model)).into_iter();
+            let models = self
+                .reached(target, Some(ChildKind::Model), func)
+                .into_iter();
             return { models }.find_map(|name| self.call_model(Some(&name), func, a));
         };
-        let name = self.reached(target, Some(kind)).into_iter().next()?;
+        let name = self.reached(target, Some(kind), func).into_iter().next()?;
         match kind {
-            ChildKind::Emitter => self.emitters.entry(name).or_default().call(func, a),
-            ChildKind::Light => {
-                // The key of the first of a name is the name itself.
-                let defaults = self.children.as_ref().and_then(|children| {
-                    (0..children.len())
-                        .find(|&i| children[i].kind == kind && key_at(children, i) == name)
-                        .and_then(|i| children[i].light)
+            ChildKind::Emitter => {
+                let rate = self.child_with(kind, &name).map(|child| child.emitter_rate);
+                let emitter = self.emitters.entry(name).or_insert_with(|| Emitter {
+                    rate: rate.flatten().unwrap_or(0.0),
+                    ..Emitter::default()
                 });
+                emitter.call(func, a)
+            }
+            ChildKind::Light => {
+                let defaults = self.child_with(kind, &name).and_then(|child| child.light);
                 self.lights.entry(name).or_default().call(func, a, defaults)
             }
             ChildKind::Sound => {
@@ -339,6 +385,7 @@ impl Light {
         a: &[Value],
         defaults: Option<LightDefaults>,
     ) -> Option<Vec<Value>> {
+        let cone = defaults.and_then(|light| light.cone);
         match func {
             "Activate" => {
                 self.active = Some(flag(a, 0));
@@ -355,9 +402,15 @@ impl Light {
                 return Some(vec![n(range.unwrap_or(10.0))]);
             }
             "SetUmbraAngle" => self.umbra = Some(num(a, 0)?),
-            "GetUmbraAngle" => return Some(vec![n(self.umbra.unwrap_or(0.0))]),
+            "GetUmbraAngle" => {
+                let umbra = self.umbra.or(cone.map(|cone| cone[0]));
+                return Some(vec![n(umbra.unwrap_or(0.0))]);
+            }
             "SetPenumbraAngle" => self.penumbra = Some(num(a, 0)?),
-            "GetPenumbraAngle" => return Some(vec![n(self.penumbra.unwrap_or(0.0))]),
+            "GetPenumbraAngle" => {
+                let penumbra = self.penumbra.or(cone.map(|cone| cone[1]));
+                return Some(vec![n(penumbra.unwrap_or(0.0))]);
+            }
             _ => return None,
         }
         Some(vec![])

@@ -21,7 +21,8 @@ pub use scenario::{
 };
 pub use track::{NextLimit, RestrictiveSignal, SignalsNear, SpeedSign, TrackProfile};
 pub use vehicle::{
-    Child, ChildKind, Light, LightDefaults, ModelPart, VehicleObject, VehicleState, child_key,
+    Child, ChildKind, Follower, Light, LightDefaults, ModelPart, VehicleObject, VehicleState,
+    child_key,
 };
 
 pub use lua::{LResult, Throw, Value};
