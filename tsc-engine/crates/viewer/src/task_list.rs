@@ -8,7 +8,7 @@
 
 mod draw;
 mod flow;
-mod modern;
+pub(crate) mod modern;
 #[cfg(test)]
 mod tests;
 
@@ -305,7 +305,8 @@ impl TaskList {
         self.parts.iter().rev().find(on).map(|&(_, part)| part)
     }
 
-    /// Draws the sign over the place of a target, as `camera` sees it.
+    /// Draws the sign over the place of a target, as `camera` sees it: the game's own if
+    /// `classic`, or else in our style.
     pub fn draw_sign(
         &self,
         overlay: &mut Overlay,
@@ -313,11 +314,15 @@ impl TaskList {
         camera: &Camera,
         size: (u32, u32),
         scale: f32,
+        classic: bool,
     ) {
         let front = &self.front;
-        sign.draw(&mut Pen { overlay, front }, camera, size, scale, |unit| {
-            self.words.get(&format!("corelibrary_units_{unit}"))
-        });
+        let unit = |unit| self.words.get(&format!("corelibrary_units_{unit}"));
+        if classic {
+            sign.draw(&mut Pen { overlay, front }, camera, size, scale, unit);
+        } else {
+            sign.draw_modern(overlay, camera, size, WIDTH * scale, scale, unit);
+        }
     }
 
     /// Whether the pointer is on the window or a button.

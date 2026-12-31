@@ -202,12 +202,13 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
             }
             tasks.set_offers(route.offers());
             let scale = Ui::hud_scale(SIZE.1);
+            let classic = std::env::var_os("CLASSIC_HUD").is_some();
             // As in the window, the list lies over it.
             if let Some(sign) = route.target_sign() {
-                tasks.draw_sign(&mut overlay, &sign, &camera, SIZE, scale);
+                tasks.draw_sign(&mut overlay, &sign, &camera, SIZE, scale, classic);
             }
             let about = route.about().ok_or("the task list needs a scenario")?;
-            if std::env::var_os("CLASSIC_HUD").is_some() {
+            if classic {
                 tasks.draw(&mut overlay, &about, SIZE, scale);
             } else {
                 tasks.draw_modern(&mut overlay, &about, SIZE, scale);

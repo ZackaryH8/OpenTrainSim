@@ -89,7 +89,8 @@ impl View {
         let sign = self.content.route_mut().and_then(|of| of.target_sign());
         if let (Some(tasks), Some(sign)) = (&self.tasks, sign) {
             let scale = Ui::hud_scale(size.1);
-            tasks.draw_sign(&mut self.overlay, &sign, &self.camera, size, scale);
+            let classic = self.ui.settings.classic_hud;
+            tasks.draw_sign(&mut self.overlay, &sign, &self.camera, size, scale, classic);
         }
     }
 

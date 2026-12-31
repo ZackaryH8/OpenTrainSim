@@ -1,7 +1,10 @@
 //! The sign over the place a task is at, while the task list is open: a disc with a picture of the
 //! job on a point that stands on the place, and on it the place's name and how far it is (spec:
 //! `task-list.md` rules 18 to 23). It shrinks with the distance but its words do not, and it shows
-//! through everything. A place out of view gets an arrow at that edge of the picture instead.
+//! through everything. A place out of view gets an arrow at that edge of the picture instead. [`modern`] has it in our own
+//! style.
+
+mod modern;
 
 use glam::{DVec3, Vec3};
 use render::Camera;
