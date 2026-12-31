@@ -176,15 +176,6 @@ Agreed: 2026-12-31. Status: implemented in `viewer::window`.
   sign behind it can hardly be seen until the camera turns.
 - The distance on the next-stop card is ours and shows however far the stop is, by the same way as the sign's.
 
-## D06 The task's sign is never smaller than its words
-
-Agreed: 2026-12-31, the user's wish. Status: implemented in `viewer::target_sign`.
-
-- **Original:** the sign shrinks to 1/80 of the screen's width from 10 km on, and its words, which keep their size, cover
-  it. See rules 20 and 21 of `../tsc-spec/specs/task-list.md`.
-- **Engine:** it shrinks only until its disc just holds the words. A long name is broken over two lines where that makes
-  the disc smaller. The point below a disc held larger is at least 0.4 times as wide as the disc.
-
 ## Signals have settled before a drive begins
 
 - **Original:** not looked up.

@@ -192,6 +192,11 @@ impl RouteView {
             timetable: Timetable::new(&instructions, setting),
             order,
             markers: Rc::new(places.markers),
+            stands: places
+                .stands
+                .into_iter()
+                .map(|(name, (_, at))| (name, at))
+                .collect(),
             stopping: places.stopping,
             boards: places.boards,
             loaders: places.loaders,
@@ -290,6 +295,9 @@ impl RouteView {
 #[derive(Default)]
 pub(super) struct Trackway {
     pub markers: Markers,
+    /// Where each marker stands by its own saved place, and the ribbon it was read from. Not of
+    /// transfer points, which stand where they are on the track.
+    stands: HashMap<String, (Guid, DVec3)>,
     pub waits: HashMap<String, Marker>,
     /// The markers at which trains leave the route.
     pub portals: HashSet<String>,
@@ -341,6 +349,15 @@ impl Trackway {
         let Some(label) = label else { return };
         let stretches = self.markers.entry(label.clone()).or_default();
         stretches.push((ribbon, from, to));
+        if let Some(place) = entity.placement.filter(|_| class != "TransferPoint") {
+            let [x, z] = place.position.metres();
+            let at = (ribbon, DVec3::new(x, place.height.into(), z));
+            // Of several with one name always the same.
+            let kept = self.stands.entry(label.clone()).or_insert(at);
+            if ribbon < kept.0 {
+                *kept = at;
+            }
+        }
         if class == "Portal" {
             self.portals.insert(label.clone());
         }

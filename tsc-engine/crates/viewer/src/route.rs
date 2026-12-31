@@ -180,6 +180,8 @@ struct Task {
     /// For each target of the scenario's file, its place in the timetable.
     order: Vec<Option<usize>>,
     markers: Rc<Markers>,
+    /// Where each marker itself stands.
+    stands: HashMap<String, DVec3>,
     /// The points where a train is to stop exactly, by name.
     stopping: HashMap<String, Vec<running::Spot>>,
     /// The boards at which the horn has to sound.

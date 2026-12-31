@@ -16,7 +16,7 @@ impl Task {
     }
 }
 
-/// The stretch of a marker that its sign stands on, the same one every time.
+/// The stretch that stands for a whole marker, the same one every time.
 fn main_stretch(marker: &[Stretch]) -> Option<&Stretch> {
     let order = |stretch: &&Stretch| (stretch.0, stretch.1.to_bits());
     marker.iter().min_by_key(order)
@@ -29,9 +29,9 @@ impl RouteView {
         let marked = task.marked()?;
         let (kind, target) = task.timetable.target(marked)?;
         let marker = task.markers.get(&target.entity)?;
+        let own = task.stands.get(&target.entity).copied();
         Some(TargetSign {
-            // ASSUMPTION(Q149): the start of the marker's stretch.
-            at: train.place_of(main_stretch(marker)?)?,
+            at: own.or_else(|| train.place_of(main_stretch(marker)?))?,
             icon: self.icon_of(kind, target),
             name: target.name.clone(),
             metres: train.way_left(task, target)?,
@@ -44,10 +44,10 @@ impl RouteView {
             InstructionKind::PickUpPassengers => Icon::Passengers,
             InstructionKind::PickUpFuelOrFreight => match self.cargo_at(&target.entity) {
                 Some(Cargo::Coal | Cargo::Diesel | Cargo::Water) => Icon::Fuel,
-                _ => Icon::Freight,
+                Some(Cargo::Container | Cargo::Bulk) => Icon::Freight,
+                None => Icon::Stop,
             },
             InstructionKind::ConsistOperations => Icon::Couple,
-            // ASSUMPTION(Q149): the number the game goes by here is the speed to pass at.
             InstructionKind::StopAt if target.min_speed > 0 => Icon::Pass,
             InstructionKind::StopAt | InstructionKind::Trigger { .. } => Icon::Stop,
         }

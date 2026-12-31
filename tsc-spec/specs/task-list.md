@@ -103,19 +103,24 @@ From reading the code, and as a player remembers it; no picture of the game to c
 18. It shows only while the left window does, so not with the map or a pause window either. (One flag more, on when a drive
     starts, can keep it hidden; what key changes it was not followed.) Hiding it forgets the target picked.
 19. Its pictures are in `IDO_Marker_Icons1` (1024 × 1024): a disc with the job on it, and below it a triangle on its tip.
-    The tip is at the target's place on the screen. Nothing in the world hides it.
-    Disc by job, as shares of the picture (left, top): hand (.334, .335) for a stop; pointing hand (.666, .334) for a stop with a number
-    over 0 at target +0x18 (taken to be `MinSpeed`); walker (.335, .003) for passengers; pump (.003, .003) for coal, diesel and
-    water; wagon (.665, .003) for other freight; coupling (.002, .334) for a coupling job. Triangle (.667, .667) to (.995, .995).
+    The tip is at the target's place on the screen: where the marker's own entity stands (its saved `cPosOri`), but for a transfer
+    point the start of its first track property. Nothing in the world hides it.
+    Disc by job, as shares of the picture (left, top): hand (.334, .335) for a stop; pointing hand (.666, .334) for a stop with a `MinSpeed`
+    over 0; walker (.335, .003) for passengers; pump (.003, .003) for coal, diesel and
+    water; wagon (.665, .003) for other freight; coupling (.002, .334) for a coupling job;
+    the hand too for a load at a place that serves no cargo. Triangle (.667, .667) to (.995, .995).
 20. Disc and triangle are both w wide, w = W · (0.0125 + 0.1125 · t), t = (10⁸ − d²) / 9.999·10⁷ kept within 0 and 1; W is the
     screen's width and d the metres from the camera. So 1/8 of the screen up to 100 m, and a tenth of that from 10 km on.
-21. The target's name and under it the distance are written on the middle of the disc in white, font 15, at every distance.
+21. The target's name and under it the distance are written in white, font 15, at every distance, without a shadow. They are
+    centred across, and the top of the first line is at the disc's middle (`DrawText` with `DT_CENTER` and an empty rectangle there).
 22. The distance is along the way the dispatcher found: from the node the current target's way is at, to the last node of the
     marked target's. Under 100 m "%d m" (rounded), else "%.2f km"; in miles under 0.1 "%d" feet, else "%.2f" miles. The unit is the HUD's.
     There is no upper limit.
 23. With the place behind the camera, or the sign wholly outside the screen, an arrow alone shows at the edge that is nearer to it,
     0.05 · the screen's height in size: (.5, .832) to (.662, .995) points left and is mirrored for right, (.5, .666) to
     (.662, .829) points up and is mirrored for down.
+    The left edge of an arrow for up or down is at the place's x, kept within 0.05 · the height and the full width, so it can
+    leave the screen on the right. A place behind the camera only gets the left or right one.
 
 ## Timing
 Every frame while shown. The drive is not paused.
@@ -136,6 +141,7 @@ Every frame while shown. The drive is not paused.
 | 9, 18 | `cInteractiveDriverOverlay::update`, `onShowWindow` | 0x180F05490, 0x180F05310 | drops the picked target; no time limit |
 | 18 | (unnamed) of `cScreenDrive` | 0x180D97A50 | shows and hides the windows; the overlay is +0x1B8, the flag +0x22B |
 | 18–23 | `cInteractiveDriverOverlay::vf4`, `drawTarget` | 0x180F05390, 0x180F05530 | which target; all of the drawing |
+| 21 | `cFontRenderer::vf19`, `vf15` | 0x18094A980, 0x1809499F0 | the words at a place in the world; flags 1 and 0x100 |
 | 19 | (unnamed) | 0x180F06860 | which disc; the discs' places from 0x1816B3C30 on |
 | 22 | `DispatcherV1::cSearchPath::vf11`, `vf13` | 0x180877E50, 0x180877EB0 | current and last node; the way is target +0x120 |
 | 10 | `kWin::cContextSensitiveMenu::rebuildIcons` | 0x180F3E820 | |
@@ -152,6 +158,5 @@ Every frame while shown. The drive is not paused.
 
 ## Open questions
 - The scenario manager adds an offset to the times of rule 7; what sets it was not followed.
-- Where exactly the sign's words stand (rule 21), and what of the world its tip is at for a marker with several stretches.
 - How the windows scale with the screen, and what a briefing too long for the window does.
 - The texts have colour 0 in their dialogs; taken as white.
