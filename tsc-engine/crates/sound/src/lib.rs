@@ -15,7 +15,9 @@ mod pipe;
 mod proxy;
 #[cfg(any(windows, target_os = "macos", test))]
 mod queue;
+mod reverb;
 mod runtime;
+mod tone;
 
 pub use curve::Curve;
 pub use dav::{Sample, SampleError, decode};

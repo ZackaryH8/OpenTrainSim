@@ -102,9 +102,34 @@ impl SoundSystem {
         self.occlusion = occlusion;
     }
 
+    /// Turns the effects on or off: the cab's occlusion, what the air takes from sounds far away, and
+    /// the reverb. They are the game's option `SoundEAX`, which it starts without.
+    pub fn set_effects(&mut self, on: bool) {
+        self.effects = on;
+        if !on {
+            self.room = None;
+        } else if self.room.is_none() {
+            self.tune_room();
+        }
+    }
+
     /// The reverb of the place the listener is in (the track's `cReverbEffectBlueprint`), or none.
+    /// What sounds in the old one goes on.
     pub fn set_reverb(&mut self, reverb: Option<Reverb>) {
-        self.reverb = reverb.map(|r| ReverbUnit::new(r, self.config.sample_rate as f32));
+        if self.reverb != reverb {
+            self.reverb = reverb;
+            if self.effects {
+                self.tune_room();
+            }
+        }
+    }
+
+    fn tune_room(&mut self) {
+        let Some(reverb) = &self.reverb else { return };
+        match &mut self.room {
+            Some(room) => room.tune(reverb),
+            None => self.room = Some(ReverbUnit::new(reverb, self.config.sample_rate as f32)),
+        }
     }
 
     /// Which bank chains act on a proxy's sounds. See [`Proxy`]'s `mask`.

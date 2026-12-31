@@ -20,15 +20,15 @@ Agreed: 2026-12-18. Status: implemented in `physics::Consist` (speed set to 0 un
 - **Open:** the speed that counts as "nearly still".
 
 ## Sound
-- **Software mixer**, not OpenAL (no development files on the build machine). Distance gain, Doppler
-  (factor 0.75, 343.2 m/s) and the roll-offs follow OpenAL's formulas.
+- **Software mixer**, not OpenAL (no development files on the build machine). Distance gain, Doppler, panning,
+  resampling, the cab's low-pass and the reverb give what the game's `OpenAL64.dll` renders (compared, sound.md). A loop
+  fades in over 5 ms, and a cut sound out over 5 ms.
 - **Panning:** done by our mixer with the gains of the game's own OpenAL Soft 1.20.1 on stereo output
   without HRTF (sound.md, "Output"); the original leaves it to the device, so a player with HRTF or
   surround hears it differently.
 - **Voice limit:** 64 by default and configurable; the original has as many as the device gives (up to 256).
 - **Loop points** count frames; the original scales by bytes per sample (the same for mono).
 - **RIFF chunks** are padded to even sizes; the original does not pad.
-- **Missing controller** in a modifier is skipped; the original reads an uninitialised value.
 
 ## D02 SilverLining weather without the SilverLining library
 

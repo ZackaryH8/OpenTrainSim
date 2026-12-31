@@ -235,9 +235,9 @@ fn modifier_chain_scales_volume() {
     s.set_controller_both(id, "X", 0.5);
     s.set_controller_both(id, "Vol", 0.5);
     s.update(0.01);
-    let g = s.instances[0].gain[0];
-    // Source at the listener: full distance gain; volume 0.5; no direction, so W alone.
-    let expect = 0.5 * 0.5;
+    let g = s.instances[0].route.gains[0];
+    // Source at the listener: full distance gain; volume 0.5; heard as from straight ahead.
+    let expect = 0.5 * 0.595_66;
     assert!(
         (g[0] - expect).abs() < 1e-3 && (g[1] - expect).abs() < 1e-3,
         "{g:?}"
@@ -272,12 +272,12 @@ fn each_volume_factor_is_held_to_its_range_before_the_product() {
     s.set_controller_both(id, "Vol", 1.0);
     s.set_controller_both(id, "Lin", 0.25);
     s.update(0.01);
-    let quarter = s.instances[0].gain[0][0];
+    let quarter = s.instances[0].route.gains[0][0];
     s.set_controller_both(id, "Lin", 3.0);
     s.update(0.01);
-    let full = s.instances[0].gain[0][0];
+    let full = s.instances[0].route.gains[0][0];
     assert!((quarter * 4.0 - full).abs() < 1e-3, "{quarter} {full}");
-    assert!(full <= 0.5 + 1e-3, "{full}");
+    assert!(full <= 0.595_66 + 1e-3, "{full}");
 }
 
 #[test]
@@ -358,18 +358,30 @@ fn random_numbers_follow_the_games_generator() {
     assert!((r - 38.0 * 0.000_030_518_51).abs() < 1e-9);
 }
 
+/// How loud a mono sound from a direction is in each ear.
+fn ears(toward: [f32; 3]) -> [f32; 2] {
+    decode(ambisonic(toward))
+}
+
 #[test]
 fn panning_follows_openal_soft() {
     let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
     assert!(
-        close(ears([1.0, 0.0]), [0.0, 1.0]),
+        close(ears([1.0, 0.0, 0.0]), [0.0, 1.0]),
         "{:?}",
-        ears([1.0, 0.0])
+        ears([1.0, 0.0, 0.0])
     );
-    assert!(close(ears([-1.0, 0.0]), [1.0, 0.0]));
-    assert!(close(ears([0.0, 1.0]), [0.595_66, 0.595_66]));
-    assert!(close(ears([0.0, -1.0]), [0.404_34, 0.404_34]));
-    assert!(close(ears([0.0, 0.0]), [0.5, 0.5]));
+    assert!(close(ears([-1.0, 0.0, 0.0]), [1.0, 0.0]));
+    assert!(close(ears([0.0, 0.0, 1.0]), [0.595_66, 0.595_66]));
+    assert!(close(ears([0.0, 0.0, -1.0]), [0.404_34, 0.404_34]));
+    // In front, the angle counts one and a half times: 30° as 45°, and from 60° on a full side.
+    let at = |degrees: f32| {
+        let (right, forward) = degrees.to_radians().sin_cos();
+        ears([right, 0.0, forward])
+    };
+    assert!(close(at(30.0), [0.214_09, 0.921_20]), "{:?}", at(30.0));
+    assert!(close(at(60.0), [0.0, 1.0]), "{:?}", at(60.0));
+    assert!(close(at(135.0), [0.078_81, 0.785_91]), "{:?}", at(135.0));
 }
 
 #[test]
@@ -477,10 +489,10 @@ fn bank_volumes_follow_the_group_mask() {
     s.set_controller_both(id, "X", 0.5);
     s.set_ambient_volume(0.5);
     s.update(0.01);
-    let plain = s.instances[0].gain[0][0];
+    let plain = s.instances[0].route.gains[0][0];
     s.set_group_mask(id, 7);
     s.update(0.01);
-    let masked = s.instances[0].gain[0][0];
+    let masked = s.instances[0].route.gains[0][0];
     assert!((masked - plain * 0.5).abs() < 1e-4, "{plain} {masked}");
 }
 
@@ -512,4 +524,145 @@ fn components_far_away_take_turns() {
     assert!(component_due(3, 0, 4, 399.0));
     assert!(!component_due(3, 0, 4, 400.0));
     assert!(component_due(4, 0, 4, 400.0));
+}
+
+#[test]
+fn a_loop_with_an_unlooped_sound_plays_once_each_time_it_starts() {
+    let mut c = control();
+    c.loops.push(Loop {
+        name: "l".into(),
+        play_state: PlayState::BOTH,
+        sound: Some(1),
+        chain: None,
+        controller: "X".into(),
+        condition: Condition::ValueInRange,
+        start: 0.5,
+        end: 1.0,
+        gate_time: 0.0,
+        group: None,
+    });
+    let (mut s, id) = system(c);
+    let mut playing = |x: f32| {
+        s.set_controller(id, "X", x);
+        s.update(0.01);
+        let n = s.stats().instances;
+        // More than the sample's second.
+        s.render(&mut vec![0.0; 2 * 96_000]);
+        n
+    };
+    assert_eq!([1.0, 1.0, 1.0, 0.0, 1.0].map(&mut playing), [1, 0, 0, 0, 1]);
+}
+
+#[test]
+fn oneshot_multiples_past_the_integer_range() {
+    // Run on the game: the quotient does not fit, so no multiple is found.
+    let every = Trigger::EveryTriggerValueDecreasing;
+    assert_eq!(fires(every, -1.0, &[1e10, 3.0]), [0]);
+    assert_eq!(fires(every, -1.0, &[3.0, 1.0]), [0]);
+}
+
+#[test]
+fn a_stereo_sample_has_no_place() {
+    struct Stereo;
+    impl SampleSource for Stereo {
+        fn load(&self, _path: &str) -> Option<Arc<Sample>> {
+            Some(Arc::new(Sample {
+                rate: 1000,
+                channels: 2,
+                data: vec![16384; 2000],
+                loop_points: None,
+            }))
+        }
+    }
+    let mut c = control();
+    c.activation_distance = 1000.0;
+    c.oneshots.push(shot(Trigger::ValueIsChangingUp, 0.0));
+    let mut s = SoundSystem::new(Config::default(), Box::new(Stereo));
+    let source = SourceState {
+        position: [500.0, 0.0, 0.0],
+        velocity: [-40.0, 0.0, 0.0],
+        ..SourceState::default()
+    };
+    let id = s.add_proxy(Arc::new(c), source);
+    s.set_controller(id, "X", 1.0);
+    s.update(0.01);
+    for (got, want) in s.instances[0]
+        .route
+        .gains
+        .iter()
+        .flatten()
+        .zip([1.0, 0.0, 0.0, 1.0])
+    {
+        assert!((got - want).abs() < 1e-6, "{got} for {want}");
+    }
+    assert_eq!(s.instances[0].pitch, 1.0);
+}
+
+/// What a system that is `set` up plays in its first second, with a sound 40 m ahead.
+fn heard(set: impl FnOnce(&mut SoundSystem)) -> (SoundSystem, Vec<f32>) {
+    let mut c = control();
+    c.oneshots.push(shot(Trigger::ValueIsChangingUp, 0.0));
+    let (mut s, id) = system(c);
+    s.set_source(
+        id,
+        SourceState {
+            position: [0.0, 0.0, 40.0],
+            ..SourceState::default()
+        },
+    );
+    set(&mut s);
+    s.set_controller(id, "X", 1.0);
+    s.update(0.01);
+    let mut out = vec![0.0; 96_000];
+    s.render(&mut out);
+    (s, out)
+}
+
+fn hall() -> Reverb {
+    crate::reverb::tests::OPENAL_DEFAULT
+}
+
+#[test]
+fn effects_start_switched_off() {
+    let muffled = Occlusion {
+        occlusion: -3000,
+        lf_ratio: 0.7,
+        room_ratio: 0.75,
+        direct_ratio: 1.0,
+    };
+    let all = |s: &mut SoundSystem| {
+        s.set_reverb(Some(hall()));
+        s.set_cab_occlusion(Some(muffled));
+        s.set_in_cab(true);
+    };
+    let (_, plain) = heard(|s| s.set_in_cab(true));
+    let (_, off) = heard(all);
+    assert_eq!(plain, off);
+    let (_, on) = heard(|s| {
+        all(s);
+        s.set_effects(true);
+    });
+    assert_ne!(plain, on);
+}
+
+#[test]
+fn a_reverb_that_is_taken_away_rings_on() {
+    let (mut s, _) = heard(|s| {
+        s.set_effects(true);
+        s.set_reverb(Some(hall()));
+    });
+    s.set_reverb(None);
+    s.remove_proxy(ProxyId(0));
+    s.update(0.01);
+    let loudest = |s: &mut SoundSystem| {
+        let mut out = vec![0.0; 9600];
+        s.render(&mut out);
+        out.iter().fold(0.0, |peak: f32, x| peak.max(x.abs()))
+    };
+    loudest(&mut s);
+    assert!(loudest(&mut s) > 1e-3);
+    for _ in 0..40 {
+        loudest(&mut s);
+    }
+    assert!(loudest(&mut s) < 1e-8);
 }

@@ -44,6 +44,8 @@ pub struct Settings {
     pub volume: u32,
     /// The game's `SoundAmbientVolume`: of the sounds of places, per cent.
     pub ambient_volume: u32,
+    /// The game's `SoundEAX`: reverb, and sounds dulled by the cab and by the air.
+    pub sound_effects: bool,
     /// The game's `AmbientLevel`, 0 to 20: how strongly the route is lit.
     pub brightness: u32,
     /// The game's `ContrastLevel`, 0 to 20.
@@ -76,6 +78,7 @@ impl Default for Settings {
             passengers: PassengerOptions::default(),
             volume: 100,
             ambient_volume: 50,
+            sound_effects: false,
             brightness: 10,
             contrast: 10,
             game: String::new(),
@@ -160,6 +163,7 @@ impl Settings {
                 "ambient_volume" => {
                     settings.ambient_volume = percent(value, settings.ambient_volume);
                 }
+                "sound_effects" => settings.sound_effects = on,
                 "brightness" => settings.brightness = level(value, settings.brightness),
                 "contrast" => settings.contrast = level(value, settings.contrast),
                 "game" => settings.game = value.to_owned(),
@@ -184,7 +188,7 @@ impl Settings {
             .map_or("default".to_owned(), |degrees| degrees.to_string());
         format!(
             "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\ntextures={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
-             exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\npassengers={}\nvolume={}\nambient_volume={}\nbrightness={}\ncontrast={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
+             exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\npassengers={}\nvolume={}\nambient_volume={}\nsound_effects={}\nbrightness={}\ncontrast={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
             self.classic_hud,
             self.distance,
             self.antialiasing,
@@ -198,6 +202,7 @@ impl Settings {
             self.passengers.level(),
             self.volume,
             self.ambient_volume,
+            self.sound_effects,
             self.brightness,
             self.contrast,
             self.game,
@@ -279,6 +284,7 @@ mod tests {
             },
             volume: 30,
             ambient_volume: 0,
+            sound_effects: true,
             brightness: 4,
             contrast: 17,
             game: r"D:\Steam Games\RailWorks".to_owned(),

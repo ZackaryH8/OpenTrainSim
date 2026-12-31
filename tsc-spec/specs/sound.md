@@ -5,6 +5,11 @@ Evidence: IDA (`GameManagerVC64.dll`: the `kLoud` library, `cSoundComponent`, `c
 622 `.proxyxml` files, 1,555 `.dav` files. Engine: `crates/sound`.
 
 Everything below was read from the code unless a line says **unverified**.
+Also run on the game's code (`tools/oracle`) and matching: controllers, loops, oneshots, curves, modifiers,
+the random numbers and sample pick, volume and pitch variation, importance, the gain and pitch products,
+instance groups, proxy activation, the ambient filter, loop and oneshot timing. The game's `OpenAL64.dll`,
+set up by the game's own code and rendering to memory: distance gain, Doppler, panning, stereo samples, the parts
+of a sample and their stop, the low-pass filter, the end of a sound and the reverb. Not run: voice allocation, HRTF.
 
 ## Pieces
 - **Sample** (`.dav`): see formats/dav.md. Up to three buffers: intro `[0,start)`, body
@@ -53,6 +58,9 @@ Conditions: 0 ValueInRange, 1 ChangingUp (`cur>prev`), 2 ChangingDown, 3 Changin
 - Instance, changing: still changing resets NextTime = now + gate; not changing stops once
   NextTime <= now.
 - `now` is simulation seconds.
+- Whether the instance has finished is never looked at: it holds its place until the loop stops it. So a loop
+  whose sound is not looped (30 loops in 11 installed files) plays it once each time the condition starts to
+  hold. The same goes for ambient loops, and for a loop that lost its voice.
 
 ## Oneshots (`cTriggeredOneshot`)
 Trigger 0 IncreasePast `prev < v <= cur`; 1 DecreasePast `cur <= v < prev`; 2 either;
@@ -60,13 +68,13 @@ Trigger 0 IncreasePast `prev < v <= cur`; 1 DecreasePast `cur <= v < prev`; 2 ei
 NextTime = now + gate (starts 0). 6 EveryIncreasing: needs `cur>prev`, `b = (trunc(prev/V)+1)·V`,
 fires if `b>prev` and `cur>=b`. 7 EveryDecreasing: needs `prev>cur`, `b = (trunc(prev/V)-1)·V`,
 fires if `prev>b` and `cur<=b` (so from a non-multiple the nearest multiple below is skipped;
-reproduced). 8 both, increasing tested first. Only one sound per update.
+reproduced). 8 both, increasing tested first.
+`trunc` is `cvttss2si`: a quotient outside i32 gives -2^31, and the ±1 wraps. Only one sound per update.
 
 ## Starting a sound
 1. A random sound picks `r = rand(0, T)` and takes the first sample whose running sum
-   exceeds `r`, else the last. `T` is a float at +0x50 of the random sound object (size 0x58); the
-   constructor does not set it, it is not a serialised property and no writer was found in the
-   sound library, so "T = sum of the likelihoods" is still an inference (Q37).
+   exceeds `r`, else the last. `T` (+0x50) is the sum of the likelihoods: the `Sample` setter (0x1807af070)
+   clears it at the first sample and adds each one's.
 2. The sample must be loaded.
 3. Group: the loop's or oneshot's own group, else the sound's. Room if `count < max`; otherwise
    RejectNew (0) refuses, StopOldest (1) stops the first, StopNewest (2) the last. The values
@@ -123,21 +131,56 @@ max distance, roll-off and a source-relative flag (`setAll3DParams`), and OpenAL
   stereo output without HRTF (HRTF only when Windows reports headphones) it pans with first-order
   horizontal ambisonics (N3D) and this stereo decoder, read from the DLL:
   `L = 0.5·W + 0.288675·Y + 0.0552306·X`, `R = 0.5·W − 0.288675·Y + 0.0552306·X`, where for a source
-  in direction (right `r`, forward `f`) `W = 1`, `Y = −√3·r`, `X = √3·f`. A mono source gets:
-  ahead 0.596 / 0.596, to one side 1 / 0 (silent in the far ear), behind 0.404 / 0.404, at the
-  listener (direction 0) 0.5 / 0.5. Each ear's gain multiplies the instance's gain.
-- **Stereo samples** are not placed: OpenAL Soft keeps their channels 30° left and right of
-  straight ahead of the listener, so left goes 0.833 / 0.333 and right 0.333 / 0.833.
+  in direction (right `r`, forward `f`, the flat part of the unit direction) `W = 1`, `Y = −√3·r`, `X = √3·f`.
+  First, in the front half (less than 90° from ahead) the angle from straight ahead is multiplied by 1.5, up to
+  90°; the back half is left alone. A mono source gets: ahead 0.596 / 0.596, from 60° to 90° to one side 1 / 0
+  (silent in the far ear), behind 0.404 / 0.404. At the listener (distance 0, or not alive) it counts as straight
+  ahead: 0.596 / 0.596. Each ear's gain multiplies the instance's gain. (Run: 600 random placements.)
+- **Doppler** (run): `(c − 0.75·vl) / (c − 0.75·vs)`, `c` 343.2, `vl` and `vs` the speeds of listener and source
+  along the line from source to listener.
+- **Stereo samples** have no place at all (run): no distance gain, no direction and no Doppler, whatever the source
+  parameters. Left plays in the left ear only and right in the right, at the instance's gain and pitch. Only
+  a modifier on `ListenerDistanceSquared` makes one fade.
+- **Low-pass** (cab occlusion; run): the two numbers of the conversion (0x18057f6f0) go to `AL_LOWPASS_GAIN` and
+  `AL_LOWPASS_GAINHF` as they are, and the second multiplies on top of the first. The shape is a high shelf of
+  slope 1 (Audio EQ Cookbook, its `A` = GAINHF, 5 kHz): GAIN at the bottom, GAIN·GAINHF at 5 kHz, GAIN·GAINHF²
+  at the top.
+
+- **End of a sound** (run): when its buffers run out, the last value is held to the end of the 1024-frame block
+  counted from where the sound started, then fades to nothing in a straight line over the next 1024 frames.
+- **Gain changes** go in a straight line over a block of 1024 frames.
+
+## Effects (option 49 `SoundEAX`)
+**Off by default** (`cPlayerProfile::SetDefaults`, profile +0x1C0). It sets the sound system's +82; `-EnableEAX` and
+`-DisableEAX` override it. While it is off there is no occlusion filter, no air absorption and no reverb.
+
+- **Air**: every source has `AL_AIR_ABSORPTION_FACTOR` 1: a high shelf (gain at 5 kHz) of 0.99426 for each metre
+  past the reference distance, times the roll-off factor. On both the direct sound and the send.
+- **Reverb** (`cReverbEffectBlueprint`; sound-train.md says which track sets it): EAX values become EFX ones
+  (`EaxReverbToEfx`): levels `10^(mB/2000)`, density `min(1, size³/16)`, the rest as it is. OpenAL refuses a value out
+  of its range and the effect keeps its default: `Reverb_Under_Bridges` has a `RoomRollOffFactor` of 100 and gets 0.
+- `cRailSimSoundSystem::SetReverb` does nothing for the blueprint already set. With none, the sources stop sending
+  but the slot keeps its effect, so what sounds in it dies away.
+- **Send**: the source's place in first-order ambisonics, with the occlusion's room filter. On the way it loses what
+  the reverb itself would in the same time (`0.001^(metres / (343.3 · decay time))`, and by the high and low decay
+  ratios at 5 kHz and 250 Hz), and the room roll-off is added to the source's.
+- **What OpenAL Soft 1.20.1 makes of it** (run; ours in `reverb.rs`): four lanes; the tone of the effect; delays with
+  early reflections; a late part that feeds itself through damping shelves. Echo and modulation do nothing. New settings
+  fade over in one block of 1024 frames, except the filters, which change at once. 300 random cases (mono and stereo,
+  occluded, near and far, the reverb changed or taken away while it plays) differ from ours by rounding, about 1e-4 of
+  full scale at most, but for two over full scale, where our limiter acts and the loopback has none.
 
 ## Curves
 No points: 1. `x <= first.x`: first y. Past the last: last y. Else the first point `i` with
-`p[i].x >= x`, linear between `p[i-1]` and `p[i]` (equal x gives the later y).
+`p[i].x >= x`, linear between `p[i-1]` and `p[i]`. So at an x shared by two points (a step) the
+earlier y is given, and the later one only above it (run on the game, `tools/oracle`).
 
 ## Playback of a sample
 - One buffer: loops iff the instance is looped.
 - Several: looped plays intro, body repeating; a stop lets the body pass finish, then the outro
   (no outro: stops at once). Not looped plays all three once.
 - Stopping an instance: looped flag set means graceful stop, else immediate.
+- Resampling is linear, across the joins of the parts and from the body's end to its start (run).
 
 ## Play state
 Bitset in the sound system: INSIDE (bit 0), OUTSIDE (bit 1). `cRailSimSoundSystem::setInCab`
@@ -235,6 +278,7 @@ A proxy control whose `AmbientLoop` list (`cAmbientSoundLooped`) and `AmbientRan
 ## IDA references
 | What | Address / name |
 |---|---|
+| Effects | `cRailSimSoundSystem::SetReverb` 0x180d14dd0, `EaxReverbToEfx` 0x18057f3a0, `EaxOcclusionToLowPass` 0x18057f6f0; `cSoundSourceOAl::ResetSend` 0x1807b2c70, `ResetDirectFilter` 0x1807b2ca0, `SetAirAbsorption` 0x1807b2cc0; `cPlayerProfile::SetDefaults` 0x18089c030 |
 | Curve evaluate | `kLoud::cCurve::evaluate` 0x1807ac290 |
 | Controlled loop update | `kLoud::cControlledLoop::update` 0x1807add30 |
 | Triggered oneshot update | `kLoud::cTriggeredOneshot::update` 0x1807ae610 |

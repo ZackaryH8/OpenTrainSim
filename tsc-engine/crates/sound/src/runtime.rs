@@ -10,12 +10,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::dav::Sample;
-use crate::efx::{LowPass, Occlusion, Reverb, ReverbUnit};
-use crate::mixer::{Gains, Limiter, Voice};
+use crate::efx::{LowPass, Occlusion, Reverb};
+use crate::mixer::{Limiter, Route, Send, Voice};
 use crate::proxy::{
     Condition, GroupAction, ModifierKind, PlayState, ProxyControl, Revision, Sound, SoundKind,
     Trigger,
 };
+use crate::reverb::{Four, ReverbUnit, decode};
+use crate::tone::Tone;
 
 mod controls;
 mod proxies;
@@ -156,12 +158,10 @@ struct Instance {
     direct: bool,
     /// Seconds-free handle for tests and for `Player` names.
     sound_name: String,
-    gain: Gains,
+    route: Route,
     pitch: f32,
     /// Sent through the effects: the play state is not INSIDE alone (IDA `0x180d151e0`).
     efx: bool,
-    filter: LowPass,
-    send: f32,
 }
 
 pub struct SoundSystem {
@@ -178,8 +178,13 @@ pub struct SoundSystem {
     pause_fade: f32,
     minute: Option<u32>,
     occlusion: Option<Occlusion>,
-    reverb: Option<ReverbUnit>,
-    wet: Vec<f32>,
+    /// The game's option `SoundEAX`: the occlusion, the air and the reverb. Off unless asked for.
+    effects: bool,
+    /// What the sounds send to now, if anything.
+    reverb: Option<Reverb>,
+    /// The reverb that sounds. It goes on when nothing is sent to it any more.
+    room: Option<ReverbUnit>,
+    wet: Vec<Four>,
     proxies: Vec<Option<Proxy>>,
     instances: Vec<Instance>,
     /// What was cut and is still fading out. It counts as gone.
@@ -212,7 +217,9 @@ impl SoundSystem {
             pause_fade: 0.5,
             minute: None,
             occlusion: None,
+            effects: false,
             reverb: None,
+            room: None,
             wet: Vec::new(),
             proxies: Vec::new(),
             instances: Vec::new(),

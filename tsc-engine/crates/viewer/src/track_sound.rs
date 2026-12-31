@@ -1,5 +1,5 @@
 //! Which track sound blueprint the track has at a place, and what that says about the rail
-//! joints there (spec: `sound-train.md`, "Track state").
+//! joints and the reverb there (spec: `sound-train.md`, "Track state" and "Reverb").
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -87,20 +87,26 @@ impl TrackSounds {
         let Some((number, sound)) = self.sound(follower) else {
             return TrackEnd::default();
         };
-        let near = sound.clatter_distance;
+        let (near, joint_distance) = (sound.clatter_distance, sound.joint_distance);
         let length = graph.length(follower.ribbon).unwrap_or(0.0);
         let clatter = near > 0.0
             && (follower.at < near && graph.branches_at(follower.ribbon, End::Start)
                 || follower.at > length - near && graph.branches_at(follower.ribbon, End::Finish));
         TrackEnd {
             sound: Some(number),
-            joint_distance: sound.joint_distance,
+            joint_distance,
             clatter_distance: near,
             clatter,
         }
     }
 
-    fn sound(&mut self, follower: &TrackFollower) -> Option<(u32, TrackSoundBlueprint)> {
+    /// The reverb the track has where `follower` is. `None` if nothing is known of its sound, and
+    /// `Some(None)` if that has no reverb.
+    pub fn reverb(&mut self, follower: &TrackFollower) -> Option<Option<BlueprintId>> {
+        self.sound(follower).map(|(_, sound)| sound.reverb.clone())
+    }
+
+    fn sound(&mut self, follower: &TrackFollower) -> Option<(u32, &TrackSoundBlueprint)> {
         let ribbon = self.ribbons.get(&follower.ribbon)?;
         let library = &self.library;
         let id = match covering(&ribbon.rumbles, follower.at) {
@@ -117,10 +123,11 @@ impl TrackSounds {
             }
         };
         let number = self.sounds.len() as u32;
-        *self.sounds.entry(id).or_insert_with_key(|id| {
+        let known = self.sounds.entry(id).or_insert_with_key(|id| {
             let bytes = read_blueprint(library, id)?;
             Some((number, TrackSoundBlueprint::read(&bytes).ok()?))
-        })
+        });
+        known.as_ref().map(|(number, sound)| (*number, sound))
     }
 }
 
@@ -131,10 +138,11 @@ mod tests {
 
     #[test]
     #[ignore = "needs the game's files"]
-    fn installed_routes_have_rail_joints() {
+    fn installed_routes_have_rail_joints_and_reverbs() {
         let root = world::install_dir().display().to_string();
         let library = Arc::new(Library::new(format!("{root}/Assets")));
         let mut all_jointed = 0;
+        let mut reverbs = std::collections::BTreeSet::new();
         let routes = std::fs::read_dir(format!("{root}/Content/Routes")).unwrap();
         for folder in routes.flatten() {
             let Ok(route) = Route::open(folder.path()) else {
@@ -147,14 +155,17 @@ mod tests {
             let mut sounds = TrackSounds::new(&library, &network);
             let (mut found, mut jointed, mut clattering) = (0, 0, 0);
             for ribbon in &network.ribbons {
-                let end = sounds.at(
-                    &graph,
-                    &TrackFollower {
-                        ribbon: ribbon.id,
-                        at: 1.0,
-                        forward: true,
-                    },
-                );
+                let place = TrackFollower {
+                    ribbon: ribbon.id,
+                    at: 1.0,
+                    forward: true,
+                };
+                let end = sounds.at(&graph, &place);
+                if let Some(Some(reverb)) = sounds.reverb(&place) {
+                    let read = read_blueprint(&library, &reverb);
+                    let read = read.and_then(|bytes| sound::EaxReverb::read(&bytes));
+                    reverbs.insert((reverb.path, read.is_some()));
+                }
                 found += usize::from(end.sound.is_some());
                 jointed += usize::from(end.joint_distance > 0.0);
                 clattering += usize::from(end.clatter);
@@ -167,6 +178,8 @@ mod tests {
                 network.ribbons.len()
             );
         }
+        println!("reverbs, and whether they can be read: {reverbs:#?}");
         assert!(all_jointed > 0);
+        assert!(reverbs.iter().any(|(_, read)| *read));
     }
 }

@@ -376,9 +376,10 @@ impl Ui {
             9 => settings.exit_on_spad = !settings.exit_on_spad,
             10 => settings.couple_on_contact = !settings.couple_on_contact,
             11 => settings.couple_any_type = !settings.couple_any_type,
-            14 => settings.brightness = settings.brightness.saturating_add_signed(step).min(20),
-            15 => settings.contrast = settings.contrast.saturating_add_signed(step).min(20),
-            16 => {
+            14 => settings.sound_effects = !settings.sound_effects,
+            15 => settings.brightness = settings.brightness.saturating_add_signed(step).min(20),
+            16 => settings.contrast = settings.contrast.saturating_add_signed(step).min(20),
+            17 => {
                 let levels = PassengerOptions::LEVELS.len() as i32;
                 let level = settings.passengers.level() as i32 + step;
                 let options = PassengerOptions::of_level(level.rem_euclid(levels) as usize);
@@ -502,7 +503,7 @@ impl Ui {
 
 /// Rows of the settings page; the last is the game's folder.
 const ROWS: usize = FOLDER_ROW + 1;
-const FOLDER_ROW: usize = 17;
+const FOLDER_ROW: usize = 18;
 
 /// A page's card in the middle of the window, with its title and a Done button. Returns the
 /// left, top and width of the room inside.
@@ -524,7 +525,7 @@ fn page(canvas: &mut Canvas, size: (u32, u32), title: &str, wide: f32, tall: f32
 }
 
 fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: (u32, u32)) {
-    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 792.0);
+    let [left, mut top, wide] = page(canvas, size, "Settings", 560.0, 798.0);
     let on = |value: bool| if value { "On" } else { "Off" }.to_owned();
     let rows: [(&str, String); FOLDER_ROW] = [
         (
@@ -571,6 +572,7 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
         ("Couple any types", on(settings.couple_any_type)),
         ("Volume", format!("{}%", settings.volume)),
         ("Ambient volume", format!("{}%", settings.ambient_volume)),
+        ("Sound effects (reverb)", on(settings.sound_effects)),
         ("Brightness", settings.brightness.to_string()),
         ("Contrast", settings.contrast.to_string()),
         (

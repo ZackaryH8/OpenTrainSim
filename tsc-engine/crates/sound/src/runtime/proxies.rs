@@ -108,7 +108,8 @@ impl SoundSystem {
         let control = proxy.control.clone();
         let (minute, weather, season) = self.ambient_clock();
         for (n, a) in control.ambient_loops.iter().enumerate() {
-            let mut instance = proxy.ambient_instance[n].filter(|i| self.is_playing(*i));
+            // Kept when it has finished, as in `run_loop`.
+            let mut instance = proxy.ambient_instance[n];
             // A controller that is named and exists keeps the sound to its range.
             let in_range = a.controller.is_empty()
                 || proxy
@@ -161,7 +162,9 @@ impl SoundSystem {
             return;
         };
         let now = self.time as f32;
-        let mut instance = proxy.loop_instance[n].filter(|i| self.is_playing(*i));
+        // A sound that has finished still holds its place: one that is not looped plays once each
+        // time the condition starts to hold.
+        let mut instance = proxy.loop_instance[n];
         let state_ok = l.play_state.allows(self.inside);
         if state_ok {
             let changing = match l.condition {
@@ -228,8 +231,8 @@ impl SoundSystem {
         }
         let v = o.value;
         // The multiples the value crosses next. The division is cut to a whole number first.
-        let up = |prev: f32| ((prev / v) as i32 as f32 + 1.0) * v;
-        let down = |prev: f32| ((prev / v) as i32 as f32 - 1.0) * v;
+        let up = |prev: f32| (truncate(prev / v).wrapping_add(1) as f32) * v;
+        let down = |prev: f32| (truncate(prev / v).wrapping_sub(1) as f32) * v;
         let fire = match o.trigger {
             Trigger::ValueIncreasePast => v > prev && cur >= v,
             Trigger::ValueDecreasePast => prev > v && v >= cur,
@@ -377,5 +380,14 @@ impl SoundSystem {
             }
             None => false,
         }
+    }
+}
+
+/// Cuts to a whole number as the processor does: what does not fit gives `i32::MIN`.
+fn truncate(x: f32) -> i32 {
+    if (-2_147_483_648.0..2_147_483_648.0).contains(&x) {
+        x as i32
+    } else {
+        i32::MIN
     }
 }

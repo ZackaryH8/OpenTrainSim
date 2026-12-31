@@ -87,6 +87,7 @@ fn chiming_train() -> TrainSound {
         bogie_places: Vec::new(),
         joints: Joints::default(),
         under: Under::default(),
+        nearest: None,
         speed: 0.0,
         last_speed: 0.0,
         manned: true,

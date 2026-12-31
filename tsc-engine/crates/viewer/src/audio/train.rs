@@ -31,6 +31,8 @@ pub struct TrainSound {
     bogie_places: Vec<f32>,
     joints: Joints,
     under: Under,
+    /// Metres from its front to where it is nearest to the camera, if that is near.
+    nearest: Option<f32>,
     /// The train's, metres per second, positive towards the front of the train.
     speed: f32,
     /// The speed of the vehicle nearest the camera at the last frame, for `Acceleration`.
@@ -60,6 +62,7 @@ impl TrainSound {
             joint: None,
             joints: Joints::default(),
             under: Under::default(),
+            nearest: None,
             speed: 0.0,
             last_speed: 0.0,
             manned: true,
@@ -83,6 +86,12 @@ impl TrainSound {
         let components = components.filter(|component| component.proxy.is_some());
         let bogies = self.bogies.iter().filter(|bogie| bogie.proxy.is_some());
         components.count() + bogies.count()
+    }
+
+    /// Metres from its front to where it was nearest to the camera when it was last heard. `None` if it
+    /// was too far away for the track there to matter.
+    pub fn nearest(&self) -> Option<f32> {
+        self.nearest
     }
 
     pub fn set_track(&mut self, under: Under) {
@@ -173,6 +182,29 @@ impl TrainSound {
         self.joints = Joints::default();
     }
 
+    /// See [`nearest`](Self::nearest): along the vehicle whose middle is the nearest to the camera, but
+    /// not past the ends of the train. The game looks for it while that vehicle is within 300 m, and
+    /// further ahead of the train or behind it by as much as the camera is past its end.
+    fn find_nearest(
+        &self,
+        camera: &render::Camera,
+        vehicles: &[(&VehicleObject, Mat3)],
+    ) -> Option<f32> {
+        const NEAR: f64 = 300.0;
+        let away = vehicles
+            .iter()
+            .map(|(object, _)| camera.position - DVec3::from(object.position));
+        let cars = self.cars.iter().zip(vehicles).zip(away);
+        let ((car, (_, axes)), away) =
+            cars.min_by(|(_, a), (_, b)| a.length_squared().total_cmp(&b.length_squared()))?;
+        let forward = away.dot(axes.z_axis.as_dvec3()) as f32;
+        let behind = car.behind + car.backwards() * forward;
+        let length = self.cars.iter().map(|car| car.length).sum();
+        let at = behind.clamp(0.0, length);
+        let past = f64::from(behind - at);
+        (away.length_squared() < NEAR * NEAR + past * past).then_some(at)
+    }
+
     /// The coupling in front of vehicle `at` has been joined, or undone if not `joined`; one more
     /// than the last is the coupling at the back of the train.
     pub(super) fn coupling(&mut self, desk: &mut Desk, at: usize, joined: bool) {
@@ -231,6 +263,7 @@ impl TrainSound {
             })
             .collect();
 
+        self.nearest = self.find_nearest(camera, vehicles);
         let along = along(
             self.cars
                 .iter()

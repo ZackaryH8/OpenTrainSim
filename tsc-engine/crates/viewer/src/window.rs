@@ -310,6 +310,7 @@ impl View {
         self.rig.set_base_fov(base_fov);
         let exit_on_spad = self.ui.settings.exit_on_spad;
         let volumes = self.ui.settings.volumes();
+        let sound_effects = self.ui.settings.sound_effects;
         let coupling = self.ui.settings.coupling();
         let levels = [self.ui.settings.brightness, self.ui.settings.contrast];
         let passengers = self.ui.settings.passengers;
@@ -318,6 +319,7 @@ impl View {
             route.set_exit_on_spad(exit_on_spad);
             route.set_coupling(coupling);
             route.set_volumes(volumes);
+            route.set_sound_effects(sound_effects);
             route.set_levels(levels);
             route.set_passengers(passengers);
         }
@@ -358,6 +360,7 @@ impl View {
         route.set_exit_on_spad(self.ui.settings.exit_on_spad);
         route.set_coupling(self.ui.settings.coupling());
         route.set_volumes(self.ui.settings.volumes());
+        route.set_sound_effects(self.ui.settings.sound_effects);
         route.set_levels([self.ui.settings.brightness, self.ui.settings.contrast]);
         route.set_passengers(self.ui.settings.passengers);
         // They show the drive before.

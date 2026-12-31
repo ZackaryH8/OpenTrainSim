@@ -743,6 +743,19 @@ impl Drive {
             .map_or(&[], |audio| audio.own().bogie_places())
     }
 
+    /// Metres from the front of the train to where it is nearest to the camera, if that is near
+    /// enough for the reverb to be that of the track there.
+    pub fn nearest_the_camera(&self) -> Option<f32> {
+        self.audio.as_ref()?.own().nearest()
+    }
+
+    /// The reverb of the track there, or none.
+    pub fn set_reverb(&mut self, reverb: Option<world::BlueprintId>) {
+        if let Some(audio) = &mut self.audio {
+            audio.set_reverb(&self.opener.library, reverb);
+        }
+    }
+
     /// Sounds by the line, heard with the train's: those of a scenery `tile`, or with `None`
     /// those of the objects scripts run.
     pub fn place_sounds<'a>(
@@ -894,6 +907,13 @@ impl Drive {
     pub fn set_volumes(&mut self, volumes: [f32; 2]) {
         if let Some(audio) = &mut self.audio {
             audio.set_volumes(volumes);
+        }
+    }
+
+    /// Turns the sound effects on or off: see [`Audio::set_effects`].
+    pub fn set_sound_effects(&mut self, on: bool) {
+        if let Some(audio) = &mut self.audio {
+            audio.set_effects(on);
         }
     }
 

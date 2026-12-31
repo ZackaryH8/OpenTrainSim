@@ -525,6 +525,9 @@ impl Drive {
     pub fn derail(&mut self, reason: &str) {
         self.consist.halt();
         self.derailed = true;
+        if let Some(audio) = &mut self.audio {
+            audio.stop_reverb();
+        }
         self.scenario.borrow_mut().train_derailed(reason);
     }
 }

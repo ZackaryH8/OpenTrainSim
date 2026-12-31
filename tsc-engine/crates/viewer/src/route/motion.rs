@@ -328,6 +328,13 @@ impl Train {
                 drive.set_track(train, under);
             }
         }
+        // The reverb is that of the track where the driven train is nearest to the camera.
+        let behind = self.drive.as_ref().and_then(Drive::nearest_the_camera);
+        let place = behind.map(|behind| self.stock.back(self.rails(), behind));
+        let reverb = place.and_then(|place| self.track_sounds.reverb(&place));
+        if let (Some(reverb), Some(drive)) = (reverb, &mut self.drive) {
+            drive.set_reverb(reverb);
+        }
     }
 
     /// What the track under a train is like, for its sounds: `None` is the driven one, and

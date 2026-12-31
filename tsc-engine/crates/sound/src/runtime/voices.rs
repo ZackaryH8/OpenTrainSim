@@ -1,5 +1,7 @@
 //! Playing instances: building one, giving it a voice, refreshing its gains each update, and mixing.
 
+use std::f32::consts::FRAC_PI_2;
+
 use super::*;
 
 impl SoundSystem {
@@ -39,11 +41,13 @@ impl SoundSystem {
             voice: Voice::new(sample, sound.looped),
             direct: false,
             sound_name: sound.name.clone(),
-            gain: [[0.0; 2]; 2],
+            route: Route {
+                gains: [[0.0; 2]; 2],
+                filter: LowPass::NONE,
+                send: None,
+            },
             pitch: 1.0,
             efx: false,
-            filter: LowPass::NONE,
-            send: 0.0,
         };
         self.refresh(&mut instance, true);
         self.admit(instance)
@@ -194,65 +198,84 @@ impl SoundSystem {
         // Volume and pitch are products, each part held to its range (IDA 0x1807b33a0).
         let mut volume = i.base_volume.clamp(0.0, 1.0) * i.mod_volume.clamp(0.0, 1.0);
         let mut pitch = i.base_pitch.max(0.0) * i.mod_pitch.max(0.0);
-        // Where the sound comes from, in the listener's axes (right, forward); none at the listener.
-        let mut toward = [0.0, 0.0];
-        if !i.direct {
+        let mut sent = volume;
+        let mut air = Tone::FLAT;
+        let mut on_the_way = Tone::FLAT;
+        // Where the sound comes from, in the listener's axes (right, up, forward). At the listener it
+        // is straight ahead. Only a mono sample has a place: OpenAL Soft plays a stereo one as it
+        // is, without distance, direction or Doppler shift.
+        let mut toward = [0.0, 0.0, 1.0];
+        let mono = !i.voice.stereo();
+        if mono && !i.direct && source.alive {
             let listener = self.listeners.first().copied().unwrap_or_default();
-            if source.alive {
-                // OpenAL's inverse-distance-clamped model. Version 2 controls leave the rest to
-                // their modifier chains: roll-off 1 and no far limit.
-                let (reference, rolloff, far) = match revision {
-                    Revision::Version2 => (i.start_distance, 1.0, f32::MAX),
-                    Revision::Legacy => (i.start_distance, 1.5, i.end_distance),
-                };
-                let rel = sub(source.position, listener.position);
-                let d = length(rel);
-                let clamped = d.clamp(reference.min(far), far.max(reference));
-                let denominator = reference + rolloff * (clamped - reference);
-                if denominator > 0.0 {
-                    volume *= reference / denominator;
-                } else if reference <= 0.0 && d > 0.0 {
-                    volume = 0.0;
+            // OpenAL's inverse-distance-clamped model. Version 2 controls leave the rest to
+            // their modifier chains: roll-off 1 and no far limit.
+            let (reference, rolloff, far) = match revision {
+                Revision::Version2 => (i.start_distance, 1.0, f32::MAX),
+                Revision::Legacy => (i.start_distance, 1.5, i.end_distance),
+            };
+            let rel = sub(source.position, listener.position);
+            let d = length(rel);
+            // A far limit nearer than the reference switches the clamping off.
+            let clamped = if far >= reference {
+                d.clamp(reference, far)
+            } else {
+                d
+            };
+            let denominator = reference + rolloff * (clamped - reference);
+            if reference > 0.0 && denominator > 0.0 {
+                volume *= reference / denominator;
+            }
+            // The air takes from the high frequencies on both ways; the sound sent to the room has
+            // lost what the room's sound loses by then, but not what distance takes.
+            let metres = (clamped - reference) * rolloff;
+            if self.effects && metres > 0.0 {
+                air.high = AIR.powf(metres);
+            }
+            if let Some(room) = &self.reverb {
+                let denominator = reference + room.room_rolloff_factor * (clamped - reference);
+                if reference > 0.0 && denominator > 0.0 {
+                    sent *= reference / denominator;
                 }
-                if d > 1e-4 {
-                    toward = [dot(rel, listener.right) / d, dot(rel, listener.forward) / d];
-                    // OpenAL's Doppler shift, with the game's factor and speed of sound.
-                    let toward = [-rel[0] / d, -rel[1] / d, -rel[2] / d];
-                    let vl = dot(listener.velocity, toward);
-                    let vs = dot(source.velocity, toward);
-                    let (factor, c) = (0.75, 343.2);
-                    let vl = vl.min(c / factor - 1.0);
-                    let vs = vs.min(c / factor - 1.0);
-                    pitch *= (c - factor * vl) / (c - factor * vs);
+                if metres > 0.0 {
+                    let (left, tone) = room.on_the_way(metres);
+                    sent *= left;
+                    on_the_way = tone;
                 }
             }
+            if d > f32::EPSILON {
+                toward =
+                    [listener.right, listener.up, listener.forward].map(|axis| dot(rel, axis) / d);
+                let along = [-rel[0] / d, -rel[1] / d, -rel[2] / d];
+                pitch *= doppler(dot(listener.velocity, along), dot(source.velocity, along));
+            }
         }
-        i.gain = if i.voice.stereo() {
-            // OpenAL Soft keeps the channels of a stereo sample 30° either side of straight
-            // ahead, wherever the source is.
-            let (side, ahead) = (0.5, 0.75f32.sqrt());
-            let [l, r] = [ears([-side, ahead]), ears([side, ahead])];
-            [
-                [l[0] * volume, l[1] * volume],
-                [r[0] * volume, r[1] * volume],
-            ]
+        // A stereo sample's channels are heard from the sides.
+        let from = if mono {
+            [ambisonic(toward), [0.0; 4]]
         } else {
-            let e = ears(toward);
-            [[e[0] * volume, e[1] * volume], [0.0; 2]]
+            [ambisonic([-1.0, 0.0, 0.0]), ambisonic([1.0, 0.0, 0.0])]
         };
         i.pitch = pitch;
         // Effects (IDA 0x180d151e0): in the cab with an occlusion, the direct sound and the send
         // are filtered; the send exists while a reverb is loaded.
-        let occluded = if self.inside && i.efx {
-            self.occlusion.map(|o| o.filters())
-        } else {
-            None
+        let (direct, room) = match self.occlusion {
+            Some(occlusion) if self.effects && self.inside && i.efx => occlusion.filters(),
+            _ => (LowPass::NONE, LowPass::NONE),
         };
-        i.filter = occluded.map_or(LowPass::NONE, |(d, _)| d);
-        i.send = if i.efx && self.reverb.is_some() {
-            occluded.map_or(1.0, |(_, room)| room.gain)
-        } else {
-            0.0
+        i.route = Route {
+            gains: from.map(|channel| decode(channel).map(|ear| ear * volume)),
+            filter: LowPass {
+                gain: direct.gain,
+                gain_hf: direct.gain_hf * air.high,
+            },
+            send: (self.effects && i.efx && self.reverb.is_some()).then(|| Send {
+                gains: from.map(|channel| channel.map(|x| x * sent * room.gain)),
+                tone: Tone {
+                    high: room.gain_hf * air.high * on_the_way.high,
+                    low: on_the_way.low,
+                },
+            }),
         };
     }
 
@@ -261,41 +284,58 @@ impl SoundSystem {
         out.fill(0.0);
         let rate = self.config.sample_rate as f32;
         self.wet.clear();
-        self.wet.resize(out.len() / 2, 0.0);
+        self.wet.resize(out.len() / 2, [0.0; 4]);
         for i in self.instances.iter_mut().chain(&mut self.fading) {
-            i.voice.mix_fx(
-                out,
-                Some(&mut self.wet),
-                i.gain,
-                i.pitch,
-                rate,
-                i.filter,
-                i.send,
-            );
+            i.voice.mix_fx(out, &mut self.wet, &i.route, i.pitch, rate);
         }
         self.fading.retain(|i| i.voice.fading());
-        if let Some(reverb) = &mut self.reverb {
-            for (n, w) in self.wet.iter().enumerate() {
-                let y = reverb.tick(*w);
-                out[n * 2] += y[0];
-                out[n * 2 + 1] += y[1];
+        if let Some(room) = &mut self.room {
+            for (frame, sent) in out.as_chunks_mut::<2>().0.iter_mut().zip(&self.wet) {
+                let [left, right] = room.tick(*sent);
+                frame[0] += left;
+                frame[1] += right;
             }
         }
         self.limiter.process(out, rate);
     }
 }
 
-/// The gain in each ear of a sound from `[right, forward]` (a unit direction, or zero for a sound
-/// at the listener), as the game's OpenAL Soft 1.20.1 (`OpenAL64.dll`) gives it on stereo output
-/// without HRTF: first-order horizontal ambisonics, N3D, with its stereo decoder
-/// `W 0.5, Y ±0.288675, X 0.0552306` (read from the DLL). A sound to one side is silent in the
-/// other ear; one in front is a little louder than one behind.
-pub(super) fn ears([right, forward]: [f32; 2]) -> [f32; 2] {
-    let n3d = 3f32.sqrt();
-    let (y, x) = (-right * n3d, forward * n3d);
-    let (w, side, front) = (0.5, 0.288_675_13, 0.055_230_564);
-    [w + side * y + front * x, w - side * y + front * x]
+/// OpenAL's Doppler shift with the game's factor and speed of sound, for the speeds of the listener
+/// and the source from the source towards the listener. A listener that outruns the sound hears
+/// nothing move; a source that does is as fast as OpenAL Soft goes.
+pub(super) fn doppler(listener: f32, source: f32) -> f32 {
+    let (factor, c) = (0.75, 343.2);
+    let (vl, vs) = (factor * listener, factor * source);
+    if vl >= c {
+        0.0
+    } else if vs >= c {
+        255.0
+    } else {
+        (c - vl) / (c - vs)
+    }
 }
+
+/// A mono sound from the unit direction `[right, up, forward]` in first-order ambisonics (N3D), as
+/// the game's OpenAL Soft 1.20.1 (`OpenAL64.dll`) places it on stereo output without HRTF. In the
+/// front half the angle from straight ahead counts one and a half times, up to a full side. A sound
+/// to one side is silent in the other ear.
+pub(super) fn ambisonic([right, up, forward]: [f32; 3]) -> Four {
+    let flat = right.hypot(forward);
+    let mut angle = right.atan2(forward);
+    if angle.abs() < FRAC_PI_2 {
+        angle = (1.5 * angle).clamp(-FRAC_PI_2, FRAC_PI_2);
+    }
+    let flat = flat * 3f32.sqrt();
+    [
+        1.0,
+        -angle.sin() * flat,
+        up * 3f32.sqrt(),
+        angle.cos() * flat,
+    ]
+}
+
+/// What the air leaves of the high frequencies over a metre (OpenAL's -0.05 dB).
+const AIR: f32 = 0.994_26;
 
 pub(super) fn clamp_unit(v: f32) -> f32 {
     if v >= 0.0 { v.min(1.0) } else { 0.0 }

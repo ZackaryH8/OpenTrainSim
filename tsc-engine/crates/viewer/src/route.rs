@@ -265,6 +265,7 @@ pub struct RouteView {
     uncoupling: bool,
     /// Of everything and of ambient sounds, 0 to 1.
     volumes: [f32; 2],
+    sound_effects: bool,
     task: Option<Task>,
     /// Where the player looked from in the saved game that goes on, for the camera to go there.
     saved_camera: Option<saves::Archive>,
@@ -752,6 +753,7 @@ impl RouteView {
             coupling: CouplingOptions::default(),
             uncoupling: false,
             volumes: [1.0, 0.5],
+            sound_effects: false,
             task: None,
             saved_camera: None,
             popups: Popups::default(),
@@ -870,6 +872,14 @@ impl RouteView {
         self.volumes = volumes;
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
             drive.set_volumes(volumes);
+        }
+    }
+
+    /// Turns the sound effects on or off: the game's option `SoundEAX`.
+    pub fn set_sound_effects(&mut self, on: bool) {
+        self.sound_effects = on;
+        if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
+            drive.set_sound_effects(on);
         }
     }
 
@@ -1023,6 +1033,7 @@ impl RouteView {
             drive.exit_on_spad = self.exit_on_spad;
             drive.couple_any = self.coupling.any_type;
             drive.set_volumes(self.volumes);
+            drive.set_sound_effects(self.sound_effects);
         }
         if let Some(train) = &mut self.train {
             train.shunting.auto = self.coupling.on_contact;

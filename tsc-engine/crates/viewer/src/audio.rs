@@ -10,7 +10,7 @@ use assets::Library;
 use glam::{DVec3, Mat3};
 use script::VehicleObject;
 use signalling::{Look, PlacedSound};
-use sound::{Config, Listener, Occlusion, Player, ProxyId, SoundSystem};
+use sound::{Config, EaxReverb, Listener, Occlusion, Player, ProxyId, SoundSystem};
 use world::{BlueprintId, Guid, SoundPlace};
 
 use crate::placed_sound::{Cycle, PlacedSounds};
@@ -68,6 +68,8 @@ pub struct Audio {
     controls: Controls,
     /// What the scenario's script plays.
     dialogue: Vec<dialogue::Line>,
+    /// The reverb the track set last.
+    reverb: Option<BlueprintId>,
     /// Seconds run since the last frame of sound.
     seconds: f32,
     /// Samples owed from earlier frames, so the output keeps real time.
@@ -131,6 +133,7 @@ impl Audio {
             crowd: CrowdSound::default(),
             controls,
             dialogue: Vec::new(),
+            reverb: None,
             seconds: 0.0,
             owed: 0.0,
             volume: 1.0,
@@ -227,6 +230,34 @@ impl Audio {
         self.desk.system.set_master_volume(all);
         self.volume = all;
         self.desk.system.set_ambient_volume(ambient);
+    }
+
+    /// Turns the effects on or off: the cab muffling what is outside, the air taking the high tones of
+    /// what is far away, and the reverb. The game's option `SoundEAX`.
+    pub fn set_effects(&mut self, on: bool) {
+        self.desk.system.set_effects(on);
+    }
+
+    /// The reverb of the track the driven train is on. Only another one than the last is acted on.
+    pub fn set_reverb(&mut self, library: &Library, reverb: Option<BlueprintId>) {
+        if self.reverb == reverb {
+            return;
+        }
+        let bytes = reverb.as_ref().and_then(|id| {
+            library
+                .read_blueprint(&id.provider, &id.product, &id.path)?
+                .ok()
+        });
+        let effect = bytes.and_then(|bytes| EaxReverb::read(&bytes));
+        self.desk
+            .system
+            .set_reverb(effect.map(|effect| effect.to_efx()));
+        self.reverb = reverb;
+    }
+
+    /// Nothing sounds in the reverb any more until the track sets another.
+    pub fn stop_reverb(&mut self) {
+        self.desk.system.set_reverb(None);
     }
 
     /// What ambient sounds depend on: the time of day in seconds, the season and the weather.

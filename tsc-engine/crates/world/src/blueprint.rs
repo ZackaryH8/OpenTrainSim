@@ -503,13 +503,15 @@ impl SectionBlueprint {
     }
 }
 
-/// What a stretch of track sounds like (`cTrackSoundBlueprint`), as far as the rail joints go.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// What a stretch of track sounds like (`cTrackSoundBlueprint`): the rail joints and the reverb.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrackSoundBlueprint {
     /// `DistancebetweenJoints`, metres. 0 for none.
     pub joint_distance: f32,
     /// `JunctionClatterDistance`, metres.
     pub clatter_distance: f32,
+    /// The `cReverbEffectBlueprint` that holds there, if any.
+    pub reverb: Option<BlueprintId>,
 }
 
 impl TrackSoundBlueprint {
@@ -519,6 +521,7 @@ impl TrackSoundBlueprint {
             Ok(Self {
                 joint_distance: object.find_f32("DistancebetweenJoints").unwrap_or(0.0),
                 clatter_distance: object.find_f32("JunctionClatterDistance").unwrap_or(0.0),
+                reverb: BlueprintId::find(object, "ReverbEffect"),
             })
         })
     }

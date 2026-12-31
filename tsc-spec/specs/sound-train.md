@@ -172,6 +172,14 @@ Every consist has its audio consist, the player's or not. `cAudioConsist::vf12` 
   updated. `switchOff` destroys the proxy and sets `JointCount` to 0.
 - Source matrix: the bogie's world matrix; position is made tile-relative (1024 m tiles).
 
+### Reverb (`cAudioConsistSoundSource::UpdateReverb`)
+- Run by source B whenever its track is set (`SetTrack`), only for the consist whose driver is the player. `R` is 300 m.
+- The place is the point `findClosestTrackPoint` found: that of the train nearest to the camera, not past its ends.
+- If the `ReverbEffect` of the track sound blueprint there is not the one set last, it is loaded and set (sound.md,
+  "Effects"); an empty one sets none. Where the track has no sound blueprint, the last one stays.
+- A derailment (`cAudioConsist::OnDerailed`) stops the sources and sets no reverb. The last one is forgotten when the
+  sound manager is reset (`ForgetReverb`).
+
 ## Joints (`cAudioConsist::updateJoints`)
 Joints are points running along the train, in metres from the front, kept in a list.
 - `v` = consist speed (negated if the front vehicle is flipped), `step = v · dt`.
@@ -210,6 +218,7 @@ Joints are points running along the train, in metres from the front, kept in a l
 | Consist per frame | `cAudioConsist::vf12` 0x180d2ce40, `findClosestForWholeConsist` 0x180d2dd30, `findClosestTrackPoint` 0x180d2e180, `selectRailVehicles` 0x180d31a40, `updateJoints` 0x180d30af0 |
 | Rail vehicle | `cAudioRailVehicle::cAudioRailVehicle` 0x180d351b0, `setup` 0x180d35270, `switchOn` 0x180d35680, `switchOff` 0x180d355c0 |
 | Bogie | `cAudioBogie::cAudioBogie` 0x180d2b450, `update` 0x180d2b590, `switchOff` 0x180d2b850 |
+| Reverb | `cAudioConsistSoundSource::SetTrack` 0x180d32f90, `UpdateReverb` 0x180d337c0, `ForgetReverb` 0x180d20280; `cAudioConsist::OnDerailed` 0x180d2d880; `R²` = 90000 from `cRailSimSoundSystem::ctor` 0x180d13c6c |
 | Bogie speed | `cAudioBogie::getConsistSpeed` 0x180d2bae0 |
 | Track state | `cAudioTrackState::set` 0x180d36bc0, `update` 0x180d35fe0, `getJunctionClatterDistance` 0x180d36cf0 |
 | Consist sources | `cAudioConsistSoundSource::enable` 0x180d343a0, `disable` 0x180d343f0, `setController` 0x180d34320, `updateProxies` 0x180d34290, `addTrackProxy` 0x180d33f30 |

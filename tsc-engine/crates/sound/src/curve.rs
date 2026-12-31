@@ -11,8 +11,8 @@ impl Curve {
     /// The value at `x` (IDA: the curve lookup at 0x1807ac290).
     ///
     /// No points give 1. At or before the first point, the first `y`. Past the last point, the
-    /// last `y`. Between two points they are interpolated linearly; two points with the same `x`
-    /// give the later one's `y`. Points are expected in ascending `x`.
+    /// last `y`. Between two points they are interpolated linearly; at an `x` shared by two points
+    /// the earlier one's `y` is given. Points are expected in ascending `x`.
     pub fn eval(&self, x: f32) -> f32 {
         let p = &self.points;
         let Some(&(x0, y0)) = p.first() else {
@@ -68,7 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn repeated_x_takes_the_later_value() {
+    fn a_step_gives_the_earlier_value_at_its_x() {
         let c = curve(&[(0.0, 0.0), (1.0, 0.2), (1.0, 0.9), (2.0, 1.0)]);
         assert_eq!(c.eval(1.0), 0.2);
         assert!((c.eval(1.5) - 0.95).abs() < 1e-6);

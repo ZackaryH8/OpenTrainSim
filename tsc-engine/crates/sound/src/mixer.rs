@@ -5,7 +5,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::dav::Sample;
-use crate::efx::{LowPass, Smoother};
+use crate::efx::LowPass;
+use crate::reverb::Four;
+use crate::tone::{Tone, Toner};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -18,6 +20,9 @@ enum Part {
 /// Seconds a loop takes to fade in and a sound that is cut to fade out: a wave that begins or ends
 /// in its middle clicks.
 const FADE: f32 = 0.005;
+/// Frames OpenAL Soft mixes at once. A sound that has ended holds its last value to the end of the
+/// block and fades out over the next one, so that one that does not end in silence does not click.
+const BLOCK: usize = 1024;
 /// Seconds the limiter takes to let go of all it holds back.
 const RELEASE: f32 = 2.0;
 
@@ -52,6 +57,22 @@ impl Limiter {
 /// uses only the first row.
 pub(crate) type Gains = [[f32; 2]; 2];
 
+/// What a sound sends to the reverb: how loud each channel of the sample is in each ambisonic
+/// channel, and with which tone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Send {
+    pub gains: [Four; 2],
+    pub tone: Tone,
+}
+
+/// Where a sound goes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Route {
+    pub gains: Gains,
+    pub filter: LowPass,
+    pub send: Option<Send>,
+}
+
 pub(crate) struct Voice {
     sample: Arc<Sample>,
     intro: Range<usize>,
@@ -68,8 +89,21 @@ pub(crate) struct Voice {
     rise: f32,
     /// Set once it is cut: how much of it is left, 1 to 0.
     fade: Option<f32>,
+    /// Frames played, and what is left of the sound after its end.
+    age: usize,
+    tail: Option<Tail>,
     last_gain: Option<Gains>,
-    smoother: Smoother,
+    last_send: Option<[Four; 2]>,
+    toner: Toner,
+    send_toner: Toner,
+}
+
+/// A sound that has ended.
+struct Tail {
+    last: [f32; 2],
+    /// Frames until it starts to fade, and until it is gone from then.
+    hold: usize,
+    left: usize,
 }
 
 impl Voice {
@@ -101,8 +135,12 @@ impl Voice {
             stopping: false,
             rise: if looped { 0.0 } else { 1.0 },
             fade: None,
+            age: 0,
+            tail: None,
             last_gain: None,
-            smoother: Smoother::default(),
+            last_send: None,
+            toner: Toner::default(),
+            send_toner: Toner::default(),
         }
     }
 
@@ -111,9 +149,9 @@ impl Voice {
         self.part == Part::Done || self.fade.is_some()
     }
 
-    /// Whether it was cut and is not silent yet.
+    /// Whether it was cut or has ended and is not silent yet.
     pub(crate) fn fading(&self) -> bool {
-        self.part != Part::Done && self.fade.is_some()
+        self.tail.is_some() || self.part != Part::Done && self.fade.is_some()
     }
 
     pub(crate) fn stereo(&self) -> bool {
@@ -193,79 +231,121 @@ impl Voice {
     /// ramped from where the last block ended so changes do not click.
     #[cfg(test)]
     pub(crate) fn mix(&mut self, out: &mut [f32], gain: Gains, pitch: f32, out_rate: f32) {
-        self.mix_fx(out, None, gain, pitch, out_rate, LowPass::NONE, 0.0);
+        let route = Route {
+            gains: gain,
+            filter: LowPass::NONE,
+            send: None,
+        };
+        self.mix_fx(out, &mut [], &route, pitch, out_rate);
     }
 
-    /// As `mix`, with the direct sound passed through `filter`, and `send` of it (mono, after the
-    /// gains) added to `wet`, the input of the room reverb.
-    #[allow(clippy::too_many_arguments)]
+    /// As `mix`, with the direct sound passed through the route's filter, and what it sends added to
+    /// `wet`, the input of the reverb.
     pub(crate) fn mix_fx(
         &mut self,
         out: &mut [f32],
-        mut wet: Option<&mut [f32]>,
-        gain: Gains,
+        wet: &mut [Four],
+        route: &Route,
         pitch: f32,
         out_rate: f32,
-        filter: LowPass,
-        send: f32,
     ) {
         let frames = out.len() / 2;
+        let gain = route
+            .gains
+            .map(|channel| channel.map(|g| g * route.filter.gain));
+        let tone = Tone {
+            high: route.filter.gain_hf,
+            low: 1.0,
+        };
+        // A send that starts while the sound plays rises from nothing.
+        let unsent = self.last_gain.map(|_| [[0.0; 4]; 2]);
+        let send_from = self.last_send.or(unsent);
+        self.last_send = route.send.map(|send| send.gains);
         let from = self.last_gain.unwrap_or(gain);
         self.last_gain = Some(gain);
         let step = f64::from(self.sample.rate) / f64::from(out_rate) * f64::from(pitch.max(0.0));
         for n in 0..frames {
-            if self.part == Part::Done {
+            let Some((frame, left)) = self.next(step, out_rate) else {
                 break;
-            }
-            self.rise = (self.rise + 1.0 / (FADE * out_rate)).min(1.0);
-            let mut left = self.rise;
-            if let Some(fade) = &mut self.fade {
-                *fade -= 1.0 / (FADE * out_rate);
-                if *fade <= 0.0 {
-                    self.part = Part::Done;
-                    break;
-                }
-                left *= *fade;
-            }
-            let t = (n + 1) as f32 / frames as f32;
-            let r = self.range();
-            let i = self.pos as usize;
-            let frac = (self.pos - i as f64) as f32;
-            let a = self.frame(i);
-            // The neighbour: the next frame of this part, or where the part leads on to.
-            let next = if i + 1 < r.end {
-                i + 1
-            } else if self.part == Part::Body && self.looping && !self.stopping {
-                r.start
-            } else {
-                i
             };
-            let b = self.frame(next);
-            let mut heard = 0.0;
+            let t = n as f32 / frames as f32;
             let channels = if self.stereo() { 2 } else { 1 };
             for ch in 0..channels {
-                let s = a[ch] + (b[ch] - a[ch]) * frac;
-                let filtered = if filter == LowPass::NONE {
-                    s
-                } else {
-                    self.smoother.process(ch, s, filter, out_rate)
-                };
+                let s = frame[ch];
+                let direct = self.toner.process(ch, s, tone, out_rate);
                 for ear in 0..2 {
                     let g = left * (from[ch][ear] + (gain[ch][ear] - from[ch][ear]) * t);
-                    heard += s * g;
-                    out[n * 2 + ear] += filtered * g;
+                    out[n * 2 + ear] += direct * g;
+                }
+                let (Some(send), Some(room)) = (&route.send, wet.get_mut(n)) else {
+                    continue;
+                };
+                let sent = self.send_toner.process(ch, s, send.tone, out_rate);
+                let to = &send.gains[ch];
+                let from = send_from.as_ref().map_or(to, |from| &from[ch]);
+                for ((x, to), from) in room.iter_mut().zip(to).zip(from) {
+                    *x += sent * left * (from + (to - from) * t);
                 }
             }
-            if let Some(w) = wet.as_deref_mut() {
-                w[n] += 0.5 * heard * send;
-            }
-            self.pos += step;
-            let mut guard = 0;
-            while self.part != Part::Done && self.pos >= self.range().end as f64 && guard < 4 {
-                self.advance();
-                guard += 1;
-            }
         }
+    }
+
+    /// The next frame of the sample and how much of it is heard. `None` once it is over.
+    fn next(&mut self, step: f64, out_rate: f32) -> Option<([f32; 2], f32)> {
+        if self.part == Part::Done {
+            return self.fade_away();
+        }
+        self.age += 1;
+        self.rise = (self.rise + 1.0 / (FADE * out_rate)).min(1.0);
+        let mut left = self.rise;
+        if let Some(fade) = &mut self.fade {
+            *fade -= 1.0 / (FADE * out_rate);
+            if *fade <= 0.0 {
+                self.part = Part::Done;
+                return None;
+            }
+            left *= *fade;
+        }
+        let r = self.range();
+        let i = self.pos as usize;
+        let frac = (self.pos - i as f64) as f32;
+        let a = self.frame(i);
+        // The neighbour: where the body repeats, its start. Else the next frame, over the joins
+        // of the parts too, as they follow each other in the sample.
+        let repeats = self.part == Part::Body && self.looping && !self.stopping;
+        let next = if repeats && i + 1 >= r.end {
+            r.start
+        } else {
+            (i + 1).min(self.sample.frames().saturating_sub(1))
+        };
+        let b = self.frame(next);
+        self.pos += step;
+        let mut guard = 0;
+        while self.part != Part::Done && self.pos >= self.range().end as f64 && guard < 4 {
+            self.advance();
+            guard += 1;
+        }
+        if self.part == Part::Done && self.fade.is_none() {
+            self.tail = Some(Tail {
+                last: self.frame(self.sample.frames().saturating_sub(1)),
+                hold: self.age.next_multiple_of(BLOCK) - self.age,
+                left: BLOCK,
+            });
+        }
+        Some(([0, 1].map(|ch| a[ch] + (b[ch] - a[ch]) * frac), left))
+    }
+
+    fn fade_away(&mut self) -> Option<([f32; 2], f32)> {
+        let tail = self.tail.as_mut()?;
+        let frame = (tail.last, tail.left as f32 / BLOCK as f32);
+        if tail.hold > 0 {
+            tail.hold -= 1;
+        } else if tail.left > 1 {
+            tail.left -= 1;
+        } else {
+            self.tail = None;
+        }
+        Some(frame)
     }
 }
 
@@ -296,8 +376,14 @@ mod tests {
             o[..4].iter().map(|x| x.round() as i32).collect::<Vec<_>>(),
             [100, 200, 300, 400]
         );
-        assert_eq!(o[4], 0.0);
-        assert!(v.finished());
+        // The last value stays to the end of OpenAL's block and fades over the next.
+        assert_eq!(o[4].round(), 400.0);
+        assert!(v.finished() && v.fading());
+        let o = run(&mut v, 2100);
+        assert_eq!(o[1024 - 7].round(), 400.0);
+        assert_eq!(o[1024 - 6 + 512].round(), 200.0);
+        assert_eq!(o[2048 - 6], 0.0);
+        assert!(!v.fading());
     }
 
     #[test]
@@ -373,7 +459,7 @@ mod tests {
         let o = run(&mut v, 5);
         assert_eq!(
             o.iter().map(|x| x.round() as i32).collect::<Vec<_>>(),
-            [400, 500, 600, 0, 0]
+            [400, 500, 600, 600, 600]
         );
         assert!(v.finished());
     }
@@ -384,7 +470,7 @@ mod tests {
         let o = run(&mut v, 7);
         assert_eq!(
             o.iter().map(|x| x.round() as i32).collect::<Vec<_>>(),
-            [100, 200, 300, 400, 500, 600, 0]
+            [100, 200, 300, 400, 500, 600, 600]
         );
     }
 
@@ -399,5 +485,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             [100, 300, 500]
         );
+    }
+
+    #[test]
+    fn it_glides_over_the_joins_of_the_parts() {
+        // At half speed there is a frame halfway between each two, also from intro to body, from the
+        // body's end to its start, and from the body to the outro.
+        let mut v = Voice::new(sample(6, Some((2, 3))), true);
+        let mut out = vec![0.0; 18];
+        v.mix(&mut out, [[1.0, 0.0], [0.0, 1.0]], 0.5, 100.0);
+        let o = |out: &[f32]| -> Vec<i32> {
+            let level = |c: &[f32]| (c[0] * 32768.0).round() as i32;
+            out.chunks(2).map(level).collect()
+        };
+        assert_eq!(o(&out), [100, 150, 200, 250, 300, 350, 400, 350, 300]);
+        v.stop_loop();
+        let mut out = vec![0.0; 10];
+        v.mix(&mut out, [[1.0, 0.0], [0.0, 1.0]], 0.5, 100.0);
+        assert_eq!(o(&out), [350, 400, 450, 500, 550]);
     }
 }

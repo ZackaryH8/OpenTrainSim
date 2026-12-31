@@ -28,7 +28,7 @@ const FIELDS: [(i64, &str); 63] = [
     (37, "DetailHeadLightFlares"), (38, "LegacyShader"), (39, "MasterDetail"),
     (40, "ScreenResX"), (41, "ScreenResY"), (42, "ScreenLayout"), (FULLSCREEN, "FullScreen"),
     (ANTIALIASING, "Antialiasing"), (45, "TextureFiltering"), (46, "TSXEnabled"),
-    (VOLUME, "SoundMasterVolume"), (AMBIENT_VOLUME, "SoundAmbientVolume"), (49, "SoundEAX"),
+    (VOLUME, "SoundMasterVolume"), (AMBIENT_VOLUME, "SoundAmbientVolume"), (SOUND_EFFECTS, "SoundEAX"),
     (50, "SoftwareMixing"), (51, "BackgroundMusic"), (52, "ControllerType"),
     (53, "ControllerSensitivity"), (54, "ControllerInvertY"), (55, "ControllerVibration"),
     (56, "DynamicCloudsEnabled"), (57, "SSAOEnabled"), (58, "CamDofLevel"),
@@ -42,15 +42,17 @@ const ANTIALIASING: i64 = 44;
 const FOV: i64 = 63;
 const VOLUME: i64 = 47;
 const AMBIENT_VOLUME: i64 = 48;
+const SOUND_EFFECTS: i64 = 49;
 
 /// The options our viewer has too, with its names for them.
-const SHARED: [(i64, &str); 6] = [
+const SHARED: [(i64, &str); 7] = [
     (EXIT_ON_SPAD, "exit_on_spad"),
     (FULLSCREEN, "fullscreen"),
     (ANTIALIASING, "antialiasing"),
     (FOV, "fov"),
     (VOLUME, "volume"),
     (AMBIENT_VOLUME, "ambient_volume"),
+    (SOUND_EFFECTS, "sound_effects"),
 ];
 
 /// The options that `ResetGraphicsOptions` resets, by the movie's list.
@@ -166,7 +168,7 @@ fn to_viewer(settings: &str, changed: &BTreeMap<i64, i64>) -> String {
     for (option, key) in SHARED {
         if let Some(value) = changed.get(&option) {
             let value = match option {
-                FULLSCREEN | EXIT_ON_SPAD => (*value != 0).to_string(),
+                FULLSCREEN | EXIT_ON_SPAD | SOUND_EFFECTS => (*value != 0).to_string(),
                 _ => value.to_string(),
             };
             text = with_line(&text, key, &value);
@@ -261,10 +263,15 @@ mod tests {
 
     #[test]
     fn changes_only_its_own_lines_of_the_viewers_settings() {
-        let changed = BTreeMap::from([(18, 5), (ANTIALIASING, 6), (EXIT_ON_SPAD, 1)]);
+        let changed = BTreeMap::from([
+            (18, 5),
+            (ANTIALIASING, 6),
+            (EXIT_ON_SPAD, 1),
+            (SOUND_EFFECTS, 1),
+        ]);
         assert_eq!(
             to_viewer(VIEWER, &changed),
-            "hud=off\nfov=62.5\nantialiasing=6\nfullscreen=true\ngame=/a=b\nexit_on_spad=true\n"
+            "hud=off\nfov=62.5\nantialiasing=6\nfullscreen=true\ngame=/a=b\nexit_on_spad=true\nsound_effects=true\n"
         );
     }
 
