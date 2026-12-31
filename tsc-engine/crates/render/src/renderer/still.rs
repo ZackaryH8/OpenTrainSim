@@ -244,7 +244,11 @@ impl<'a> Standing<'a> {
         let (mut alike, mut apart) = (Vec::new(), Vec::new());
         for (number, batch) in batches.iter().enumerate() {
             let still = stills.and_then(|stills| stills.of(number));
-            let Some(still) = still.filter(|still| still.count == batch.placements.len()) else {
+            // Poses move, hide or fade copies, which these cannot.
+            let rests = |still: &&Still| {
+                still.count == batch.placements.len() && batch.poses.iter().all(Option::is_none)
+            };
+            let Some(still) = still.filter(rests) else {
                 apart.push((number, 0..batch.placements.len()));
                 continue;
             };
