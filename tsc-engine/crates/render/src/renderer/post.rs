@@ -256,7 +256,7 @@ impl Post {
 }
 
 /// A picture to draw to. With one sample, or of depths, it can also be read.
-fn picture(
+pub(crate) fn picture(
     device: &wgpu::Device,
     (width, height): (u32, u32),
     format: wgpu::TextureFormat,

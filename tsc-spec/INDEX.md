@@ -26,6 +26,7 @@ Keep "Open questions" short; details live in the spec file.
 | Lights (lamps, headlights, glare) | draft | specs/lights.md | Lamp falloff, cones, night flag, head/tail lights, glare and lens ghosts from IDA; not compared with a capture (Q94, Q113). |
 | Terrain drawing (ground textures) | draft | specs/terrain.md | Triangle diagonal? Detail and distant textures. |
 | Antialiasing (FXAA, MSAA, SSAA) | draft (static) | specs/antialiasing.md | HUD order; not checked against the running game. |
+| Water surfaces | draft (static, one screenshot) | specs/water.md | Which look each `DetailWater` value gives; fog. |
 | Animation, nodes & cab display | draft | specs/animation.md | — |
 | Sound | draft | specs/sound.md, specs/sound-train.md | crates/sound |
 | Camera & input | draft (every player camera read statically) | specs/camera-input.md | Base FOV; untethered and derailment cameras; nothing checked against a capture. |

@@ -55,6 +55,13 @@ fn sunlight(normal: vec3f) -> f32 {
     return saturate(dot(normal, frame.sun_direction));
 }
 
+// The game's "global light colour": the ambient light plus the lights in use, divided by 1.33 times
+// their number, at most 1.
+fn global_light() -> vec3f {
+    let lights = frame.sun_colour + frame.fill_colours[0] + frame.fill_colours[1];
+    return min(frame.ambient + lights * frame.reflection_share, vec3f(1.0));
+}
+
 // The parts of the view, as in `clusters.rs`.
 const ACROSS = 24u;
 const DOWN = 14u;

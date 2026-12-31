@@ -229,12 +229,9 @@ fn lit_model(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reach
     return diffuse(albedo, normal, openness, position, reaching) + albedo * fill_light(normal);
 }
 
-// The mirrored surroundings: a fixed picture, scaled by the game's "global light colour": the ambient
-// light plus the lights in use, divided by 1.33 times their number, at most 1. So it darkens at night.
+// The mirrored surroundings: a fixed picture, scaled by the light so that it darkens at night.
 fn surroundings(direction: vec3f) -> vec3f {
-    let lights = frame.sun_colour + frame.fill_colours[0] + frame.fill_colours[1];
-    let global_light = min(frame.ambient + lights * frame.reflection_share, vec3f(1.0));
-    return textureSample(surroundings_map, texture_sampler, direction).rgb * global_light;
+    return textureSample(surroundings_map, texture_sampler, direction).rgb * global_light();
 }
 
 fn highlight(view: vec3f, normal: vec3f) -> f32 {

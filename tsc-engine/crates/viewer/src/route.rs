@@ -15,15 +15,16 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use render::{
-    Batch, Camera, Detail, GpuModel, Ground, GroundPictures, GroundPoint, GroundTile,
-    GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene,
+    Batch, Camera, Detail, GpuModel, Ground, GroundCut, GroundPictures, GroundPoint, GroundTile,
+    GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene, Water,
 };
 use script::TrackProfile;
 use world::{
     BlueprintId, BogieBlueprint, CabCamera, Consist, Curve, Direction, End, Entity, Error,
-    GroundCells, GroundMix, GroundStyle, GuardRules, Guid, HeadOutCamera, HeightGrid, JunctionSave,
-    Layer, Property, PropertyKind, Ribbon, Route, SpawnPoint, Switch, TILE_SIZE, Terrain,
-    TimberRules, TrackFollower, TrackGraph, TrackLine, TrackRules, VehicleBlueprint,
+    GroundCells, GroundHole, GroundMix, GroundStyle, GuardRules, Guid, HeadOutCamera, HeightGrid,
+    JunctionSave, Layer, Property, PropertyKind, Ribbon, Route, SpawnPoint, Switch, TILE_SIZE,
+    Terrain, TimberRules, TrackFollower, TrackGraph, TrackLine, TrackRules, VehicleBlueprint,
+    WaterBlueprint,
 };
 
 use crate::animate;
@@ -122,6 +123,7 @@ struct SceneryTile {
     lamps: Vec<lamps::Placed>,
     shelters: Vec<Shelter>,
     groves: Vec<Grove>,
+    waters: Vec<Water>,
 }
 
 /// The scenario started: what a train of it needs.
@@ -221,6 +223,8 @@ pub struct RouteView {
     /// What keeps rain and snow out in the tiles in `scenery_tiles`.
     shelter_tiles: HashMap<Tile, Vec<Shelter>>,
     grove_tiles: HashMap<Tile, Vec<Grove>>,
+    /// The water in the tiles in `scenery_tiles`.
+    water_tiles: HashMap<Tile, Vec<Water>>,
     /// The switch blades of the tiles in `scenery_tiles`.
     blades: HashMap<Tile, Vec<Blade>>,
     /// The junction levers in those tiles.
@@ -288,6 +292,13 @@ pub fn load_reflection(renderer: &mut Renderer, game: &Path) {
     }
 }
 
+/// Gives the renderer the picture of the waves on water, from the game's folder.
+fn load_waves(renderer: &mut Renderer, game: &Path) {
+    if let Some(waves) = load_picture(&game.join("dev/water.dds")) {
+        renderer.set_waves(&waves);
+    }
+}
+
 /// Gives the renderer the game's named shaders, as the game reads them when its display starts.
 /// Without them, older blended materials are drawn by their names alone.
 pub fn load_named_shaders(renderer: &mut Renderer, game: &Path) {
@@ -299,8 +310,11 @@ pub fn load_named_shaders(renderer: &mut Renderer, game: &Path) {
 
 /// The picture that is added to the ground near the camera, from the game's folder.
 fn load_detail(game: &Path) -> Option<assets::Texture> {
-    let path = game.join("dev/textures/detaillow.dds");
-    let picture = assets::read_file(&path)
+    load_picture(&game.join("dev/textures/detaillow.dds"))
+}
+
+fn load_picture(path: &Path) -> Option<assets::Texture> {
+    let picture = assets::read_file(path)
         .map_err(Box::<dyn std::error::Error>::from)
         .and_then(|bytes| Ok(assets::read_dds(&bytes)?));
     picture
@@ -621,6 +635,8 @@ struct Source {
     junctions: OnceLock<Junctions>,
     terrain: Cache<Terrain>,
     mixes: Cache<GroundMix>,
+    /// The holes in the ground, by the tile they belong to.
+    holes: Cache<Vec<GroundHole>>,
     /// What the scenario has placed besides the route's own scenery.
     added: Mutex<HashMap<Tile, Vec<Entity>>>,
     /// The textures on the ground of the loaded tiles, if something grows on any.
@@ -628,6 +644,8 @@ struct Source {
     openings: Mutex<tufts::Openings>,
     /// Whether a kind of volume keeps rain and snow out.
     shelters: Mutex<HashMap<BlueprintId, bool>>,
+    /// Those of water. `None` for one that cannot be read.
+    waters: Mutex<HashMap<BlueprintId, Option<WaterBlueprint>>>,
 }
 
 /// What stands beside the track, by tile, and what each speed sign among it shows.
@@ -678,10 +696,12 @@ impl RouteView {
             junctions: OnceLock::new(),
             terrain: Mutex::default(),
             mixes: Mutex::default(),
+            holes: Mutex::default(),
             added: Mutex::default(),
             flora: Mutex::default(),
             openings: Mutex::default(),
             shelters: Mutex::default(),
+            waters: Mutex::default(),
         });
         let workers = {
             let source = source.clone();
@@ -693,6 +713,7 @@ impl RouteView {
         let mut surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
         surroundings.set_deferred(!args.forward_lighting);
         load_reflection(renderer, root);
+        load_waves(renderer, root);
         let ground_season = surroundings.season();
         let pictures = ground_pictures(&library, &source.style, ground_season);
         Ok(Self {
@@ -705,6 +726,7 @@ impl RouteView {
             lamp_tiles: HashMap::new(),
             shelter_tiles: HashMap::new(),
             grove_tiles: HashMap::new(),
+            water_tiles: HashMap::new(),
             blades: HashMap::new(),
             levers: HashMap::new(),
             crowd: Crowd::default(),
@@ -1257,10 +1279,12 @@ impl RouteView {
                     lamps,
                     shelters,
                     groves,
+                    waters,
                 }) => {
                     self.lamp_tiles.insert(tile, lamps);
                     self.shelter_tiles.insert(tile, shelters);
                     self.grove_tiles.insert(tile, groves);
+                    self.water_tiles.insert(tile, waters);
                     // Those of a tile that is loaded anew are playing.
                     if !self.broken.remove(&tile) || !self.scenery_tiles.contains_key(&tile) {
                         self.place_sounds(tile, &sounds);
@@ -1303,6 +1327,7 @@ impl RouteView {
         self.backstage.drop(gone);
         self.levers.retain(|&tile, _| keep(tile));
         self.shelter_tiles.retain(|&tile, _| keep(tile));
+        self.water_tiles.retain(|&tile, _| keep(tile));
         self.broken.retain(|&tile| keep(tile));
         if let Some(drive) = self.train.as_mut().and_then(|train| train.drive.as_mut()) {
             drive.keep_sound_tiles(keep);
@@ -1549,7 +1574,9 @@ impl RouteView {
             );
         }
         let precipitation = self.surroundings.precipitation(camera);
+        let waters: Vec<_> = self.water_tiles.values().flatten().copied().collect();
         let scene = Scene {
+            waters: &waters,
             precipitation: precipitation.as_ref(),
             batches: &batches,
             stills: self.crowd.stills.as_ref(),

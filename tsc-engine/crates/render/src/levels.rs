@@ -25,7 +25,10 @@ pub(crate) struct Params {
     pub centres: [[f32; 4]; LEVELS / 2],
     /// Where in the detail picture the camera is, as a fraction of its repeat.
     pub detail_phase: [f32; 2],
-    pub padding: [f32; 2],
+    /// The finest level that is drawn, and how high the ground begins relative to the camera:
+    /// only its image in water leaves any out.
+    pub first: u32,
+    pub floor: f32,
     /// What the widest level fades to, red, green, blue.
     pub distant: [f32; 4],
 }
@@ -40,7 +43,8 @@ impl Params {
             }),
             detail_phase: [eye.x, eye.z]
                 .map(|metres| (metres * DETAIL_PER_METRE).rem_euclid(1.0) as f32),
-            padding: [0.0; 2],
+            first: 0,
+            floor: f32::MIN,
             distant: [distant[0], distant[1], distant[2], 1.0],
         }
     }

@@ -21,7 +21,9 @@ mod flora;
 mod follow;
 mod ground;
 mod hash;
+mod hole;
 pub use hash::{IdHasher, IdMap};
+pub use hole::{GroundHole, read_holes};
 mod input_mapper;
 mod junction;
 mod map_blueprint;
@@ -48,6 +50,7 @@ mod track_rules;
 mod types;
 mod vehicle;
 mod view;
+mod water;
 mod way;
 mod weather;
 
@@ -118,6 +121,7 @@ pub use vehicle::{
     FuelUse, HeadOutCamera, Joint, PowerUnit, Sway, Traction, VehicleBlueprint, VehicleCard,
     Viewpoint, matching_connection, read_curve, read_numbering_list,
 };
+pub use water::{Water, WaterBlueprint, WaterLook};
 pub use way::{Leg, LineUse, Router, Stop, Traffic, points_along};
 pub use weather::{
     CLEAR, EventChain, Fog, LoopMode, OVERCAST, PRECIPITATION_HAIL, PRECIPITATION_RAIN,

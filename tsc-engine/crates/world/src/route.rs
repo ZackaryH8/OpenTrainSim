@@ -4,8 +4,9 @@ use crate::MapProjection;
 use crate::types::BlueprintSet;
 use crate::view::{View, read};
 use crate::{
-    BlueprintId, Curve, Entity, Error, GroundMix, Guid, LocalisedText, Network, Scenario, Terrain,
-    read_curve_tile, read_ground_mix, read_network, read_scenery, read_terrain,
+    BlueprintId, Curve, Entity, Error, GroundHole, GroundMix, Guid, LocalisedText, Network,
+    Scenario, Terrain, read_curve_tile, read_ground_mix, read_holes, read_network, read_scenery,
+    read_terrain,
 };
 
 /// What `RouteProperties.xml` says.
@@ -137,6 +138,13 @@ impl Route {
     pub fn scenery(&self, tile: [i32; 2]) -> Result<Vec<Entity>, Error> {
         Ok(self
             .load_tile(Layer::Scenery, tile, read_scenery)?
+            .unwrap_or_default())
+    }
+
+    /// The holes cut into the ground from this tile. They can reach onto others.
+    pub fn holes(&self, tile: [i32; 2]) -> Result<Vec<GroundHole>, Error> {
+        Ok(self
+            .load_tile(Layer::Scenery, tile, read_holes)?
             .unwrap_or_default())
     }
 

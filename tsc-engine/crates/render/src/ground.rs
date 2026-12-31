@@ -1,5 +1,7 @@
 //! Drawing the ground: a grid of cells per tile, and the pictures laid over it.
 
+mod cut;
+
 use std::sync::OnceLock;
 
 use assets::{PixelFormat, Texture};
@@ -12,10 +14,17 @@ use crate::levels::Params;
 use crate::renderer::{Renderer, Target, layout};
 use crate::texture;
 
+pub use cut::GroundCut;
+use cut::HoleBounds;
+
 /// Cells along each side of a tile.
 const CELLS: usize = 128;
 /// Vertices along each side.
 const SIDE: usize = CELLS + 1;
+/// Metres from one vertex to the next.
+const SPACING: f32 = 8.0;
+/// Parts of a cell that the place of a vertex is given in, so that holes can end inside one.
+const AT: f32 = 256.0;
 /// Metres along each side of a tile.
 const TILE: f64 = 1024.0;
 /// Width and height of the pictures in a palette.
@@ -32,6 +41,8 @@ pub struct GroundTileData {
     /// 128 rows of 128: where the cell's layers are in `layers`.
     pub cells: Vec<std::ops::Range<u32>>,
     pub layers: Vec<GroundTileLayer>,
+    /// Its shape instead of the one from `points`, if it has holes.
+    pub cut: Option<GroundCut>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -55,7 +66,8 @@ pub struct GroundTileLayer {
 #[repr(C)]
 struct Vertex {
     height: f32,
-    at: [u8; 4],
+    /// East and north of the south-west corner, in parts of a cell: see [`AT`].
+    at: [u16; 2],
     normal: [i16; 2],
 }
 
@@ -63,19 +75,32 @@ struct Vertex {
 pub struct Ground {
     /// For 1, 2, 4 and 8 samples, made when first drawn with.
     pipelines: [OnceLock<wgpu::RenderPipeline>; 4],
+    /// For its image in water.
+    mirrored: OnceLock<wgpu::RenderPipeline>,
     palette_layout: wgpu::BindGroupLayout,
-    palette: wgpu::BindGroup,
     tile_layout: wgpu::BindGroupLayout,
     /// For every level, each with half the detail of the one before.
     levels: Vec<(wgpu::Buffer, u32)>,
-    origins: wgpu::Buffer,
-    /// The camera's place for the shader: see [`Params`].
-    params: wgpu::Buffer,
+    /// What the camera sees, and its image in water.
+    looks: [Look; 2],
     /// What the ground fades to beyond the widest level.
     distant: [f32; 3],
 }
 
+/// What differs between the ground and its image in water, which are drawn in the same frame.
+struct Look {
+    palette: wgpu::BindGroup,
+    origins: wgpu::Buffer,
+    /// The camera's place for the shader: see [`Params`].
+    params: wgpu::Buffer,
+}
+
 impl Ground {
+    /// Holes are only cut this near, in metres to each side: beyond, the original draws another
+    /// mesh, which has none.
+    const CUT_WITHIN: f64 = 1920.0;
+    /// The finest level of detail in water.
+    const MIRRORED_LEVEL: u32 = 4;
     /// The distance in metres up to which a tile has the most detail. Each level after that goes
     /// twice as far.
     const FULL_DETAIL: f32 = 1500.0;
@@ -130,25 +155,43 @@ impl Ground {
                 (buffer, indices.len() as u32)
             })
             .collect();
-        let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ground levels"),
-            size: size_of::<Params>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let buffer = |label, size: usize, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let params = [(); 2].map(|()| {
+            let usage = wgpu::BufferUsages::UNIFORM;
+            buffer("ground levels", size_of::<Params>(), usage)
         });
+        let palettes = palettes(
+            renderer,
+            &palette_layout,
+            textures,
+            detail,
+            params.each_ref(),
+        );
+        let [seen, mirrored] = params;
+        let [seen_palette, mirrored_palette] = palettes;
+        let looks =
+            [(seen, seen_palette), (mirrored, mirrored_palette)].map(|(params, palette)| {
+                let size = Self::MOST_TILES * size_of::<Vec3>();
+                Look {
+                    palette,
+                    origins: buffer("ground origins", size, wgpu::BufferUsages::VERTEX),
+                    params,
+                }
+            });
         Self {
             pipelines: Default::default(),
-            palette: palette(renderer, &palette_layout, textures, detail, &params),
+            mirrored: OnceLock::new(),
             palette_layout,
             tile_layout,
             levels,
-            origins: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("ground origins"),
-                size: (Self::MOST_TILES * size_of::<Vec3>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            params,
+            looks,
             distant: [0.5; 3],
         }
     }
@@ -161,7 +204,11 @@ impl Ground {
         detail: Option<&Texture>,
     ) {
         let layout = &self.palette_layout;
-        self.palette = palette(renderer, layout, textures, detail, &self.params);
+        let params = self.looks.each_ref().map(|look| &look.params);
+        let palettes = palettes(renderer, layout, textures, detail, params);
+        for (look, palette) in self.looks.iter_mut().zip(palettes) {
+            look.palette = palette;
+        }
     }
 
     /// Sets the colour the ground fades to beyond 1.45 km: the terrain blueprint's
@@ -196,14 +243,33 @@ impl Ground {
             .fold((f32::MAX, f32::MIN), |(low, high), point| {
                 (low.min(point.height), high.max(point.height))
             });
+        let shape = data.cut.as_ref().map(|cut| {
+            let levels = cut.levels.iter().map(|triangles| {
+                let contents = bytemuck::cast_slice(triangles);
+                Some((
+                    buffer(contents, wgpu::BufferUsages::INDEX)?,
+                    triangles.len() as u32,
+                ))
+            });
+            levels.collect::<Option<Vec<_>>>()
+        });
+        let plain;
+        let vertices = match &data.cut {
+            Some(cut) => &cut.vertices,
+            None => {
+                plain = vertices(&data.points);
+                &plain
+            }
+        };
         Some(GroundTile {
             corner: DVec3::new(f64::from(tile[0]) * TILE, 0.0, f64::from(tile[1]) * TILE),
             lowest,
             highest,
-            vertices: buffer(
-                bytemuck::cast_slice(&vertices(&data.points)),
-                wgpu::BufferUsages::VERTEX,
-            )?,
+            vertices: buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX)?,
+            cut: match (shape, &data.cut) {
+                (Some(levels), Some(cut)) => Some((cut.bounds, levels?)),
+                _ => None,
+            },
             bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("ground tile"),
                 layout: &self.tile_layout,
@@ -222,12 +288,16 @@ impl Ground {
     }
 
     /// Draws the tiles that can be seen. The frame's bind group has to be set already.
+    ///
+    /// With `water`, the height of a surface, `view` is that of the camera's image in it, and only
+    /// what lies above it is drawn.
     pub(crate) fn draw<'a>(
         &self,
         renderer: &Renderer,
         pass: &mut wgpu::RenderPass,
         view: &View,
         tiles: impl Iterator<Item = &'a GroundTile>,
+        water: Option<f64>,
     ) {
         let mut visible: Vec<_> = tiles
             .filter_map(|tile| {
@@ -244,21 +314,30 @@ impl Ground {
             .map(|(_, tile)| (tile.corner - view.eye).as_vec3())
             .collect();
         let queue = renderer.queue();
-        queue.write_buffer(&self.origins, 0, bytemuck::cast_slice(&origins));
-        queue.write_buffer(
-            &self.params,
-            0,
-            bytemuck::bytes_of(&Params::new(view.eye, self.distant)),
-        );
+        let look = &self.looks[usize::from(water.is_some())];
+        let mut params = Params::new(view.eye, self.distant);
+        if let Some(height) = water {
+            params.first = Self::MIRRORED_LEVEL;
+            params.floor = (height - view.eye.y) as f32;
+        }
+        queue.write_buffer(&look.origins, 0, bytemuck::cast_slice(&origins));
+        queue.write_buffer(&look.params, 0, bytemuck::bytes_of(&params));
 
-        let made = &self.pipelines[renderer.samples().ilog2() as usize];
-        pass.set_pipeline(
-            made.get_or_init(|| pipeline(renderer, &self.palette_layout, &self.tile_layout)),
-        );
-        pass.set_bind_group(1, &self.palette, &[]);
-        pass.set_vertex_buffer(1, self.origins.slice(..));
+        let (made, fragment, samples) = if water.is_some() {
+            (&self.mirrored, "fragment_mirrored", 1)
+        } else {
+            let samples = renderer.samples();
+            let made = &self.pipelines[samples.ilog2() as usize];
+            (made, "fragment_ground", samples)
+        };
+        let layouts = [&self.palette_layout, &self.tile_layout];
+        pass.set_pipeline(made.get_or_init(|| pipeline(renderer, layouts, fragment, samples)));
+        pass.set_bind_group(1, &look.palette, &[]);
+        pass.set_vertex_buffer(1, look.origins.slice(..));
         for (index, (distance, tile)) in (0..).zip(visible) {
-            let (indices, count) = &self.levels[level(distance)];
+            // The first vertices of one with holes are those it has without.
+            let levels = tile.cut_levels(view.eye).unwrap_or(&self.levels);
+            let (indices, count) = &levels[level(distance)];
             pass.set_bind_group(2, &tile.bind_group, &[]);
             pass.set_vertex_buffer(0, tile.vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -279,10 +358,19 @@ pub struct GroundTile {
     lowest: f32,
     highest: f32,
     vertices: wgpu::Buffer,
+    /// If it has holes, where they are, and its own triangles for every level of detail.
+    cut: Option<(HoleBounds, Vec<(wgpu::Buffer, u32)>)>,
     bind_group: wgpu::BindGroup,
 }
 
 impl GroundTile {
+    /// The triangles with the holes left out, if any of those is near enough.
+    fn cut_levels(&self, eye: DVec3) -> Option<&Vec<(wgpu::Buffer, u32)>> {
+        let (bounds, levels) = self.cut.as_ref()?;
+        let from = [eye.x - self.corner.x, eye.z - self.corner.z];
+        is_near(bounds, from).then_some(levels)
+    }
+
     /// A sphere around the tile, relative to `eye`.
     fn bounds(&self, eye: DVec3) -> (Vec3, f32) {
         let half = Vec3::new(
@@ -295,6 +383,14 @@ impl GroundTile {
     }
 }
 
+/// Whether holes are near enough to be cut, seen `from` metres east and north of the tile's corner.
+fn is_near([low, high]: &HoleBounds, from: [f64; 2]) -> bool {
+    (0..2).all(|axis| {
+        let nearest = from[axis].clamp(low[axis].into(), high[axis].into());
+        (from[axis] - nearest).abs() < Ground::CUT_WITHIN
+    })
+}
+
 /// The surface, then a copy of each edge let down to hide gaps between levels of detail.
 fn vertices(points: &[GroundPoint]) -> Vec<Vertex> {
     const DROP: f32 = 20.0;
@@ -304,7 +400,7 @@ fn vertices(points: &[GroundPoint]) -> Vec<Vertex> {
         let pack = |v: f32| (v * f32::from(i16::MAX)).round() as i16;
         Vertex {
             height: height - drop,
-            at: [(index % SIDE) as u8, (index / SIDE) as u8, 0, 0],
+            at: [index % SIDE, index / SIDE].map(|at| (at * AT as usize) as u16),
             normal: [pack(normal.x), pack(normal.z)],
         }
     };
@@ -357,17 +453,19 @@ fn indices(step: usize) -> Vec<u32> {
 
 fn pipeline(
     renderer: &Renderer,
-    palette_layout: &wgpu::BindGroupLayout,
-    tile_layout: &wgpu::BindGroupLayout,
+    layouts: [&wgpu::BindGroupLayout; 2],
+    fragment: &str,
+    samples: u32,
 ) -> wgpu::RenderPipeline {
-    let vertex_attributes = wgpu::vertex_attr_array![0 => Float32, 1 => Uint8x4, 2 => Snorm16x2];
+    let vertex_attributes = wgpu::vertex_attr_array![0 => Float32, 1 => Uint16x2, 2 => Snorm16x2];
     let instance_attributes = wgpu::vertex_attr_array![3 => Float32x3];
     renderer.create_pipeline(&Target {
         label: "ground",
         shader: concat!(include_str!("frame.wgsl"), include_str!("ground.wgsl")),
         vertex: "vertex_ground",
-        fragment: "fragment_ground",
-        layouts: &[palette_layout, tile_layout],
+        fragment,
+        samples,
+        layouts: &layouts,
         buffers: &[
             Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<Vertex>() as u64,
@@ -383,13 +481,14 @@ fn pipeline(
     })
 }
 
-fn palette(
+/// The palette for each of `params`.
+fn palettes(
     renderer: &Renderer,
     layout: &wgpu::BindGroupLayout,
     textures: &[GroundPictures],
     detail: Option<&Texture>,
-    params: &wgpu::Buffer,
-) -> wgpu::BindGroup {
+    params: [&wgpu::Buffer; 2],
+) -> [wgpu::BindGroup; 2] {
     let (device, queue) = (renderer.device(), renderer.queue());
     let most = device.limits().max_texture_array_layers;
     // They are small to begin with, so they only shrink when other textures shrink a lot.
@@ -468,39 +567,41 @@ fn palette(
     let entries = storage(bytemuck::cast_slice(&entries));
     let choices = choose_pictures().map(u32::from);
     let choices = storage(bytemuck::cast_slice(&choices));
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("ground palette"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&pictures),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: entries.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: choices.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(&detail.0),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::Sampler(&detail_sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: params.as_entire_binding(),
-            },
-        ],
+    params.map(|params| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ground palette"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&pictures),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: entries.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: choices.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&detail.0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&detail_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: params.as_entire_binding(),
+                },
+            ],
+        })
     })
 }
 

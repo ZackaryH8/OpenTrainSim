@@ -42,7 +42,7 @@ impl Renderer {
                     depth_compare: Some(wgpu::CompareFunction::Greater),
                     ..depth_state(true, Mark::SetLit)
                 }),
-                multisample: multisample_state(self.samples()),
+                multisample: multisample_state(target.samples),
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(target.fragment),

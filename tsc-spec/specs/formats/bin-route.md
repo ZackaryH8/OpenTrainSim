@@ -65,7 +65,7 @@ Any of them may instead live in the route's [.ap](ap.md) archive.
 and a list of `Component` objects. Older files have no `EntityID` or
 `ReskinBlueprintID`, and a few decals have an empty `BlueprintID`. `cPosOri` gives position, three axis vectors
 and height; others appear only for objects with that feature (render options,
-lights, sound, script, water, clocks).
+lights, sound, script, water ([water.md](../water.md)), clocks).
 
 ## Networks
 - A **ribbon** is one piece of track, road or loft: GUID, length in metres, height
