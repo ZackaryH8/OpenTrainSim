@@ -151,16 +151,6 @@ impl Train {
         true
     }
 
-    /// Where its way has yet to turn round: the leg it is on when it does.
-    pub fn turns_ahead(&self) -> impl Iterator<Item = Leg> + '_ {
-        let sections = self.course.as_ref();
-        let ahead = sections.and_then(|course| course.sections.get(self.section..));
-        let ahead = ahead.unwrap_or_default();
-        // It turns at the end of each but the last.
-        let turning = ahead.iter().take(ahead.len().saturating_sub(1));
-        turning.filter_map(|section| Some(section.spans.last()?.leg))
-    }
-
     /// The number of the span it is on, counted from the start of its way.
     pub fn order(&self) -> usize {
         let before = self.course.as_ref().map_or(0, |c| c.order(self.section));

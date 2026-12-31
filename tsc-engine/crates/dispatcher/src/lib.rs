@@ -15,7 +15,7 @@ mod profile;
 mod train;
 
 pub use calls::{Call, Job, Place, Service, call, calls, loading_time, standing_time, starts_in};
-pub use course::{LinkSpeed, SignalSpeed};
+pub use course::{LinkSpeed, SignalSpeed, Turn, turns};
 pub use dispatcher::{Dispatcher, Journey, Player, Progress, Seen, Track};
 pub use portal::{out_after, way_out};
 pub use profile::{Hauled, Performance};

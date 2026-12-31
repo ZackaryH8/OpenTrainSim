@@ -346,15 +346,6 @@ fn trace(steps: &[Step], at: usize) -> Vec<Leg> {
     way
 }
 
-/// The legs at which `way` turns round: each is followed by the same ribbon the other way (see
-/// `trace`). The train turns at the end it is left by.
-pub fn turns(way: &[Leg]) -> Vec<Leg> {
-    way.windows(2)
-        .filter(|pair| pair[1] == pair[0].turned())
-        .map(|pair| pair[0])
-        .collect()
-}
-
 /// The points along `way` and the states of them it needs. Only what the way needs of each the
 /// first time it comes to them.
 pub fn points_along(graph: &TrackGraph, way: &[Leg]) -> Vec<(usize, Vec<u8>)> {

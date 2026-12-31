@@ -292,28 +292,3 @@ fn service_classes_are_passenger_freight_or_neither() {
     ];
     assert_eq!(of, wanted);
 }
-
-#[test]
-fn a_turn_round_is_where_the_way_goes_back_on_a_ribbon() {
-    let network = network([100.0, 100.0, 100.0, 100.0, 100.0, 150.0]);
-    let router = Router {
-        graph: &TrackGraph::new(&network),
-        lines: &HashMap::new(),
-        traffic: Traffic::Other,
-        electric: true,
-        length: 100.0,
-    };
-    // Along 3 and 6 to the end of 6, then back over 6 and 5.
-    let way = router.way(&[at(3, true)], &[stop(5, true)]);
-    assert_eq!(ids(&way), [3, 6, -6, -5]);
-    assert_eq!(
-        turns(&way),
-        [Leg {
-            ribbon: Guid([6, 0]),
-            forward: true
-        }]
-    );
-    // A way that does not turn round has none.
-    let way = router.way(&[at(3, true)], &[stop(6, false)]);
-    assert_eq!(turns(&way), []);
-}

@@ -156,14 +156,9 @@ pub struct Chart {
 }
 
 impl Chart {
-    /// The place of one end of a ribbon, if it has a shape.
-    pub fn end_at(&self, ribbon: Guid, end: End) -> Option<[f64; 2]> {
-        let line = self.lines.get(&ribbon)?;
-        let at = match end {
-            End::Start => 0.0,
-            End::Finish => line.length,
-        };
-        Some(line.at(at)?.0)
+    /// The place `at` metres along a ribbon, if it has a shape.
+    pub fn on_ribbon(&self, ribbon: Guid, at: f32) -> Option<[f64; 2]> {
+        Some(self.lines.get(&ribbon)?.at(at)?.0)
     }
 
     pub fn new(network: &Network, shapes: &Shapes, library: &Library) -> Self {

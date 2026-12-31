@@ -188,17 +188,7 @@ fn a_train_turns_round_behind_the_points() {
     network.lines.get_mut(&Guid([1, 0])).unwrap().passenger = false;
     world.dispatcher.track = network;
     world.dispatcher.trains.get_mut(&1).unwrap().service.class = 3;
-    world.run(1, &Player::default());
-    // It turns at the far end of ribbon 4, until it has done so.
-    assert_eq!(
-        world.dispatcher.turns(),
-        [Leg {
-            ribbon: Guid([4, 0]),
-            forward: true
-        }]
-    );
     world.run(600, &Player::default());
-    assert_eq!(world.dispatcher.turns(), []);
     // It goes back rear first: its front is behind by its length.
     assert_eq!(world.front(0), (3, 200));
     assert!(!world.dispatcher.front_leads(1));
