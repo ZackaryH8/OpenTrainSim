@@ -40,10 +40,9 @@ loaded, but the key does not open it.
 7. A `Timetabled` target ends with "Arr HH:MM Dep HH:MM". Departure is scenario start + `DueTime`, arrival is `Duration`
    earlier, both mod 86 400 s. Formats: `RS_TXT_WINDOWSMANAGER_DIALOGASSIGNMENTDETAILS_ARRIVALTIMES`, `…_DEPARTURETIMES`.
 8. The current target's row is selected. The list is made again when the driver or the current target changes.
-9. Selecting a row (a click, or the list selecting it itself): with the map open, the map goes there. Else the label in
-   the world (name and distance) marks that target in place of the current one until it succeeds or fails.
-   Closing the windows leaves the label where it is. Each time the list is made again (rule 8, and so on opening) it
-   selects the current target, which puts the label back on it. From reading the code; not tried in the game.
+9. Selecting a row (a click, or the list selecting it itself): with the map open, the map goes there. Else the sign in
+   the world (rules 18 to 23) marks that target in place of the current one until it succeeds or fails.
+   Each time the list is made again (rule 8, and so on opening) it selects the current target, which puts the sign back on it.
 
 ### Buttons
 10. 80 × 80 px each in a column with room for 6, pictures from `2013_ui_HUD_Action_Icons` (cells of 80 px, 85 px apart,
@@ -98,6 +97,31 @@ loaded, but the key does not open it.
     State 2 is a train made up as asked but not at the place, or for a drop-off, all listed vehicles still in the driver's train.
 17. A coupling job only fails by being too late for a `Timetabled` target.
 
+### The sign in the world
+From reading the code, and as a player remembers it; no picture of the game to compare with.
+
+18. It shows only while the left window does, so not with the map or a pause window either. (One flag more, on when a drive
+    starts, can keep it hidden; what key changes it was not followed.) Hiding it forgets the target picked.
+19. Its pictures are in `IDO_Marker_Icons1` (1024 × 1024): a disc with the job on it, and below it a triangle on its tip.
+    The tip is at the target's place on the screen: where the marker's own entity stands (its saved `cPosOri`), but for a transfer
+    point the start of its first track property. Nothing in the world hides it.
+    Disc by job, as shares of the picture (left, top): hand (.334, .335) for a stop; pointing hand (.666, .334) for a stop with a `MinSpeed`
+    over 0; walker (.335, .003) for passengers; pump (.003, .003) for coal, diesel and
+    water; wagon (.665, .003) for other freight; coupling (.002, .334) for a coupling job;
+    the hand too for a load at a place that serves no cargo. Triangle (.667, .667) to (.995, .995).
+20. Disc and triangle are both w wide, w = W · (0.0125 + 0.1125 · t), t = (10⁸ − d²) / 9.999·10⁷ kept within 0 and 1; W is the
+    screen's width and d the metres from the camera. So 1/8 of the screen up to 100 m, and a tenth of that from 10 km on.
+21. The target's name and under it the distance are written in white, font 15, at every distance, without a shadow. They are
+    centred across, and the top of the first line is at the disc's middle (`DrawText` with `DT_CENTER` and an empty rectangle there).
+22. The distance is along the way the dispatcher found: from the node the current target's way is at, to the last node of the
+    marked target's. Under 100 m "%d m" (rounded), else "%.2f km"; in miles under 0.1 "%d" feet, else "%.2f" miles. The unit is the HUD's.
+    There is no upper limit.
+23. With the place behind the camera, or the sign wholly outside the screen, an arrow alone shows at the edge that is nearer to it,
+    0.05 · the screen's height in size: (.5, .832) to (.662, .995) points left and is mirrored for right, (.5, .666) to
+    (.662, .829) points up and is mirrored for down.
+    The left edge of an arrow for up or down is at the place's x, kept within 0.05 · the height and the full width, so it can
+    leave the screen on the right. A place behind the camera only gets the left or right one.
+
 ## Timing
 Every frame while shown. The drive is not paused.
 
@@ -114,7 +138,12 @@ Every frame while shown. The drive is not paused.
 | 6 | `cTextElement::vf8` | 0x18114C440 | colours are stored B, G, R, A |
 | 9 | `kWin::cTaskList::showTargetOfLink`, `cInteractiveDriverOverlay::setTarget`, `drawTarget` | 0x180F3B1D0, 0x180F05510, 0x180F05530 | |
 | 9 | `cSmoothListBox::addItem`, `selectItem`, `vf66` (sends message 4099 on every selection) | 0x1807F5420, 0x1807F5A10, 0x1807F7A90 | `cTaskList::sendMessage` answers it with `showTargetOfLink` |
-| 9 | `cInteractiveDriverOverlay::update`, `onShowWindow` | 0x180F05490, 0x180F05310 | drops the picked target; no time limit |
+| 9, 18 | `cInteractiveDriverOverlay::update`, `onShowWindow` | 0x180F05490, 0x180F05310 | drops the picked target; no time limit |
+| 18 | (unnamed) of `cScreenDrive` | 0x180D97A50 | shows and hides the windows; the overlay is +0x1B8, the flag +0x22B |
+| 18–23 | `cInteractiveDriverOverlay::vf4`, `drawTarget` | 0x180F05390, 0x180F05530 | which target; all of the drawing |
+| 21 | `cFontRenderer::vf19`, `vf15` | 0x18094A980, 0x1809499F0 | the words at a place in the world; flags 1 and 0x100 |
+| 19 | (unnamed) | 0x180F06860 | which disc; the discs' places from 0x1816B3C30 on |
+| 22 | `DispatcherV1::cSearchPath::vf11`, `vf13` | 0x180877E50, 0x180877EB0 | current and last node; the way is target +0x120 |
 | 10 | `kWin::cContextSensitiveMenu::rebuildIcons` | 0x180F3E820 | |
 | 11–13 | `kWin::cContextSensitiveMenu::collectActions` | 0x180F3EAE0 | |
 | 13 | `findJunction`, `isSignalAtDanger`, `canCycleCab` | 0x180F3FD10, 0x180F408D0, 0x180F40CC0 | |

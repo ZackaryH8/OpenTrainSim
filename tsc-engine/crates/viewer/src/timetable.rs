@@ -470,6 +470,12 @@ impl Timetable {
         targets.chain(self.setting.destination.iter().map(|target| (None, target)))
     }
 
+    /// A target, and the kind of its instruction.
+    pub fn target(&self, (index, at): (usize, usize)) -> Option<(InstructionKind, &Target)> {
+        let instruction = self.instructions.get(index)?;
+        Some((instruction.kind, instruction.targets.get(at)?))
+    }
+
     /// Whether this target is still to do.
     pub fn is_pending(&self, (instruction, target): (usize, usize)) -> bool {
         let results = self.results.get(instruction);

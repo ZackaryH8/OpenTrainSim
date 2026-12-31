@@ -166,13 +166,24 @@ Agreed: 2026-12-27. Status: implemented in `camera::external`.
   in `../tsc-spec/specs/camera-input.md`.
 - **Engine:** remembered angles are used as they are; only angles carried over from the other vehicle take the half turn.
 
-## D05 Closing the task list goes back to the current stop
+## D05 Our task list hides the task's sign behind it
 
-Agreed: 2026-12-28. Status: implemented in `viewer::window`.
+Agreed: 2026-12-31. Status: implemented in `viewer::window`.
 
-- **Original:** a stop picked in the task list stays marked after the list is closed, until it is done or the list is
-  opened again. See rule 9 of `../tsc-spec/specs/task-list.md`.
-- **Engine:** closing the list, by F1 or its button, also goes back to the current stop.
+- **Original:** the sign over a task's place is under the task list, which lets it show through. See rules 18 to 23 of
+  `../tsc-spec/specs/task-list.md`.
+- **Engine:** the sign is under the list in both looks, so that it never covers a task. Our own list is nearly opaque, so a
+  sign behind it can hardly be seen until the camera turns.
+- The distance on the next-stop card is ours and shows however far the stop is, by the same way as the sign's.
+
+## D06 The task's sign has a modern look too
+
+Asked for by the user: 2026-12-31. Status: implemented in `viewer::target_sign::modern`.
+
+- **Original:** a disc that shrinks with the distance and an arrow at the edge, from the game's pictures (rules 18 to 23 of
+  `../tsc-spec/specs/task-list.md`). It is what "HUD style: Classic" shows, as the original draws it.
+- **Engine:** the modern HUD has a card with the job, the name and the distance on a stem. It is always as large, and a chevron
+  shows the way to a place out of view, or under the task list.
 
 ## Signals have settled before a drive begins
 

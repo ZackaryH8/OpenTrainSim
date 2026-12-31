@@ -231,6 +231,7 @@ mod tests {
             curves: Vec::new(),
             superelevated: false,
             one_way: None,
+            edits: 0,
         }
     }
 

@@ -161,7 +161,13 @@ fn a_trigger_waits_and_a_waypoint_does_not() {
     assert!(run.drive("", 10.0, 1).is_empty());
     let results: Vec<_> = run.table.progress().map(|(_, r)| r.to_vec()).collect();
     assert_eq!(results, [vec![], vec![Some(true), None]]);
-    assert_eq!(run.table.objective(None).unwrap().place, "B");
+    assert_eq!(
+        run.table
+            .objective_at(run.table.next().unwrap(), None)
+            .unwrap()
+            .place,
+        "B"
+    );
 }
 
 #[test]

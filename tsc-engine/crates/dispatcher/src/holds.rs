@@ -65,6 +65,7 @@ pub(crate) mod tests {
             curves: vec![],
             superelevated: false,
             one_way: None,
+            edits: 0,
         });
         let mut junctions = Vec::new();
         let nodes = nodes.iter().map(|ends| {

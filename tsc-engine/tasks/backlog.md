@@ -6,6 +6,8 @@
   3-ways and slips not compared with a picture from the running game (double slip 261 is just north of the Oxford start; see
   `tsc-spec/tools/drive/README.md`). Rails look blue in the
   viewer: not found yet (rail material is plain `LoftTexDiff`, no reflection).
+- A scenario's own plain track values (bin-scenario.md, `SimpleValuePropertyReplacement`) count for driving, traffic, signals
+  and the map; the drawn track sections and the numbers on speed signs still come from the route alone (`route/source.rs`)
 - Track drawing: third rail runs through junctions unchanged; not yet
   compared with the running game; no point levers or motors beside the track
 - Animation: coupling animations, look at animated scenery and cab clips

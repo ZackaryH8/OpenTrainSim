@@ -71,14 +71,21 @@ pub(super) fn bank(graph: &mut TrackGraph, network: &world::Network, library: &L
     });
 }
 
-/// How a scenario sets the points, and the state of each in a saved game.
-pub(super) type PointsSaved<'a> = (&'a [JunctionSave], &'a [u8]);
+/// How a scenario has the track.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TrackChanges<'a> {
+    /// How it sets the points, and the state of each in a saved game.
+    pub points: &'a [JunctionSave],
+    pub states: &'a [u8],
+    /// Its own speed limits and other plain values.
+    pub replaced: &'a [world::RibbonReplacement],
+}
 
 /// The track as the train needs it.
 pub(super) fn read_track(
     route: &Route,
     library: &Arc<Library>,
-    (saves, states): PointsSaved<'_>,
+    changes: TrackChanges<'_>,
 ) -> Result<(
     TrackGraph,
     Shapes,
@@ -88,7 +95,8 @@ pub(super) fn read_track(
     SignalSetups,
     Chart,
 )> {
-    let network = route.track()?;
+    let mut network = route.track()?;
+    network.replace(changes.replaced);
     let mut graph = TrackGraph::new(&network);
     bank(&mut graph, &network, library);
     let sounds = TrackSounds::new(library, &network);
@@ -96,8 +104,8 @@ pub(super) fn read_track(
     for tile in route.tiles(Layer::Track)? {
         curves.extend(route.track_curves(tile)?);
     }
-    graph.apply_saves(&network, &curves, saves);
-    for (junction, &state) in states.iter().enumerate() {
+    graph.apply_saves(&network, &curves, changes.points);
+    for (junction, &state) in changes.states.iter().enumerate() {
         graph.set_state(junction, state);
     }
     let mut signals = signalling::read_setups(&network, library, |_, _| None);

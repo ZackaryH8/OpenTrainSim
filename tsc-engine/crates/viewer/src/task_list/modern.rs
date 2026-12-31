@@ -9,13 +9,13 @@ use crate::frontend::Rect;
 use crate::popup::wrap;
 use crate::route_map::tasks::State;
 
-const PANEL: Colour = [0.055, 0.063, 0.072, 0.94];
+pub(crate) const PANEL: Colour = [0.055, 0.063, 0.072, 0.94];
 const RAISED: Colour = [0.137, 0.153, 0.169, 0.94];
 const HOVER: Colour = [0.180, 0.200, 0.220, 0.96];
 const LINE: Colour = [0.21, 0.23, 0.25, 1.0];
-const TEXT: Colour = [0.93, 0.94, 0.95, 1.0];
-const DIM: Colour = [0.57, 0.60, 0.64, 1.0];
-const ACCENT: Colour = [0.961, 0.675, 0.118, 1.0];
+pub(crate) const TEXT: Colour = [0.93, 0.94, 0.95, 1.0];
+pub(crate) const DIM: Colour = [0.57, 0.60, 0.64, 1.0];
+pub(crate) const ACCENT: Colour = [0.961, 0.675, 0.118, 1.0];
 const GOOD: Colour = [0.373, 0.761, 0.475, 1.0];
 const BAD: Colour = [0.937, 0.325, 0.314, 1.0];
 /// The words of a button that does not work now.

@@ -16,6 +16,7 @@ fn ribbon(id: Guid) -> world::Ribbon {
         curves: vec![],
         superelevated: false,
         one_way: None,
+        edits: 0,
     }
 }
 
