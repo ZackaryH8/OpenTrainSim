@@ -67,6 +67,9 @@ inside (location 1) on its first update, and outside (2) when it is left. The ve
 scenery child shows or hides itself by the `ViewType` of its render blueprint: inside hides `ExternalView` (0), outside
 hides `InternalView` (1), `AllViews` (2) is always there. So the passenger view shows a car's `InternalView` children
 just as the cab view does.
+The vehicle's own model follows its `ViewType` in the same way (`cSceneryRender::SetLocation` 0x1808e5770, which
+`cAnimObjectRender` shares). Without the field it is `ExternalView` (0x1805f8d20). Some cabs are only a desk, with the walls and
+floor in an `AllViews` body.
 
 ## Cab (`cCabCameraUpdate`, camType 4) and passenger (camType 5)
 Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `CarriageInteriorInterface`

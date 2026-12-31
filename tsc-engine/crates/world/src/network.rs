@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::signal::SignalData;
 use crate::view::{View, read, read_records};
-use crate::{BlueprintId, Entity, Error, Guid, LocalisedText, Position};
+use crate::{BlueprintId, Entity, Error, Guid, LocalisedText, PlatformDescriptor, Position};
 
 /// Track, roads or lofts, as ribbons joined by nodes.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -54,7 +54,7 @@ pub enum End {
     Finish,
 }
 
-/// Points, slips or a crossing.
+/// Points, slips or a crossing. In a road tile, the pattern of a T or X junction or a corner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Junction {
     /// The class in the file, such as `cTurnoutPattern`.
@@ -107,7 +107,7 @@ pub enum PropertyKind {
     Item {
         /// The class in the file without its ending, such as `Signal`.
         class: String,
-        entity: Entity,
+        entity: Box<Entity>,
         /// Which link of a signal this is. All links share one entity.
         link: Option<i32>,
         /// The name a marker, stopping point or transfer point is known by, such as
@@ -126,6 +126,8 @@ pub enum PropertyKind {
         /// Set on signals.
         signal: Option<Box<SignalData>>,
     },
+    /// How busy a platform is, and its edges.
+    Platform(PlatformDescriptor),
     /// Not understood yet. Holds the class in the file.
     Other(String),
 }
@@ -179,6 +181,15 @@ pub fn read_network(bytes: &[u8]) -> Result<Network, Error> {
             let mut junctions = HashMap::new();
             for ribbon in container.objects("Ribbon") {
                 network.ribbons.push(read_ribbon(ribbon)?);
+                // A road junction's arms are ribbons, and the pattern they share holds its model.
+                // Track names turntables here too, which are left alone.
+                if let Some(pattern) = ribbon
+                    .find("FixedPatternRef")
+                    .and_then(|link| link.find("FixedPattern"))
+                    .filter(|pattern| pattern.class().starts_with("Network::cRoad"))
+                {
+                    junction_index(pattern, &mut network.junctions, &mut junctions)?;
+                }
             }
             for node in container.objects("Node") {
                 let node = read_node(node, &mut network.junctions, &mut junctions)?;
@@ -263,21 +274,28 @@ fn read_node<'a>(
     if let Some(link) = node.find("PatternRef")
         && let Some(pattern) = link.find("Pattern")
     {
-        // The first node holds the junction; the others refer to it.
-        let index = match known.get(&pattern.id()) {
-            Some(&index) => index,
-            None => {
-                junctions.push(read_junction(pattern)?);
-                known.insert(pattern.id(), junctions.len() - 1);
-                junctions.len() - 1
-            }
-        };
+        let index = junction_index(pattern, junctions, known)?;
         junction = Some((index, link.i32("PatternNodeIndex")?));
     }
     Ok(Node {
         connections,
         junction,
     })
+}
+
+/// Where a pattern is in `junctions`, adding it if it is new. The first to name a pattern holds
+/// it; the others refer to it.
+fn junction_index(
+    pattern: View,
+    junctions: &mut Vec<Junction>,
+    known: &mut HashMap<u32, usize>,
+) -> Result<usize, Error> {
+    if let Some(&index) = known.get(&pattern.id()) {
+        return Ok(index);
+    }
+    junctions.push(read_junction(pattern)?);
+    known.insert(pattern.id(), junctions.len() - 1);
+    Ok(junctions.len() - 1)
 }
 
 fn read_junction(pattern: View) -> Result<Junction, Error> {
@@ -327,13 +345,14 @@ pub(crate) fn read_property(property: View) -> Result<Property, Error> {
             PropertyKind::SpecialCollision(text("SpecialCollision")?)
         }
         "cTrackNetworkRideQuality" => PropertyKind::RideQuality(value()?.f32("LineUnevenness")?),
+        "cPlatformDescriptorProperty" => PropertyKind::Platform(PlatformDescriptor::read(property)),
         _ => match property.find("Entity") {
             Some(entity) => PropertyKind::Item {
                 class: class
                     .trim_start_matches('c')
                     .trim_end_matches("Property")
                     .to_owned(),
-                entity: Entity::read(entity)?,
+                entity: Box::new(Entity::read(entity)?),
                 link: property.find_i32("Index"),
                 label: entity.objects("Component").find_map(|component| {
                     let named = [
@@ -553,6 +572,35 @@ mod tests {
             read_network(halfway.as_bytes()),
             Err(Error::Unknown { .. })
         ));
+    }
+
+    #[test]
+    fn road_junctions_are_read_from_the_ribbons() {
+        let arm = |pattern: &str| {
+            ribbon(&format!(
+                "<FixedPatternRef><Network-cNetworkRibbon-sFixedPatternRef>
+                <FixedPattern>{pattern}</FixedPattern>
+                </Network-cNetworkRibbon-sFixedPatternRef></FixedPatternRef>"
+            ))
+        };
+        let pattern = format!(
+            r#"<Network-cRoadTPattern d:id="7"><REntity>{}</REntity></Network-cRoadTPattern>"#,
+            entity("")
+        );
+        let shared = r#"<Network-cRoadTPattern d:type="ref">7</Network-cRoadTPattern>"#;
+        let ribbons = arm(&pattern) + &arm(shared) + &arm(shared) + &arm("<d:nil/>");
+        let network = read_network(track(&ribbons, "").as_bytes()).unwrap();
+        assert_eq!(network.ribbons.len(), 4);
+        let [junction] = &network.junctions[..] else {
+            panic!()
+        };
+        assert_eq!(junction.kind, "cRoadTPattern");
+        assert_eq!(junction.entities.len(), 1);
+        assert_eq!(junction.entities[0].id, Guid([5, 0]));
+
+        let turntable = r#"<Network-cTurntablePattern d:id="8"/>"#;
+        let network = read_network(track(&arm(turntable), "").as_bytes()).unwrap();
+        assert_eq!(network.junctions, []);
     }
 
     #[test]

@@ -20,6 +20,7 @@ Keep "Open questions" short; details live in the spec file.
 | Route setting & dispatcher | draft (static) | specs/dispatcher.md | - |
 | AI trains | draft (static) | specs/ai-traffic.md | Stopping place, rescheduling, portals, coupling (G08). |
 | Scenarios, timetables & instructions | draft (static) | specs/scenarios.md | Relay scenarios and achievements not read. |
+| Passengers (platforms, boarding, seated) | draft (static) | specs/passengers.md | Platform sound, obstacle classes; no capture. |
 | Time, weather & environment | draft | specs/environment.md | Lighting, weather changes, legacy fog and sky dome done. SilverLining atmosphere model, fog and sky drawing; no capture. |
 | SilverLining integration | draft | specs/silverlining.md | Colour model equations, cloud drawing, fog override use. |
 | Lights (lamps, headlights, glare) | draft | specs/lights.md | Lamp falloff, cones, night flag, head/tail lights, glare and lens ghosts from IDA; not compared with a capture (Q94, Q113). |

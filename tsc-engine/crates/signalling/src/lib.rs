@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use animation::Clips;
 use assets::Animation;
-use lua::{Lua, Table, Value};
+use lua::{Lua, OpenCalls, Table, Value};
 use script::ScenarioRef;
 use world::{End, Guid, NearOrigin, TrackFollower, TrackGraph};
 
@@ -134,6 +134,9 @@ pub struct Look {
     pub nodes: BTreeMap<(PartId, String), bool>,
     /// The parts that are switched off (`ActivateEntity`), each for itself.
     pub inactive: BTreeSet<PartId>,
+    /// The parts that have been switched off and on again, and whether it was night then. A light
+    /// that followed the night keeps what that made it (spec: `lua-api/ActivateEntity.md`).
+    pub relit: BTreeMap<PartId, bool>,
     /// `SetText`: by (part, text set).
     pub texts: BTreeMap<(PartId, i32), String>,
     /// Nodes its animations have moved, by (part, node).
@@ -147,18 +150,24 @@ pub struct Look {
 impl Look {
     /// `ActivateEntity`: switches a part on or off and then what it holds, passing over what
     /// already is as wanted, with all in it. Whether anything changed.
-    fn switch(&mut self, parts: &[Part], part: &PartId, on: bool) -> bool {
+    fn switch(&mut self, parts: &[Part], part: &PartId, on: bool, night: bool) -> bool {
         let changed = if on {
             self.inactive.remove(part)
         } else {
             self.inactive.insert(part.clone())
         };
         if changed {
+            if on {
+                self.relit.insert(part.clone(), night);
+            } else {
+                // A sound switched off is stopped, and later starts anew.
+                self.sounds.retain(|(of, _), _| of != part);
+            }
             let inside = parts.iter().filter(|inner| {
                 inner.id.len() == part.len() + 1 && inner.id.starts_with(part.as_slice())
             });
             for inner in inside {
-                self.switch(parts, &inner.id, on);
+                self.switch(parts, &inner.id, on, night);
             }
         }
         changed
@@ -202,6 +211,8 @@ const CURRENT_MODE: f32 = 0.0;
 struct Signal {
     setup: Setup,
     globals: Rc<RefCell<Table>>,
+    /// The calls open in its script while that of another signal runs.
+    open_calls: OpenCalls,
     wants_update: bool,
     /// What `SetSignalState`, `Set2DMapSignalState` and `Set2DMapProSignalState` were given.
     state: i32,
@@ -246,6 +257,7 @@ struct Data {
     approval: Option<Approval>,
     changed: HashSet<usize>,
     log: Vec<String>,
+    night: bool,
 }
 
 struct Shared {
@@ -312,6 +324,11 @@ impl Signalling {
         }
     }
 
+    /// Whether it is night, for lights that scripts switch.
+    pub fn set_night(&mut self, night: bool) {
+        self.shared.data.borrow_mut().night = night;
+    }
+
     /// How many of [`len`](Self::len) are level crossings.
     pub fn crossing_count(&self) -> usize {
         let data = self.shared.data.borrow();
@@ -372,6 +389,7 @@ impl Signalling {
                 data.signals.push(Signal {
                     setup,
                     globals,
+                    open_calls: OpenCalls::default(),
                     wants_update: false,
                     state: 0,
                     // As the game starts them: nothing shown yet.
@@ -499,6 +517,7 @@ impl Signalling {
             return;
         }
         self.moving.retain(|&(_, moving)| moving != junction);
+        self.shared.data.borrow_mut().links.moving.insert(junction);
         self.junction_changed(junction, "1");
         self.moving
             .push((self.time + f64::from(seconds.max(0.0)), junction));
@@ -560,7 +579,7 @@ impl Signalling {
         for start in [rear, back_from_front] {
             let told: Vec<(LinkId, bool)> = {
                 let data = self.shared.data.borrow();
-                let mut walk = data.links.walk(start, f32::INFINITY);
+                let mut walk = data.links.walk(start, f32::INFINITY).heeding_points();
                 let mut told = Vec::new();
                 while let Some(found) = walk.next(&data.links, &data.graph) {
                     if found.same_way != same_way {
@@ -658,6 +677,7 @@ impl Signalling {
             .collect();
         self.moving.retain(|&(at, _)| at > time);
         for junction in arrived {
+            self.shared.data.borrow_mut().links.moving.remove(&junction);
             self.junction_changed(junction, "0");
         }
         let dt = seconds.clamp(0.0, MAX_DT) as f32;
@@ -890,6 +910,18 @@ fn own_globals(base: &Rc<RefCell<Table>>, address: usize) -> Rc<RefCell<Table>> 
     globals
 }
 
+/// Goes from the Lua state of one signal's script to that of another, as each has its own in the
+/// game. Returns the calls open in the first, to go back with.
+fn switch_state(lua: &mut Lua, shared: &Shared, from: usize, to: usize) -> OpenCalls {
+    let signals = &mut shared.data.borrow_mut().signals;
+    let left = lua.switch_state(OpenCalls::default());
+    if let Some(from) = signals.get_mut(from) {
+        from.open_calls = left.of_main_thread();
+    }
+    lua.switch_state(signals[to].open_calls);
+    left
+}
+
 /// Calls a signal's function, if its script has it, with that signal current. Errors are
 /// logged, never raised.
 fn run(
@@ -906,7 +938,9 @@ fn run(
     }
     let outer_globals = std::mem::replace(&mut lua.globals, globals);
     let outer = shared.current.replace(signal);
+    let outer_calls = switch_state(lua, shared, outer, signal);
     let result = lua.call(found, args);
+    lua.switch_state(outer_calls);
     lua.globals = outer_globals;
     shared.current.set(outer);
     match result {

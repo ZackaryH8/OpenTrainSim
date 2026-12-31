@@ -2,23 +2,29 @@
 //!
 //! Track is given out from signal to signal, each stretch to one train at a time. Where trains
 //! meet on a single line, one is let in only as far as a place where it is in nobody's way.
-//! (DIFFERENCES.md D04: the game works out every train's times ahead instead.)
+//! (DIFFERENCES.md: the game books all its track ahead instead.) Who has points set for it
+//! first is worked out ahead, in `rights`.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use world::{Leg, Router, Stop, TrackFollower, TrackGraph, Traffic, points_along};
 
 use crate::course::Course;
 use crate::holds::Holds;
-use crate::train::{Motion, State, Train};
+use crate::train::{Boarding, Motion, State, Train};
 use crate::{Job, Performance, Service, Stretch};
 
 pub use crate::course::Track;
+pub use rights::Journey;
+use rights::Rights;
+
+mod rights;
 
 /// Seconds between looks for a way, for a train that found none.
 const RETRY: f64 = 30.0;
-/// The most ways looked for at a time ahead of need: it takes some milliseconds each.
+/// The most ways looked for at a time ahead of need, once the first have been: it takes some
+/// milliseconds each.
 const AT_ONCE: usize = 1;
 
 /// Where a train on the route is.
@@ -44,6 +50,10 @@ pub struct Player {
     pub ahead: Vec<Stretch>,
     /// All of the way it still has to go, as far as that is known.
     pub way: Vec<Leg>,
+    /// How it goes along that.
+    pub journey: Option<Journey>,
+    /// Its way has yet to be looked for: no points are set ahead for others until then.
+    pub undecided: bool,
     /// The running numbers of its vehicles.
     pub vehicles: Vec<String>,
 }
@@ -67,6 +77,9 @@ pub struct Dispatcher {
     trains: HashMap<usize, Train>,
     /// Which trains go over each ribbon each way, and how far along their way that is.
     users: HashMap<Leg, Vec<(usize, usize)>>,
+    rights: Rights,
+    /// It has given out track before.
+    begun: bool,
 }
 
 impl Dispatcher {
@@ -140,6 +153,11 @@ impl Dispatcher {
         Some(self.trains.get(&number)?.state)
     }
 
+    /// Set while a train stands for people to get on and off.
+    pub fn boarding(&self, number: usize) -> Option<Boarding> {
+        self.trains.get(&number)?.boarding()
+    }
+
     /// How far a train has got, to be put back by [`Self::restore`].
     pub fn progress(&self, number: usize) -> Option<Progress> {
         let train = self.trains.get(&number)?;
@@ -207,8 +225,8 @@ impl Dispatcher {
         player: &Player,
     ) -> Vec<(usize, Vec<u8>)> {
         self.find_ways(now, graph, seen);
+        self.renew_bookings(now, seen);
         let mut standing = vec![(None, Holds::under(graph, &player.under))];
-        standing.push((None, Holds::under(graph, &player.ahead)));
         for place in seen {
             let under = Holds::under(graph, &place.under);
             let Some(train) = self.trains.get_mut(&place.number) else {
@@ -225,6 +243,9 @@ impl Dispatcher {
                 }
             }
         }
+        self.settle(now, graph, player);
+        let ahead = player.ahead_within(self.players_reach());
+        standing.push((None, Holds::under(graph, &ahead)));
         let mut asking: Vec<_> = seen
             .iter()
             .filter_map(|place| Some((place, self.trains.get(&place.number)?)))
@@ -234,11 +255,16 @@ impl Dispatcher {
         asking.sort_by_key(|(priority, place)| (*priority, place.number));
         for (_, place) in asking {
             let joining = self.joining(place.number, seen, player);
-            if let Some(end) = self.offer(place, &joining, &standing, player)
-                && let Some(train) = self.trains.get_mut(&place.number)
-            {
+            let end = self.offer(place, &joining, &standing, player);
+            let Some(train) = self.trains.get_mut(&place.number) else {
+                continue;
+            };
+            if let Some(end) = end {
                 train.hold(train.claimed, end);
                 train.claimed = end;
+                train.held = None;
+            } else if train.speed <= 0.0 {
+                train.held.get_or_insert(now);
             }
         }
         let mut points = Vec::new();
@@ -246,6 +272,13 @@ impl Dispatcher {
             if let Some(train) = self.trains.get(&place.number) {
                 points.extend(points_along(graph, &train.legs_held()));
             }
+        }
+        if !player.undecided {
+            let held: HashSet<_> = points.iter().map(|(junction, _)| *junction).collect();
+            let ahead = self.points_ahead(graph, &standing).into_iter();
+            points.extend(
+                ahead.filter(|(junction, _)| !held.contains(junction) && !self.holds(*junction)),
+            );
         }
         points
     }
@@ -268,7 +301,8 @@ impl Dispatcher {
             }
             if train.course.is_none() {
                 // The others need to know of its way before it sets off.
-                if !due && (early >= AT_ONCE || matches!(train.state, State::Lost { .. })) {
+                let enough = self.begun && early >= AT_ONCE;
+                if !due && (enough || matches!(train.state, State::Lost { .. })) {
                     continue;
                 }
                 early += usize::from(!due);
@@ -285,6 +319,7 @@ impl Dispatcher {
                 train.state = State::Running;
             }
         }
+        self.begun = true;
         if found {
             self.list_users();
         }
@@ -356,7 +391,8 @@ impl Dispatcher {
         let mut held = others
             .map(|(_, train)| &train.holds)
             .chain(standing.map(|(_, holds)| holds));
-        (!held.any(|held| held.clashes(&wanted))).then_some(end)
+        let barred = self.rights.refuses(place.number, &wanted);
+        (!barred && !held.any(|held| held.clashes(&wanted))).then_some(end)
     }
 
     /// Whether another train still has to come over this ribbon the other way.

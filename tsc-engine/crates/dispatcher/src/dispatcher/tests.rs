@@ -310,3 +310,5 @@ fn a_driver_with_nothing_to_do_stays_put_and_is_kept_in_a_saved_game() {
     loaded.dispatcher.restore(1, progress);
     assert_eq!(loaded.dispatcher.state(1), Some(State::Finished));
 }
+
+mod rights;

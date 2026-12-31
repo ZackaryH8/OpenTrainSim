@@ -42,9 +42,10 @@ pub trait Object {
         true
     }
 
-    /// Moves what moves by itself (levers) for one frame and says what the scripts should hear.
-    fn frame(&mut self, _dt: f64) -> Vec<Callback> {
-        Vec::new()
+    /// Moves what moves by itself (levers) for one frame, one `part` at a time from 0, and says
+    /// what the scripts should hear of that part. `None` past the last.
+    fn frame(&mut self, _dt: f64, _part: usize) -> Option<Vec<Callback>> {
+        None
     }
 
     /// What each control of a saved game is, in order, and whether the scripts hear of it

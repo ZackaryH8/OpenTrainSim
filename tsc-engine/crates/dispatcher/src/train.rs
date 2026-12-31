@@ -2,6 +2,7 @@
 
 use world::{Leg, TrackFollower};
 
+use crate::booking::Booking;
 use crate::course::{Course, Section};
 use crate::holds::Holds;
 use crate::profile::braking_from;
@@ -30,6 +31,15 @@ pub enum State {
     Finished,
     /// It has gone into a portal and is to be taken off the route.
     Gone,
+}
+
+/// People get on and off a train that stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boarding {
+    /// Seconds after the scenario's start when the train leaves at the earliest.
+    pub until: f64,
+    /// Nobody is left aboard afterwards.
+    pub unloads: bool,
 }
 
 /// How a train moves in a step, both positive towards where its front faces.
@@ -64,6 +74,11 @@ pub(crate) struct Train {
     pub speed: f32,
     /// The job of the call it has come to, until it is taken to be done.
     pub job: Option<Job>,
+    /// When it gets to the places where lines meet, and when that was worked out.
+    pub bookings: Vec<Booking>,
+    pub booked: Option<f64>,
+    /// Since when it has asked for track in vain.
+    pub held: Option<f64>,
 }
 
 impl Train {
@@ -82,6 +97,9 @@ impl Train {
             holds: Holds::default(),
             speed: 0.0,
             job: None,
+            bookings: Vec::new(),
+            booked: None,
+            held: None,
         }
     }
 
@@ -115,6 +133,7 @@ impl Train {
         self.front_leads = Leg::from(ends[0]) == first;
         self.locate(ends);
         self.claimed = self.at;
+        self.booked = None;
     }
 
     pub fn section(&self) -> Option<&Section> {
@@ -199,7 +218,7 @@ impl Train {
         }
     }
 
-    fn step(&mut self, seconds: f32, now: f64) -> f32 {
+    pub(crate) fn step(&mut self, seconds: f32, now: f64) -> f32 {
         let goal = self.goal();
         let end = if self.claimed >= goal {
             goal
@@ -307,8 +326,20 @@ impl Train {
         }
     }
 
+    /// Set while it stands for people to get on and off.
+    pub fn boarding(&self) -> Option<Boarding> {
+        let State::Standing { until } = self.state else {
+            return None;
+        };
+        let call = self.service.calls.get(self.call);
+        call.filter(|call| call.passengers).map(|call| Boarding {
+            until,
+            unloads: call.unloads,
+        })
+    }
+
     /// Its time at a call is over.
-    fn leave(&mut self, now: f64) {
+    pub(crate) fn leave(&mut self, now: f64) {
         self.call += 1;
         self.state = State::Running;
         let marks = self.section().map_or(&[][..], |section| &section.marks);
