@@ -249,16 +249,12 @@ impl RouteView {
             let doors = train.drive.as_ref().and_then(Drive::door_key);
             let scenario = self.scenario.as_ref();
             let (start, began) = scenario.map_or((0.0, 0.0), |of| (of.start, of.began));
-            let picked = task.picked.filter(|&at| task.timetable.is_pending(at));
-            let objective = picked.map_or_else(
-                || task.timetable.objective(doors),
-                |at| task.timetable.objective_at(at, doors),
-            );
+            let marked = task.marked();
+            let objective = marked.and_then(|at| task.timetable.objective_at(at, doors));
             if let Some(objective) = objective {
-                let distance = task
-                    .markers
-                    .get(&objective.entity)
-                    .and_then(|marker| train.distance_to(marker))
+                let distance = marked
+                    .and_then(|at| task.timetable.target(at))
+                    .and_then(|(_, target)| train.way_left(task, target))
                     .map(|metres| {
                         if metres <= 0.0 {
                             "Here".to_owned()

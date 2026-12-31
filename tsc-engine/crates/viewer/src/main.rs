@@ -37,6 +37,7 @@ mod scenery;
 mod screenshot;
 mod signals;
 mod surroundings;
+mod target_sign;
 mod task_list;
 mod timbers;
 mod timetable;

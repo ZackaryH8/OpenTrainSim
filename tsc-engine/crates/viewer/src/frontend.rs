@@ -24,23 +24,25 @@ pub enum Sheet {
     Backgrounds,
     Actions,
     Close,
+    Targets,
 }
 
 /// Their files in `data/textures/frontend`, in the order of [`Sheet`].
-const FILES: [&str; 6] = [
+const FILES: [&str; 7] = [
     "2013_ui_frontend",
     "2013_ui_HUD_icons",
     "2013_SmoothListBoxHighlight",
     "2013_ui_HUD_backgrounds",
     "2013_ui_HUD_Action_Icons",
     "ui_bg_02",
+    "IDO_Marker_Icons1",
 ];
 
 impl Sheet {
     /// Its width and height, pixels.
     fn size(self) -> [f32; 2] {
         match self {
-            Self::Frontend => [1024.0; 2],
+            Self::Frontend | Self::Targets => [1024.0; 2],
             Self::Icons => [256.0; 2],
             Self::Highlight => [64.0; 2],
             Self::Backgrounds | Self::Close => [1024.0, 512.0],

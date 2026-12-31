@@ -14,11 +14,12 @@ mod tests;
 
 use std::path::Path;
 
-use render::{Overlay, Renderer};
+use render::{Camera, Overlay, Renderer};
 
-use crate::frontend::{Frontend, Rect, Sheet};
+use crate::frontend::{Frontend, Pen, Rect, Sheet};
 use crate::route_map::Live;
 use crate::route_map::tasks::{self, Row, Words};
+use crate::target_sign::TargetSign;
 
 /// The width of the window, in its own units.
 pub const WIDTH: f32 = 320.0;
@@ -170,6 +171,7 @@ impl TaskList {
             Sheet::Backgrounds,
             Sheet::Actions,
             Sheet::Close,
+            Sheet::Targets,
         ];
         let front = Frontend::load(game, &sheets, overlay, renderer);
         Self::with(front, Words::open(game))
@@ -303,6 +305,21 @@ impl TaskList {
         self.parts.iter().rev().find(on).map(|&(_, part)| part)
     }
 
+    /// Draws the sign over the place of a target, as `camera` sees it.
+    pub fn draw_sign(
+        &self,
+        overlay: &mut Overlay,
+        sign: &TargetSign,
+        camera: &Camera,
+        size: (u32, u32),
+        scale: f32,
+    ) {
+        let front = &self.front;
+        sign.draw(&mut Pen { overlay, front }, camera, size, scale, |unit| {
+            self.words.get(&format!("corelibrary_units_{unit}"))
+        });
+    }
+
     /// Whether the pointer is on the window or a button.
     pub fn covers(&self) -> bool {
         self.open && (self.dragging || self.part().is_some())
@@ -330,13 +347,7 @@ impl TaskList {
     pub fn press(&mut self) -> Option<Reply> {
         match self.part()? {
             Part::Close => return Some(Reply::Close),
-            Part::Row(row) => {
-                self.selected = Some(row);
-                self.focused = true;
-                self.clock = 0.0;
-                let row = self.rows.get(row)?;
-                return Some(Reply::Pick((row.instruction, row.target)));
-            }
+            Part::Row(row) => return self.pick(row).map(Reply::Pick),
             Part::Offer(at) => {
                 let offer = self.offers.get(at).filter(|offer| offer.enabled)?;
                 // What it did may change them.
@@ -353,6 +364,15 @@ impl TaskList {
             Part::Panel | Part::Briefing | Part::List => {}
         }
         None
+    }
+
+    /// Selects a row, and returns its instruction and which of its targets it is.
+    pub fn pick(&mut self, row: usize) -> Option<(usize, usize)> {
+        self.selected = Some(row);
+        self.focused = true;
+        self.clock = 0.0;
+        let row = self.rows.get(row)?;
+        Some((row.instruction, row.target))
     }
 
     pub fn release(&mut self) {

@@ -36,7 +36,7 @@ impl View {
             .get_or_insert_with(|| TaskList::new(game, &mut self.overlay, &self.renderer));
         tasks.toggle();
         tasks.point(self.pointer);
-        // Closing puts the card back on the current stop (D05).
+        // Closing puts the card back on the current stop, as it does the game's sign.
         if !tasks.is_open() {
             route.pick_task(None);
         }
@@ -68,16 +68,34 @@ impl View {
         if !self.tasks_shown() {
             return;
         }
+        let classic = self.ui.settings.classic_hud;
+        if classic {
+            self.draw_target();
+        }
         let size = (self.config.width, self.config.height);
         if let Some(tasks) = &mut self.tasks
             && let Some(about) = self.content.route_mut().and_then(|route| route.about())
         {
             let scale = Ui::hud_scale(size.1);
-            if self.ui.settings.classic_hud {
+            if classic {
                 tasks.draw(&mut self.overlay, &about, size, scale);
             } else {
                 tasks.draw_modern(&mut self.overlay, &about, size, scale);
             }
+        }
+        // It shows through the game's window, but would not through ours.
+        if !classic {
+            self.draw_target();
+        }
+    }
+
+    /// Draws the sign over the place of the row selected, which only shows with the task list.
+    fn draw_target(&mut self) {
+        let size = (self.config.width, self.config.height);
+        let sign = self.content.route_mut().and_then(|of| of.target_sign());
+        if let (Some(tasks), Some(sign)) = (&self.tasks, sign) {
+            let scale = Ui::hud_scale(size.1);
+            tasks.draw_sign(&mut self.overlay, &sign, &self.camera, size, scale);
         }
     }
 

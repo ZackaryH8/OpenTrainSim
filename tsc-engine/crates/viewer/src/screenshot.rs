@@ -132,6 +132,10 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         }
         None => Screen::Closed,
     };
+    // Reads the unit distances and speeds are in.
+    if let Some(route) = content.route_mut() {
+        route.show_hud(args.hud);
+    }
     let mut overlay = render::Overlay::new(&renderer);
     if screen != Screen::Closed {
         let game = content
@@ -190,13 +194,28 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
             tasks.toggle();
             let live = route.on_map().ok_or("the task list needs a train")?;
             tasks.update(0.0, &live);
+            // `TASK` clicks that row of the list, the first being 1.
+            let row = std::env::var("TASK").ok().and_then(|row| row.parse().ok());
+            if let Some(row) = row.and_then(|row: usize| row.checked_sub(1)) {
+                let picked = tasks.pick(row).ok_or("the task list has no such row")?;
+                route.pick_task(Some(picked));
+            }
             tasks.set_offers(route.offers());
-            let about = route.about().ok_or("the task list needs a scenario")?;
             let scale = Ui::hud_scale(SIZE.1);
-            if std::env::var_os("CLASSIC_HUD").is_some() {
+            let classic = std::env::var_os("CLASSIC_HUD").is_some();
+            let sign = route.target_sign();
+            let about = route.about().ok_or("the task list needs a scenario")?;
+            // As in the window: under the game's list, over ours.
+            if classic && let Some(sign) = &sign {
+                tasks.draw_sign(&mut overlay, sign, &camera, SIZE, scale);
+            }
+            if classic {
                 tasks.draw(&mut overlay, &about, SIZE, scale);
             } else {
                 tasks.draw_modern(&mut overlay, &about, SIZE, scale);
+            }
+            if !classic && let Some(sign) = &sign {
+                tasks.draw_sign(&mut overlay, sign, &camera, SIZE, scale);
             }
             beside = WIDTH * Ui::hud_scale(SIZE.1);
         }

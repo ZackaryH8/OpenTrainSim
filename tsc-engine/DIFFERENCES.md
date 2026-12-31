@@ -166,13 +166,14 @@ Agreed: 2026-12-27. Status: implemented in `camera::external`.
   in `../tsc-spec/specs/camera-input.md`.
 - **Engine:** remembered angles are used as they are; only angles carried over from the other vehicle take the half turn.
 
-## D05 Closing the task list goes back to the current stop
+## D05 The task's sign is drawn over our task list
 
-Agreed: 2026-12-28. Status: implemented in `viewer::window`.
+Status: implemented in `viewer::window`.
 
-- **Original:** a stop picked in the task list stays marked after the list is closed, until it is done or the list is
-  opened again. See rule 9 of `../tsc-spec/specs/task-list.md`.
-- **Engine:** closing the list, by F1 or its button, also goes back to the current stop.
+- **Original:** the sign over a task's place is under the task list, which lets it show through. See rules 18 to 23 of
+  `../tsc-spec/specs/task-list.md`.
+- **Engine:** the same with the game's look. Our own list is nearly opaque, so there the sign is drawn over it.
+- The distance on the next-stop card is ours and shows however far the stop is, by the same way as the sign's.
 
 ## Signals have settled before a drive begins
 

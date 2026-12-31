@@ -126,7 +126,7 @@ impl RouteView {
     }
 
     /// What the place a task names is there to load.
-    fn cargo_at(&self, place: &str) -> Option<Cargo> {
+    pub(super) fn cargo_at(&self, place: &str) -> Option<Cargo> {
         self.train.as_ref()?.chart.places.get(place)?.cargo
     }
 

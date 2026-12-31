@@ -56,6 +56,22 @@ impl Camera {
         (self.forward() + self.right() * across + self.up() * up).normalize()
     }
 
+    /// Where `point` is in a picture `aspect` times as wide as it is high: -1 to 1 from the left
+    /// and from the bottom, and metres ahead of the camera. Behind the camera, where the last is
+    /// below 0, the others are mirrored.
+    pub fn project(&self, point: DVec3, aspect: f32) -> Vec3 {
+        let from = (point - self.position).as_vec3();
+        let half = (self.fov / 2.0).tan();
+        let ahead = from.dot(self.forward());
+        // Not 0, which would leave no side for it to be on.
+        let depth = half * ahead.abs().max(1e-3).copysign(ahead);
+        Vec3::new(
+            from.dot(self.right()) / depth,
+            from.dot(self.up()) * aspect / depth,
+            ahead,
+        )
+    }
+
     /// From positions relative to the camera to clip space. Depth is 1 at the near plane
     /// and 0 at infinity, which keeps it precise at long range.
     pub(crate) fn view_projection(&self, aspect: f32) -> Mat4 {
@@ -124,6 +140,19 @@ mod tests {
         let point = matrix.project_point3(Vec3::new(1.0, 2.0, 10.0));
         assert!(point.x > 0.0 && point.y > point.x, "{point}");
         assert!(point.z > 0.0 && point.z < 1.0, "{point}");
+    }
+
+    #[test]
+    fn a_point_is_projected_where_the_matrix_puts_it() {
+        let mut camera = camera(0.7, -0.2);
+        camera.position = DVec3::new(50_000.0, 20.0, -9_000.0);
+        camera.roll = 0.1;
+        for from in [Vec3::new(30.0, 5.0, 40.0), Vec3::new(-20.0, 3.0, -60.0)] {
+            let seen = camera.project(camera.position + from.as_dvec3(), 1.6);
+            let wanted = camera.view_projection(1.6).project_point3(from);
+            assert!(seen.truncate().distance(wanted.truncate()) < 1e-3, "{seen}");
+            assert_eq!(seen.z > 0.0, from.dot(camera.forward()) > 0.0);
+        }
     }
 
     #[test]

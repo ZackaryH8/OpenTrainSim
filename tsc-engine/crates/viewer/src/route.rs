@@ -81,6 +81,7 @@ mod signs;
 mod sorting;
 mod source;
 mod stock;
+mod target;
 mod task_list;
 mod traffic;
 mod tufts;
@@ -196,7 +197,7 @@ struct Task {
     picked: Option<(usize, usize)>,
 }
 
-/// How far ahead the next stop is looked for, metres.
+/// How far ahead the next stop is looked for where the way to it is not known, metres.
 const STOP_REACH: f32 = 30_000.0;
 
 /// Where a new train goes.
