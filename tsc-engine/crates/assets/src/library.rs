@@ -1,12 +1,16 @@
 //! The game's `Assets` folder: finding files whatever the case of their names.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::{Archive, Pak, Phrases};
+
+mod packs;
+
+pub use packs::Pack;
 
 /// The game's `Assets` folder. Finds files whatever the case of their names, and remembers what
 /// is in each folder, so files added later may not be found.
@@ -20,6 +24,8 @@ pub struct Library {
     phrases: OnceLock<Option<Phrases>>,
     archives: Mutex<HashMap<PathBuf, Arc<Vec<Archive>>>>,
     paks: Mutex<HashMap<String, Option<Arc<Pak>>>>,
+    /// The provider and product, in lowercase, of the packs in use.
+    used: Mutex<BTreeSet<(String, String)>>,
 }
 
 /// Names in a folder by their lowercase form, each list in name order.
@@ -34,6 +40,7 @@ impl Library {
             phrases: OnceLock::new(),
             archives: Mutex::default(),
             paks: Mutex::default(),
+            used: Mutex::default(),
         }
     }
 
@@ -76,15 +83,8 @@ impl Library {
 
     /// What is in the folder with a path relative to `Assets`, in the order of lowercase names.
     pub fn list(&self, path: &str) -> Vec<PathBuf> {
-        let Some(parts) = parts(path) else {
-            return Vec::new();
-        };
-        let mut folders = vec![self.root.clone()];
-        for part in parts {
-            folders = self.matching(&folders, part);
-        }
         let mut found = BTreeMap::new();
-        for folder in &folders {
+        for folder in &self.folders_at(path) {
             for (lower, names) in self.folder(folder).iter() {
                 if let Some(name) = names.first() {
                     found
@@ -94,6 +94,17 @@ impl Library {
             }
         }
         found.into_values().collect()
+    }
+
+    /// The folders with a path relative to `Assets`: more than one if their names differ in case.
+    fn folders_at(&self, path: &str) -> Vec<PathBuf> {
+        let Some(parts) = parts(path) else {
+            return Vec::new();
+        };
+        let root = vec![self.root.clone()];
+        parts
+            .into_iter()
+            .fold(root, |folders, part| self.matching(&folders, part))
     }
 
     /// Everything called `name`, ignoring case, in any of the folders.
@@ -171,12 +182,15 @@ impl Library {
     ///
     /// The cache is used only for a blueprint whose loose file was written at the time the cache
     /// records, so the answer is always what the file itself holds.
+    ///
+    /// The product is in use from then on: see [`packs`](Self::packs).
     pub fn read_blueprint(
         &self,
         provider: &str,
         product: &str,
         path: &str,
     ) -> Option<io::Result<Vec<u8>>> {
+        self.use_pack(provider, product);
         let stem = strip_ending(path, ".xml").or(strip_ending(path, ".bin"));
         let stem = parts(stem.unwrap_or(path))?.join("/");
         let full = format!("{provider}/{product}/{stem}");

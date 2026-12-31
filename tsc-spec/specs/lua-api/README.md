@@ -117,7 +117,7 @@ A function that is offered is not proof that it works there: the table says only
 | [SetEmitterRate](SetEmitterRate.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterRate")` | rate | none documented | doc | `cEmitterComponent::Lua_SetEmitterRate` |
 | [SetEmitterActive](SetEmitterActive.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterActive")` | active | none documented | doc | `cEmitterComponent::Lua_SetEmitterActive` |
 | [GetEmitterColour](GetEmitterColour.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterColour")` | none | r; g; b; a | doc | `cEmitterComponent::Lua_GetEmitterColour` |
-| [GetEmitterRate](GetEmitterRate.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterRate")` | none | rate multiplier, 1 = default, 0 = no emission | doc | `cEmitterComponent::Lua_GetEmitterRate` |
+| [GetEmitterRate](GetEmitterRate.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterRate")` | none | emission rate, from the blueprint until set | static | `cEmitterComponent::Lua_GetEmitterRate` |
 | [GetEmitterActive](GetEmitterActive.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterActive")` | none | true if active | doc | `cEmitterComponent::Lua_GetEmitterActive` |
 | [RestartEmitter](RestartEmitter.md) | Particle emitter child | engine/scenery | `Call("<child>:RestartEmitter")` | none | none documented | doc | `cEmitterComponent::Lua_RestartEmitter` |
 | [SetInitialVelocityMultiplier](SetInitialVelocityMultiplier.md) | Particle emitter child | engine/scenery | `Call("<child>:SetInitialVelocityMultiplier")` | value | none documented | doc | `cEmitterComponent::Lua_SetInitialVelocityMultiplier` |

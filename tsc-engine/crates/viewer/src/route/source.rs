@@ -480,7 +480,7 @@ impl Source {
             .into_values()
             .flatten()
             .filter_map(|property| match property.kind {
-                PropertyKind::Item { entity, .. } => Some(entity),
+                PropertyKind::Item { entity, .. } => Some(*entity),
                 _ => None,
             });
         let junctions = network.junctions.into_iter().flat_map(|j| j.entities);
@@ -636,6 +636,7 @@ mod tests {
             }),
             child_matrices: Vec::new(),
             saved_light: None,
+            volume: None,
         }
     }
 

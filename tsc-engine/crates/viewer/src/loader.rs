@@ -75,6 +75,7 @@ impl Content {
             return Ok((Self::Model(Box::new((model, pose))), camera));
         }
         let mut route = RouteView::open(args, renderer)?;
+        route.set_passengers(args.passengers);
         if args.consist.is_some() || args.scenario.is_some() {
             start_from_args(&mut route, args, renderer)?;
         }
