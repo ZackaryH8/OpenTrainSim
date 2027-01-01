@@ -488,6 +488,15 @@ impl Train {
         // Without signs, it is where the limit of the track changes.
         if !speed_signs {
             posts.retain(|(_, mark)| !matches!(mark, hud::Mark::Limit(_)));
+            posts.extend(limits_beside(
+                &self.graph,
+                &self.properties,
+                &self.rules,
+                lead,
+                length,
+                self.secondary,
+                |id| self.stock.trail.contains(&id),
+            ));
             let limits = ahead.marks.iter();
             posts.extend(limits.filter(|(_, mark)| matches!(mark, hud::Mark::Limit(_))));
         }

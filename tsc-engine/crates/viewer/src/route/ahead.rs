@@ -147,6 +147,79 @@ pub(super) fn profile_reach(zoom: &Cell<usize>, speed: f32, length: f32) -> f32 
     REACH[step]
 }
 
+/// Where the limit changes on a stretch of ribbon gone over from `a` to `b`, `covered` metres on.
+/// `limit` is the one before it, and then the one at its end. As in the game, a change is where the
+/// properties that set the limit begin and end, however short they are (0x180F11FC0).
+fn limit_changes(
+    properties: &Properties,
+    rules: &Rules,
+    (ribbon, a, b, covered): (Guid, f32, f32, f32),
+    secondary: bool,
+    limit: &mut Option<i32>,
+) -> Vec<(f32, hud::Mark)> {
+    let (low, high) = (a.min(b), a.max(b));
+    let mut edges: Vec<f32> = properties
+        .get(&ribbon)
+        .into_iter()
+        .flatten()
+        .filter(|p| {
+            matches!(
+                p.kind,
+                PropertyKind::SpeedLimit { .. } | PropertyKind::TrackRule(_)
+            )
+        })
+        .flat_map(|p| [p.from, p.to])
+        .filter(|&at| low < at && at < high)
+        .chain([a, b])
+        .collect();
+    edges.sort_by(f32::total_cmp);
+    edges.dedup();
+    if a > b {
+        edges.reverse();
+    }
+    let mut changes = Vec::new();
+    for piece in edges.windows(2) {
+        // Edges belong to both sides, so each piece is looked at from its middle.
+        let middle = TrackFollower {
+            ribbon,
+            at: (piece[0] + piece[1]) / 2.0,
+            forward: b >= a,
+        };
+        let here = limit_at(properties, rules, &middle, secondary);
+        if let Some(here) = here
+            && *limit != Some(here)
+        {
+            changes.push((covered + (piece[0] - a).abs(), hud::Mark::Limit(here)));
+            *limit = Some(here);
+        }
+    }
+    changes
+}
+
+/// The changes of speed limit beside a train of `length` metres, from its rear on: metres from
+/// `lead`, negative. It came over the ribbons that are `under` it.
+pub(super) fn limits_beside(
+    graph: &TrackGraph,
+    properties: &Properties,
+    rules: &Rules,
+    lead: TrackFollower,
+    length: f32,
+    secondary: bool,
+    under: impl Fn(Guid) -> bool,
+) -> Vec<(f32, hud::Mark)> {
+    let mut rear = lead;
+    let length = length - rear.advance_preferring(graph, -length, &under).abs();
+    let mut limit = limit_at(properties, rules, &rear, secondary);
+    let mut marks = Vec::new();
+    walk(graph, rear, length, &under, |ribbon, a, b, covered| {
+        let piece = (ribbon, a, b, covered - length);
+        marks.extend(limit_changes(
+            properties, rules, piece, secondary, &mut limit,
+        ));
+    });
+    marks
+}
+
 /// The signals and changes of speed limit within `reach` metres ahead of `from`, taking the
 /// points as they are set. `signal` gives the mark of a signal that faces the train, `None` for
 /// one not to be shown.
@@ -224,47 +297,10 @@ pub(super) fn marks_ahead(
                     marks.extend(signal(entity.id).map(|mark| (at, mark)));
                 }
             }
-            // The limit changes where the properties that set it begin and end, so each piece
-            // between those is looked at on its own, from its middle, and a change is marked
-            // where the piece starts. Sampling every SAMPLE metres alone misses a stretch shorter
-            // than that, and so shows it only on some of the frames.
-            let (low, high) = (a.min(b), a.max(b));
-            let mut cuts: Vec<f32> = properties
-                .get(&ribbon)
-                .into_iter()
-                .flatten()
-                .filter(|p| {
-                    matches!(
-                        p.kind,
-                        PropertyKind::SpeedLimit { .. } | PropertyKind::TrackRule(_)
-                    )
-                })
-                .flat_map(|p| [p.from, p.to])
-                .filter(|&at| low < at && at < high)
-                .collect();
-            cuts.sort_by(f32::total_cmp);
-            cuts.dedup();
-            if a > b {
-                cuts.reverse();
-            }
-            let mut from_at = a;
-            for to_at in cuts.into_iter().chain(std::iter::once(b)) {
-                if (to_at - from_at).abs() <= 0.0 {
-                    continue;
-                }
-                let middle = TrackFollower {
-                    ribbon,
-                    at: (from_at + to_at) / 2.0,
-                    forward,
-                };
-                let here = limit_at(properties, rules, &middle, secondary);
-                let at_distance = covered + (from_at - a).abs();
-                if here.is_some() && here != limit {
-                    marks.extend(here.map(|here| (at_distance, hud::Mark::Limit(here))));
-                    limit = here;
-                }
-                from_at = to_at;
-            }
+            let piece = (ribbon, a, b, covered);
+            marks.extend(limit_changes(
+                properties, rules, piece, secondary, &mut limit,
+            ));
             covered += (b - a).abs();
         }
         travelled += SAMPLE;
@@ -624,5 +660,51 @@ mod tests {
                 "start {start}"
             );
         }
+    }
+
+    #[test]
+    fn limits_stay_beside_the_train_until_its_rear_is_past_them() {
+        let ribbon = Guid([1, 0]);
+        let graph = TrackGraph::new(&world::Network {
+            ribbons: vec![world::Ribbon {
+                id: ribbon,
+                length: 1000.0,
+                heights: vec![],
+                properties: vec![],
+                curves: vec![],
+                superelevated: false,
+                one_way: None,
+                edits: 0,
+            }],
+            ..Default::default()
+        });
+        let limit = |from, to, primary| Property {
+            from,
+            to,
+            kind: PropertyKind::SpeedLimit {
+                primary,
+                secondary: 0,
+            },
+        };
+        let list = vec![limit(0.0, 405.0, 60), limit(405.0, 1000.0, 90)];
+        let properties = Properties::from([(ribbon, list)]);
+        // A train 100 m long, by where its leading end is.
+        let seen = |at: f32, forward: bool| {
+            let lead = TrackFollower {
+                ribbon,
+                at,
+                forward,
+            };
+            let rules = Rules::new();
+            limits_beside(&graph, &properties, &rules, lead, 100.0, false, |_| true)
+                .iter()
+                .map(|&(at, mark)| (at.round(), mark))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(400.0, true), []);
+        assert_eq!(seen(450.0, true), [(-45.0, hud::Mark::Limit(90))]);
+        assert_eq!(seen(510.0, true), []);
+        // The other way the lower one begins there.
+        assert_eq!(seen(380.0, false), [(-25.0, hud::Mark::Limit(60))]);
     }
 }

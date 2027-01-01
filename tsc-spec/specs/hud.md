@@ -72,7 +72,8 @@ Window 101 (777 × 71 in the full layout), w × h below; "px" are pixels of the 
     Only the head (link 0) of a signal that faces the way the train goes and is `Stopping` is shown: no distants or
     repeaters, and none for the other direction. One without a blueprint counts as `Stopping`.
     Signals and limits also stand beside the train, from its rear on. Limits are those on speed signs if the route has
-    `HasSpeedsigns`, without those that repeat the one before; else the places where the limit of the track changes.
+    `HasSpeedsigns`, without those that repeat the one before; else the places where the limit of the track changes. Those are exactly where
+    the stretches of limit begin and end, however short.
     They are a yellow icon with its middle at 0.075 h, the figures in near-black. Both are 0.14 h tall and have a grey post
     from 0.01 h to 0.85 h, and to their right how far off they are.
 28. Distances are from the front of the train, in miles or km without a unit: two decimals, one above 10, none when negative.
