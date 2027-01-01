@@ -1,8 +1,9 @@
 //! The head in a cab or passenger view (spec: camera-input, head sway): a small box hung from
 //! the vehicle on five sprung links, one below it and one to each side, front and back. It is
-//! left behind when the vehicle speeds up, brakes or curves, and tilts as it swings back.
+//! left behind when the vehicle speeds up, brakes or curves, and tilts as it swings back. Where a
+//! driver's seat goes up, the links go with it and lift the head.
 
-use glam::{DVec3, Mat3, Quat, Vec3};
+use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use render::Placement;
 use world::Sway;
 
@@ -71,8 +72,7 @@ struct Body {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Head {
-    /// Where the vehicle had the head's place when it last moved, how it was turned, and the
-    /// clock then.
+    /// Where the vehicle was when it last moved, how it was turned, and the clock then.
     was: Option<(DVec3, Quat, f64)>,
     body: Option<Body>,
     /// What was seen at the last two physics steps, and the clock of the later.
@@ -91,9 +91,9 @@ impl Head {
     ) -> Placement {
         let Some(step) = vehicle.step else {
             self.seen = None;
-            return self.ride(&vehicle.place, seat, sway, clock);
+            return self.ride(&vehicle.place, seat, &vehicle.body_moved, sway, clock);
         };
-        let now = self.ride(&step.now, seat, sway, clock);
+        let now = self.ride(&step.now, seat, &vehicle.body_moved, sway, clock);
         let places = match self.seen {
             Some((places, at)) if at == clock => places,
             Some(([_, last], at)) if clock - at <= STALE => [last, now],
@@ -108,22 +108,37 @@ impl Head {
     /// `vehicle`, hung at `seat` (metres in its axes). Returns the vehicle as the head sees it:
     /// what is fixed in that frame moves and tilts with the head.
     ///
+    /// `hung` is how far what the links are fixed to has moved in the vehicle. The head starts at
+    /// `seat` all the same, and the links bring it there.
+    ///
     /// The clock is the physics', not the frames': a frame in which the vehicle has not stepped
     /// must not look like a stop, nor one with two steps like a jolt.
-    pub fn ride(&mut self, vehicle: &Placement, seat: Vec3, sway: &Sway, clock: f64) -> Placement {
+    pub fn ride(
+        &mut self,
+        vehicle: &Placement,
+        seat: Vec3,
+        hung: &Mat4,
+        sway: &Sway,
+        clock: f64,
+    ) -> Placement {
         if sway.spring == [0.0; 3] {
             return *vehicle;
         }
-        let place = vehicle.position + (vehicle.axes * seat).as_dvec3();
         let turn = Quat::from_mat3(&vehicle.axes).normalize();
         match self.was {
             // Not stepped since: the head has not moved either.
             Some((.., at)) if clock == at => {}
-            Some((from, from_turn, at)) if clock > at => {
+            Some((origin, from_turn, at)) if clock > at => {
                 let seconds = (clock - at) as f32;
+                // Both with the links where they are now: what moves them in the vehicle is not
+                // the vehicle's speed, which would throw the head.
+                let hangs = hung.transform_point3(seat);
+                let hung = Quat::from_mat4(hung).normalize();
+                let from = origin + (from_turn * hangs).as_dvec3();
+                let place = vehicle.position + (turn * hangs).as_dvec3();
                 let moved = (place - from).as_vec3() / seconds;
                 let body = self.body.get_or_insert(Body {
-                    position: from,
+                    position: origin + (from_turn * seat).as_dvec3(),
                     velocity: moved,
                     turn: from_turn,
                     spin: Vec3::ZERO,
@@ -135,17 +150,23 @@ impl Head {
                     // Forces are taken at the start of the step, as the head is.
                     let share = at as f32 / steps;
                     let here = from.lerp(place, f64::from(share));
-                    body.step(here, from_turn.slerp(turn, share), moved, &links, step);
+                    body.step(
+                        here,
+                        from_turn.slerp(turn, share) * hung,
+                        moved,
+                        &links,
+                        step,
+                    );
                 }
                 if body.position.distance(place) > LOST || !body.position.is_finite() {
                     self.body = None;
                 }
-                self.was = Some((place, turn, clock));
+                self.was = Some((vehicle.position, turn, clock));
             }
             // The first sight of the vehicle, or a clock put back.
             _ => {
                 self.body = None;
-                self.was = Some((place, turn, clock));
+                self.was = Some((vehicle.position, turn, clock));
             }
         }
         let Some(body) = self.body else {
@@ -203,6 +224,16 @@ mod tests {
     /// How far the head is from its place after driving for `seconds` as `at` says where the
     /// vehicle is.
     fn drive(head: &mut Head, from: f32, seconds: f32, at: impl Fn(f32) -> DVec3) -> Vec3 {
+        drive_hung(head, &Mat4::IDENTITY, from, seconds, at)
+    }
+
+    fn drive_hung(
+        head: &mut Head,
+        hung: &Mat4,
+        from: f32,
+        seconds: f32,
+        at: impl Fn(f32) -> DVec3,
+    ) -> Vec3 {
         let mut offset = Vec3::ZERO;
         for frame in 0..=(seconds / FRAME).round() as u32 {
             let vehicle = Placement {
@@ -211,7 +242,7 @@ mod tests {
                 palettes: [0; 2],
             };
             let clock = f64::from(from + frame as f32 * FRAME);
-            let seen = head.ride(&vehicle, SEAT, &SWAY, clock);
+            let seen = head.ride(&vehicle, SEAT, hung, &SWAY, clock);
             offset = (seen.position + (seen.axes * SEAT).as_dvec3()
                 - vehicle.position
                 - SEAT.as_dvec3())
@@ -239,7 +270,7 @@ mod tests {
                 axes: Mat3::IDENTITY,
                 palettes: [0; 2],
             };
-            let seen = head.ride(&vehicle, SEAT, &SWAY, step);
+            let seen = head.ride(&vehicle, SEAT, &Mat4::IDENTITY, &SWAY, step);
             let offset = (seen.position - vehicle.position).length();
             assert!(offset < 2e-3, "{frame}: {offset}");
         }
@@ -303,6 +334,36 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_that_goes_up_lifts_the_head_gently() {
+        let raised = Mat4::from_translation(Vec3::new(0.0, 0.14, 0.01));
+        let at = |t: f32| DVec3::new(0.0, 0.0, f64::from(40.0 * t));
+        // Raised while looking, and raised already when the head comes in.
+        for mut head in [Head::default(), {
+            let mut head = Head::default();
+            drive(&mut head, 0.0, 1.0, at);
+            head
+        }] {
+            let began = head.was.map_or(0.0, |(.., clock)| clock as f32 + FRAME);
+            let soon = drive_hung(&mut head, &raised, began, 2.0 * FRAME, at);
+            assert!((0.0..0.07).contains(&soon.y), "{soon}");
+            let mut highest = 0.0_f32;
+            for part in 0..20 {
+                let from = began + 3.0 * FRAME + part as f32 * 13.0 * FRAME;
+                let offset = drive_hung(&mut head, &raised, from, 12.0 * FRAME, at);
+                highest = highest.max(offset.y);
+            }
+            let end = began + 263.0 * FRAME;
+            let settled = drive_hung(&mut head, &raised, end, 1.0, at);
+            // Less than twice as far: sprung from rest, not thrown.
+            assert!(highest < 0.28, "{highest}");
+            assert!(
+                settled.abs_diff_eq(Vec3::new(0.0, 0.14, 0.01), 2e-3),
+                "{settled}"
+            );
+        }
+    }
+
+    #[test]
     fn no_springs_no_sway() {
         let vehicle = Placement {
             position: DVec3::ONE,
@@ -311,7 +372,13 @@ mod tests {
         };
         let mut head = Head::default();
         for frame in 0..3 {
-            let seen = head.ride(&vehicle, SEAT, &Sway::default(), f64::from(frame));
+            let seen = head.ride(
+                &vehicle,
+                SEAT,
+                &Mat4::IDENTITY,
+                &Sway::default(),
+                f64::from(frame),
+            );
             assert_eq!(seen.position, vehicle.position);
         }
     }

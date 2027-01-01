@@ -467,6 +467,8 @@ struct RunningGear {
     body: Option<(physics::sway::Body, f32)>,
     /// Metres the middle of the collision box lies ahead of the origin.
     ahead: f32,
+    /// The node of the model that the head in a view hangs on. Empty for none.
+    body_node: String,
 }
 
 /// Models running along the track, one behind the other.
