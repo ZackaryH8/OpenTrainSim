@@ -24,6 +24,8 @@ pub struct Uploader {
     pub(crate) grey: GpuTexture,
     pub(crate) white: GpuTexture,
     pub(crate) flat_normal: GpuTexture,
+    /// How the water tilts on each pane, and last what glass shows that is no pane.
+    pub(crate) water_maps: [GpuTexture; crate::windscreen::MAPS],
     /// The game's named shaders, which older blended materials are drawn by.
     pub(super) named_shaders: Arc<NamedShaders>,
     /// Zeros, for what a draw does not use of a vertex.
@@ -95,6 +97,7 @@ impl Uploader {
             grey: texture::solid(&device, &queue, [128, 128, 128, 255]),
             white: texture::solid(&device, &queue, [255; 4]),
             flat_normal: texture::solid(&device, &queue, [128, 128, 255, 255]),
+            water_maps: crate::windscreen::maps(&device),
             nothing: zeros("nothing", NOTHING.len() as u64, either),
             plain: zeros("material", MATERIAL_BYTES, wgpu::BufferUsages::UNIFORM),
             material_layout,
@@ -205,6 +208,12 @@ impl Uploader {
 
     pub fn device(&self) -> &wgpu::Device {
         &self.device
+    }
+
+    /// As [`texture`](Self::texture), but never smaller than it is, for what is not a picture.
+    pub fn whole_texture(&self, texture: &assets::Texture) -> Option<GpuTexture> {
+        self.send(texture.mips.iter().map(|mip| mip.data.len()).sum());
+        self.with_room(|| texture::upload(&self.device, &self.queue, texture, u32::MAX))
     }
 
     /// `None` if the GPU cannot take it.

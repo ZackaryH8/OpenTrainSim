@@ -32,6 +32,7 @@ Keep "Open questions" short; details live in the spec file.
 | Terrain drawing (ground textures) | draft | specs/terrain.md | Triangle diagonal? Detail and distant textures. |
 | Antialiasing (FXAA, MSAA, SSAA) | draft (static) | specs/antialiasing.md | Not checked against the running game. |
 | Water surfaces | draft (static, one screenshot) | specs/water.md | Which look each `DetailWater` value gives; fog. |
+| Rain on the windows, wipers | reviewed (static) | specs/windscreen-rain.md | No capture. |
 | Animation, nodes & cab display | draft | specs/animation.md | — |
 | Sound | draft | specs/sound.md, specs/sound-train.md | crates/sound |
 | Camera & input | draft (every player camera read statically) | specs/camera-input.md | Base FOV; untethered and derailment cameras; nothing checked against a capture. |

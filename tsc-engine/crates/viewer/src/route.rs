@@ -62,6 +62,7 @@ use crate::ui::Ui;
 use crate::work::Workers;
 use render::Overlay;
 use script::MessageKind;
+use windscreen::Windscreens;
 
 mod ahead;
 mod build;
@@ -92,6 +93,7 @@ mod target;
 mod task_list;
 mod traffic;
 mod tufts;
+mod windscreen;
 use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
@@ -537,6 +539,8 @@ struct Train {
     /// The driven vehicle's other models that are only seen from inside, such as the AP
     /// Class 365's `CabChild` with its clock and lamps.
     cab_parts: Vec<CabPart>,
+    /// The rain on the windows of the vehicle looked from.
+    windows: Windscreens,
     /// The passenger interiors looked from so far, by their file.
     interiors: HashMap<std::path::PathBuf, Rc<Stored>>,
     /// Loads the cabs the player goes to.
@@ -1134,6 +1138,7 @@ impl RouteView {
         if let Some(train) = &mut self.train {
             train.traffic.now = self.clock - began;
             train.advance(seconds);
+            train.wet_windows(seconds, self.inside, &self.surroundings);
             if let Some(signals) = &mut train.signals {
                 signals.dress_changed(&mut self.crowd, &self.source.loader);
             }
@@ -1489,6 +1494,16 @@ impl RouteView {
         self.ground.set_distant(style.distant_colour(season));
     }
 
+    /// Moves the rain on the windows on without drawing anything, for a picture of it later.
+    pub fn run_windows(&mut self, renderer: &mut Renderer) {
+        let Some(train) = &mut self.train else { return };
+        let uploader = renderer.uploader();
+        train.ready_windows(&self.library, uploader, self.inside, &self.surroundings);
+        if let Some(step) = train.windows.step() {
+            renderer.move_glass(&step);
+        }
+    }
+
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -1501,6 +1516,8 @@ impl RouteView {
         let second = (self.midnight_offset + self.clock).rem_euclid(86400.0) as u32;
         if let Some(train) = &mut self.train {
             train.update_text_models(renderer, camera.position, second);
+            let uploader = renderer.uploader();
+            train.ready_windows(&self.library, uploader, self.inside, &self.surroundings);
         }
         self.gather_smoke(camera, size);
         for (model, _) in &self.crowd.models {
@@ -1667,6 +1684,7 @@ impl RouteView {
         let waters: Vec<_> = self.water_tiles.values().flatten().copied().collect();
         let shades: Vec<_> = self.shade_tiles.values().flatten().copied().collect();
         let clouds = self.surroundings.clouds();
+        let glass = self.train.as_ref().and_then(|train| train.windows.step());
         let scene = Scene {
             shades: &shades,
             waters: &waters,
@@ -1678,6 +1696,7 @@ impl RouteView {
             stills: self.crowd.stills.as_ref(),
             groves: &groves,
             meadow: Some(self.tufts.meadow()),
+            glass: glass.as_ref(),
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,
             flares: &flares,

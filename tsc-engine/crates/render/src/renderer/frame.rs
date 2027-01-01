@@ -14,6 +14,8 @@ pub(super) struct Plan<'a> {
     pub solid: usize,
     /// How many are for those and what lies on the ground.
     pub over_ground: usize,
+    /// Where the glass begins that shows what is behind it.
+    pub glass: usize,
     pub instances: Vec<Instance>,
     /// The matrices of the bones of what is skinned: see [`Instance::extra`].
     pub bones: Vec<Mat4>,
@@ -26,6 +28,8 @@ pub(super) struct Plan<'a> {
     near: Vec<(&'a GpuModel, Range<usize>)>,
     turns: Turns<'a>,
     sorted: Vec<Sorted<'a>>,
+    /// As `sorted`, for the panes of wet glass, which come last.
+    panes: Vec<Sorted<'a>>,
     order: Order,
 }
 
@@ -58,7 +62,7 @@ impl<'a> Turns<'a> {
             Stage::Solid => Some(&mut self.lit),
             Stage::Decal => Some(&mut self.decals),
             Stage::Wire => Some(&mut self.wires),
-            Stage::Sorted => None,
+            Stage::Sorted | Stage::Glass => None,
         }
     }
 
@@ -192,6 +196,7 @@ impl<'a> Plan<'a> {
             calls: emptied(self.calls),
             solid: 0,
             over_ground: 0,
+            glass: 0,
             instances: emptied(self.instances),
             bones: emptied(self.bones),
             lamp_list: emptied(self.lamp_list),
@@ -200,6 +205,7 @@ impl<'a> Plan<'a> {
             near: emptied(self.near),
             turns: self.turns.emptied(),
             sorted: emptied(self.sorted),
+            panes: emptied(self.panes),
             order: self.order,
         }
     }
@@ -254,6 +260,7 @@ pub(super) fn plan<'a>(
         calls,
         solid,
         over_ground,
+        glass,
         instances,
         bones,
         standing,
@@ -261,6 +268,7 @@ pub(super) fn plan<'a>(
         near,
         turns,
         sorted,
+        panes,
         order,
         ..
     } = &mut plan;
@@ -330,7 +338,12 @@ pub(super) fn plan<'a>(
                         ..draw.key
                     };
                     let away = model.sort_distance(draw, &copy.1);
-                    sorted.push((away, model, draw, key, instances.len() as u32));
+                    let list = if draw.stage == Stage::Glass {
+                        &mut *panes
+                    } else {
+                        &mut *sorted
+                    };
+                    list.push((away, model, draw, key, instances.len() as u32));
                     instances.push(instance);
                 }
             }
@@ -353,24 +366,28 @@ pub(super) fn plan<'a>(
     calls.append(&mut turns.planted);
     // Stable, so that draws at the same distance keep the model's order.
     sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
+    panes.sort_by(|a, b| b.0.total_cmp(&a.0));
     // Wires leave no depth, so what does, like a fence, has to come before them or it would cover
     // the wires in front of it. Glass nearer than that goes over them.
     let writes = |entry: &Sorted| entry.3.depth_write;
     let before_wires = sorted.iter().rposition(writes).map_or(0, |last| last + 1);
-    for (number, (away, model, draw, key, index)) in sorted.drain(..).enumerate() {
+    let call = |(away, model, draw, key, index): Sorted<'a>| Call {
+        model,
+        draw,
+        key,
+        instances: index..index + 1,
+        still: None,
+        away,
+    };
+    for (number, entry) in sorted.drain(..).enumerate() {
         if number == before_wires {
             calls.append(&mut turns.wires);
         }
-        calls.push(Call {
-            model,
-            draw,
-            key,
-            instances: index..index + 1,
-            still: None,
-            away,
-        });
+        calls.push(call(entry));
     }
     calls.append(&mut turns.wires);
+    *glass = calls.len();
+    calls.extend(panes.drain(..).map(call));
     plan
 }
 

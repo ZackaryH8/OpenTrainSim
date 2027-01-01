@@ -121,7 +121,9 @@ pub struct VehicleObject {
     pub parts: HashMap<String, ModelPart>,
     pub emitters: HashMap<String, Emitter>,
     pub lights: HashMap<String, Light>,
-    pub wiper_pairs: i32,
+    /// The clips that move the two blades of each wiper pair. An empty name moves none.
+    pub wiper_clips: Vec<[String; 2]>,
+    /// How far each blade has got, by pair and blade.
     wipers: HashMap<(i32, i32), f32>,
     /// `SetFailureValue` / `SetBrakeFailureValue`.
     pub failures: HashMap<String, f32>,
@@ -168,7 +170,7 @@ impl VehicleObject {
             parts: HashMap::new(),
             emitters: HashMap::new(),
             lights: HashMap::new(),
-            wiper_pairs: 0,
+            wiper_clips: Vec::new(),
             wipers: HashMap::new(),
             failures: HashMap::new(),
             power_proportion: HashMap::new(),
@@ -239,6 +241,27 @@ impl VehicleObject {
         self.controls.exists(&name).then_some(name)
     }
 
+    /// How far a blade of a wiper pair has got, 0 to 1. `None` if there is no such pair or blade.
+    /// Scripts count both from 0.
+    pub fn wiper(&self, pair: i32, blade: i32) -> Option<f32> {
+        let known = usize::try_from(pair).is_ok_and(|pair| pair < self.wiper_clips.len());
+        let place = self.wipers.get(&(pair, blade)).copied();
+        (known && (0..2).contains(&blade)).then(|| place.unwrap_or(0.0))
+    }
+
+    /// Puts the blades where their animations are. One without an animation stays where a script
+    /// put it. Call it once the animations have moved on.
+    pub fn move_wipers(&mut self) {
+        for (pair, clips) in (0..).zip(&self.wiper_clips) {
+            for (blade, clip) in (0..).zip(clips) {
+                let length = self.clips.length(clip).filter(|&length| length > 0.0);
+                if let (Some(length), Some(time)) = (length, self.clips.time(clip)) {
+                    self.wipers.insert((pair, blade), time / length);
+                }
+            }
+        }
+    }
+
     fn call_control(&mut self, func: &str, a: &[Value]) -> Option<Vec<Value>> {
         Some(match func {
             "GetControlValue" => self
@@ -297,13 +320,17 @@ impl VehicleObject {
                 .control(a)
                 .map(|c| vec![b(self.locked.contains(&c))])
                 .unwrap_or_default(),
-            "GetWiperPairCount" => vec![n(self.wiper_pairs as f32)],
-            "GetWiperValue" => vec![n(*self
-                .wipers
-                .get(&(int(a, 0)?, int(a, 1)?))
-                .unwrap_or(&0.0))],
+            "GetWiperPairCount" => vec![n(self.wiper_clips.len() as f32)],
+            "GetWiperValue" => match (int(a, 0)?, int(a, 1)?) {
+                (pair, blade @ 0..2) => vec![n(self.wiper(pair, blade).unwrap_or(0.0))],
+                _ => vec![],
+            },
+            // The animation does not move, and puts the blade back in the next frame.
             "SetWiperValue" => {
-                self.wipers.insert((int(a, 0)?, int(a, 1)?), num(a, 2)?);
+                let (pair, blade, value) = (int(a, 0)?, int(a, 1)?, num(a, 2)?);
+                if self.wiper(pair, blade).is_some() {
+                    self.wipers.insert((pair, blade), value.clamp(0.0, 1.0));
+                }
                 vec![]
             }
             _ => return None,

@@ -2670,6 +2670,7 @@ dependencies = [
  "bytemuck",
  "fontdue",
  "glam",
+ "pollster 1.0.3",
  "wgpu",
 ]
 

@@ -17,4 +17,4 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 
 - Controls (T05), physics (T06–T08), consist messages (T09)
 
-Finished: E01, E02, E03, E04–E17, E18, E19, E40, E41, E42, E44, E45, E46, E47, E51, E53, C01. Detail up to 2026-12-21 is in `../docs/history/`.
+Finished: E01, E02, E03, E04–E17, E18, E19, E40, E41, E42, E44, E45, E46, E47, E51, E53, E56, C01. Detail up to 2026-12-21 is in `../docs/history/`.

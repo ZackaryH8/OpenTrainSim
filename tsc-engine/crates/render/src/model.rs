@@ -13,6 +13,7 @@ use crate::camera::View;
 use crate::renderer::Uploader;
 use crate::stages::{MAX_TEXTURES, StageProgram, first_pass_blend, later_passes, textures_used};
 use crate::texture::GpuTexture;
+use crate::windscreen::map_of;
 
 mod bones;
 mod mesh;
@@ -65,6 +66,10 @@ pub(crate) enum Look {
     /// As [`Glossy`](Self::Glossy), with a normal map.
     Bumped,
     Glass,
+    /// Lit, with water on it that bends the view: see `windscreen.rs`.
+    WetGlass,
+    /// The same while there is no water to bend anything.
+    DryGlass,
     /// Lit. The first texture says how much of either palette there is (red and green) and how
     /// light it is (alpha), and the next two are the palettes.
     Palettes,
@@ -117,6 +122,15 @@ pub(crate) struct PipelineKey {
     pub faded: bool,
 }
 
+impl PipelineKey {
+    /// For [`Look::WetGlass`]: all panes are drawn with the first, and then again with the second.
+    pub fn of_panes(self, wet: bool) -> [Self; 2] {
+        let last = if wet { Look::WetGlass } else { Look::DryGlass };
+        let turns = [(Look::DryGlass, Mark::CountPanes), (last, Mark::LastPane)];
+        turns.map(|(look, mark)| Self { look, mark, ..self })
+    }
+}
+
 /// What a draw does with the mark that each pixel has for whether its surface is unlit. The
 /// original blends decals into the surface's colour before it is lit, so they are as bright as
 /// what they lie on: the text on a backlit screen does not darken with the cab. Every pixel begins
@@ -128,6 +142,11 @@ pub(crate) enum Mark {
     SetUnlit,
     OnlyOnLit,
     OnlyOnUnlit,
+    /// Counts the panes of glass over a pixel, in the other bits of the mark, and draws nothing.
+    CountPanes,
+    /// Draws only the last of those counted. Each pane shows the same scene behind it, so that the
+    /// original's last one hides the others.
+    LastPane,
 }
 
 /// When a draw happens. Each stage needs the ones before it to be finished.
@@ -140,6 +159,8 @@ pub(crate) enum Stage {
     Sorted,
     /// Among the sorted ones, after the last that leaves its depth.
     Wire,
+    /// From back to front, over everything else. It shows what is behind it itself.
+    Glass,
 }
 
 /// How mirror-like a surface is. The strengths are fixed in the original's shaders.
@@ -269,11 +290,11 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
             key.two_sided = false;
             stage = Stage::Sorted;
         }
-        // Rain is not drawn yet. Without it, this is plain glass that does not reflect.
         "trainglassweathereffects" => {
+            key.look = Look::WetGlass;
             key.blend = AlphaBlend::Blend;
             key.depth_write = false;
-            stage = Stage::Sorted;
+            stage = Stage::Glass;
         }
         "traindecal" => {
             key.blend = AlphaBlend::Blend;
@@ -343,7 +364,7 @@ fn passes(key: PipelineKey, stage: Stage) -> Vec<PipelineKey> {
             with(key.look, Mark::OnlyOnLit),
             with(Look::UnlitDecal, Mark::OnlyOnUnlit),
         ],
-        Stage::Sorted | Stage::Wire => vec![key],
+        Stage::Sorted | Stage::Wire | Stage::Glass => vec![key],
     }
 }
 
@@ -429,6 +450,9 @@ impl<'a, F: FnMut(&str) -> Option<GpuTexture>> Textures<'a, F> {
             (Look::LightMapped, _) => {
                 others[0] = self.get(material.textures.get(1), &uploader.white);
             }
+            (Look::WetGlass, _) => {
+                others[0] = uploader.water_maps[map_of(&material.name)].clone();
+            }
             (Look::Palettes, _) => {
                 for (slot, other) in others.iter_mut().take(2).enumerate() {
                     *other = self.get(material.textures.get(slot + 1), &uploader.grey);
@@ -479,6 +503,8 @@ pub(crate) struct GpuDraw {
     pub key: PipelineKey,
     pub stage: Stage,
     pub material: usize,
+    /// Which map of water it shows, if it is glass.
+    pub water_map: usize,
     pub node: Option<usize>,
     /// What moves its corners, if it is skinned.
     pub bones: Arc<[Bone]>,
@@ -652,6 +678,7 @@ impl GpuModel {
                     spread,
                     stage,
                     material: draw.material,
+                    water_map: map_of(&model.materials[draw.material].name),
                     node: draw.transform,
                     bones: match key.shape {
                         Shape::Skinned => bones::of_draw(model, draw),
@@ -971,6 +998,7 @@ mod tests {
                 .key,
             stage: Stage::Solid,
             material: 0,
+            water_map: 0,
             node: None,
             bones: Arc::default(),
             range: Range::default(),
@@ -1057,6 +1085,12 @@ mod tests {
                 Stage::Solid,
             ),
             ("TrainGlass.fx", Look::Glass, Shape::Mesh, Stage::Sorted),
+            (
+                "TrainGlassWeatherEffects.fx",
+                Look::WetGlass,
+                Shape::Mesh,
+                Stage::Glass,
+            ),
             (
                 "SkinDiffusePallete2.fx",
                 Look::Palettes,

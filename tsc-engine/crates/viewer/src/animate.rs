@@ -118,6 +118,8 @@ impl Animator {
                 object.clips.add(&named.id, animation);
             }
         }
+        let pairs = list.wipers.iter();
+        object.wiper_clips = pairs.map(|pair| pair.animations.clone()).collect();
         let exterior = list
             .exterior
             .iter()
@@ -282,6 +284,7 @@ impl Animator {
             part.clips.advance(seconds);
         }
         object.settle();
+        object.move_wipers();
         for (name, part) in &mut object.parts {
             let mut changed = PartUpdate::default();
             for (node, shown) in &part.nodes {

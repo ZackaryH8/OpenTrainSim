@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: [windscreen-rain](../windscreen-rain.md)
 
 ## Registered by
 - Cab controls (`cControlContainer`; access: `Call("SetWiperValue")`; IDB `cControlContainer::Lua_SetWiperValue`)
@@ -21,19 +21,19 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Stores a position for the blade, held within 0 to 1. It does not move the animation. Pairs and blades count from 0.
 
 ## Timing
-(tbd)
+Until the next update.
 
 ## Edge cases
-(tbd)
+If the blade has an animation, the next update stores that one's position again. So it only lasts for blades without.
 
 ## Evidence
-Confidence: doc
+Confidence: static (IDA) and doc
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
-Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced.
+Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced. Read in IDA: 0x180baea90.
 
 ## Open questions
 - Arguments and returns are not traced, only that the name is offered.

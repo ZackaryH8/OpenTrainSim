@@ -37,6 +37,9 @@ struct Material {
 @group(1) @binding(3) var third_map: texture_2d<f32>;
 @group(1) @binding(4) var fourth_map: texture_2d<f32>;
 
+// Only for wet glass: the scene behind it.
+@group(2) @binding(0) var behind: texture_2d<f32>;
+
 // Of `VertexIn.flags`.
 const LAMPLIT = 1u;
 const STILL = 2u;
@@ -387,6 +390,49 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     let colour = shaded(day, texel.rgb, normal, in.position, true)
         + texel.rgb * lamplight(in.position, normal, own_lamps(in)) * (1.0 - mirror);
     return vec4f(fogged(colour, in.position), alpha_out(in, mix(texel.a, 1.0, mirror)));
+}
+
+// How far water shifts what is seen through it, in widths of the picture.
+const BEND = 0.3;
+
+fn glass_colour(in: VertexOut, colour: vec3f) -> vec3f {
+    // The sun's colour counts twice. No lamp reaches it, nor fog.
+    let normal = normalize(in.normal);
+    let sun = sunlight(normal) * sun_left(in.position) * frame.sun_colour * frame.sun_colour;
+    let lit = colour * (sun + fill_light(normal) + frame.ambient);
+    return shaded(lit, colour, normal, in.position, true);
+}
+
+// Only counted.
+@fragment
+fn fragment_no_glass(in: VertexOut) -> @location(0) vec4f {
+    return diffuse_texel(in);
+}
+
+// The same glass where its water is level.
+@fragment
+fn fragment_dry_glass(in: VertexOut) -> @location(0) vec4f {
+    let texel = diffuse_texel(in);
+    return vec4f(glass_colour(in, texel.rgb), alpha_out(in, texel.a));
+}
+
+// As the original's `TrainGlassWeatherEffects.fx`. The second map has how the water tilts, in texture
+// coordinates, which here are taken for the screen's: see `windscreen.rs`. All that is behind it has
+// been drawn, so this covers it.
+@fragment
+fn fragment_wet_glass(in: VertexOut) -> @location(0) vec4f {
+    let texel = diffuse_texel(in);
+    var tilt = textureSample(second_map, texture_sampler, in.uv0).xy * 2.0 - 1.0;
+    // Level water is not quite level in 8 bits.
+    tilt = select(tilt, vec2f(0.0), abs(tilt) < vec2f(0.004));
+    // Water hides what is on the glass.
+    let own = (1.0 - saturate(length(tilt))) * texel.a;
+    tilt.x = -tilt.x;
+    let size = vec2f(textureDimensions(behind));
+    let place = in.clip.xy + tilt * abs(tilt) * BEND * size.x;
+    let through = textureLoad(behind, vec2i(clamp(place, vec2f(0.5), size - 0.5)), 0).rgb;
+    let glass = glass_colour(in, texel.rgb);
+    return vec4f(mix(through, glass, own), alpha_out(in, 1.0));
 }
 
 // The older materials, by the Direct3D 9 texture stages of their named shader. Each stage takes an

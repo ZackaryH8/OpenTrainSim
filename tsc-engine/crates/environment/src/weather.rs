@@ -20,6 +20,8 @@ pub struct Conditions {
     pub precipitation_type: i32,
     pub precipitation_density: f32,
     pub precipitation_speed: f32,
+    /// How many more drops land on the windows of a cab, as a share of the most there can be.
+    pub glass_boost: f32,
     /// A legacy weather's particles; `None` for a SilverLining weather, whose library has its own.
     pub look: Option<Look>,
     /// What the library lets fall. Nothing for a legacy weather.
@@ -175,6 +177,7 @@ fn blend(from: Conditions, to: Conditions, weight: f32) -> Conditions {
         precipitation_type: if later { to } else { from }.precipitation_type,
         precipitation_density: number(from.precipitation_density, to.precipitation_density),
         precipitation_speed: number(from.precipitation_speed, to.precipitation_speed),
+        glass_boost: number(from.glass_boost, to.glass_boost),
         look: match (from.look, to.look) {
             (Some(from), Some(to)) => Some(from.blend(to, weight)),
             (from_look, to_look) => {
@@ -208,6 +211,7 @@ fn state(kind: &WeatherType, weather_type: usize, sky_fog: Fog) -> Conditions {
         precipitation_type: kind.precipitation_type,
         precipitation_density: kind.precipitation_density,
         precipitation_speed: kind.precipitation_speed,
+        glass_boost: kind.glass_boost,
         look: None,
         falls: Falls::default(),
         wind_direction: kind.wind_direction,
@@ -277,6 +281,7 @@ fn silver_lining(
         precipitation_type: kind.precipitation_type,
         precipitation_density: kind.precipitation_density,
         precipitation_speed: 1.0,
+        glass_boost: 0.0,
         look: None,
         falls: Falls::default(),
         wind_direction: kind.wind_direction,
