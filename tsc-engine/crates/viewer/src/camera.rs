@@ -301,6 +301,7 @@ fn lean(camera: &Camera, axes: Mat3, local: Vec3) -> f32 {
 }
 
 /// Every camera, and which one is in use.
+#[derive(Clone)]
 pub struct Rig {
     view: View,
     /// The field of view at a lens factor of 1, radians.
@@ -468,6 +469,31 @@ impl Rig {
         self.free.place(&camera);
         self.last = camera;
         self.view = View::Free;
+    }
+
+    /// As [`update`](Self::update), but what was asked of the cameras waits while it leads to the
+    /// passenger view of a vehicle that is not `ready`. Also returns that vehicle.
+    pub fn update_when(
+        &mut self,
+        seconds: f32,
+        held: Held,
+        scene: &Scene,
+        ready: impl Fn(usize) -> bool,
+    ) -> (Camera, Option<usize>) {
+        if self.queue.is_empty() {
+            return (self.update(seconds, held, Some(scene)), None);
+        }
+        let mut next = self.clone();
+        let camera = next.update(seconds, held, Some(scene));
+        let vehicle = next.passenger.vehicle;
+        if next.view != View::Passenger || ready(vehicle) {
+            *self = next;
+            return (camera, None);
+        }
+        let waiting = std::mem::take(&mut self.queue);
+        let camera = self.update(seconds, held, Some(scene));
+        self.queue = waiting;
+        (camera, Some(vehicle))
     }
 
     /// Where the camera is after `seconds`. Without a `scene` there is only the free camera.
@@ -769,6 +795,27 @@ pub(crate) mod test {
         rig.select(View::Rear);
         rig.update(0.0, Held::default(), Some(&scene(&train)));
         assert_eq!(rig.view(), View::Rear);
+    }
+
+    #[test]
+    fn the_passenger_view_waits_until_it_is_ready() {
+        let mut train = [vehicle(0.0, Mat3::IDENTITY), vehicle(-20.0, Mat3::IDENTITY)];
+        let seat = CabCamera {
+            viewpoints: vec![Default::default()],
+            ..Default::default()
+        };
+        train[1].passenger = Some(seat);
+        let scene = scene(&train);
+        let mut rig = start();
+        rig.select(View::Front);
+        rig.update(0.0, Held::default(), Some(&scene));
+        rig.select(View::Passenger);
+        for _ in 0..3 {
+            let (_, awaited) = rig.update_when(0.1, Held::default(), &scene, |_| false);
+            assert_eq!((rig.view(), awaited), (View::Front, Some(1)));
+        }
+        let (_, awaited) = rig.update_when(0.1, Held::default(), &scene, |car| car == 1);
+        assert_eq!((rig.view(), awaited), (View::Passenger, None));
     }
 
     #[test]

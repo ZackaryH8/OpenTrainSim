@@ -1,45 +1,139 @@
 //! The cab model and its parts, and text drawn on models.
 
+use std::path::PathBuf;
+
+use render::Uploader;
+
 use super::*;
 use crate::drive::CabChild;
+use crate::loader::open_with;
 use crate::popup::Popup;
 
-/// The inside of the cab looked from, if it has one.
-pub(super) fn load_cab(
-    drive: Option<&Drive>,
-    renderer: &mut Renderer,
-) -> Option<(GpuModel, PickMesh)> {
-    let path = drive?.cab_model()?;
-    open_model(path, &[], renderer)
-        .map(|(gpu, model)| (gpu, PickMesh::new(&model)))
-        .inspect_err(|error| eprintln!("{error}"))
-        .ok()
+/// A cab seen from inside: its model with the surfaces for the mouse to hit, and the parts added.
+#[derive(Default)]
+pub(super) struct Cab {
+    pub model: Option<(GpuModel, PickMesh)>,
+    pub parts: Vec<CabPart>,
+}
+
+impl Cab {
+    /// Reads the cab gone to last in `drive`.
+    pub fn of(drive: Option<&Drive>, library: &Library, uploader: &Uploader) -> Self {
+        let order = drive.map(Order::of);
+        order.map_or_else(Self::default, |order| order.load(library, uploader))
+    }
+}
+
+/// What a cab is loaded from.
+#[derive(Clone)]
+struct Order {
+    number: u64,
+    model: Option<PathBuf>,
+    vehicle: Option<PathBuf>,
+}
+
+impl Order {
+    fn of(drive: &Drive) -> Self {
+        Self {
+            number: drive.wanted_number(),
+            model: drive.cab_model().map(Path::to_owned),
+            vehicle: drive.wanted_vehicle().map(Path::to_owned),
+        }
+    }
+
+    fn load(&self, library: &Library, uploader: &Uploader) -> Cab {
+        let model = self.model.as_deref().and_then(|path| {
+            open_with(uploader, path)
+                .map(|(gpu, model)| (gpu, PickMesh::new(&model)))
+                .inspect_err(|error| eprintln!("{error}"))
+                .ok()
+        });
+        let vehicle = self.vehicle.as_deref();
+        let bytes = vehicle.and_then(|path| assets::read_file(path).ok());
+        let parts = bytes.map(|bytes| load_cab_parts(library, &bytes, uploader));
+        Cab {
+            model,
+            parts: parts.unwrap_or_default(),
+        }
+    }
+}
+
+/// Loads cabs on a thread of its own.
+pub(super) struct Cabs {
+    order: Arc<Mutex<Option<Order>>>,
+    workers: Workers<u64, Option<Cab>>,
+    /// The number of the cab that is shown, and of the one asked for last.
+    shown: u64,
+    asked: u64,
+}
+
+impl Cabs {
+    /// The cab the train starts with, whose number is 0, is there already.
+    pub fn new(library: Arc<Library>, uploader: Uploader) -> Self {
+        let order = Arc::<Mutex<Option<Order>>>::default();
+        let last = order.clone();
+        let workers = Workers::with_threads(1, move |number| {
+            let order = last.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            // The player has gone on to another one otherwise.
+            let order = order.filter(|order| order.number == number)?;
+            Some(order.load(&library, &uploader))
+        });
+        Self {
+            order,
+            workers,
+            shown: 0,
+            asked: 0,
+        }
+    }
+
+    fn ask(&mut self, order: Order) {
+        self.asked = order.number;
+        // First, as the worker looks for it at once.
+        *self.order.lock().unwrap_or_else(PoisonError::into_inner) = Some(order);
+        self.workers.want(std::iter::once(self.asked));
+    }
 }
 
 impl Train {
-    /// Reads the cab the player has gone to, if it is another one than was shown.
-    pub(super) fn follow_cab(&mut self, library: &Library, renderer: &mut Renderer) {
-        let Some(drive) = &mut self.drive else { return };
-        if !drive.take_new_cab() {
-            return;
+    /// Has the cab the player has gone to loaded, if it is another one than is shown, and shows it
+    /// when it is there. Until then the old one stays. With `wait`, it is there afterwards. Returns
+    /// those that are not shown any more, which take a while to let go of.
+    pub(super) fn follow_cab(&mut self, wait: bool) -> Vec<Cab> {
+        let mut gone = Vec::new();
+        let Some(drive) = &mut self.drive else {
+            return gone;
+        };
+        let wanted = drive.wanted_number();
+        if wanted != self.cabs.shown && wanted != self.cabs.asked {
+            self.cabs.ask(Order::of(drive));
         }
-        let bytes = drive
-            .seen_vehicle()
-            .and_then(|path| assets::read_file(path).ok());
-        self.cab = load_cab(self.drive.as_ref(), renderer);
-        self.cab_pose = None;
-        self.cab_parts = bytes
-            .map(|bytes| load_cab_parts(library, &bytes, renderer))
-            .unwrap_or_default();
+        loop {
+            let done = if wait {
+                self.cabs.workers.wait()
+            } else {
+                self.cabs.workers.take()
+            };
+            let Some((number, cab)) = done else {
+                return gone;
+            };
+            let Some(cab) = cab else { continue };
+            if number != wanted || number == self.cabs.shown {
+                gone.push(cab);
+                continue;
+            }
+            self.cabs.shown = number;
+            gone.push(Cab {
+                model: std::mem::replace(&mut self.cab, cab.model),
+                parts: std::mem::replace(&mut self.cab_parts, cab.parts),
+            });
+            self.cab_pose = None;
+            drive.cab_loaded();
+        }
     }
 }
 
 /// The vehicle's children that are only seen from inside.
-pub(super) fn load_cab_parts(
-    library: &Library,
-    bytes: &[u8],
-    renderer: &mut Renderer,
-) -> Vec<CabPart> {
+fn load_cab_parts(library: &Library, bytes: &[u8], uploader: &Uploader) -> Vec<CabPart> {
     crate::drive::cab_children(library, bytes)
         .into_iter()
         .filter_map(
@@ -50,7 +144,7 @@ pub(super) fn load_cab_parts(
                  path: place,
              }| {
                 let (path, _) = library.find_model(part.geometry.as_deref()?)?;
-                let (model, source) = open_model(&path, &[], renderer)
+                let (model, source) = open_with(uploader, &path)
                     .inspect_err(|error| eprintln!("{}: {error}", child.name))
                     .ok()?;
                 let clock = matches!(part.clock, Some(world::Clock::Digital)).then(|| {
@@ -65,7 +159,7 @@ pub(super) fn load_cab_parts(
                     set("PrimaryNamedTextureSet"),
                     set("SecondaryNamedTextureSet"),
                 );
-                crate::garage::learn(renderer.uploader(), &path, &blank, [&primary, &secondary]);
+                crate::garage::learn(uploader, &path, &blank, [&primary, &secondary]);
                 Some(CabPart {
                     name: child.name,
                     child: place,

@@ -55,6 +55,7 @@ impl Drive {
         });
         if archive.is_reading() {
             self.look_from(self.seat());
+            self.enter_cab();
         }
         archive.each("train", &mut self.others, |archive, other| {
             keep_train(archive, &mut other.consist, &mut other.fleet);

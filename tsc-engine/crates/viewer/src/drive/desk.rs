@@ -61,8 +61,8 @@ impl Desk {
 #[derive(Default)]
 pub(super) struct Inside {
     pub seat: CabSeat,
-    /// Its model has not been asked for yet.
-    new: bool,
+    /// Counts the cabs gone to, so that what is loaded for one is not taken for another's.
+    number: u64,
     /// Where the driver sits, when the vehicle has a cab.
     pub camera: Option<CabCamera>,
     /// The file of the cab's inside, which is drawn instead of the outside when looking from
@@ -84,7 +84,7 @@ impl Inside {
         let model = library.find_model(&blueprint.cab_interior);
         Self {
             seat,
-            new: false,
+            number: 0,
             camera,
             model: model.map(|(path, _)| path),
         }
@@ -120,15 +120,25 @@ impl Drive {
         self.inside.seat
     }
 
-    /// The blueprint file of the vehicle whose cab is looked from.
-    pub fn seen_vehicle(&self) -> Option<&Path> {
-        let unit = self.fleet.get(self.inside.seat.vehicle)?;
+    /// The cab gone to last. It is the one looked from once it is loaded.
+    fn wanted_cab(&self) -> &Inside {
+        self.going.as_ref().unwrap_or(&self.inside)
+    }
+
+    /// The number of the cab gone to last: another one for each that has to be loaded.
+    pub fn wanted_number(&self) -> u64 {
+        self.wanted_cab().number
+    }
+
+    /// The blueprint file of the vehicle whose cab was gone to last.
+    pub fn wanted_vehicle(&self) -> Option<&Path> {
+        let unit = self.fleet.get(self.wanted_cab().seat.vehicle)?;
         Some(&unit.path)
     }
 
-    /// The model of the inside of the cab looked from, if it has one that is installed.
+    /// The model of the inside of the cab gone to last, if it has one that is installed.
     pub fn cab_model(&self) -> Option<&Path> {
-        self.inside.model.as_deref()
+        self.wanted_cab().model.as_deref()
     }
 
     /// Where the driver sits in the cab looked from.
@@ -167,7 +177,7 @@ impl Drive {
     /// one round to the first. On the move only the camera goes. False if there is no other cab.
     pub fn change_cab(&mut self, by: isize) -> bool {
         let cabs = self.cabs();
-        let Some(at) = cabs.iter().position(|&cab| cab == self.inside.seat) else {
+        let Some(at) = cabs.iter().position(|&cab| cab == self.wanted_cab().seat) else {
             return false;
         };
         let next = (at as isize + by).rem_euclid(cabs.len() as isize) as usize;
@@ -184,40 +194,56 @@ impl Drive {
     /// As [`change_cab`](Self::change_cab), the way the button of the task list goes: first to the
     /// back of the driver's own vehicle (`cCabCameraUpdate::vf37` 0x1809840C0).
     pub fn cycle_cabs(&mut self) -> bool {
-        let unit = self.fleet.get(self.inside.seat.vehicle);
+        let unit = self.fleet.get(self.wanted_cab().seat.vehicle);
         let flipped = unit.is_some_and(|unit| unit.flipped);
         self.change_cab(if flipped { -1 } else { 1 })
     }
 
-    /// Looks from this cab from now on.
+    /// Goes to look from this cab. One in another vehicle is only looked from once it is loaded
+    /// ([`enter_cab`](Self::enter_cab)).
     pub(super) fn look_from(&mut self, seat: CabSeat) {
         let Some(unit) = self.fleet.get(seat.vehicle) else {
             return;
         };
-        let library = self.opener.library.clone();
-        let blueprint = &unit.opened.blueprint;
         self.desk.input.release(&mut self.vehicle.borrow_mut());
         if seat.vehicle == self.inside.seat.vehicle {
+            self.going = None;
             self.inside.seat = seat;
             return;
         }
-        self.inside = Inside::of(&library, blueprint, seat);
-        self.inside.new = true;
-        if let Some(audio) = &mut self.audio {
-            audio.set_cab(&library, blueprint.cab_occlusion.as_ref());
+        if let Some(going) = &mut self.going
+            && going.seat.vehicle == seat.vehicle
+        {
+            going.seat = seat;
+            return;
+        }
+        self.cabs_entered += 1;
+        self.going = Some(Inside {
+            number: self.cabs_entered,
+            ..Inside::of(&self.opener.library, &unit.opened.blueprint, seat)
+        });
+    }
+
+    /// Looks from the cab gone to last from now on, loaded or not.
+    pub fn enter_cab(&mut self) {
+        let Some(going) = self.going.take() else {
+            return;
+        };
+        self.inside = going;
+        let unit = self.fleet.get(self.inside.seat.vehicle);
+        if let (Some(unit), Some(audio)) = (unit, &mut self.audio) {
+            let occlusion = unit.opened.blueprint.cab_occlusion.as_ref();
+            audio.set_cab(&self.opener.library, occlusion);
         }
     }
 
-    /// Whether there is another cab to show since the last call. Its levers and lamps are told of
-    /// from the start then.
-    pub fn take_new_cab(&mut self) -> bool {
-        if !std::mem::take(&mut self.inside.new) {
-            return false;
-        }
+    /// The cab gone to last is loaded: it is looked from now, and told of its levers and lamps
+    /// from the start.
+    pub fn cab_loaded(&mut self) {
+        self.enter_cab();
         if let Some(unit) = self.fleet.get_mut(self.inside.seat.vehicle) {
             unit.animator.tell_again(&mut unit.object.borrow_mut());
         }
-        true
     }
 
     /// The driver takes the key to this cab. The levers of the one left stay as they are.

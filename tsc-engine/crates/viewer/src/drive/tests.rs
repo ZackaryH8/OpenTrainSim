@@ -855,7 +855,11 @@ fn changing_ends_turns_the_156_round() {
     println!("{first:?} -> {:?}", drive.seat());
     assert_ne!(drive.seat(), first);
     assert_ne!(drive.driver_turned(), turned);
-    assert!(drive.take_new_cab() && !drive.take_new_cab());
+    // The old cab is looked from until the new one is loaded.
+    assert_eq!(drive.seen_cab(), first);
+    assert_ne!(drive.wanted_number(), 0);
+    drive.cab_loaded();
+    assert_eq!(drive.seen_cab(), drive.seat());
     let keys = |drive: &Drive| -> Vec<bool> {
         let units = drive.fleet.iter();
         units.map(|u| u.object.borrow().state.has_key).collect()

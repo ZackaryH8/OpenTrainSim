@@ -270,14 +270,20 @@ pub fn open_model(
     hidden: &[String],
     renderer: &mut Renderer,
 ) -> Result<(GpuModel, Model)> {
-    let model = read_model(path)?;
-    let mut gpu_model = upload(renderer.uploader(), path, &model);
+    let (mut gpu_model, model) = open_with(renderer.uploader(), path)?;
     renderer.prepare(&gpu_model);
     for name in hidden {
         if !gpu_model.set_visible(name, false) {
             eprintln!("there is no node called {name}");
         }
     }
+    Ok((gpu_model, model))
+}
+
+/// Reads a model and puts it on the GPU, from any thread.
+pub fn open_with(uploader: &Uploader, path: &Path) -> Result<(GpuModel, Model)> {
+    let model = read_model(path)?;
+    let gpu_model = upload(uploader, path, &model);
     let triangles: u32 = model.draws.iter().map(|draw| draw.index_count / 3).sum();
     println!(
         "{} draws, {triangles} triangles, {} materials",

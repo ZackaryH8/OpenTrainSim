@@ -224,6 +224,10 @@ pub struct Drive {
     desk: Desk,
     /// The cab looked from.
     inside: Inside,
+    /// Another cab the player has gone to, which is looked from once it is loaded.
+    going: Option<Inside>,
+    /// How many cabs in other vehicles were gone to.
+    cabs_entered: u64,
     /// The couplers of the first vehicle to those of the last, metres (`GetConsistLength`).
     length: f32,
     /// What changed on each vehicle's model, not yet taken by [`take_updates`](Self::take_updates).
@@ -469,6 +473,8 @@ impl Drive {
             logged: 0,
             desk,
             inside,
+            going: None,
+            cabs_entered: 0,
             updates: Vec::new(),
             audio,
             scenario,

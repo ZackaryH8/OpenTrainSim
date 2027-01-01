@@ -61,31 +61,50 @@ impl Train {
         }
     }
 
-    /// The model seen from inside in this view, if the camera is in one that has been loaded.
-    pub(super) fn interior(&self, (car, cab): (usize, bool)) -> Option<&GpuModel> {
+    /// Whether there is something to see from inside in this view.
+    fn has_inside(&self, (car, cab): (usize, bool)) -> bool {
         if cab {
-            return self.cab.as_ref().map(|(model, _)| model);
+            self.cab.is_some()
+        } else {
+            self.passenger_interior(car).is_some()
         }
-        let path = self.stock.cars.get(car)?.views.interior.as_ref()?;
-        self.interiors.get(path)?.as_ref()
     }
 
-    /// Reads the inside of a passenger vehicle the first time it is looked from.
-    pub(super) fn load_interior(&mut self, car: usize, renderer: &mut Renderer) {
-        let Some(path) = self
-            .stock
-            .cars
-            .get(car)
-            .and_then(|c| c.views.interior.clone())
-        else {
-            return;
-        };
-        self.interiors.entry(path).or_insert_with_key(|path| {
-            open_model(path, &[], renderer)
-                .inspect_err(|error| eprintln!("{error}"))
-                .ok()
-                .map(|(model, _)| model)
-        });
+    /// The file of the inside of a passenger vehicle.
+    fn interior_path(&self, car: usize) -> Option<&std::path::PathBuf> {
+        self.stock.cars.get(car)?.views.interior.as_ref()
+    }
+
+    /// The inside of a passenger vehicle, if it has one that is loaded.
+    pub(super) fn passenger_interior(&self, car: usize) -> Option<Arc<GpuModel>> {
+        self.interiors.get(self.interior_path(car)?)?.model()
+    }
+
+    /// Whether the inside of a passenger vehicle is loaded, or there is none to load.
+    pub(super) fn has_interior(&self, car: usize) -> bool {
+        self.interior_path(car).is_none_or(|path| {
+            let interior = self.interiors.get(path);
+            interior.is_some_and(|interior| interior.is_settled())
+        })
+    }
+
+    /// Has the insides of these passenger vehicles loaded, and keeps those looked from before, as
+    /// long as room is not `tight`.
+    pub(super) fn want_interiors(&mut self, cars: [Option<usize>; 2], tight: bool) {
+        for car in cars.into_iter().flatten() {
+            let Some(path) = self.interior_path(car).cloned() else {
+                continue;
+            };
+            let garage = &mut self.garage;
+            let interior = self.interiors.entry(path);
+            let interior = interior.or_insert_with_key(|path| garage.promise(path));
+            garage.want(interior);
+        }
+        if !tight {
+            for interior in self.interiors.values() {
+                self.garage.want(interior);
+            }
+        }
     }
 
     /// Where each coupler model stands, in the order of `couplers.models`.
@@ -172,7 +191,7 @@ impl Train {
         distance: f64,
     ) -> stock::Drawn<'_> {
         let mut drawn = stock::Drawn::default();
-        let hidden = inside.filter(|&inside| self.interior(inside).is_some());
+        let hidden = inside.filter(|&inside| self.has_inside(inside));
         for (train, stock) in self.seen(eye, distance) {
             stock.add_places(hidden.filter(|_| train.is_none()), &mut drawn);
         }

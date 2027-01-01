@@ -267,6 +267,10 @@ pub struct RouteView {
     train: Option<Train>,
     /// The vehicle the camera is inside, and whether in its cab.
     inside: Option<(usize, bool)>,
+    /// The passenger vehicle the camera goes into once its inside is loaded.
+    awaited: Option<usize>,
+    /// Frames go on while things load. Otherwise everything is waited for.
+    in_play: bool,
     /// The time of day when `clock` read 0, seconds since midnight.
     midnight_offset: f64,
     scenario: Option<Started>,
@@ -529,7 +533,9 @@ struct Train {
     /// Class 365's `CabChild` with its clock and lamps.
     cab_parts: Vec<CabPart>,
     /// The passenger interiors looked from so far, by their file.
-    interiors: HashMap<std::path::PathBuf, Option<GpuModel>>,
+    interiors: HashMap<std::path::PathBuf, Rc<Stored>>,
+    /// Loads the cabs the player goes to.
+    cabs: Cabs,
     /// The route's signals, started once the train stands on it.
     signals: Option<Signals>,
     /// What the route map shows of the route.
@@ -768,6 +774,8 @@ impl RouteView {
             origin: world::NearOrigin::default(),
             train,
             inside: None,
+            awaited: None,
+            in_play: false,
             midnight_offset: 12.0 * 3600.0,
             scenario: None,
             exit_on_spad: false,
@@ -1148,6 +1156,11 @@ impl RouteView {
     /// from there.
     pub fn camera(&mut self, rig: &mut Rig, seconds: f32, held: camera::Held) -> Camera {
         self.answer(rig);
+        if !self.in_play
+            && let Some(drive) = self.drive_mut()
+        {
+            drive.enter_cab();
+        }
         let speed = self.train.as_mut().map_or(0.0, Train::signed_speed);
         let source = &self.source;
         let ground = |at| source.height(at);
@@ -1182,7 +1195,9 @@ impl RouteView {
             track: &track,
             sees: &sees,
         };
-        let camera = rig.update(seconds, held, Some(&scene));
+        let ready = |car| !self.in_play || train.is_none_or(|train| train.has_interior(car));
+        let (camera, awaited) = rig.update_when(seconds, held, &scene, ready);
+        self.awaited = awaited;
         self.inside = rig.inside(train.map_or(0, |train| train.seen_cab().vehicle));
         if rig.take_no_cab() {
             self.say_no_cab();
@@ -1261,6 +1276,7 @@ impl RouteView {
     }
 
     fn load(&mut self, renderer: &mut Renderer, camera: &Camera, wait: bool) {
+        self.in_play = !wait;
         self.seen_from = Some(camera.position);
         /// Metres from the camera within which the game looks for them.
         const SHELTERS: f32 = 40.0;
@@ -1281,7 +1297,12 @@ impl RouteView {
         }
         let (distance, tight) = (self.seen_distance(), self.budget.level().tight);
         if let Some(train) = &mut self.train {
-            train.follow_cab(&self.library, renderer);
+            let gone = train.follow_cab(wait);
+            if !gone.is_empty() {
+                self.backstage.drop(gone);
+            }
+            let passenger = self.inside.filter(|&(_, cab)| !cab).map(|(car, _)| car);
+            train.want_interiors([passenger, self.awaited], tight);
             train.load_models(renderer, camera.position, distance, (wait, tight));
         }
         let here = tile_at(camera.position);
@@ -1464,9 +1485,6 @@ impl RouteView {
         let second = (self.midnight_offset + self.clock).rem_euclid(86400.0) as u32;
         if let Some(train) = &mut self.train {
             train.update_text_models(renderer, camera.position, second);
-            if let Some((car, false)) = self.inside {
-                train.load_interior(car, renderer);
-            }
         }
         self.gather_smoke(camera, size);
         for (model, _) in &self.crowd.models {
@@ -1517,10 +1535,10 @@ impl RouteView {
             .as_ref()
             .zip(self.inside)
             .and_then(|(train, at)| {
-                let model = train.interior(at).filter(|_| !at.1)?;
+                let model = train.passenger_interior(at.0).filter(|_| !at.1)?;
                 Some((model, train.stock.cars.get(at.0)?.place?))
             });
-        let passenger_place: Vec<_> = passenger.iter().map(|&(_, place)| place).collect();
+        let passenger_place: Vec<_> = passenger.iter().map(|(_, place)| *place).collect();
         let coupler_places = self
             .train
             .as_ref()
@@ -1556,7 +1574,7 @@ impl RouteView {
                     poses: &cab_poses,
                 });
             }
-            if let Some((model, _)) = passenger {
+            if let Some((model, _)) = &passenger {
                 batches.push(Batch {
                     model,
                     placements: &passenger_place,

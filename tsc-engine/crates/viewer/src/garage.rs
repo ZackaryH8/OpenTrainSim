@@ -49,6 +49,11 @@ impl Stored {
         Some(self.lettered()?.model().clone())
     }
 
+    /// Whether there is nothing to wait for: it is on the GPU, or cannot be read.
+    pub fn is_settled(&self) -> bool {
+        matches!(&*self.state.borrow(), State::Here(_) | State::Broken)
+    }
+
     fn lettered(&self) -> Option<Rc<Lettered>> {
         match &*self.state.borrow() {
             State::Here(lettered) => Some(lettered.clone()),
@@ -189,6 +194,11 @@ impl Garage {
         let stored = opened.map(|(nodes, state)| self.store(path, Some(nodes), state, false));
         self.known.insert(path.to_owned(), stored.clone());
         stored
+    }
+
+    /// The model of this file, which is not read before it is wanted. It has no nodes to ask for.
+    pub fn promise(&mut self, path: &Path) -> Rc<Stored> {
+        self.store(path, None, State::Away, false)
     }
 
     /// Takes in a model that was changed after it was read. It stays on the GPU.

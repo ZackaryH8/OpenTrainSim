@@ -38,6 +38,9 @@ impl Train {
             at: 0.0,
             forward: true,
         };
+        let uploader = renderer.uploader();
+        let cab = Cab::of(drive.as_ref(), library, uploader);
+        let cabs = Cabs::new(library.clone(), uploader.clone());
         let mut train = Self {
             garage,
             couplers: Couplers::default(),
@@ -103,14 +106,10 @@ impl Train {
             line: None,
             track_sounds,
             speed: args.speed,
-            cab: load_cab(drive.as_ref(), renderer),
+            cab: cab.model,
             cab_pose: None,
-            cab_parts: args
-                .loco
-                .as_deref()
-                .and_then(|loco| assets::read_file(loco).ok())
-                .map(|bytes| load_cab_parts(library, &bytes, renderer))
-                .unwrap_or_default(),
+            cab_parts: cab.parts,
+            cabs,
             drive,
             interiors: HashMap::new(),
             signals: None,
@@ -185,6 +184,9 @@ impl Train {
         let Builder {
             garage, couplers, ..
         } = builder;
+        let uploader = renderer.uploader();
+        let cab = Cab::of(Some(&drive), library, uploader);
+        let cabs = Cabs::new(library.clone(), uploader.clone());
         let mut train = Self {
             garage,
             couplers,
@@ -220,14 +222,10 @@ impl Train {
             line: None,
             track_sounds,
             speed: 0.0,
-            cab: load_cab(Some(&drive), renderer),
+            cab: cab.model,
             cab_pose: None,
-            cab_parts: train
-                .vehicles
-                .get(train.driver)
-                .and_then(|vehicle| assets::read_file(&vehicle.blueprint).ok())
-                .map(|bytes| load_cab_parts(library, &bytes, renderer))
-                .unwrap_or_default(),
+            cab_parts: cab.parts,
+            cabs,
             drive: Some(drive),
             interiors: HashMap::new(),
             signals: None,
