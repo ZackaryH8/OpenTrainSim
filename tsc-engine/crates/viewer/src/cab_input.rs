@@ -83,7 +83,10 @@ impl CabInput {
         {
             let name = &element.control;
             match element.movement {
-                Movement::PushButton => vehicle.controls.toggle(name),
+                Movement::PushButton => {
+                    vehicle.controls.toggle(name);
+                    self.held = Some((index, at));
+                }
                 Movement::PushAndHold => {
                     if let Some(maximum) = vehicle.controls.maximum(name) {
                         vehicle.controls.set_target(name, maximum);
@@ -131,8 +134,8 @@ impl CabInput {
         }
     }
 
-    /// The button comes up: the lever settles as when its key is let go, and a held button
-    /// springs back.
+    /// The button comes up: the lever or button settles as when its key is let go, so one with
+    /// `AutoRelease` springs back, and a push-and-hold button always does.
     pub fn release(&mut self, vehicle: &mut VehicleObject) {
         let Some((index, _)) = self.held.take() else {
             return;
@@ -176,12 +179,21 @@ mod tests {
         }
     }
 
+    fn button(auto_release: bool) -> Lever {
+        Lever {
+            button: true,
+            auto_release,
+            ..lever(Notches::None)
+        }
+    }
+
     fn lever(notches: Notches) -> Lever {
         Lever {
             difficulty: Difficulty::StopGo,
             speed: 1.0,
             rest_in_notch: !matches!(notches, Notches::None),
             notches,
+            button: false,
             auto_release: false,
         }
     }
@@ -190,7 +202,8 @@ mod tests {
         VehicleObject::new(ControlSet::new(vec![
             Setting::new("Throttle", 0.0, 1.0, 0.0)
                 .with_lever(lever(Notches::Listed(vec![0.0, 0.5, 1.0]))),
-            Setting::new("Door", 0.0, 1.0, 0.0).with_lever(lever(Notches::None)),
+            Setting::new("Door", 0.0, 1.0, 0.0).with_lever(button(false)),
+            Setting::new("Reset", 0.0, 1.0, 0.0).with_lever(button(true)),
             Setting::new("Horn", 0.0, 1.0, 0.0).with_lever(lever(Notches::None)),
         ]))
     }
@@ -199,6 +212,7 @@ mod tests {
         let mut input = CabInput::new(vec![
             element("Throttle", movement),
             element("Door", Movement::PushButton),
+            element("Reset", Movement::PushButton),
             element("Horn", Movement::PushAndHold),
         ]);
         input.step(0.05);
@@ -260,11 +274,25 @@ mod tests {
     fn buttons_toggle_or_spring_back() {
         let (mut input, mut vehicle) = (input(Movement::UpDown), vehicle());
         assert!(input.press(Some("door"), [0.5; 2], &mut vehicle));
+        assert_eq!(vehicle.controls.target("Door"), Some(1.0));
+        // Let go on its way, it still gets there.
+        input.release(&mut vehicle);
         assert!(!input.grabbed());
         assert_eq!(vehicle.controls.target("Door"), Some(1.0));
         vehicle.controls.set_value("Door", 1.0);
         input.press(Some("door"), [0.5; 2], &mut vehicle);
         assert_eq!(vehicle.controls.target("Door"), Some(0.0));
+        input.release(&mut vehicle);
+
+        // Every click of one that springs back presses it.
+        for _ in 0..2 {
+            input.press(Some("reset"), [0.5; 2], &mut vehicle);
+            assert_eq!(vehicle.controls.target("Reset"), Some(1.0));
+            vehicle.controls.set_value("Reset", 1.0);
+            input.release(&mut vehicle);
+            assert_eq!(vehicle.controls.target("Reset"), Some(0.0));
+            vehicle.controls.set_value("Reset", 0.0);
+        }
 
         input.press(Some("horn"), [0.5; 2], &mut vehicle);
         assert!(input.grabbed() && !input.dragging());

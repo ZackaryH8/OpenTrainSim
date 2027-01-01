@@ -361,9 +361,12 @@ impl ControlSet {
                 own.setting.nearest_notch(&lever.notches, own.value)
             }
             Some(_) => None,
-            None => (own.setting.levers.iter())
-                .any(|lever| lever.auto_release)
-                .then_some(own.setting.minimum),
+            // The first push button decides; one that does not spring back goes on moving.
+            None => match own.setting.levers.iter().find(|lever| lever.button) {
+                Some(button) if button.auto_release => Some(own.setting.minimum),
+                Some(_) => own.target,
+                None => None,
+            },
         };
         self.controls[at].target = target;
     }

@@ -203,6 +203,7 @@ fn lever(speed: f32, notches: Notches, rest: bool, auto: bool) -> Lever {
         speed,
         notches,
         rest_in_notch: rest,
+        button: auto,
         auto_release: auto,
     }
 }
@@ -320,6 +321,7 @@ fn a_lever_placed_is_there_at_once_and_is_told_of() {
         speed: 0.1,
         notches: Notches::None,
         rest_in_notch: false,
+        button: false,
         auto_release: false,
     };
     let setting = Setting::new("Brake", 0.0, 1.0, 0.0).with_lever(lever);

@@ -54,6 +54,8 @@ pub struct Lever {
     pub notches: Notches,
     /// Moves to the nearest notch when let go.
     pub rest_in_notch: bool,
+    /// A push button. One that does not spring back goes on moving when let go.
+    pub button: bool,
     /// A button that goes back to its minimum when let go.
     pub auto_release: bool,
 }
@@ -262,6 +264,7 @@ pub(crate) mod tests {
                 0.0, 0.08, 0.18, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.9, 1.0,
             ]),
             rest_in_notch: true,
+            button: false,
             auto_release: false,
         })
     }

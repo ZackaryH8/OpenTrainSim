@@ -17,6 +17,7 @@ fn lever(speed: f32) -> Lever {
         speed,
         notches: Notches::None,
         rest_in_notch: false,
+        button: false,
         auto_release: false,
     }
 }
