@@ -160,3 +160,54 @@ fn a_saved_train_goes_on_as_the_one_it_was_saved_from() {
     }
     assert_eq!(first, second);
 }
+
+/// A lever that rests in the middle and only talks to the script, beside the control the script
+/// works the valve with.
+#[test]
+fn the_valve_follows_the_control_the_blueprint_names() {
+    let setting = |name: &str, notches: &[(&str, f32)]| {
+        let mut setting = controls::Setting::new(name, 0.0, 1.0, 0.0);
+        let notches = notches.iter();
+        setting.identifiers = notches.map(|&(name, at)| (name.to_owned(), at)).collect();
+        setting
+    };
+    let mut set = controls::ControlSet::new(vec![
+        setting("TrainBrakeControl", &[("Fill", 0.0), ("Middle", 0.5)]),
+        setting(
+            "HiddenBrake",
+            &[
+                ("Release", 0.0),
+                ("GraduatedSelfLap", 0.2),
+                ("Emergency", 1.0),
+            ],
+        ),
+    ]);
+    set.set_value("TrainBrakeControl", 0.5);
+    set.set_value("HiddenBrake", 0.6);
+
+    let mut train = air_braked(2);
+    let read =
+        |train: &Consist, set: &controls::ControlSet| Controls::read(set, train.cars.first());
+    let gear = train.cars[0].brake_gear.as_mut().unwrap();
+    gear.control = Some("HiddenBrake".to_owned());
+    let levers = read(&train, &set);
+    assert_eq!(levers.brake, 0.6);
+    let lever = levers.brake_lever.unwrap();
+    assert_eq!(lever.state, 16);
+    assert!((lever.fraction - 0.5).abs() < 1e-6);
+    train.advance(8.0, levers, 0.0);
+    assert!(train.cylinder(0) > 15.0, "{}", train.cylinder(0));
+    assert!(train.cylinder(1) > 15.0, "{}", train.cylinder(1));
+
+    set.set_value("HiddenBrake", 0.0);
+    train.advance(8.0, read(&train, &set), 0.0);
+    assert_eq!(train.cylinder(0), 0.0);
+
+    // One the vehicle does not have leaves the brake off, whatever the other lever does.
+    train.cars[0].brake_gear.as_mut().unwrap().control = Some("Nothing".to_owned());
+    assert_eq!(read(&train, &set).brake_lever, None);
+    assert_eq!(read(&train, &set).brake, 0.0);
+    // A blueprint that names none means the usual one.
+    train.cars[0].brake_gear.as_mut().unwrap().control = None;
+    assert_eq!(read(&train, &set).brake, 0.5);
+}

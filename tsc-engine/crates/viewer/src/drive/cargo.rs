@@ -100,7 +100,7 @@ impl Drive {
     /// as the score of a career counts it, and whether a vehicle was moved while it was loaded,
     /// which ends its transfer.
     pub(super) fn work_stores(&mut self, seconds: f32) -> (f32, bool) {
-        let throttle = Controls::read(&self.controls()).throttle.abs();
+        let throttle = self.levers().throttle.abs();
         let mut used = 0.0;
         let mut moved = false;
         let speeds: Vec<f64> = (0..self.fleet.len())
