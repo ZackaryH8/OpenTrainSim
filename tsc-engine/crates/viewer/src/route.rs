@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
+use gpu_memory::Gauge;
 use render::{
     Batch, Camera, Detail, GpuModel, Ground, GroundCut, GroundPictures, GroundPoint, GroundTile,
     GroundTileData, GroundTileLayer, Grove, NodePose, PickMesh, Placement, Renderer, Scene, Shade,
@@ -33,7 +34,7 @@ use crate::animate;
 use crate::args::Args;
 use crate::audio::Under;
 use crate::backstage::{Backstage, Cast};
-use crate::budget::Budget;
+use crate::budget::{Budget, Looks};
 use crate::camera::{self, Rig};
 use crate::career::Career;
 use crate::coupler::{self, Couplers};
@@ -42,7 +43,6 @@ use crate::drive::{Drive, Opening, Places, Vehicle};
 use crate::fittings::{Chimney, Kit};
 use crate::fleet;
 use crate::garage::{Garage, Stored};
-use crate::gauge::Gauge;
 use crate::hud;
 use crate::lamps;
 use crate::lettering::{Lettered, Text};
@@ -257,9 +257,9 @@ pub struct RouteView {
     /// How far to see, in metres.
     distance: f64,
     budget: Budget,
-    gauge: Option<Gauge>,
-    /// Frames until the next look at the budget, and what did not fit the GPU by the last one.
-    next_look: u32,
+    gauge: Gauge,
+    looks: Looks,
+    /// What did not fit the GPU by the last look at the budget.
     refusals: u32,
     /// The scenery tiles that lack something, to be loaded anew while they stay in place.
     broken: HashSet<Tile>,
@@ -778,7 +778,7 @@ impl RouteView {
             distance,
             budget: Budget::new(args.gpu_memory),
             gauge: Gauge::new(renderer.device()),
-            next_look: 0,
+            looks: Looks::default(),
             refusals: 0,
             broken: HashSet::new(),
             chosen_at: None,

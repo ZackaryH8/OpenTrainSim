@@ -16,6 +16,7 @@ The simulator. One Rust crate per subsystem under `crates/`; the viewer is the p
 | `script` | Runs the game's Lua scripts and answers their API calls |
 | `signalling` | Signal scripts, and the walk along the track between them |
 | `sound` | Samples, sound control files, and the mixer |
+| `gpu-memory` | Asks the GPU's driver how much memory there is and how much is used; the only crate with unsafe code |
 | `render` | Draws models and ground with `wgpu`; knows nothing about the simulation |
 | `viewer` | The program: window, input, cameras, HUD, and the drive that ties the rest together |
 

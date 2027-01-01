@@ -19,7 +19,6 @@ mod fleet;
 mod frontend;
 mod gamepad;
 mod garage;
-mod gauge;
 mod gpu_report;
 mod hud;
 mod hud_mouse;

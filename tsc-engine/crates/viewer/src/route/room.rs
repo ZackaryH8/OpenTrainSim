@@ -1,7 +1,8 @@
 //! Gives up some of what is drawn when the GPU gets full, and mends what did not fit.
 
+use gpu_memory::Reading;
+
 use super::*;
-use crate::budget::EVERY;
 
 impl RouteView {
     /// Looks now and then whether the GPU gets too full, and gives something up if so. Returns
@@ -9,16 +10,17 @@ impl RouteView {
     pub(super) fn keep_within(&mut self, renderer: &mut Renderer) -> bool {
         let refusals = renderer.uploader().refusals();
         let refused = refusals != self.refusals;
-        self.next_look = self.next_look.saturating_sub(1);
-        if !refused && self.next_look > 0 {
+        let used = renderer.memory_used();
+        // Metal does not count what is ours, and is quick to ask for all there is.
+        let used = used.or_else(|| Some(self.gauge.read()?.used)).unwrap_or(0);
+        if !self.looks.is_due(used) && !refused {
             return false;
         }
-        self.next_look = EVERY;
+        let now = self.looks.look(used);
         self.refusals = refusals;
-        let used = renderer.memory().map_or(0, |memory| memory.used);
         let before = self.budget.level();
-        let full = refused || self.gauge.as_ref().is_some_and(Gauge::is_full);
-        let changed = self.budget.look(used, full);
+        let full = refused || self.gauge.read().is_some_and(Reading::is_nearly_full);
+        let changed = self.budget.look(now, used, full);
         if changed {
             let level = self.budget.level();
             println!(

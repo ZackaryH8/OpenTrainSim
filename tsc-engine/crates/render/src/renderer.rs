@@ -429,6 +429,14 @@ impl Renderer {
         MemoryReport::of(self.device())
     }
 
+    /// The `used` of [`memory`](Self::memory) alone, which is quick.
+    pub fn memory_used(&self) -> Option<u64> {
+        let counted = self.device().get_internal_counters().hal;
+        let bytes = counted.buffer_memory.read() + counted.texture_memory.read();
+        // What every frame needs is always there, so nothing means that it is not counted.
+        u64::try_from(bytes).ok().filter(|&bytes| bytes > 0)
+    }
+
     /// Makes what every frame needs anew, after some of it may not have fitted the GPU.
     pub fn rebuild_frame(&mut self) {
         self.targets = None;

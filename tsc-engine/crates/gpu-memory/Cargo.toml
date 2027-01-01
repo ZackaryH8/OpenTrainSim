@@ -1,0 +1,29 @@
+[package]
+name = "gpu-memory"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+# Not the workspace's lints, which forbid unsafe code: the drivers cannot be asked without it.
+# All of it is to stay in this crate.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+mod_module_files = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+wgpu = "31.0.1"
+
+# These have to be the versions that wgpu uses.
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+ash = { version = "0.38.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = "0.6"
+objc2-metal = "0.3.2"

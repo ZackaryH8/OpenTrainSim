@@ -57,7 +57,7 @@
 - `ActivateEntity`: does not switch a vehicle's bogie and coupling sounds
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
   one. Level crossings: no road traffic; a resumed save does not call `SetState` (Q89)
-- GPU memory (`viewer/src/budget.rs`, `gauge.rs`): tried with made-up limits and refusals on an Intel laptop, not on a
+- GPU memory (`viewer/src/budget.rs`, `gpu-memory`): tried with made-up limits and refusals on an Intel laptop, not on a
   card of its own that is really full. If wgpu cannot even make its copy buffers, it loses the GPU, and the drive with it
 - Start of a scenario: some 1200 signal scripts call `ActivateNode` 230 000 times a frame for the first ten frames
   (160 ms each on the laptop). The calls are the scripts' own; only a faster Lua call path would help
