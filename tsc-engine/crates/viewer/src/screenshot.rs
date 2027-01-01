@@ -91,7 +91,7 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         route.look_from_train();
     }
     // `--time` runs the train too.
-    run_for(args, &mut content, &mut rig);
+    run_for(args, &mut content, &mut rig, &mut renderer);
     // A camera given on the command line stays exactly there.
     if args.camera.is_none() || args.view.is_some() {
         // In a scenario the camera has kept up with its script already.
@@ -268,7 +268,7 @@ fn press_arrows(args: &Args, content: &mut Content, rig: &mut Rig) -> Option<Cam
 /// scenario's message, F2 saves, Tab asks to pass the signal ahead at danger, Control+Tab the one
 /// behind, G throws the points ahead and T
 /// works the doors.
-fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
+fn run_for(args: &Args, content: &mut Content, rig: &mut Rig, renderer: &mut Renderer) {
     if args.keys.is_empty() && args.clicks.is_empty() && args.scenario.is_none() {
         content.advance(args.time);
         return;
@@ -352,6 +352,9 @@ fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
             let camera = content.camera(rig, STEP, Default::default());
             if let Some(drive) = content.drive_mut() {
                 drive.listen(&camera, rig.inside(drive.seen_cab().vehicle));
+            }
+            if let Some(route) = content.route_mut() {
+                route.run_windows(renderer);
             }
         }
         if step % 15 == 14

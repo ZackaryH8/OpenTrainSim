@@ -1,313 +1,259 @@
-//! Raindrops on a pane of glass: they land, stay, join, run down and are wiped away.
+//! Rain on the windows of the vehicle looked from: where drops land, and when the water moves on.
 //!
-//! Spec: `tsc-spec/specs/windscreen-rain.md`; rule numbers below are from there. The original
-//! moves water between the cells of a grid. Here each drop is a thing of its own (D07,
-//! Q161).
+//! The water itself is a grid on the GPU (`render::windscreen`); this is what goes into it. Spec:
+//! `tsc-spec/specs/windscreen-rain.md`.
 
-use glam::{Vec2, Vec3};
+use world::{PRECIPITATION_HAIL, PRECIPITATION_RAIN, PRECIPITATION_SLEET, PRECIPITATION_SNOW};
 
-mod pictures;
-#[cfg(test)]
-mod tests;
+use crate::Conditions;
 
-pub use pictures::{Glass, Mask, Picture};
+/// Cells along a side of the grid on a pane.
+pub const GRID: usize = 512;
+/// The most panes that get wet.
+pub const PANES: usize = 8;
 
-/// Seconds of one step.
-const STEP: f32 = 1.0 / 30.0;
-/// The most seconds worked out at once. What was on the glass before has run off by then.
-const LONGEST: f32 = 30.0;
+/// Seconds that have to go by before the water moves on.
+const STEP: f32 = 0.03;
+/// The most drops that land on a pane in a step.
+const MOST: i32 = 512;
+/// How many land each second at most, as a share of [`MOST`].
+const LANDING: f32 = 9.1;
+/// A density up to this is none.
+const DRY: f32 = 0.0001;
+/// Of what evaporates for each second without rain, and how much makes it start again.
+const DRYING: f32 = 0.001;
+const DRIED: f32 = 0.0005;
+/// A drop heavier than this also wets the four cells round it.
+const SPLASHES: u32 = 175;
+/// Red, green and blue of a cell where nothing lands.
+const NOTHING: u32 = 0x00FF_FFFF;
 
-// ASSUMPTION(Q161): how many drops land, how large they are and how fast they run and dry is set by
-// the original's program, not its data. These were chosen by eye.
-/// Drops that land in a second on a whole texture's worth of glass in the densest rain.
-const LANDING: f32 = 6000.0;
-/// Half the width of a drop of mass 1, in texture coordinates.
-const RADIUS: f32 = 0.0035;
-/// The masses drops land with. Small ones are the most common.
-const LANDS_WITH: [f32; 2] = [0.03, 0.8];
-/// A drop grows no heavier: the rest runs ahead of it.
-const HEAVIEST: f32 = 1.6;
-/// Lighter ones have dried up.
-const LIGHTEST: f32 = 0.01;
-/// The most drops on one pane.
-const MOST: usize = 8000;
-/// The mass that a drop on upright glass needs to start to run. To keep running takes a quarter
-/// (rule 6).
-const STARTS: f32 = 1.0;
-const KEEPS: f32 = STARTS / 4.0;
-/// Texture heights a second for each unit of pull beyond what holds the drop.
-const SPEED: f32 = 0.25;
-const FASTEST: f32 = 0.7;
-/// How quickly a drop gets to its speed, a second.
-const EAGERNESS: f32 = 6.0;
-/// How far a running drop strays to the sides, for its speed.
-const STRAY: f32 = 0.9;
-/// The share of its mass a running drop leaves behind for each of its own widths (rule 5).
-const LEAVES: f32 = 0.05;
-/// Texture heights between the beads of a trail.
-const BEADS: f32 = 0.006;
-/// Mass lost in a second once nothing lands.
-const DRYING: f32 = 0.012;
-/// The share of the airflow that gets hold of the water (rule 4), and the speed at which the air
-/// would push as hard as gravity pulls, metres a second.
-const AIR_SHARE: f32 = 0.4;
-const AIR_SPEED: f32 = 12.0;
-
-/// One drop on the glass, in texture coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Bead {
-    /// Where it is on the glass.
-    pub at: Vec2,
-    /// A second.
-    pub velocity: Vec2,
-    mass: f32,
-    /// How far it has run since it last left something.
-    run: f32,
+/// How much of a density lands on the glass (rule 5).
+pub fn on_glass(conditions: &Conditions) -> f32 {
+    let share = match conditions.precipitation_type {
+        PRECIPITATION_RAIN => 1.0,
+        PRECIPITATION_SLEET => 0.4,
+        PRECIPITATION_HAIL => 0.6,
+        PRECIPITATION_SNOW => 0.1,
+        _ => 0.0,
+    };
+    conditions.precipitation_density * share
 }
 
-impl Bead {
-    fn resting(at: Vec2, mass: f32) -> Self {
-        Self {
-            at,
-            velocity: Vec2::ZERO,
-            mass,
-            run: 0.0,
-        }
-    }
-
-    /// Half its width.
-    pub fn radius(&self) -> f32 {
-        RADIUS * self.mass.cbrt()
-    }
-}
-
-/// What the weather and the train do to the glass.
+/// What falls on the glass.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Shower {
-    /// 0 to 1.
+    /// See [`on_glass`].
     pub density: f32,
-    /// How the vehicle moves through the air, in its own axes: right, up and forward, metres a
-    /// second.
-    pub motion: Vec3,
+    /// Something keeps it off the camera. Then none of it lands.
+    pub sheltered: bool,
+    /// Drops more in each step that has any, as a share of the most there can be.
+    pub boost: f32,
 }
 
-/// The water on the glass of one wiper pair.
-#[derive(Debug, Clone)]
-pub struct Pane {
-    glass: Glass,
-    /// Of each of its blades.
-    masks: [Option<Mask>; 2],
-    /// Where the blades were, 0 to 1.
-    blades: [Option<f32>; 2],
-    beads: Vec<Bead>,
-    /// Which beads lie in each cell of the texture.
-    cells: Cells,
-    /// Parts of a drop still to land, and of a step still to be made.
-    due: f32,
-    behind: f32,
-    dice: Dice,
+/// One step of the water on all panes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Step {
+    /// The panes are dry before it.
+    pub anew: bool,
+    /// See [`on_glass`].
+    pub density: f32,
+    /// What each cell loses.
+    pub evaporation: f32,
+    /// For each pane, two bytes for each cell: 255 less what lands there, and a random number.
+    pub landing: Vec<Vec<[u8; 2]>>,
 }
 
-impl Pane {
-    /// A dry pane of `glass`, wiped by the blades that `masks` are of.
-    pub fn new(glass: Glass, masks: [Option<Mask>; 2]) -> Self {
-        Self {
-            glass,
-            masks,
-            blades: [None; 2],
-            beads: Vec::new(),
-            cells: Cells::new(),
-            due: 0.0,
-            behind: 0.0,
-            dice: Dice(0x9E37_79B9),
-        }
-    }
-
-    /// The drops on the glass now, for whoever draws them.
-    pub fn beads(&self) -> &[Bead] {
-        &self.beads
-    }
-
-    /// Lets `seconds` pass, in which the blades got to `blades`: 0 to 1, or `None` for one that is
-    /// not there.
-    pub fn advance(&mut self, seconds: f32, shower: Shower, blades: [Option<f32>; 2]) {
-        self.wipe(blades);
-        self.behind += seconds.clamp(0.0, LONGEST);
-        while self.behind >= STEP {
-            self.behind -= STEP;
-            self.step(shower);
-        }
-    }
-
-    /// Takes away what the blades went over (rule 7).
-    fn wipe(&mut self, blades: [Option<f32>; 2]) {
-        let before = std::mem::replace(&mut self.blades, blades);
-        for ((mask, before), now) in self.masks.iter().zip(before).zip(blades) {
-            let (Some(mask), Some(before), Some(now)) = (mask, before, now) else {
-                continue;
-            };
-            if before == now {
-                continue;
-            }
-            let (low, high) = (before.min(now), before.max(now));
-            // ASSUMPTION(Q162): a jump over more than half of the way is the animation starting
-            // again, which goes over both ends and not the middle.
-            let again = high - low > 0.5;
-            self.beads.retain(|bead| {
-                let Some(at) = mask.passed_at(bead.at) else {
-                    return true;
-                };
-                (low..=high).contains(&at) == again
-            });
-        }
-    }
-
-    fn step(&mut self, shower: Shower) {
-        self.cells.fill(&self.beads);
-        self.land(shower.density.clamp(0.0, 1.0));
-        self.run(shower.motion);
-        if shower.density <= 0.0 {
-            for bead in &mut self.beads {
-                bead.mass -= DRYING * STEP;
-            }
-        }
-        self.beads.retain(|bead| bead.mass > LIGHTEST);
-    }
-
-    fn land(&mut self, density: f32) {
-        self.due += LANDING * density * STEP;
-        while self.due >= 1.0 {
-            self.due -= 1.0;
-            let at = Vec2::new(self.dice.roll(), self.dice.roll());
-            let small = self.dice.roll().powi(3);
-            let mass = LANDS_WITH[0] + (LANDS_WITH[1] - LANDS_WITH[0]) * small;
-            if !self.glass.is_clear(at) {
-                continue;
-            }
-            let new = Bead::resting(at, mass);
-            let touched = self.cells.near(at).find(|&other| {
-                let bead = &self.beads[other];
-                bead.at.distance(at) < bead.radius().max(new.radius())
-            });
-            if let Some(other) = touched {
-                let bead = &mut self.beads[other];
-                bead.mass = (bead.mass + mass).min(HEAVIEST);
-            } else if self.beads.len() < MOST {
-                self.cells.add(self.beads.len(), at);
-                self.beads.push(new);
-            }
-        }
-    }
-
-    fn run(&mut self, motion: Vec3) {
-        // The air presses with the square of its speed.
-        let air = -motion * motion.length() / (AIR_SPEED * AIR_SPEED) * AIR_SHARE;
-        let force = Vec3::NEG_Y + air;
-        let mut left = Vec::new();
-        for index in 0..self.beads.len() {
-            let mut bead = self.beads[index];
-            if bead.mass <= 0.0 {
-                continue;
-            }
-            let pull = self.glass.along(bead.at, force) * bead.mass;
-            let strength = pull.length();
-            let running = bead.velocity != Vec2::ZERO;
-            if strength < if running { KEEPS } else { STARTS } {
-                self.beads[index].velocity = Vec2::ZERO;
-                continue;
-            }
-            let way = pull / strength;
-            let speed = ((strength - KEEPS) * SPEED).min(FASTEST);
-            let stray = way.perp() * (self.dice.roll() * 2.0 - 1.0) * STRAY;
-            let wanted = way * speed + stray * speed;
-            bead.velocity += (wanted - bead.velocity) * (EAGERNESS * STEP);
-            let moved = bead.velocity * STEP;
-            bead.at += moved;
-            if !self.glass.is_clear(bead.at) {
-                // Over the edge of the glass.
-                bead.mass = 0.0;
-                self.beads[index] = bead;
-                continue;
-            }
-            // It takes with it what it touches.
-            for other in self.cells.near(bead.at) {
-                let touched = &mut self.beads[other];
-                if other != index
-                    && touched.mass > 0.0
-                    && touched.mass <= bead.mass
-                    && touched.at.distance(bead.at) < touched.radius() + bead.radius()
-                {
-                    bead.mass = (bead.mass + touched.mass).min(HEAVIEST);
-                    touched.mass = 0.0;
-                }
-            }
-            bead.run += moved.length();
-            if bead.run >= BEADS {
-                let widths = bead.run / (2.0 * bead.radius());
-                let mass = bead.mass * (LEAVES * widths).min(0.5);
-                bead.mass -= mass;
-                bead.run = 0.0;
-                // Far enough behind not to be taken up again.
-                let behind = bead.velocity.normalize_or_zero() * bead.radius() * 2.5;
-                let aside = way.perp() * (self.dice.roll() - 0.5) * bead.radius();
-                left.push(Bead::resting(bead.at - behind + aside, mass));
-            }
-            self.beads[index] = bead;
-        }
-        let room = MOST.saturating_sub(self.beads.len());
-        self.beads.extend(left.into_iter().take(room));
-    }
+/// Where a drop landed, and whether it splashed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Landed {
+    at: [usize; 2],
+    splashed: bool,
 }
 
-/// Which beads are where, so that only near ones are compared.
-#[derive(Debug, Clone)]
-struct Cells(Vec<Vec<u32>>);
-
-impl Cells {
-    /// Along a side. A cell is wider than two of the heaviest drops reach.
-    const ACROSS: i32 = 64;
-
-    fn new() -> Self {
-        Self(vec![Vec::new(); (Self::ACROSS * Self::ACROSS) as usize])
-    }
-
-    fn cell(at: Vec2) -> [i32; 2] {
-        let cell = |along: f32| ((along * Self::ACROSS as f32) as i32).clamp(0, Self::ACROSS - 1);
-        [cell(at.x), cell(at.y)]
-    }
-
-    fn fill(&mut self, beads: &[Bead]) {
-        self.0.iter_mut().for_each(Vec::clear);
-        for (index, bead) in beads.iter().enumerate() {
-            self.add(index, bead.at);
-        }
-    }
-
-    fn add(&mut self, index: usize, at: Vec2) {
-        let [x, y] = Self::cell(at);
-        self.0[(y * Self::ACROSS + x) as usize].push(index as u32);
-    }
-
-    /// The beads that were in the cell of `at` and those round it.
-    fn near(&self, at: Vec2) -> impl Iterator<Item = usize> {
-        let [x, y] = Self::cell(at);
-        let round = |middle: i32| (middle - 1).max(0)..=(middle + 1).min(Self::ACROSS - 1);
-        round(y)
-            .flat_map(move |y| round(x).map(move |x| (y * Self::ACROSS + x) as usize))
-            .flat_map(|cell| self.0[cell].iter().map(|&index| index as usize))
-    }
-}
-
-/// Numbers that look random (xorshift).
-#[derive(Debug, Clone)]
+/// The C library's `rand` of the original.
+#[derive(Debug)]
 struct Dice(u32);
 
 impl Dice {
-    /// From 0 up to 1.
-    fn roll(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / (1 << 24) as f32
+    /// 0 to 32767.
+    fn roll(&mut self) -> i32 {
+        self.0 = self.0.wrapping_mul(214_013).wrapping_add(2_531_011);
+        (self.0 >> 16 & 0x7FFF) as i32
     }
 }
+
+#[derive(Debug, Default)]
+struct Pane {
+    /// What landed in the last step.
+    landed: Vec<Landed>,
+    /// Seconds since something last did.
+    waited: f32,
+}
+
+/// The rain on the panes.
+#[derive(Debug)]
+pub struct Rain {
+    dice: Dice,
+    panes: Vec<Pane>,
+    /// What lands in each cell, as blue, green, red and random bytes from the lowest. All panes
+    /// share it, so each also gets the drops that the others have not taken away yet.
+    cells: Vec<u32>,
+    elapsed: f32,
+    evaporation: f32,
+    anew: bool,
+    /// Water may have got on a pane since they were last dry.
+    wet: bool,
+}
+
+impl Default for Rain {
+    fn default() -> Self {
+        let mut cells = vec![NOTHING; GRID * GRID];
+        let mut number = 0_u32;
+        for column in 0..GRID {
+            for row in 0..GRID {
+                number = number.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                cells[row * GRID + column] |= ((number >> 4) % 255) << 24;
+            }
+        }
+        Self {
+            dice: Dice(1),
+            panes: Vec::new(),
+            cells,
+            elapsed: 0.0,
+            evaporation: 0.0,
+            anew: false,
+            wet: false,
+        }
+    }
+}
+
+impl Rain {
+    /// Goes to a vehicle with this many panes, which are dry.
+    pub fn enter(&mut self, panes: usize) {
+        self.cells.iter_mut().for_each(|cell| *cell |= NOTHING);
+        self.panes.iter_mut().for_each(|pane| pane.landed.clear());
+        self.panes.resize_with(panes.min(PANES), Pane::default);
+        self.anew = true;
+        self.wet = false;
+    }
+
+    /// How many panes there are.
+    pub fn panes(&self) -> usize {
+        self.panes.len()
+    }
+
+    /// Lets `seconds` pass. There is at most one step in them, as long as they may be. `None`
+    /// without one, or if it would change nothing.
+    pub fn advance(&mut self, seconds: f32, shower: Shower) -> Option<Step> {
+        if self.panes.is_empty() && !self.anew {
+            return None;
+        }
+        self.elapsed += seconds;
+        if self.elapsed < STEP && !self.anew {
+            return None;
+        }
+        let elapsed = std::mem::take(&mut self.elapsed);
+        let falling = if shower.sheltered {
+            0.0
+        } else {
+            shower.density
+        };
+        // It adds up over some steps and then starts again.
+        if self.evaporation >= DRIED {
+            self.evaporation = 0.0;
+        }
+        self.evaporation += (1.0 - falling) * elapsed * DRYING;
+        let counts: Vec<_> = (0..self.panes.len())
+            .map(|pane| self.count(pane, elapsed, falling, shower.boost))
+            .collect();
+        let landing = (counts.into_iter().enumerate())
+            .map(|(pane, count)| self.land(pane, count))
+            .collect();
+        // A blade gathers water wherever it rains, even if no drop lands.
+        self.wet |= shower.density > 0.0 || self.panes.iter().any(|pane| !pane.landed.is_empty());
+        let anew = std::mem::take(&mut self.anew);
+        (self.wet || anew).then_some(Step {
+            anew,
+            density: shower.density,
+            evaporation: self.evaporation,
+            landing,
+        })
+    }
+
+    /// How many drops land on a pane after `elapsed` seconds more.
+    fn count(&mut self, pane: usize, elapsed: f32, falling: f32, boost: f32) -> usize {
+        if falling <= DRY {
+            return 0;
+        }
+        let waited = &mut self.panes[pane].waited;
+        *waited += elapsed;
+        let most = ((*waited * (falling * MOST as f32 * LANDING)) as i32).clamp(0, MOST);
+        if most == 0 {
+            return 0;
+        }
+        let more = (boost * MOST as f32) as i32;
+        let count = (self.dice.roll() % most + more).clamp(0, MOST);
+        if count > 0 {
+            *waited = 0.0;
+        }
+        count as usize
+    }
+
+    /// Takes away what landed on a pane in the last step and lets `count` drops land. Gives what
+    /// then lands in each cell.
+    fn land(&mut self, pane: usize, count: usize) -> Vec<[u8; 2]> {
+        for Landed { at, splashed } in std::mem::take(&mut self.panes[pane].landed) {
+            self.cells[index(at)] |= NOTHING;
+            if splashed {
+                for near in round(at) {
+                    self.cells[index(near)] |= NOTHING;
+                }
+            }
+        }
+        let places: Vec<_> = (0..count)
+            .map(|_| [(); 2].map(|()| (self.dice.roll() % MOST) as usize))
+            .collect();
+        let landed = places.into_iter().map(|at| {
+            let mass = (self.dice.roll() % 188 + 12) as u32;
+            let splashed = mass > SPLASHES;
+            let mut wet = |at, mass: u32| {
+                let cell = &mut self.cells[index(at)];
+                *cell = cell.wrapping_sub(mass << 16 | 0x8080);
+            };
+            if splashed {
+                wet(at, mass / 2);
+                round(at).for_each(|near| wet(near, mass / 4));
+            } else {
+                wet(at, mass);
+            }
+            Landed { at, splashed }
+        });
+        self.panes[pane].landed = landed.collect();
+        let bytes = self.cells.iter().map(|cell| {
+            let [_, _, red, random] = cell.to_le_bytes();
+            [red, random]
+        });
+        bytes.collect()
+    }
+}
+
+fn index([column, row]: [usize; 2]) -> usize {
+    row * GRID + column
+}
+
+/// The cells beside, above and below one.
+fn round([column, row]: [usize; 2]) -> impl Iterator<Item = [usize; 2]> {
+    let places = [
+        (Some(column), row.checked_sub(1)),
+        (column.checked_sub(1), Some(row)),
+        (Some(column), Some(row + 1)),
+        (Some(column + 1), Some(row)),
+    ];
+    let places = places.into_iter();
+    let places = places.filter_map(|(column, row)| Some([column?, row?]));
+    places.filter(|at| at.iter().all(|&place| place < GRID))
+}
+
+#[cfg(test)]
+mod tests;

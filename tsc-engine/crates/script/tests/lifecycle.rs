@@ -1028,16 +1028,25 @@ fn a_wiper_is_where_its_animation_is() {
     }
     assert_eq!(ask(&v, "", "GetWiperPairCount", &[]), Some(vec![2.0]));
     let value = |pair: f32, blade: f32| ask(&v, "", "GetWiperValue", &[pair, blade]);
+    let set = |blade: f32, to: f32| ask(&v, "", "SetWiperValue", &[0.0, blade, to]);
+    assert_eq!(value(0.0, 0.0), Some(vec![0.0]));
+    v.borrow_mut().move_wipers();
     assert_eq!(value(0.0, 0.0), Some(vec![0.25]));
-    ask(&v, "", "SetWiperValue", &[0.0, 0.0, 0.5]);
-    assert_eq!(v.borrow().clips.time("sweep"), Some(2.0));
+    // A script moves the blade but not its animation, which takes it back.
+    set(0.0, 0.5);
     assert_eq!(value(0.0, 0.0), Some(vec![0.5]));
-    // A blade without an animation is where the script put it.
-    assert_eq!(v.borrow().wiper(0, 1), None);
-    assert_eq!(value(0.0, 1.0), Some(vec![0.0]));
-    ask(&v, "", "SetWiperValue", &[0.0, 1.0, 0.75]);
+    assert_eq!(v.borrow().clips.time("sweep"), Some(1.0));
+    v.borrow_mut().move_wipers();
+    assert_eq!(value(0.0, 0.0), Some(vec![0.25]));
+    // A blade without an animation stays where the script put it, within its way.
+    set(1.0, 0.75);
+    v.borrow_mut().move_wipers();
     assert_eq!(value(0.0, 1.0), Some(vec![0.75]));
-    // There is no such pair.
+    set(1.0, 7.0);
+    assert_eq!(value(0.0, 1.0), Some(vec![1.0]));
+    // There is no such pair or blade.
+    assert_eq!(value(7.0, 0.0), Some(vec![0.0]));
+    assert_eq!(value(0.0, 2.0), Some(vec![]));
     assert_eq!(v.borrow().wiper(7, 0), None);
     assert_eq!(v.borrow().wiper(-1, 0), None);
 }

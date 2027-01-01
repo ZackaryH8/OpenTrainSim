@@ -497,15 +497,21 @@ impl Drive {
         Controls::read(&self.controls(), self.consist.cars.get(self.driver))
     }
 
-    /// The wipers of the driven vehicle.
-    pub fn wiper_pairs(&self) -> &[world::WiperPair] {
-        let unit = self.fleet.get(self.driver);
-        unit.map_or(&[], |unit| &unit.opened.blueprint.animations.wipers)
+    /// A vehicle of the driven train, front to back.
+    pub fn vehicle(&self, index: usize) -> Option<&Rc<RefCell<VehicleObject>>> {
+        self.fleet.get(index).map(|unit| &unit.object)
     }
 
-    /// How far a blade of one of those has got: see [`VehicleObject::wiper`].
-    pub fn wiper(&self, pair: i32, blade: i32) -> Option<f32> {
-        self.vehicle.borrow().wiper(pair, blade)
+    /// Where a vehicle is in the driven train now.
+    pub fn place_of(&self, vehicle: &Rc<RefCell<VehicleObject>>) -> Option<usize> {
+        let mut units = self.fleet.iter();
+        units.position(|unit| Rc::ptr_eq(&unit.object, vehicle))
+    }
+
+    /// The wipers of a vehicle of the driven train.
+    pub fn wiper_pairs(&self, index: usize) -> &[world::WiperPair] {
+        let unit = self.fleet.get(index);
+        unit.map_or(&[], |unit| &unit.opened.blueprint.animations.wipers)
     }
 
     /// The reverser starts at its default, not forwards.

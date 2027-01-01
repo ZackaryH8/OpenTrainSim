@@ -48,4 +48,4 @@ pub use sky::{Dome, OpenSky, OpenSkyArt, Sky, SkySprite, Star};
 pub use smoke::{Puff, PuffArt, PuffGroup, PuffLight, Smoke};
 pub use texture::GpuTexture;
 pub use water::Water;
-pub use windscreen::{DROPS_TEXTURE, DropMap, GlassDrop, Windscreen};
+pub use windscreen::{GlassPane, GlassStep, PANES};

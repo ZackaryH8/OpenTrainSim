@@ -21,20 +21,20 @@ Subsystem: [windscreen-rain](../windscreen-rain.md)
 | 1 | number | 0-1 | normalised animation position |
 
 ## Behaviour
-The time of the animation that moves the blade (`SlaveToAnimationA` or `B` of the pair) over its length.
+The stored position of the blade. Each update stores the time of its animation (`SlaveToAnimationA` or `B` of the pair) over its
+length. Pairs and blades count from 0.
 
 ## Timing
-(tbd)
+At once.
 
 ## Edge cases
-(tbd)
+A blade other than 0 or 1 returns nothing. A blade without an animation keeps what was stored last.
 
 ## Evidence
-Confidence: doc
+Confidence: static (IDA) and doc
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
-Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced.
+Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced. Read in IDA: 0x180bae870.
 
 ## Open questions
-- The first index of pair and blade. The compiled scripts that name one with a constant pass 0 for both.
 - Arguments and returns are not traced, only that the name is offered.

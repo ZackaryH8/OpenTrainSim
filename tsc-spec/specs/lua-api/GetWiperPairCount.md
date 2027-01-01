@@ -22,16 +22,16 @@ Subsystem: [windscreen-rain](../windscreen-rain.md)
 The number of `cWiperPair`s in the vehicle's `WiperPairs`, 0 to 4 in the installed vehicles.
 
 ## Timing
-(tbd)
+At once.
 
 ## Edge cases
-(tbd)
+None known.
 
 ## Evidence
-Confidence: doc
+Confidence: static (IDA) and doc
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
-Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced.
+Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced. Read in IDA: 0x180baaf60.
 
 ## Open questions
 - Arguments and returns are not traced, only that the name is offered.

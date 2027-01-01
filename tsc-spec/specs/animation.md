@@ -117,5 +117,5 @@ each of two wipers last covers it. It steps through the wiper animation in 2048 
 fills each wiper's shape with t = 65535 − round(65534 · j / 2048), later steps drawing over earlier
 ones. A pixel no wiper reaches stays 65535. Wiper 1's t is stored in red (low byte) and green (high
 byte); wiper 2's in blue (low) and alpha (high). The simulation of the water on the glass
-reads it, not the shader that draws the glass: see [windscreen-rain](windscreen-rain.md), rule 7.
+reads it, not the shader that draws the glass: see [windscreen-rain](windscreen-rain.md), rule 10.
 

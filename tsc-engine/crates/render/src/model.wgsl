@@ -392,37 +392,30 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     return vec4f(fogged(colour, in.position), alpha_out(in, mix(texel.a, 1.0, mirror)));
 }
 
-// How far a drop's rim shifts what is seen through it, in heights of the picture.
-const BEND = 0.25;
+// How far water shifts what is seen through it, in widths of the picture.
+const BEND = 0.3;
 
-// As `fragment_lit` where the glass is dry. The second map has the drops: which way the water tilts in
-// texture coordinates, and in the alpha how much of the glass it covers. See `windscreen.rs`.
+// As the original's `TrainGlassWeatherEffects.fx`. The second map has how the water tilts, in texture
+// coordinates, which here are taken for the screen's: see `windscreen.rs`. All that is behind it has
+// been drawn, so this covers it.
 @fragment
 fn fragment_wet_glass(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
-    let lit = lit_model(texel.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
-    let glass = fogged(lit, in.position);
-    let drop = textureSample(second_map, texture_sampler, in.uv0);
-    let right = dpdx(in.uv0);
-    let down = dpdy(in.uv0);
-    if drop.a <= 0.0 {
-        return vec4f(glass, alpha_out(in, texel.a));
-    }
-    let tilt = drop.xy * 2.0 - 1.0;
-    let steep = min(length(tilt), 1.0);
-    // The way the water falls off on the screen, however the texture lies on the glass.
-    let outwards = vec2f(dot(right, tilt), dot(down, tilt));
-    let way = outwards / max(length(outwards), 1e-9);
-    // A drop is a strong lens: what is beside the view shows at the far side of it.
+    var tilt = textureSample(second_map, texture_sampler, in.uv0).xy * 2.0 - 1.0;
+    // Level water is not quite level in 8 bits.
+    tilt = select(tilt, vec2f(0.0), abs(tilt) < vec2f(0.004));
+    // Water hides what is on the glass.
+    let own = (1.0 - saturate(length(tilt))) * texel.a;
+    tilt.x = -tilt.x;
     let size = vec2f(textureDimensions(behind));
-    let place = in.clip.xy - way * (steep * steep * BEND * size.y);
-    let seen = clamp(place, vec2f(0.5), size - 0.5) / size;
-    let through = textureSampleLevel(behind, texture_sampler, seen, 0.0).rgb;
-    let wet = mix(through * (1.0 - 0.3 * steep * steep), glass, texel.a);
-    // The drop hides what is right behind it, and the rest of the glass is blended as ever.
-    let alpha = drop.a + (1.0 - drop.a) * texel.a;
-    let colour = (wet * drop.a + glass * texel.a * (1.0 - drop.a)) / alpha;
-    return vec4f(colour, alpha_out(in, alpha));
+    let place = in.clip.xy + tilt * abs(tilt) * BEND * size.x;
+    let through = textureLoad(behind, vec2i(clamp(place, vec2f(0.5), size - 0.5)), 0).rgb;
+    // The sun's colour counts twice. No lamp reaches it, nor fog.
+    let normal = normalize(in.normal);
+    let sun = sunlight(normal) * sun_left(in.position) * frame.sun_colour * frame.sun_colour;
+    let lit = texel.rgb * (sun + fill_light(normal) + frame.ambient);
+    let glass = shaded(lit, texel.rgb, normal, in.position, true);
+    return vec4f(mix(through, glass, own), alpha_out(in, 1.0));
 }
 
 // The older materials, by the Direct3D 9 texture stages of their named shader. Each stage takes an

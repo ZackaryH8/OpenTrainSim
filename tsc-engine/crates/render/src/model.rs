@@ -13,7 +13,7 @@ use crate::camera::View;
 use crate::renderer::Uploader;
 use crate::stages::{MAX_TEXTURES, StageProgram, first_pass_blend, later_passes, textures_used};
 use crate::texture::GpuTexture;
-use crate::windscreen::DROPS_TEXTURE;
+use crate::windscreen::{PANES, pane_of};
 
 mod bones;
 mod mesh;
@@ -66,7 +66,7 @@ pub(crate) enum Look {
     /// As [`Glossy`](Self::Glossy), with a normal map.
     Bumped,
     Glass,
-    /// Lit, with raindrops that bend the view: see [`DROPS_TEXTURE`].
+    /// Lit, with water on it that bends the view: see `windscreen.rs`.
     WetGlass,
     /// Lit. The first texture says how much of either palette there is (red and green) and how
     /// light it is (alpha), and the next two are the palettes.
@@ -143,6 +143,8 @@ pub(crate) enum Stage {
     Sorted,
     /// Among the sorted ones, after the last that leaves its depth.
     Wire,
+    /// From back to front, over everything else. It shows what is behind it itself.
+    Glass,
 }
 
 /// How mirror-like a surface is. The strengths are fixed in the original's shaders.
@@ -194,12 +196,6 @@ fn under_sorter(materials: usize, draws: &[Draw]) -> Vec<bool> {
         under[draw.material] = true;
     }
     under
-}
-
-/// The name of the drops on a glass material, if it can get wet.
-fn drop_map(material: &Material) -> Option<&String> {
-    let map = material.textures.get(1);
-    map.filter(|name| name.starts_with(DROPS_TEXTURE))
 }
 
 /// `None` if the material is never visible. `named` are the game's named shaders, and `sorted`
@@ -278,14 +274,11 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
             key.two_sided = false;
             stage = Stage::Sorted;
         }
-        // Without drops this is plain glass that does not reflect.
         "trainglassweathereffects" => {
-            if drop_map(material).is_some() {
-                key.look = Look::WetGlass;
-            }
+            key.look = Look::WetGlass;
             key.blend = AlphaBlend::Blend;
             key.depth_write = false;
-            stage = Stage::Sorted;
+            stage = Stage::Glass;
         }
         "traindecal" => {
             key.blend = AlphaBlend::Blend;
@@ -355,7 +348,7 @@ fn passes(key: PipelineKey, stage: Stage) -> Vec<PipelineKey> {
             with(key.look, Mark::OnlyOnLit),
             with(Look::UnlitDecal, Mark::OnlyOnUnlit),
         ],
-        Stage::Sorted | Stage::Wire => vec![key],
+        Stage::Sorted | Stage::Wire | Stage::Glass => vec![key],
     }
 }
 
@@ -442,7 +435,8 @@ impl<'a, F: FnMut(&str) -> Option<GpuTexture>> Textures<'a, F> {
                 others[0] = self.get(material.textures.get(1), &uploader.white);
             }
             (Look::WetGlass, _) => {
-                others[0] = self.get(drop_map(material), &uploader.dry);
+                let pane = pane_of(&material.name).unwrap_or(PANES);
+                others[0] = uploader.water_maps[pane].clone();
             }
             (Look::Palettes, _) => {
                 for (slot, other) in others.iter_mut().take(2).enumerate() {
@@ -1074,9 +1068,9 @@ mod tests {
             ("TrainGlass.fx", Look::Glass, Shape::Mesh, Stage::Sorted),
             (
                 "TrainGlassWeatherEffects.fx",
-                Look::Lit,
+                Look::WetGlass,
                 Shape::Mesh,
-                Stage::Sorted,
+                Stage::Glass,
             ),
             (
                 "SkinDiffusePallete2.fx",
@@ -1104,16 +1098,6 @@ mod tests {
         for shader in ["StencilShadow.fx", "TrainShadowOnly.fx", "Invisible"] {
             assert_eq!(drawn(shader), None, "{shader}");
         }
-    }
-
-    #[test]
-    fn glass_with_drops_shows_what_is_behind_it() {
-        let mut glass = material("TrainGlassWeatherEffects.fx");
-        let look = |glass: &Material| style(glass, &NONE, false).unwrap().key.look;
-        glass.textures = vec!["glass".to_owned(), "normals".to_owned()];
-        assert_eq!(look(&glass), Look::Lit);
-        glass.textures[1] = format!("{DROPS_TEXTURE}0");
-        assert_eq!(look(&glass), Look::WetGlass);
     }
 
     #[test]

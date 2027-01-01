@@ -284,6 +284,7 @@ impl Animator {
             part.clips.advance(seconds);
         }
         object.settle();
+        object.move_wipers();
         for (name, part) in &mut object.parts {
             let mut changed = PartUpdate::default();
             for (node, shown) in &part.nodes {

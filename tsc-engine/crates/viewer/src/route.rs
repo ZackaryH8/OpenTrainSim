@@ -524,13 +524,14 @@ struct Train {
     track_sounds: TrackSounds,
     /// Physics and levers, when the train is driven.
     drive: Option<Drive>,
-    /// The driven car's cab seen from inside, its surfaces for the mouse to hit, and the rain on
-    /// its windows.
-    cab: Option<(GpuModel, PickMesh, Windscreens)>,
+    /// The driven car's cab seen from inside, and its surfaces for the mouse to hit.
+    cab: Option<(GpuModel, PickMesh)>,
     cab_pose: Option<NodePose>,
     /// The driven vehicle's other models that are only seen from inside, such as the AP
     /// Class 365's `CabChild` with its clock and lamps.
     cab_parts: Vec<CabPart>,
+    /// The rain on the windows of the vehicle looked from.
+    windows: Windscreens,
     /// The passenger interiors looked from so far, by their file.
     interiors: HashMap<std::path::PathBuf, Option<GpuModel>>,
     /// The route's signals, started once the train stands on it.
@@ -1115,7 +1116,7 @@ impl RouteView {
         if let Some(train) = &mut self.train {
             train.traffic.now = self.clock - began;
             train.advance(seconds);
-            train.wet_windows(seconds, &self.surroundings);
+            train.wet_windows(seconds, self.inside, &self.surroundings);
             if let Some(signals) = &mut train.signals {
                 signals.dress_changed(&mut self.crowd, &self.source.loader);
             }
@@ -1200,7 +1201,7 @@ impl RouteView {
         /// How far the game's pointing ray reaches.
         const REACH: f32 = 50.0;
         let train = self.train.as_ref()?;
-        let (model, mesh, _) = train.cab.as_ref()?;
+        let (model, mesh) = train.cab.as_ref()?;
         let drive = train.drive.as_ref()?;
         // Another cab than the driver's is only looked at.
         if drive.seen_cab() != drive.seat() {
@@ -1456,6 +1457,16 @@ impl RouteView {
         self.ground.set_distant(style.distant_colour(season));
     }
 
+    /// Moves the rain on the windows on without drawing anything, for a picture of it later.
+    pub fn run_windows(&mut self, renderer: &mut Renderer) {
+        let Some(train) = &mut self.train else { return };
+        let uploader = renderer.uploader();
+        train.ready_windows(&self.library, uploader, self.inside, &self.surroundings);
+        if let Some(step) = train.windows.step() {
+            renderer.move_glass(&step);
+        }
+    }
+
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -1468,11 +1479,8 @@ impl RouteView {
         let second = (self.midnight_offset + self.clock).rem_euclid(86400.0) as u32;
         if let Some(train) = &mut self.train {
             train.update_text_models(renderer, camera.position, second);
-            if let Some((_, true)) = self.inside
-                && let Some((.., windows)) = &mut train.cab
-            {
-                windows.prepare();
-            }
+            let uploader = renderer.uploader();
+            train.ready_windows(&self.library, uploader, self.inside, &self.surroundings);
             if let Some((car, false)) = self.inside {
                 train.load_interior(car, renderer);
             }
@@ -1558,7 +1566,7 @@ impl RouteView {
                     poses,
                 });
             }
-            if let Some((model, ..)) = &train.cab {
+            if let Some((model, _)) = &train.cab {
                 batches.push(Batch {
                     model,
                     placements: &cab_place,
@@ -1642,10 +1650,7 @@ impl RouteView {
         let waters: Vec<_> = self.water_tiles.values().flatten().copied().collect();
         let shades: Vec<_> = self.shade_tiles.values().flatten().copied().collect();
         let clouds = self.surroundings.clouds();
-        let from_cab = matches!(self.inside, Some((_, true)));
-        let cab = self.train.as_ref().and_then(|train| train.cab.as_ref());
-        let windows = cab.filter(|_| from_cab).map(|(.., windows)| windows);
-        let windscreens = windows.map(Windscreens::drawn).unwrap_or_default();
+        let glass = self.train.as_ref().and_then(|train| train.windows.step());
         let scene = Scene {
             shades: &shades,
             waters: &waters,
@@ -1657,7 +1662,7 @@ impl RouteView {
             stills: self.crowd.stills.as_ref(),
             groves: &groves,
             meadow: Some(self.tufts.meadow()),
-            windscreens: &windscreens,
+            glass: glass.as_ref(),
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,
             flares: &flares,

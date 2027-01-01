@@ -167,6 +167,8 @@ additive lighting and colour, `Delay`, `Duration`, `FadeInTime`, `FadeOutTime`).
 Field names (from the class's serialisation table, no file seen): each `Weather` has `Name`, the
 type fields above but `PrecipitationType` and `CloudType`, and `PrecipitationDescription` and
 `CloudDescription` (names); each timed event has `WeatherType` (a `Weather`'s name) and `Duration`.
+`GlassWeatherEffectBoost` of a `Weather` adds drops on the windows; it is blended and weighted as its other numbers
+([windscreen-rain](windscreen-rain.md)).
 
 16. Nothing runs until `SetCurrentWeatherEventChain(name)`. An unknown name starts nothing (and stops
     the running chain).

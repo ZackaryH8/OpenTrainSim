@@ -257,7 +257,7 @@ impl Train {
             if train.is_some() || vehicle != drive.seen_cab().vehicle {
                 continue;
             }
-            if let Some((cab, ..)) = &self.cab {
+            if let Some((cab, _)) = &self.cab {
                 let pose = self.cab_pose.get_or_insert_with(|| cab.nodes().rest_pose());
                 animate::apply_cab(cab.nodes(), pose, &update);
             }
