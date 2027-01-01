@@ -57,6 +57,7 @@ pub struct Frontend {
     sheets: [Option<Image>; FILES.len()],
     regular: Font,
     bold: Font,
+    verdana: Font,
 }
 
 impl Frontend {
@@ -78,6 +79,9 @@ impl Frontend {
                 Err(error) => eprintln!("{}: {error}", path.display()),
             }
         }
+        // Windows' own. Where it is not, Wine has the game use its Arial instead.
+        let verdana = std::fs::read("C:/Windows/Fonts/verdana.ttf");
+        let verdana = verdana.ok().and_then(|bytes| overlay.font(&bytes));
         let mut font = |name: &str, otherwise| {
             assets::read_file(game.join("data/font").join(name))
                 .ok()
@@ -88,6 +92,7 @@ impl Frontend {
             sheets,
             regular: font("Exo-Regular.otf", Font::REGULAR),
             bold: font("Exo-Bold.otf", Font::BOLD),
+            verdana: verdana.unwrap_or(Font::REGULAR),
         }
     }
 
@@ -98,7 +103,12 @@ impl Frontend {
             sheets: [None; FILES.len()],
             regular: Font::REGULAR,
             bold: Font::BOLD,
+            verdana: Font::REGULAR,
         }
+    }
+
+    pub fn verdana(&self) -> Font {
+        self.verdana
     }
 
     fn sheet(&self, sheet: Sheet) -> Option<Image> {
@@ -117,7 +127,9 @@ impl Frontend {
             5..=8 => self.regular,
             _ => self.bold,
         };
-        (font, HEIGHTS[number.min(HEIGHTS.len() - 1)] * grown)
+        // Whole pixels, as the game asks for.
+        let height = HEIGHTS[number.min(HEIGHTS.len() - 1)] * grown;
+        (font, (height + 0.5).floor())
     }
 }
 

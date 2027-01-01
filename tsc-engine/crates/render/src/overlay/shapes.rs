@@ -3,11 +3,36 @@
 
 use super::{ATLAS, Font, Image, Overlay, Vertex, pixel_size};
 
+/// How far letters reach above and below the baseline, as shares of their size, by the figures
+/// Windows goes by (`usWinAscent` and `usWinDescent` of the `OS/2` table).
+fn extents(bytes: &[u8]) -> Option<[f32; 2]> {
+    let short = |at: usize| Some(u16::from_be_bytes(*bytes.get(at..)?.first_chunk()?));
+    let table = |tag: &[u8; 4]| {
+        let (entries, _) = bytes.get(12..)?.as_chunks::<16>();
+        let mut entries = entries.iter().take(usize::from(short(4)?));
+        let entry = entries.find(|entry| entry.starts_with(tag))?;
+        Some(u32::from_be_bytes(*entry[8..].first_chunk()?) as usize)
+    };
+    let (windows, unit) = (table(b"OS/2")?, short(table(b"head")? + 18)?);
+    let [above, below] = [short(windows + 74)?, short(windows + 76)?];
+    (unit > 0 && above > 0).then(|| [above, below].map(|part| f32::from(part) / f32::from(unit)))
+}
+
+/// The same by the typeface's general figures.
+pub(super) fn extents_of(font: &fontdue::Font) -> [f32; 2] {
+    match font.horizontal_line_metrics(1.0) {
+        Some(metrics) if metrics.ascent > metrics.descent => [metrics.ascent, -metrics.descent],
+        _ => [0.9, 0.2],
+    }
+}
+
 impl Overlay {
     /// Takes the typeface in a TrueType or OpenType file. `None` if it cannot be read.
     pub fn font(&mut self, bytes: &[u8]) -> Option<Font> {
         let settings = fontdue::FontSettings::default();
         let font = fontdue::Font::from_bytes(bytes, settings).ok()?;
+        let extents = extents(bytes).unwrap_or_else(|| extents_of(&font));
+        self.atlas.extents.push(extents);
         self.atlas.fonts.push(font);
         Some(Font(self.atlas.fonts.len() - 1))
     }
@@ -15,19 +40,14 @@ impl Overlay {
     /// The size to give for a line `height` pixels tall from the top of the tallest letters to
     /// the bottom of the lowest, which is how Windows names sizes.
     pub fn size_for_height(&self, font: Font, height: f32) -> f32 {
-        let metrics = self.atlas.fonts[font.0].horizontal_line_metrics(1.0);
-        match metrics.map(|metrics| metrics.ascent - metrics.descent) {
-            Some(tall) if tall > 0.0 => height / tall,
-            _ => height,
-        }
+        let [above, below] = self.atlas.extents[font.0];
+        // Whole pixels, as there.
+        (height / (above + below)).floor().max(1.0)
     }
 
     /// From the top of a line to its baseline, pixels.
     pub(super) fn ascent(&self, font: Font, size: u16) -> f32 {
-        let size = f32::from(size);
-        self.atlas.fonts[font.0]
-            .horizontal_line_metrics(size)
-            .map_or(size * 0.9, |metrics| metrics.ascent)
+        f32::from(size) * self.atlas.extents[font.0][0]
     }
 
     /// From now on nothing outside `area` (left, top, width, height) is drawn. `None` for the

@@ -1,9 +1,10 @@
 //! What of the driver's HUD is under the mouse, in either style. What it does to the train is in
 //! `drive/hud_input.rs`.
 
-use crate::camera::View;
+use crate::camera::{Arrow, View};
 use crate::dash;
-use crate::hud::{self, Lever, Mode, Situation};
+use crate::dlg::Kind;
+use crate::hud::{self, Layouts, Look, Mode, Part, Situation, Walk, Zone, control};
 
 /// A lever of the HUD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,17 +12,8 @@ pub enum HudLever {
     Power,
     Reverser,
     Brake,
-}
-
-/// A switch of the cab that the HUD has a button for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HudSwitch {
-    EmergencyBrake,
-    Wipers,
-    Lights,
-    Sander,
-    Horn,
-    Bell,
+    /// The one the game's layouts have by this number.
+    Numbered(u32),
 }
 
 /// How far a lever's handle goes on the screen, in pixels from the top.
@@ -49,15 +41,49 @@ impl Slider {
     }
 }
 
+/// A readout that is dragged up or down from where it was taken: its lever goes on that way for as
+/// long as it is held, the faster the further (`cDragSlider::update` 0x1807FA150).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Turn {
+    /// Where it was taken, pixels from the top.
+    pub from: f32,
+    /// How many pixels off it goes fastest.
+    reach: f32,
+    /// What it adds to the lever in a second then.
+    fastest: f32,
+}
+
+impl Turn {
+    /// What the lever gains in `seconds` with the pointer at `y`.
+    pub fn gain(&self, y: f32, seconds: f32) -> f32 {
+        ((self.from - y) / self.reach).clamp(-1.0, 1.0) * self.fastest * seconds
+    }
+}
+
 /// What is under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Spot {
     Lever(HudLever, Slider),
+    Turn(HudLever, Turn),
     /// A place of the reverser: 0 backwards, 0.5 neutral, 1 forwards.
     Direction(f32),
-    Switch(HudSwitch),
+    /// The button of the control with this number (`hud::control`).
+    Switch(u32),
+    /// Takes this brake in hand, or the next one.
+    Brake(Option<u32>),
+    Load,
     Camera(View),
+    /// Leans out, to the left or the right.
+    Lean(bool),
+    /// The next camera of the ring.
+    NextCamera,
+    /// What an arrow key does to the camera, with Control or without.
+    Arrow(Arrow, bool),
+    /// Turns the lens, in notches of the wheel.
+    Zoom(f32),
+    Map,
     Tasks,
+    Picture,
     Pause,
     /// The HUD, but nothing to click. What is behind it is out of reach.
     Panel,
@@ -65,12 +91,6 @@ pub enum Spot {
 
 fn within([x, y]: [f32; 2], [left, top, wide, tall]: [f32; 4]) -> bool {
     (left..left + wide).contains(&x) && (top..top + tall).contains(&y)
-}
-
-/// The column and row of the 25 unit cells of a button panel whose first cell is at `corner`.
-fn cell([x, y]: [f32; 2], [left, top]: [f32; 2]) -> Option<(u32, u32)> {
-    let [column, row] = [(x - left) / 25.0, (y - top) / 25.0];
-    (column >= 0.0 && row >= 0.0).then_some((column as u32, row as u32))
 }
 
 /// What of our own HUD is at `at`, pixels from the top left.
@@ -84,6 +104,13 @@ pub fn on_dash(
     let (corner, scale, wide) = dash::bar(size, scale, mode)?;
     let [x, y] = [0, 1].map(|axis| (at[axis] - corner[axis]) / scale);
     let full = mode == Mode::Full;
+    if full
+        && let Some(button) = dash::buttons(situation)
+            .iter()
+            .find(|button| within([x, y], button.area))
+    {
+        return Some(button.spot);
+    }
     if full && within([x, y], [0.0, -70.0, wide, 66.0]) && situation.track.reach > 0.0 {
         // The train on it is there to uncouple.
         return (!situation.uncoupling).then_some(Spot::Panel);
@@ -115,90 +142,111 @@ pub fn on_dash(
 
 /// What of the HUD in the game's pictures is at `at`, pixels from the top left.
 pub fn on_pictures(
+    layouts: &Layouts,
     size: (u32, u32),
     mode: Mode,
+    look: Look,
     situation: &Situation,
     at: [f32; 2],
 ) -> Option<Spot> {
     let ([left, top], scale) = hud::place(size, mode)?;
-    let at_page @ [x, y] = [(at[0] - left) / scale, (at[1] - top) / scale];
-    // The band behind it all goes right across the window.
-    let from = if mode == Mode::Full { 0.0 } else { 26.0 };
-    if y < from {
-        // The minimal HUD's lever readouts stand above the band.
-        let readouts = mode == Mode::Minimal && within(at_page, [398.0, 0.0, 240.0, 32.0]);
-        return readouts.then_some(Spot::Panel);
+    let at_page = [(at[0] - left) / scale, (at[1] - top) / scale];
+    if at_page[1] < 0.0 {
+        return None;
     }
-    let pause = |top: f32| within(at_page, [989.0, top, 33.0, 35.0]);
-    let tasks = |left: f32, top: f32| within(at_page, [left, top + 28.0, 53.0, 27.0]);
-    if mode == Mode::Minimal {
-        return Some(if pause(43.0) {
-            Spot::Pause
-        } else if tasks(934.0, 30.0) {
-            Spot::Tasks
-        } else {
-            Spot::Panel
-        });
-    }
-    let reading = &situation.reading;
-    let reverser = Lever {
-        value: reading.reverser,
-        min: -1.0,
-        max: 1.0,
+    let [Some(frame), engine] = layouts.of(mode, &situation.reading) else {
+        return None;
     };
-    // Where the middle of each handle is at the lever's minimum and maximum, and half its height,
-    // as `Hud::levers` draws them: the brake comes down as it goes on.
-    let levers = [
-        (HudLever::Power, reading.power, [85.5, 46.5], 17.5),
-        (HudLever::Reverser, Some(reverser), [83.0, 50.0], 21.0),
-        (HudLever::Brake, reading.brake, [50.5, 83.5], 21.5),
-    ];
-    for (index, (which, lever, ends, reach)) in levers.into_iter().enumerate() {
-        if let Some(lever) = lever
-            && within(at_page, [366.0 + 85.0 * index as f32, 24.0, 84.0, 85.0])
+    let walk = Walk {
+        engine,
+        situation,
+        look,
+        font: hud::font_left(mode),
+    };
+    // The one in front comes last.
+    let mut found = Spot::Panel;
+    walk.go(frame, &mut |part, face| {
+        if within(at_page, part.area)
+            && let Some(spot) = spot_of(part, face.share, [top, scale, at[1]])
         {
-            let ends = ends.map(|y| top + y * scale);
-            let slider = Slider::grab(ends, lever.fraction(), reach * scale, at[1]);
-            return Some(Spot::Lever(which, slider));
+            found = spot;
         }
+    });
+    Some(found)
+}
+
+/// What a click on `part` is for. `y` is where the pointer is, in pixels from the top as the HUD's
+/// own `top`; a unit is `scale` pixels.
+fn spot_of(part: &Part, share: f32, [top, scale, y]: [f32; 3]) -> Option<Spot> {
+    let id = part.widget.id;
+    let kind = part.widget.kind;
+    if let Some(lever) = part.within {
+        // The rail has the handle's place, which its lever gives it.
+        let handle = part.widget.children.first()?.area[3];
+        let Kind::Rail { .. } = kind else { return None };
+        let [_, from, _, tall] = part.area;
+        let ends = [from + tall - handle / 2.0, from + handle / 2.0];
+        let ends = ends.map(|at| top + at * scale);
+        let slider = Slider::grab(ends, share, handle / 2.0 * scale, y);
+        return Some(Spot::Lever(HudLever::Numbered(lever.id), slider));
     }
-    if within(at_page, [674.0, 25.0, 33.0, 35.0]) {
-        return Some(Spot::Switch(HudSwitch::EmergencyBrake));
-    }
-    let spot = if within(at_page, [714.0, 24.0, 85.0, 83.0]) {
-        match cell([x, y], [718.0, 28.0]) {
-            Some((0, 0)) => Spot::Switch(HudSwitch::Wipers),
-            Some((1, 0)) => Spot::Switch(HudSwitch::Lights),
-            Some((1, 1)) => Spot::Switch(HudSwitch::Sander),
-            Some((0, 2)) => Spot::Switch(HudSwitch::Horn),
-            Some((1, 2)) => Spot::Switch(HudSwitch::Bell),
-            _ => Spot::Panel,
+    Some(match (part.zone, kind, id) {
+        (_, Kind::Drag { seconds }, _) => {
+            let rail = part.widget.children.iter().find_map(|child| {
+                let Kind::Rail { reach } = child.kind else {
+                    return None;
+                };
+                Some((child.area[3], reach, child.children.first()?.area[3]))
+            });
+            let (tall, reach, handle) = rail?;
+            // Its readout counts in hundredths, but for the gears.
+            let unit = if id == control::GEAR_LEVER { 1.0 } else { 0.01 };
+            let turn = Turn {
+                from: y,
+                reach: (tall - handle) / 2.0 * scale,
+                fastest: reach / tall / seconds * unit,
+            };
+            Spot::Turn(HudLever::Numbered(id), turn)
         }
-    } else if within(at_page, [854.0, 114.0, 132.0, 83.0]) {
-        // Only the buttons whose pictures leave no doubt; the globe is lit for the free camera.
-        match cell([x, y], [858.0, 119.0]) {
-            Some((0 | 2, 0)) => Spot::Camera(View::HeadOut),
-            Some((1, 0)) => Spot::Camera(View::Cab),
-            Some((0, 1)) => Spot::Camera(View::Front),
-            Some((1, 1)) => Spot::Camera(View::Rear),
-            Some((2, 1)) => Spot::Camera(View::Passenger),
-            Some((0, 2)) => Spot::Camera(View::Coupling),
-            Some((2, 2)) => Spot::Camera(View::Free),
-            _ => Spot::Panel,
-        }
-    } else if pause(125.0) {
-        Spot::Pause
-    } else if tasks(8.0, 114.0) {
-        Spot::Tasks
-    } else {
-        Spot::Panel
-    };
-    Some(spot)
+        (Zone::Frame, Kind::Button, id) => match id {
+            102 => Spot::Map,
+            // The list has the buttons for coupling and the rest beside it.
+            103 | 105 => Spot::Tasks,
+            106 => Spot::Picture,
+            107 => Spot::Pause,
+            111 => Spot::Camera(View::Cab),
+            112 => Spot::Camera(View::Front),
+            113 => Spot::Camera(View::Rear),
+            114 => Spot::Camera(View::Trackside),
+            115 => Spot::Camera(View::Passenger),
+            116 => Spot::Camera(View::Coupling),
+            117 => Spot::Camera(View::Yard),
+            118 => Spot::Camera(View::Free),
+            119 => Spot::Lean(true),
+            120 => Spot::Lean(false),
+            130 => Spot::Arrow(Arrow::Right, false),
+            131 => Spot::Arrow(Arrow::Left, true),
+            132 => Spot::Arrow(Arrow::Right, true),
+            133 => Spot::Zoom(1.0),
+            134 => Spot::Zoom(-1.0),
+            _ => return None,
+        },
+        (Zone::Engine, Kind::Button, 10) => Spot::Load,
+        (Zone::Engine, Kind::Button, 20..=22) => Spot::Brake(Some(control::TRAIN_BRAKE + id - 20)),
+        (Zone::Engine, Kind::States, 25) => Spot::Brake(None),
+        // The count of the warnings is only to be seen: the button to answer them lies over it.
+        (Zone::Engine, Kind::Button, control::AWS_COUNT) => return None,
+        (Zone::Engine, Kind::Button | Kind::States, 100..) => Spot::Switch(id),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dlg::Widget;
+    use crate::dlg::test::widget;
+    use crate::hud::Lever;
 
     fn situation() -> Situation {
         let lever = |value, min| {
@@ -223,11 +271,6 @@ mod tests {
             &situation(),
             [12.0 + x, 492.0 + y],
         )
-    }
-
-    /// The pictures in a window of 1024 by 1080 start at 0, 881, one pixel a unit.
-    fn pictures(x: f32, y: f32) -> Option<Spot> {
-        on_pictures((1024, 1080), Mode::Full, &situation(), [x, 881.0 + y])
     }
 
     #[test]
@@ -294,35 +337,94 @@ mod tests {
     }
 
     #[test]
-    fn the_brake_in_pictures_comes_down_as_it_goes_on() {
-        let Some(Spot::Lever(HudLever::Brake, slider)) = pictures(578.0, 50.5) else {
-            panic!("no brake lever");
-        };
-        assert_eq!(slider.share(881.0 + 50.5), 0.0);
-        assert_eq!(slider.share(881.0 + 83.5), 1.0);
-        let Some(Spot::Lever(HudLever::Reverser, slider)) = pictures(493.0, 66.5) else {
-            panic!("no reverser");
-        };
-        assert_eq!(slider.share(881.0 + 50.0), 1.0);
+    fn our_buttons_are_over_the_line_ahead() {
+        let mut situation = situation();
+        situation.reading.dials = vec![(control::HORN, dial(0.0))];
+        let buttons = dash::buttons(&situation);
+        let horn = buttons
+            .iter()
+            .find(|button| button.spot == Spot::Switch(control::HORN))
+            .unwrap();
+        let [x, y, ..] = horn.area;
+        let at = [12.0 + x + 2.0, 492.0 + y + 2.0];
+        let spot = |mode| on_dash((884, 600), 1.0, mode, &situation, at);
+        assert_eq!(spot(Mode::Full), Some(horn.spot));
+        assert_eq!(spot(Mode::Minimal), None);
+        // What the vehicle does not have has no button.
+        let bell = Spot::Switch(control::BELL);
+        assert!(buttons.iter().all(|button| button.spot != bell));
+    }
+
+    fn dial(value: f32) -> control::Dial {
+        control::Dial {
+            lever: Lever {
+                value,
+                min: 0.0,
+                max: 1.0,
+            },
+            notch: None,
+            pointed_out: false,
+        }
+    }
+
+    fn part<'a>(widget: &'a Widget, zone: Zone, within: Option<&'a Widget>) -> Part<'a> {
+        Part {
+            widget,
+            zone,
+            within,
+            font: 0,
+            area: widget.area,
+        }
     }
 
     #[test]
-    fn the_buttons_in_pictures_are_where_their_icons_are() {
-        let switch = |x, y| match pictures(x, y) {
-            Some(Spot::Switch(switch)) => Some(switch),
-            _ => None,
+    fn a_slider_in_pictures_is_taken_by_its_handle() {
+        let handle = widget(Kind::Button, 1000, [0.0, 0.0, 40.0, 20.0], vec![]);
+        let rail = Kind::Rail { reach: 100.0 };
+        let rail = widget(rail, 100, [0.0, 30.0, 40.0, 70.0], vec![handle]);
+        let lever = widget(Kind::Slider, control::TRAIN_BRAKE, [0.0; 4], vec![]);
+        let part = part(&rail, Zone::Engine, Some(&lever));
+        let spot = spot_of(&part, 0.5, [100.0, 2.0, 230.0]);
+        let Some(Spot::Lever(HudLever::Numbered(control::TRAIN_BRAKE), slider)) = spot else {
+            panic!("no brake lever");
         };
-        assert_eq!(switch(690.0, 40.0), Some(HudSwitch::EmergencyBrake));
-        assert_eq!(switch(730.0, 40.0), Some(HudSwitch::Wipers));
-        assert_eq!(switch(755.0, 40.0), Some(HudSwitch::Lights));
-        assert_eq!(switch(755.0, 65.0), Some(HudSwitch::Sander));
-        assert_eq!(switch(730.0, 90.0), Some(HudSwitch::Horn));
-        assert_eq!(switch(755.0, 90.0), Some(HudSwitch::Bell));
-        assert_eq!(pictures(895.0, 131.0), Some(Spot::Camera(View::Cab)));
-        assert_eq!(pictures(870.0, 156.0), Some(Spot::Camera(View::Front)));
-        assert_eq!(pictures(1005.0, 140.0), Some(Spot::Pause));
-        assert_eq!(pictures(30.0, 155.0), Some(Spot::Tasks));
-        assert_eq!(pictures(400.0, 150.0), Some(Spot::Panel));
-        assert_eq!(pictures(400.0, -5.0), None);
+        // Its middle goes from 90 at the minimum up to 40, two pixels each, below 100.
+        assert_eq!(slider.share(230.0), 0.5);
+        assert_eq!(slider.share(180.0), 1.0);
+        assert_eq!(slider.share(280.0), 0.0);
+    }
+
+    #[test]
+    fn a_readout_goes_on_while_it_is_held_off() {
+        let handle = widget(Kind::Button, 1000, [0.0, 0.0, 24.0, 18.0], vec![]);
+        let rail = widget(
+            Kind::Rail { reach: 5.0 },
+            100,
+            [60.0, 0.0, 0.0, 56.0],
+            vec![handle],
+        );
+        let kind = Kind::Drag { seconds: 0.01 };
+        let readout = widget(kind, control::REGULATOR, [0.0; 4], vec![rail]);
+        let spot = spot_of(&part(&readout, Zone::Engine, None), 0.0, [0.0, 1.0, 50.0]);
+        let Some(Spot::Turn(HudLever::Numbered(control::REGULATOR), turn)) = spot else {
+            panic!("no throttle");
+        };
+        assert_eq!(turn.gain(50.0, 1.0), 0.0);
+        // 19 pixels up is the furthest: 5 of 56 in a hundredth of a second, as percent.
+        let fastest = 5.0 / 56.0;
+        assert!((turn.gain(31.0, 1.0) - fastest).abs() < 1e-5);
+        assert!((turn.gain(0.0, 2.0) - 2.0 * fastest).abs() < 1e-5);
+        assert!((turn.gain(59.5, 1.0) + fastest / 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_same_number_is_another_button_in_each_dialog() {
+        let button = widget(Kind::Button, 107, [0.0; 4], vec![]);
+        let of = |zone| spot_of(&part(&button, zone, None), 0.0, [0.0, 1.0, 0.0]);
+        assert_eq!(of(Zone::Frame), Some(Spot::Pause));
+        assert_eq!(
+            of(Zone::Engine),
+            Some(Spot::Switch(control::EMERGENCY_BRAKE))
+        );
     }
 }

@@ -42,6 +42,8 @@ struct Glyph {
 /// The glyphs rasterised so far, each at the size it is drawn at, packed in rows.
 struct Atlas {
     fonts: Vec<fontdue::Font>,
+    /// How far the letters of each reach above and below the baseline, as shares of their size.
+    extents: Vec<[f32; 2]>,
     texture: wgpu::Texture,
     glyphs: HashMap<(char, Font, u16), Glyph>,
     /// Where the next glyph goes, and the height of its row.
@@ -228,6 +230,7 @@ impl Overlay {
         let solid = DISC * 2 + PAD;
         Atlas::write(renderer.queue(), &texture, [solid, 0, 8, 8], &[255; 64]);
         let mut atlas = Atlas {
+            extents: fonts.iter().map(shapes::extents_of).collect(),
             fonts: fonts.into(),
             texture,
             glyphs: HashMap::new(),

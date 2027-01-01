@@ -226,7 +226,7 @@ impl ControlSet {
     }
 
     /// The player puts a control somewhere with the HUD's lever. It is there at once, and still
-    /// counts as moving there, so that the scripts hear of it (spec: controls.md, "The HUD").
+    /// counts as moving there, so that the scripts hear of it (spec: hud.md).
     pub fn place(&mut self, name: &str, value: f32) {
         self.write(name, |c| {
             c.value = c.setting.limit(value);

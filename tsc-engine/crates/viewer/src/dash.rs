@@ -3,7 +3,11 @@
 
 use render::Overlay;
 
-use crate::hud::{self, Lever, Mark, MarkerKind, Mode, Situation};
+mod buttons;
+
+pub use buttons::buttons;
+
+use crate::hud::{self, Lever, Mark, MarkerKind, Mode, Situation, control};
 
 type Colour = [f32; 4];
 
@@ -186,7 +190,8 @@ impl Profile {
             return None;
         }
         let span = wide - 2.0 * Self::START;
-        let per_metre = span / (track.length + track.reach).max(1.0);
+        // `reach` metres in all, the train among them, as in the game.
+        let per_metre = span / track.reach.max(1.0);
         Some(Self {
             per_metre,
             front: Self::START + track.length * per_metre,
@@ -243,11 +248,11 @@ pub fn draw(
         ("Brake pipe", format!("{:.1} bar", reading.pipe_bar)),
         ("Cylinder", format!("{:.1} bar", reading.cylinder_bar)),
     ];
-    if let Some(amps) = reading.amps {
-        gauges.push(("Current", format!("{amps:.0} A")));
+    if let Some(dial) = reading.dial(control::AMMETER) {
+        gauges.push(("Current", format!("{:.0} A", dial.lever.value)));
     }
-    if let Some(rpm) = reading.rpm {
-        gauges.push(("Engine", format!("{rpm:.0} rpm")));
+    if let Some(dial) = reading.dial(control::RPM) {
+        gauges.push(("Engine", format!("{:.0} rpm", dial.lever.value)));
     }
     for (index, (name, value)) in gauges.into_iter().enumerate() {
         let y = 11.0 + index as f32 * 20.0;
@@ -286,6 +291,7 @@ pub fn draw(
     pen.middle(812.0, 40.0, 17.0, TEXT, &clock);
 
     line_ahead(&mut pen, wide, situation);
+    buttons::draw(&mut pen, situation);
 }
 
 /// The power and brake levers and the reverser, in both bars.
@@ -369,7 +375,7 @@ fn lever(
 /// line behind their distance, a marker's stretch drawn in its colour.
 fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
     let track = &situation.track;
-    let reach = track.reach;
+    let ahead = track.reach - track.length;
     let Some(across) = Profile::of(wide, track) else {
         return;
     };
@@ -386,13 +392,16 @@ fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
     } else {
         let all: Vec<[f32; 2]> = fractions
             .iter()
-            .filter(|p| p.0 >= -track.length && p.0 <= reach)
+            .filter(|p| p.0 >= -track.length && p.0 <= ahead)
             .map(|&(d, f)| point(d, f))
             .collect();
         hud::trace(&all, 1.5, |r| pen.card(r, [0.95, 0.95, 0.95, 1.0]));
         for &(distance, mark) in &track.marks {
             if let Mark::Marker { kind, length, .. } = mark {
-                let end = (distance + length.max(10.0)).min(reach);
+                if distance >= ahead {
+                    continue;
+                }
+                let end = (distance + length.max(10.0)).min(ahead);
                 let mut part = vec![point(distance, hud::fraction_at(&fractions, distance))];
                 part.extend(
                     fractions
@@ -426,7 +435,7 @@ fn line_ahead(pen: &mut Pen, wide: f32, situation: &Situation) {
     }
     pen.card([front - 0.5, -66.0, 1.0, 46.0], [0.85, 0.85, 0.85, 0.7]);
     let mut free = 0.0_f32;
-    for &(at, mark) in &track.marks {
+    for &(at, mark) in track.marks.iter().filter(|(at, _)| *at <= ahead) {
         let x = x_of(at);
         match mark {
             Mark::Signal(aspect) => {
@@ -487,11 +496,12 @@ mod tests {
             behind,
             length: 100.0,
             driven: false,
+            engine: false,
         };
         let mut track = hud::Track {
             cars: vec![car(0.0), car(100.0), car(200.0)],
             length: 300.0,
-            reach: 532.0,
+            reach: 832.0,
             ..hud::Track::default()
         };
         // A window as wide as the bar with its margins has it at 12, one pixel a unit, and
@@ -504,6 +514,8 @@ mod tests {
                 reading: hud::Reading::default(),
                 track: track.clone(),
                 uncoupling: true,
+                goal: None,
+                brake_says: None,
             };
             cut_at(size, 1.0, &situation, [x, 450.0])
         };

@@ -22,6 +22,16 @@ fn main_stretch(marker: &[Stretch]) -> Option<&Stretch> {
     marker.iter().min_by_key(order)
 }
 
+/// How many calls there are to make from `target` on, as the guide has them.
+pub(super) fn calls_from(task: &Task, target: &Target) -> Option<usize> {
+    // The calls the guide goes by are those at markers the route has.
+    let left = task.timetable.places_left().map(|(_, target)| target);
+    let left = left.filter(|target| task.markers.contains_key(&target.entity));
+    let left: Vec<_> = left.collect();
+    let call = left.iter().position(|one| std::ptr::eq(*one, target))?;
+    Some(left.len() - call)
+}
+
 impl RouteView {
     /// The sign over the target the player is told about.
     pub fn target_sign(&self) -> Option<TargetSign> {
@@ -39,7 +49,7 @@ impl RouteView {
         })
     }
 
-    fn icon_of(&self, kind: InstructionKind, target: &Target) -> Icon {
+    pub(super) fn icon_of(&self, kind: InstructionKind, target: &Target) -> Icon {
         match kind {
             InstructionKind::PickUpPassengers => Icon::Passengers,
             InstructionKind::PickUpFuelOrFreight => match self.cargo_at(&target.entity) {
@@ -73,14 +83,9 @@ impl Train {
     }
 
     fn along_way(&self, task: &Task, target: &Target, marker: &[Stretch]) -> Option<f32> {
-        // The calls the guide goes by are those at markers the route has.
-        let left = task.timetable.places_left().map(|(_, target)| target);
-        let left = left.filter(|target| task.markers.contains_key(&target.entity));
-        let left: Vec<_> = left.collect();
-        let call = left.iter().position(|one| std::ptr::eq(*one, target))?;
         let ends = [true, false].map(|front| self.stock.end(self.rails(), front));
-        self.guide
-            .metres_to(&self.graph, ends, left.len() - call, marker)
+        let left = calls_from(task, target)?;
+        self.guide.metres_to(&self.graph, ends, left, marker)
     }
 
     /// Where a stretch of a ribbon starts.

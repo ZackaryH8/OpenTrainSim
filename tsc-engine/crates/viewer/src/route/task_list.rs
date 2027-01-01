@@ -87,8 +87,9 @@ impl RouteView {
         for behind in [false, true] {
             offer(Action::Points { behind }, train.has_points(behind, REACH));
         }
-        // Nothing here changes cabs yet.
-        offer(Action::ChangeCab, false);
+        let inside = matches!(self.inside, Some((_, true)));
+        let can = train.drive.as_ref().is_some_and(Drive::can_change_cab);
+        offer(Action::ChangeCab, inside && can);
         offers
     }
 
@@ -176,6 +177,15 @@ impl RouteView {
             Action::Couple => self.couple(),
             Action::Uncouple => {
                 self.uncoupling = !self.uncoupling;
+                None
+            }
+            Action::ChangeCab => {
+                // Only from the cab itself, as in the game.
+                if matches!(self.inside, Some((_, true)))
+                    && let Some(drive) = self.drive_mut()
+                {
+                    drive.cycle_cabs();
+                }
                 None
             }
             _ => None,

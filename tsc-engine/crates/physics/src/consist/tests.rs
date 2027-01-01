@@ -246,6 +246,19 @@ fn forwards_is_the_way_the_driver_faces() {
 }
 
 #[test]
+fn the_rear_cab_of_a_vehicle_faces_the_other_way() {
+    let mut train = class_375();
+    train.rear_cab = true;
+    train.advance(3.0, FULL, 0.0);
+    assert!(train.speed() < -1.0);
+    // In a vehicle that is turned round, it faces the front of the train.
+    let mut train = class_375();
+    (train.driver, train.rear_cab) = (2, true);
+    train.advance(3.0, FULL, 0.0);
+    assert!(train.speed() > 1.0);
+}
+
+#[test]
 fn reverser_sets_the_direction() {
     let mut train = class_375();
     train.advance(

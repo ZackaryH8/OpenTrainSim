@@ -637,8 +637,8 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
     canvas.text(left, top + canvas.s(40.0), 13.0, DIM, &path);
 }
 
-/// Keys and what they do, in two columns.
-const KEYS: [(&str, &[(&str, &str)]); 4] = [
+/// Keys and what they do, two groups to a column.
+const KEYS: [(&str, &[(&str, &str)]); 5] = [
     (
         "Cameras",
         &[
@@ -657,6 +657,7 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         &[
             ("A / D", "Throttle and brake"),
             ("W / S", "Reverser"),
+            ("Ctrl + = / -", "Next cab to the front / rear"),
             ("Ctrl + Shift + C", "Couple"),
             ("Click coupling", "Couple, uncouple"),
             ("Mouse", "Work the cab's controls"),
@@ -685,13 +686,31 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
             ("F11", "Full screen"),
         ],
     ),
+    (
+        "Gamepad",
+        &[
+            ("Triggers", "Brake, power: up"),
+            ("Shoulders", "Brake, power: down"),
+            ("Left stick", "Reverser, next HUD"),
+            ("  pressed", "Horn"),
+            ("Right stick", "Look round"),
+            ("D-pad up/down", "Gears"),
+            ("  left", "Wipers"),
+            ("  right", "Which brake"),
+            ("A", "Answer the warning"),
+            ("X", "Briefing and stops"),
+            ("Y", "Next camera"),
+            ("B", "Close a message"),
+            ("Start / Back", "Pause / map"),
+        ],
+    ),
 ];
 
 fn controls_page(canvas: &mut Canvas, size: (u32, u32)) {
-    let [left, top, wide] = page(canvas, size, "Controls", 760.0, 480.0);
-    let half = wide / 2.0;
-    for (column, groups) in [&KEYS[..2], &KEYS[2..]].into_iter().enumerate() {
-        let x = left + column as f32 * half;
+    let [left, top, wide] = page(canvas, size, "Controls", 1080.0, 480.0);
+    let third = wide / 3.0;
+    for (column, groups) in KEYS.chunks(2).enumerate() {
+        let x = left + column as f32 * third;
         let mut y = top;
         for (title, keys) in groups {
             canvas.bold(x, y, 13.0, ACCENT, title);

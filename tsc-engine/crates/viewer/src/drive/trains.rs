@@ -509,7 +509,13 @@ impl Drive {
     /// Brings everything that goes by the vehicles' places in the train up to date. `sounds` has
     /// for each vehicle its place before, if it was in this train.
     fn regroup(&mut self, sounds: &[Option<usize>]) {
+        let in_own_cab = self.inside.seat.vehicle == self.driver;
         self.driver = self.consist.driver;
+        if in_own_cab {
+            self.inside.seat = self.seat();
+        } else {
+            self.look_from(self.seat());
+        }
         self.length = self.fleet.iter().map(|unit| unit.opened.length()).sum();
         self.bogie_slopes = None;
         self.line = None;

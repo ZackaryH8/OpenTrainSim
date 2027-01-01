@@ -71,9 +71,27 @@ cargo run --release -p viewer -- $RW/Content/Routes/00000029-0000-0000-0000-0000
 
 ## The HUD
 
-A driven train has the game's HUD, drawn with the pictures in your install. **F4** shows or hides the full
+A driven train has a HUD, ours or the game's. **F4** shows or hides the full
 HUD, **F3** the minimal one, and **F5** (with the HUD off) a debug panel. `--hud full|minimal|off` picks the
-one to start with. Its buttons and levers cannot be clicked yet; drive with the keys.
+one to start with. The left mouse button drags its levers and clicks its
+buttons.
+
+"HUD style: Classic" on the settings page shows the game's own layouts (`Dialogs/HUD/*.dlg`), which differ for diesels, electrics and
+trains with one lever for power and brake. To take a picture of them: `CLASSIC_HUD=1` with `--screenshot` (and `--size 1920x1080`). The camera button there saves a
+picture in `~/.local/share/opentrainsim/screenshots`.
+
+### Gamepad
+
+| Input | Does |
+|---|---|
+| Right / left trigger | brake / power up |
+| Right / left shoulder | brake / power down |
+| Left stick | up and down: reverser; to a side: next HUD; pressed: horn |
+| Right stick | looks round |
+| D-pad | up and down: gears; left: wipers; right: the next brake to work |
+| A, X, Y | answers the warning, list of tasks, next camera |
+| B | closes a message |
+| Start, Back | pause, map |
 
 ## Options
 

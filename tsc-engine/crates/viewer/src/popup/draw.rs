@@ -20,6 +20,7 @@ impl Popups {
         let detail = [
             next.distance.clone(),
             next.due.map(|due| format!("due {}", clock(due))),
+            next.eta.map(|eta| format!("expected {}", clock(eta))),
         ]
         .into_iter()
         .flatten()

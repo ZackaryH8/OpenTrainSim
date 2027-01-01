@@ -13,6 +13,24 @@ pub(super) fn read_script(blueprint: View) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The HUD layouts in a `ControlContainerComponent`.
+pub(super) fn read_hud(container: View) -> HudFiles {
+    let text = |field| container.find_text(field).unwrap_or_default().to_owned();
+    HudFiles {
+        full: text("HUDControlsPath"),
+        minimal: text("MinimalHUDControlsPath"),
+        picture: text("HUDControlsTexturePath"),
+        controls: container
+            .objects("ControlValues")
+            .filter_map(|value| {
+                let id = u32::try_from(value.find_i32("HUDControlID")?).ok()?;
+                let name = value.find_text("ControlName")?.to_owned();
+                (id >= 500).then_some((id, name))
+            })
+            .collect(),
+    }
+}
+
 /// The controls in a `ControlContainerComponent`.
 pub(super) fn read_controls(container: View) -> Vec<Setting> {
     container

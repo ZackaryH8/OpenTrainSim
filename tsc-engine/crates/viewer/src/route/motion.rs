@@ -254,7 +254,7 @@ impl Train {
                 let name = key(&[child.index], &child.name);
                 animate::apply_child(nodes, pose, &name, &update);
             }
-            if train.is_some() || vehicle != self.driver {
+            if train.is_some() || vehicle != drive.seen_cab().vehicle {
                 continue;
             }
             if let Some((cab, _)) = &self.cab {
@@ -267,7 +267,7 @@ impl Train {
             }
         }
         for part in &mut self.cab_parts {
-            if let Some(place) = drive.child_place(self.driver, &part.child) {
+            if let Some(place) = drive.child_place(drive.seen_cab().vehicle, &part.child) {
                 part.matrix = place;
             }
         }
@@ -399,7 +399,7 @@ impl Train {
     }
 
     /// What the HUD shows of the line: the train, and what is ahead the way it goes.
-    pub(super) fn line(&self) -> hud::Track {
+    pub(super) fn line(&self, speed_signs: bool) -> hud::Track {
         let Some(drive) = &self.drive else {
             return hud::Track::default();
         };
@@ -429,10 +429,11 @@ impl Train {
                     behind,
                     length: car.length,
                     driven: index == self.driver,
+                    engine: car.engine,
                 }
             })
             .collect();
-        let reach = profile_reach(reading_speed.abs() as f32, length);
+        let reach = profile_reach(&self.zoom, reading_speed.abs() as f32, length);
         // The lowest limit anywhere under the train, so that a higher one counts once the rear
         // is past it (spec: track, rule 2a).
         let mut limit: Option<i32> = None;
@@ -454,7 +455,13 @@ impl Train {
             behind += SAMPLE;
         }
         profile.reverse();
-        let aspect = |object| self.signals.as_ref().and_then(|s| s.aspect(object));
+        // Only signals trains stop at, as in the game (spec: hud, rule 27).
+        let signal = |object| match &self.signals {
+            Some(signals) => signals
+                .is_stopping(object)
+                .then(|| hud::Mark::Signal(signals.aspect(object))),
+            None => Some(hud::Mark::Signal(None)),
+        };
         let ahead = marks_ahead(
             &self.graph,
             &self.properties,
@@ -463,10 +470,29 @@ impl Train {
             self.limit_at(&lead),
             self.secondary,
             reach,
-            aspect,
+            signal,
             height,
         );
         profile.extend(ahead.profile.into_iter().skip(1));
+        let mut posts = posts::Lineside {
+            graph: &self.graph,
+            properties: &self.properties,
+            signs: &self.signs,
+            secondary: self.secondary,
+        }
+        .posts(
+            lead,
+            [length, reach],
+            |id| self.stock.trail.contains(&id),
+            self.metric.unwrap_or_default(),
+            signal,
+        );
+        // Without signs, it is where the limit of the track changes.
+        if !speed_signs {
+            posts.retain(|(_, mark)| !matches!(mark, hud::Mark::Limit(_)));
+            let limits = ahead.marks.iter();
+            posts.extend(limits.filter(|(_, mark)| matches!(mark, hud::Mark::Limit(_))));
+        }
         let mut marks = ahead.marks;
         let mut names = Vec::new();
         for stretch in markers_along(&self.graph, &self.properties, lead, length, reach, |id| {
@@ -476,6 +502,7 @@ impl Train {
                 name: names.len(),
                 kind: stretch.kind,
                 length: stretch.end - stretch.start,
+                middle: stretch.middle,
             };
             names.push(stretch.name);
             marks.push((stretch.start, mark));
@@ -492,10 +519,12 @@ impl Train {
             length,
             reach,
             marks,
+            posts,
             names,
             profile,
             limit,
             gradient,
+            gradient_unit: gradient_unit_at(&self.properties, &self.rules, &lead),
             curvature,
         }
     }

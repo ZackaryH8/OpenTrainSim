@@ -33,3 +33,4 @@ wgpu = "31.0.1"
 winit = "0.30"
 world = { version = "0.1.0", path = "../world" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+gilrs = { version = "0.11.2", default-features = false, features = ["xinput"] }

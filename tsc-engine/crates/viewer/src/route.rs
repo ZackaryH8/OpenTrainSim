@@ -6,7 +6,7 @@
 //! the cab, `stock` is what one train is on the track, `shunting` what comes of trains meeting, and
 //! `scenario` runs a scenario's tasks.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -67,6 +67,7 @@ mod build;
 mod cab;
 mod cars;
 mod ends;
+mod goal;
 mod guide;
 mod loading;
 mod map;
@@ -74,6 +75,7 @@ mod motion;
 mod people;
 mod permission;
 mod platforms;
+mod posts;
 mod requests;
 mod room;
 mod running;
@@ -508,6 +510,8 @@ struct Train {
     signs: Signs,
     /// Whether the HUD shows kilometres, once it has looked.
     metric: Option<bool>,
+    /// The zoom step of the HUD's track profile.
+    zoom: Cell<usize>,
     /// The driver's `ServiceClass` is freight (4 to 7): the secondary speed limits apply.
     secondary: bool,
     /// The line read for the scripts, and the metres moved since.
@@ -560,6 +564,8 @@ struct Stretch {
     /// Negative under the train.
     start: f32,
     end: f32,
+    /// Its middle, also if that is behind the train.
+    middle: f32,
     name: String,
     kind: hud::MarkerKind,
 }
@@ -952,8 +958,10 @@ impl RouteView {
             clock: self.midnight_offset + self.clock,
             metric: train.metric.unwrap_or_default(),
             reading: train.drive.as_ref()?.reading(),
-            track: train.line(),
+            track: train.line(self.source.route.properties.speed_signs),
             uncoupling: self.uncoupling,
+            goal: self.goal(),
+            brake_says: None,
         })
     }
 
@@ -1173,7 +1181,7 @@ impl RouteView {
             sees: &sees,
         };
         let camera = rig.update(seconds, held, Some(&scene));
-        self.inside = rig.inside(driver);
+        self.inside = rig.inside(train.map_or(0, |train| train.seen_cab().vehicle));
         if rig.take_no_cab() {
             self.say_no_cab();
         }
@@ -1187,7 +1195,12 @@ impl RouteView {
         const REACH: f32 = 50.0;
         let train = self.train.as_ref()?;
         let (model, mesh) = train.cab.as_ref()?;
-        let place = train.driver_placement()?;
+        let drive = train.drive.as_ref()?;
+        // Another cab than the driver's is only looked at.
+        if drive.seen_cab() != drive.seat() {
+            return None;
+        }
+        let place = train.cab_placement()?;
         let into = place.axes.inverse();
         let origin = into * (camera.position - place.position).as_vec3();
         let direction = (into * camera.ray(at[0], at[1], aspect)).normalize();
@@ -1197,7 +1210,6 @@ impl RouteView {
         });
         // An added part only counts where it is shown and takes input: many are drawn over the
         // cab's own levers, which are still the ones to point at.
-        let drive = train.drive.as_ref()?;
         let parts = train.cab_parts.iter().filter_map(|part| {
             let pose = Some(&part.pose);
             let place = |node| {
@@ -1267,6 +1279,7 @@ impl RouteView {
         }
         let (distance, tight) = (self.seen_distance(), self.budget.level().tight);
         if let Some(train) = &mut self.train {
+            train.follow_cab(&self.library, renderer);
             train.load_models(renderer, camera.position, distance, (wait, tight));
         }
         let here = tile_at(camera.position);
@@ -1494,7 +1507,7 @@ impl RouteView {
             .train
             .as_ref()
             .filter(|_| matches!(self.inside, Some((_, true))))
-            .and_then(Train::driver_placement)
+            .and_then(Train::cab_placement)
             .into_iter()
             .collect();
         let passenger = self

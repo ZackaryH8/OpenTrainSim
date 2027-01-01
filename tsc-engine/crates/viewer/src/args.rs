@@ -62,6 +62,7 @@ usage: viewer [options]                    choose a route and train in the windo
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
   --hud full|minimal|off     which HUD a driven train starts with (full)
   --screenshot FILE.png      save one picture instead of opening a window
+  --size WIDTHxHEIGHT        with --screenshot: how large, in pixels (1280x720)
   --gpu-memory MB            draw less when more than this much GPU memory is used; without it, when
                              the GPU is nearly full
   --textures PIXELS          the most pixels along a side of a texture. Without it, in the window, as on the
@@ -88,7 +89,11 @@ move it, the wheel zooms, a click on points switches them, a right click closes 
 closes the list of stops and other tasks, with the briefing and buttons for what can be done.
 Driving: the keys of the train's own input mapper, such as A / D for the throttle and brake and
 W / S for the reverser. In the cab, point at a lever or switch to see its name, click a button or
-switch, and drag a lever with the left button.
+switch, and drag a lever with the left button. Ctrl+= and Ctrl+- go to the next cab towards the front
+and the rear of the train. The levers and buttons of the HUD work with the left button too.
+Gamepad: triggers power and brake up, shoulder buttons down; left stick reverser, pressed horn, to a
+side next HUD; right stick looks round; D-pad gears, wipers, which brake; A warning reset, X list of
+tasks, Y next camera, Start pause, Back map.
 Also: Escape pauses and leads to the choice of route and train, Ctrl+Q quits, F11 full screen,
 F3 minimal HUD, F4 full HUD, F5 engine information with the HUD off.";
 
@@ -139,6 +144,8 @@ pub struct Args {
     /// Blueprint path of the weather, in the game's core pack.
     pub weather: Option<&'static str>,
     pub screenshot: Option<PathBuf>,
+    /// The screenshot's width and height, pixels.
+    pub size: (u32, u32),
     /// How much GPU memory to use, bytes.
     pub gpu_memory: Option<u64>,
     /// The people on platforms.
@@ -265,6 +272,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     let (mut measure, mut fly, mut gpu_memory) = (None, 0.0, None);
     let mut textures = None;
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
+    let mut size = (1280, 720);
     let (mut poses, mut set, mut keys) = (Vec::new(), Vec::new(), Vec::new());
     let mut clicks = Vec::new();
     let mut number = None;
@@ -403,6 +411,14 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                 smoke = level.ok_or_else(|| format!("--smoke is 0 to 2, not {text:?}"))?;
             }
             "--fly" => fly = parse_number("--fly", &value()?)?,
+            "--size" => {
+                let text = value()?;
+                let sides = text.split_once('x');
+                let read = |side: &str| side.parse().ok().filter(|side| (16..=8192).contains(side));
+                size = sides
+                    .and_then(|(wide, tall)| Some((read(wide)?, read(tall)?)))
+                    .ok_or_else(|| format!("--size: {text} is not like 1920x1080"))?;
+            }
             "--screenshot" => screenshot = Some(value()?.into()),
             // Spelt as the game has it, and an angle it does not take is passed over as there.
             "-SetFOV" => set_fov = None,
@@ -454,6 +470,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         season,
         weather,
         screenshot,
+        size,
         gpu_memory,
         passengers,
         smoke,
@@ -588,6 +605,7 @@ mod tests {
         assert_eq!(args.hidden, ["b", "c"]);
         assert_eq!((args.time, args.distance), (2.5, 1500.0));
         assert_eq!(args.screenshot, Some("d.png".into()));
+        assert_eq!(args.size, (1280, 720));
         let camera = args.camera.unwrap();
         assert_eq!(camera.position, DVec3::new(1.0, 2.0, 3.0));
         assert!((camera.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);

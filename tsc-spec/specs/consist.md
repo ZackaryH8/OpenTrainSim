@@ -287,6 +287,26 @@ support by a bump before the wheels act on it, so it reaches the body, the cab a
     coupling. Driving backwards does not use it: the speed is negative, and the consist keeps the last direction
     (`cConsist` +512: 1 above 0.1 m/s, 2 below −0.1).
 
+## Changing cab
+*Static* (IDA).
+1. The cabs are counted from the front of the train to its rear: those of each engine that is not disabled and whose
+   `NumberOfCabs` is not `eNoCab`. An engine with two gives its front cab first, or its rear one first if it is flipped.
+2. `SwitchToNextFrontCab` (Ctrl+=) goes to the cab before, `SwitchToNextRearCab` (Ctrl+-) to the one after, round the ends.
+   The HUD's camera button does the same from the cab view only: to the one after, or before in a flipped vehicle.
+3. The task list offers it (button 10) below 0.1 m/s if there is more than one cab.
+4. `cConsist::MovedToCab` makes that vehicle the driven one. The key moves along only if |speed| < 0.1 m/s.
+5. Which way the driver faces decides which way `Reverser` drives (`getDriveDirection`).
+6. In a rear cab the camera's place and direction are turned half round the vehicle's middle (x and z negated, π added to the
+   yaw). The head-out and external cameras do not follow the end of the vehicle that is driven from.
+
+| Name | Address |
+|---|---|
+| `cCameraManager::FindCab`, `CountCabs`, `SetCabCamera` (`vf34`) | 0x18091df90, 0x18091d8d0, 0x180918bd0 |
+| `cCameraManager_SelectPreviousCab`, `_SelectNextCab` | 0x18091bef0, 0x18091bf70 |
+| `cCabCameraUpdate::vf37`, `PlaceCamera` | 0x1809840c0, 0x180984700 |
+| `cContextSensitiveMenu::canCycleCab` | 0x180f40cc0 |
+| `cConsist::MovedToCab`, `cEngineSimLocoBase::getDriveDirection` | 0x180c27310, 0x180beeb30 |
+
 ## Speeds
 Readers differ in which speed they take.
 - **Vehicle speed** (`+376`): each physics update copies each body's linear velocity to its vehicle

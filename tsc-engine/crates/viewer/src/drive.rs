@@ -3,7 +3,7 @@
 //! This file holds the `Drive` type and what ties the parts together. The children: `vehicle` builds
 //! the cars from blueprints, `children` finds what they hold, `input` turns keys and the mouse into
 //! control changes, `brakes` runs the brake system and AWS, `cargo` the freight and fuel, `doors` the
-//! passenger doors, `exhaust` the smoke, and `report` what the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
+//! passenger doors, `desk` the cabs and which one is driven from, `board` what the HUD's layouts show of the vehicle, `exhaust` the smoke, and `report` what the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
 //! watches how well it is driven. `unit` is one vehicle's scripted half, `trains` the trains
 //! the player does not drive and `gauges` what their engines show, and `hearing` what the camera hears.
 
@@ -37,10 +37,12 @@ use crate::hud::{Lever, Reading};
 use crate::loader::Result;
 use crate::placed_sound::Cycle;
 
+mod board;
 mod brakes;
 mod cargo;
 mod children;
 mod conduct;
+mod desk;
 mod doors;
 mod exhaust;
 mod gauges;
@@ -48,18 +50,22 @@ pub mod headlights;
 mod hearing;
 mod hud_input;
 mod input;
+mod pad;
 mod report;
 mod saving;
 mod scenario;
 mod trains;
 mod unit;
 mod vehicle;
+use board::Board;
 use brakes::*;
 use cargo::*;
 pub(crate) use children::{CabChild, cab_children};
 use children::{Children, children_of};
 pub use conduct::Around;
 use conduct::{Cause, Conduct};
+pub use desk::CabSeat;
+use desk::{Desk, Inside};
 use exhaust::{Exhaust, Exhausts};
 use gauges::Dials;
 use saving::objects;
@@ -214,20 +220,10 @@ pub struct Drive {
     /// The player's `GameplayExitOnSPAD` option.
     pub(crate) exit_on_spad: bool,
     logged: usize,
-    /// The lever the throttle keys move: the combined throttle and brake if the vehicle has
-    /// one, else the throttle. `None` if it has neither.
-    power: Option<&'static str>,
-    /// The separate train brake lever, when there is no combined one.
-    brake: Option<&'static str>,
-    /// What the keys do, from the vehicle's input mapper for the difficulty level.
-    mapper: Option<InputMapper>,
-    /// Where the driver sits, when the driven vehicle has a cab.
-    cab: Option<CabCamera>,
-    /// The driven vehicle has a cab at each end.
-    two_cabs: bool,
-    /// The file of the cab's inside, which is drawn instead of the outside when looking from
-    /// the driver's seat.
-    cab_model: Option<std::path::PathBuf>,
+    /// What the driver works it with.
+    desk: Desk,
+    /// The cab looked from.
+    inside: Inside,
     /// The couplers of the first vehicle to those of the last, metres (`GetConsistLength`).
     length: f32,
     /// What changed on each vehicle's model, not yet taken by [`take_updates`](Self::take_updates).
@@ -240,14 +236,12 @@ pub struct Drive {
     driver: usize,
     /// The power asked for at the last step, for cancelling the dynamic brake.
     last_throttle: f32,
-    /// The mouse's hold on the driven vehicle's cab.
-    cab_input: CabInput,
     /// What the `Headlights` control last asked, and each vehicle's channels for it.
     headlights: Option<headlights::Request>,
     channels: Vec<headlights::Channels>,
-    /// The vehicle whose scripts were last told that the camera is inside, and whether that is the
-    /// passenger view.
-    camera_inside: Option<(script::ObjectRef, bool)>,
+    /// The vehicle whose scripts were last told that the camera is inside, whether that is the
+    /// passenger view, and the cab end they were told.
+    camera_inside: Option<(script::ObjectRef, bool, u8)>,
     /// The line, for the scripts, and each vehicle's front and rear on it.
     line: Option<(Rc<TrackProfile>, Places)>,
 }
@@ -287,12 +281,14 @@ impl Drive {
     /// scripts, except those a script has just set.
     fn update_headlights(&mut self) {
         let request = {
+            // The reverser as the vehicle has it, not the cab the driver sits in.
+            let way = if self.consist.rear_cab { -1.0 } else { 1.0 };
             let controls = self.controls();
             let maximum = controls.setting("Headlights").map_or(0.0, |s| s.maximum);
             headlights::Request::read(
                 controls.value("Headlights").unwrap_or(0.0),
                 maximum,
-                controls.value("Reverser").unwrap_or(0.0),
+                controls.value("Reverser").unwrap_or(0.0) * way,
             )
         };
         let changed = self.headlights.is_some_and(|last| last != request);
@@ -352,14 +348,17 @@ impl Drive {
         let mut opener = Opener::new(library.clone());
         let mut consist = opener.consist(vehicles)?;
         consist.driver = driver;
-        let blueprint = opener.open(&driven.blueprint)?.blueprint.clone();
+        let opened = opener.open(&driven.blueprint)?;
+        let blueprint = opened.blueprint.clone();
         for vehicle in vehicles {
             library.use_pack_of(&vehicle.blueprint);
         }
-        let mapper = find_mapper(library, &blueprint.mappers);
+        let mut controls = ControlSet::new(blueprint.controls.clone());
+        let desk = Desk::of(library, &opened, &driven.blueprint, &mut controls);
+        let (power, brake) = (desk.power, desk.brake);
         println!(
             "keys: {}",
-            mapper
+            desk.mapper
                 .as_ref()
                 .map_or("no input mapper found", |m| m.name.as_str())
         );
@@ -373,44 +372,19 @@ impl Drive {
                 .filter(|car| car.engine.is_some() && car.powered)
                 .count(),
         );
-        let cab = blueprint.cab_camera.as_ref().and_then(|id| {
-            let bytes = library.read_blueprint(&id.provider, &id.product, &id.path)?;
-            bytes
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| CabCamera::read(&bytes).map_err(|e| e.to_string()))
-                .map(|camera| camera.shifted(blueprint.collision_centre_x))
-                .map_err(|error| eprintln!("{}: {error}", id.path))
-                .ok()
-        });
-        let cab_model = library
-            .find_model(&blueprint.cab_interior)
-            .map(|(path, _)| path);
+        let seat = CabSeat {
+            vehicle: driver,
+            rear: false,
+        };
+        let inside = Inside::of(library, &blueprint, seat);
         println!(
             "cab: {} at {:?}",
-            cab_model
+            inside
+                .model
                 .as_ref()
                 .map_or("no model".into(), |p| p.display().to_string()),
-            cab.as_ref().map(|cab| cab.viewpoints[0].offset),
+            inside.camera.as_ref().map(|cab| cab.viewpoints[0].offset),
         );
-        let mut controls = ControlSet::new(blueprint.controls.clone());
-        controls.set_level(LEVEL);
-        let (power, brake) = if controls.exists("ThrottleAndBrake") {
-            (Some("ThrottleAndBrake"), None)
-        } else {
-            (
-                controls
-                    .exists("Regulator")
-                    .then_some("Regulator")
-                    .or_else(|| {
-                        controls
-                            .exists("CombinedThrottleBrake")
-                            .then_some("CombinedThrottleBrake")
-                    }),
-                controls
-                    .exists("TrainBrakeControl")
-                    .then_some("TrainBrakeControl"),
-            )
-        };
         // Without a throttle to start with, the lever goes to its default like any other.
         if throttle > 0.0 && power == Some("CombinedThrottleBrake") {
             controls.set_combined_throttle(throttle);
@@ -476,7 +450,6 @@ impl Drive {
             &fleet.iter().map(Unit::voice).collect::<Vec<_>>(),
             blueprint.cab_occlusion.as_ref(),
         );
-        let cab_input = CabInput::new(blueprint.cab_elements.clone());
         let drive = Self {
             length: fleet.iter().map(|unit| unit.opened.length()).sum(),
             consist,
@@ -494,19 +467,14 @@ impl Drive {
             career: false,
             exit_on_spad: false,
             logged: 0,
-            power,
-            brake,
-            mapper,
-            cab,
-            two_cabs: blueprint.double_cab,
-            cab_model,
+            desk,
+            inside,
             updates: Vec::new(),
             audio,
             scenario,
             bogie_slopes: None,
             aws: Aws::Idle,
             driver,
-            cab_input,
             last_throttle: 0.0,
             headlights: None,
             channels: Vec::new(),
@@ -522,16 +490,6 @@ impl Drive {
 
     fn controls_mut(&self) -> RefMut<'_, ControlSet> {
         RefMut::map(self.vehicle.borrow_mut(), |vehicle| &mut vehicle.controls)
-    }
-
-    /// The model of the cab's inside, if the vehicle has one that is installed.
-    pub fn cab_model(&self) -> Option<&Path> {
-        self.cab_model.as_deref()
-    }
-
-    /// Where the driver sits in the driven vehicle.
-    pub fn cab(&self) -> Option<&CabCamera> {
-        self.cab.as_ref()
     }
 
     /// The reverser starts at its default, not forwards.
@@ -611,16 +569,6 @@ impl Drive {
         self.driver
     }
 
-    /// Whether the driven vehicle has a cab at each end.
-    pub fn has_two_cabs(&self) -> bool {
-        self.two_cabs
-    }
-
-    /// Whether the driver's vehicle faces the rear of the train.
-    pub fn driver_turned(&self) -> bool {
-        self.fleet.get(self.driver).is_some_and(|unit| unit.flipped)
-    }
-
     /// Tells every vehicle whether it is night, for its lights.
     pub fn set_night(&mut self, night: bool) {
         let others = self.others.iter().flat_map(|other| &other.fleet);
@@ -665,7 +613,8 @@ impl Drive {
     /// Runs the physics and returns how far the front vehicle went along its way, metres.
     /// `slope` is the rise per metre in the direction it faces.
     pub fn advance(&mut self, seconds: f64, slope: f32) -> f64 {
-        self.cab_input.step(seconds);
+        self.desk.input.step(seconds);
+        self.work_horn_button(seconds);
         self.tell_scripts(slope);
         self.host.frame(seconds);
         self.show_log();
@@ -705,7 +654,7 @@ impl Drive {
             moved
         };
         self.show_brake_gauges();
-        self.show_speed_gauges(throttle);
+        self.show_speed_gauges(seconds as f32, throttle, levers.reverser != 0.0);
         if seconds > 0.0 {
             let others = self.others.iter_mut().filter(|other| other.awake);
             others.for_each(|other| other.show_gauges(seconds as f32));

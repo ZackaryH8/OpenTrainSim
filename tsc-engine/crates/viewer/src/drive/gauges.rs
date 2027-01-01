@@ -3,7 +3,7 @@
 //! latter, so theirs are worked out from how the train moves (spec: `ai-traffic.md`, "What its
 //! engines show").
 
-use physics::{Car, Consist, Curve, KILONEWTONS_PER_POUND_FORCE};
+use physics::{Car, Consist, Curve, Diesel, GearUnit, KILONEWTONS_PER_POUND_FORCE};
 use world::PowerUnit;
 
 use super::*;
@@ -16,6 +16,8 @@ pub(super) struct Dials {
     /// kN against percent throttle: what the current shown is held to. Empty for none.
     pub current_limit: Curve,
     pub units: Vec<PowerUnit>,
+    /// `MaxPower`, horsepower.
+    pub max_power: f32,
 }
 
 impl Dials {
@@ -28,6 +30,36 @@ impl Dials {
             part = part.min(self.current_limit.at(100.0 * throttle).abs() / max);
         }
         self.max_current * part
+    }
+
+    /// Moves the speed of each power unit on for `seconds`. With thyristor control an engine turns
+    /// no faster than the power asked of it needs (spec: `physics.md`, diesel rule 2).
+    fn turn(&self, rpm: &mut [f32], engine: &Diesel, speed: f32, throttle: f32, seconds: f32) {
+        // ASSUMPTION(Q157): under 2 m/s it asks for as much as at 2 m/s.
+        let asked =
+            speed.max(2.0) * throttle * engine.max_force * 1000.0 * KILONEWTONS_PER_POUND_FORCE;
+        let share = match engine.thyristor {
+            true if self.max_power > 0.0 => (asked / (KILOWATTS_PER_HP * self.max_power)).min(1.0),
+            _ => throttle,
+        };
+        for (rpm, unit) in rpm.iter_mut().zip(&self.units) {
+            let away = unit.aim(share, speed) - *rpm;
+            let rate = unit.rpm_rate.max(0.0);
+            // At the full rate while far off, then closing in on it.
+            *rpm += away.clamp(-rate, rate) * seconds.min(1.0);
+        }
+    }
+}
+
+const KILOWATTS_PER_HP: f32 = 0.7457;
+
+/// Writes how fast the power units turn into the controls named `name`, `name`2 and so on.
+fn show_units(controls: &mut ControlSet, name: &str, rpm: impl Iterator<Item = f32>) {
+    for (index, rpm) in rpm.enumerate() {
+        match index {
+            0 => controls.apply(name, rpm),
+            _ => controls.apply(&format!("{name}{}", index + 1), rpm),
+        };
     }
 }
 
@@ -77,11 +109,7 @@ fn show_grip(controls: &mut ControlSet) {
 
 /// Moves the speed of a power unit on for `seconds` at this part of its engine's force.
 fn turn(rpm: f32, unit: &PowerUnit, effort: f32, speed: f32, seconds: f32) -> f32 {
-    let target = if speed < unit.activation_speed * 0.447_04 {
-        0.0
-    } else {
-        unit.idle_rpm + (unit.max_rpm - unit.idle_rpm) * effort
-    };
+    let target = unit.aim(effort, speed);
     // The game takes this step twice a frame.
     let step = 2.0 * unit.rpm_rate.max(0.0) * seconds;
     rpm + (target - rpm).clamp(-step, step)
@@ -91,10 +119,10 @@ impl Drive {
     /// Writes how fast each engine of the player's train goes and the current it draws. The game
     /// does this for every engine, every tick (`cEngineSimLocoBase::update` runs the controller,
     /// IDA 0x180c41410): cab dials, sounds and scripts of each car read their own.
-    pub(super) fn show_speed_gauges(&mut self, throttle: f32) {
+    pub(super) fn show_speed_gauges(&mut self, seconds: f32, throttle: f32, driving: bool) {
         let effort = self.consist.effort();
         let acceleration = self.consist.acceleration() as f32;
-        for (index, (unit, car)) in self.fleet.iter().zip(&self.consist.cars).enumerate() {
+        for (index, (unit, car)) in self.fleet.iter_mut().zip(&self.consist.cars).enumerate() {
             let max_force = match &car.engine {
                 Some(Engine::Electric(it)) => Some(it.max_force),
                 Some(Engine::Diesel(it)) => Some(it.max_force),
@@ -111,8 +139,21 @@ impl Drive {
             let current = max_force
                 .filter(|_| dials.max_current != 0.0)
                 .map(|max| dials.current(effort, throttle, max));
+            if let Some(Engine::Diesel(engine)) = &car.engine {
+                let throttle = if driving { throttle } else { 0.0 };
+                dials.turn(&mut unit.rpm, engine, speed, throttle, seconds);
+            }
             let mut object = unit.object.borrow_mut();
             let controls = &mut object.controls;
+            for name in ["RPM", "RpmDial"] {
+                match &car.engine {
+                    Some(Engine::Diesel(_)) => show_units(controls, name, unit.rpm.iter().copied()),
+                    Some(Engine::Geared(it)) => {
+                        show_units(controls, name, it.units.iter().map(GearUnit::rpm));
+                    }
+                    _ => {}
+                }
+            }
             controls.apply("Speedometer", speed);
             controls.apply("SpeedometerMPH", speed * 2.236_936);
             controls.apply("SpeedometerKPH", speed * 3.6);
@@ -148,13 +189,10 @@ impl Other {
             let controls = &mut object.controls;
             controls.apply("TractiveEffort", if speed < 0.0 { -force } else { force });
             controls.apply("Current", effort * dials.max_current);
-            for (index, (rpm, kind)) in unit.rpm.iter_mut().zip(&dials.units).enumerate() {
+            for (rpm, kind) in unit.rpm.iter_mut().zip(&dials.units) {
                 *rpm = turn(*rpm, kind, effort, speed.abs(), seconds);
-                match index {
-                    0 => controls.apply("RPM", *rpm),
-                    _ => controls.apply(&format!("RPM{}", index + 1), *rpm),
-                };
             }
+            show_units(controls, "RPM", unit.rpm.iter().copied());
         }
     }
 }
@@ -202,6 +240,40 @@ mod tests {
             ..unit
         };
         assert_eq!(turn(100.0, &late, 1.0, 5.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn an_engine_turns_as_fast_as_the_driver_asks() {
+        let dials = Dials {
+            units: vec![PowerUnit {
+                idle_rpm: 500.0,
+                max_rpm: 1500.0,
+                rpm_rate: 100.0,
+                activation_speed: 0.0,
+            }],
+            max_power: 1000.0,
+            ..Dials::default()
+        };
+        let mut engine = Diesel {
+            max_force: 10.0,
+            max_speed: 100.0,
+            power: 1000.0,
+            thyristor: false,
+            time_to_max_force: 0.0,
+            force_by_speed: Curve::new(Vec::new()),
+            force_by_throttle: Curve::new(Vec::new()),
+        };
+        let after = |engine: &Diesel, from, speed, throttle| {
+            let mut rpm = [from];
+            dials.turn(&mut rpm, engine, speed, throttle, 0.5);
+            rpm[0]
+        };
+        assert_eq!(after(&engine, 500.0, 0.0, 1.0), 550.0);
+        assert_eq!(after(&engine, 1460.0, 0.0, 1.0), 1480.0);
+        assert_eq!(after(&engine, 520.0, 0.0, 0.0), 510.0);
+        // 44.48 kN at 10 m/s are 445 of 746 kW: it stops short of its fastest.
+        engine.thyristor = true;
+        assert!((after(&engine, 1096.5, 10.0, 1.0) - 1096.5).abs() < 0.5);
     }
 
     #[test]

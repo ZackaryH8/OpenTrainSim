@@ -114,6 +114,7 @@ impl Geared {
             force_by_throttle,
             gear_proportion,
             units,
+            automatic: true,
             force: 0.0,
         }
     }

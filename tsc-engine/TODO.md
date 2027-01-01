@@ -7,7 +7,6 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 - **E52** SilverLining weathers: sky, clouds and shadows are drawn; left is a comparison with the game, and the rarer clouds. [notes](tasks/E52.md)
 - **E50** Suspension: built from IDA; left is a capture from the game to compare with. [notes](tasks/E50.md)
 - **E43** The game's own menus (`menu-ui/`): every screen. [notes](tasks/E43.md)
-- **E41** Driver's HUD: works in the window; left are per-traction layouts, ETA, changing cab, gamepad. [notes](tasks/E41.md)
 - **E17** Scripts on vehicles, follow-ups: combined-lever brake side, mappers beyond Expert. [notes](tasks/E17.md)
 - **E54** Road traffic: specified, nothing built. [notes](tasks/E54.md)
 - **E55** Steam engines: specified, left out of the menu until built. [notes](tasks/E55.md)
@@ -18,4 +17,4 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 
 - Controls (T05), physics (T06–T08), consist messages (T09)
 
-Finished: E01, E02, E03, E04–E17, E18, E19, E40, E42, E44, E45, E46, E47, E51, E53, C01. Detail up to 2026-12-21 is in `../docs/history/`.
+Finished: E01, E02, E03, E04–E17, E18, E19, E40, E41, E42, E44, E45, E46, E47, E51, E53, C01. Detail up to 2026-12-21 is in `../docs/history/`.

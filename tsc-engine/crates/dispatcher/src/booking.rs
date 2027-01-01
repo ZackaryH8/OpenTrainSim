@@ -66,25 +66,14 @@ impl Train {
         let mut trail = vec![train.moment(time)];
         for _ in 0..STEPS {
             let section = train.section;
-            match train.state {
-                State::Standing { until } => {
-                    time = time.max(until);
-                    train.leave(time);
-                }
-                State::Running => {
-                    train.claimed = f32::INFINITY;
-                    time += f64::from(STEP);
-                    train.step(STEP, time);
-                }
-                _ => break,
+            if !train.run_on(&mut time) {
+                break;
             }
             if train.section != section {
                 let from = trail.last().map_or(0.0, |moment| moment.at);
                 train.book_section(section, &trail, length, time, &mut bookings);
                 trail.clear();
-                // Its rear leads now.
-                let end = train.course.as_ref().map(|c| c.sections[section].end());
-                train.at = (end.unwrap_or(0.0) - from + length).max(0.0);
+                train.turn(section, from, length);
             }
             train.find_span();
             trail.push(train.moment(time));
@@ -97,6 +86,55 @@ impl Train {
         train.book_section(train.section, &trail, length, end, &mut bookings);
         bookings.retain(|booking| booking.until > now);
         bookings
+    }
+
+    /// When it gets to each of the calls left, seconds after the scenario's start, as if nothing
+    /// held it up. Those it does not come to are left out at the end.
+    pub fn arrivals(&self, now: f64, length: f32) -> Vec<f64> {
+        let mut train = self.clone();
+        let mut time = now;
+        let mut arrivals = Vec::new();
+        for _ in 0..STEPS {
+            let (section, from) = (train.section, train.at);
+            let there = match train.state {
+                State::Standing { .. } => 1,
+                _ => 0,
+            };
+            arrivals.resize(arrivals.len().max(train.call - self.call + there), time);
+            if arrivals.len() >= self.calls_left().len() || !train.run_on(&mut time) {
+                break;
+            }
+            if train.section != section {
+                train.turn(section, from, length);
+            }
+            train.find_span();
+        }
+        arrivals
+    }
+
+    /// Goes on for a step with the whole way free, or leaves where it stands. False if it has
+    /// come to an end.
+    fn run_on(&mut self, time: &mut f64) -> bool {
+        match self.state {
+            State::Standing { until } => {
+                *time = time.max(until);
+                self.leave(*time);
+            }
+            State::Running => {
+                self.claimed = f32::INFINITY;
+                *time += f64::from(STEP);
+                self.step(STEP, *time);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// It has turned round after `section`, where its leading end was at `from`: its rear leads
+    /// now.
+    fn turn(&mut self, section: usize, from: f32, length: f32) {
+        let end = self.course.as_ref().map(|c| c.sections[section].end());
+        self.at = (end.unwrap_or(0.0) - from + length).max(0.0);
     }
 
     fn moment(&self, time: f64) -> Moment {

@@ -44,8 +44,8 @@ impl Drive {
         format!(
             "{:.1} mph   {}   {}   reverser {reverser}   effort {:.2}   accel {:+.2} m/s²",
             self.consist.speed() * facing * 2.236_94,
-            lever(self.power),
-            lever(self.brake),
+            lever(self.desk.power),
+            lever(self.desk.brake),
             self.consist.effort() * facing as f32,
             self.consist.acceleration() * facing,
         )
@@ -66,6 +66,7 @@ impl Drive {
         let [power, reverser, brake] =
             [HudLever::Power, HudLever::Reverser, HudLever::Brake].map(|of| self.hud_control(of));
         let scenario = self.scenario.borrow();
+        let [power, reverser, brake] = [&power, &reverser, &brake].map(Option::as_deref);
         let pointed_out = |name: Option<&str>| {
             let mut names = scenario.highlighted.keys();
             name.is_some_and(|name| names.any(|own| own.eq_ignore_ascii_case(name)))
@@ -84,19 +85,24 @@ impl Drive {
             acceleration: self.consist.acceleration(),
             power: lever(power),
             brake: brake_lever,
-            combined: self.power == Some("ThrottleAndBrake"),
+            combined: self.desk.power == Some("ThrottleAndBrake"),
             reverser: levers.reverser,
             direction: lever(reverser),
             pointed_out: [
-                [self.power, power],
+                [self.desk.power, power],
                 [Some("Reverser"), reverser],
-                [self.brake, brake],
+                [self.desk.brake, brake],
             ]
             .map(|names| names.into_iter().any(pointed_out)),
             pipe_bar: self.consist.pipe_bar(self.driver),
             cylinder_bar: self.consist.cylinder_bar(self.driver),
-            rpm: controls.value("RPM"),
-            amps: controls.value("Ammeter"),
+            dials: self.dials(),
+            hand: self.brake_in_hand(),
+            brakes: self.brakes_there(),
+            brake_state: self.brake_state(),
+            fuel: self.tank(world::Cargo::Diesel),
+            engine: self.engine_kind(),
+            layouts: self.desk.board.layouts.clone(),
         }
     }
 

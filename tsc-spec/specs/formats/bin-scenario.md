@@ -94,7 +94,8 @@ Evidence: static analysis in IDA (2026-12-22). Field offsets are those of the cl
   unit factor). Loading time `vf35(target)`: **passengers** (`cPickUpPassengers::vf35` 0x1808C9700): `Duration` if it is
   over 35, else the platform entity's own time if it has one (> 0), else **35 s**. **Fuel or freight**
   (`cPickUpFuelOrFreight::vf35` 0x1808C7B70): the target entity's own value (slot 6 of interface `qword_18171D3D0`), 0 when
-  there is none; `Duration` is not used. (The default `Duration` of 10 therefore never applies to passengers.)
+  there is none (a transfer point's, `cTransferPointComponent::vf6` 0x180ACFE90, is set to 0 when it is made and never changed, so
+  it is always 0); `Duration` is not used. (The default `Duration` of 10 therefore never applies to passengers.)
 * **Passenger stops, states and doors** (`cPickUpPassengers::RuntimeUpdate` 0x1808C81B0, Q91). States: 0/1 waiting, 2 arrived,
   3 stopped, 4 loading, 5 succeeded, 6 failed. 2 -> 3 once the consist speed is under 0.1 m/s; 3 -> 4 once **any
   vehicle of the consist reports its doors open** (interface `qword_18171D780` slot 9, the vehicles' `DoorsOpenCloseLeft` /

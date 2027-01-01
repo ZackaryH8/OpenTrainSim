@@ -21,6 +21,8 @@ struct Clip {
     time: f32,
     /// Set since it was last [applied](Clips::apply).
     changed: bool,
+    /// Set at some time since it was added.
+    moved: bool,
     /// What `PlayAnim` asked for.
     playing: Option<Playing>,
 }
@@ -49,6 +51,7 @@ impl Clips {
                 animation,
                 time: 0.0,
                 changed: false,
+                moved: false,
                 playing: None,
             },
         );
@@ -148,9 +151,18 @@ impl Clips {
     pub fn apply(&mut self) -> Vec<NodePose> {
         let poses = self.pending();
         for clip in self.clips.values_mut() {
+            clip.moved |= clip.changed;
             clip.changed = false;
         }
         poses
+    }
+
+    /// Has the next [`apply`](Self::apply) give every clip that has ever moved, for a model that
+    /// has seen none of it.
+    pub fn apply_again(&mut self) {
+        for clip in self.clips.values_mut() {
+            clip.changed |= clip.moved;
+        }
     }
 
     /// What [`apply`](Self::apply) would give now, which it still will.
@@ -266,6 +278,8 @@ mod tests {
         assert_eq!(poses[0].node, "door");
         assert_eq!(poses[0].translation, Some([1.0, 0.0, 0.0]));
         assert!(clips.apply().is_empty());
+        clips.apply_again();
+        assert_eq!(clips.apply(), poses);
     }
 
     #[test]

@@ -1,7 +1,5 @@
 //! Draws one frame without a window and saves it as a picture.
 
-use std::fs::File;
-use std::io::BufWriter;
 use std::path::Path;
 
 use render::{Antialiasing, Camera, Renderer, most_samples};
@@ -9,16 +7,15 @@ use winit::keyboard::KeyCode;
 
 use crate::args::Args;
 use crate::camera::{Rig, View, base_fov};
-use crate::dash;
-use crate::hud::{Hud, Mode, Viewpoint};
+use crate::hud::{Hud, Mode};
 use crate::loader::{Content, Result, open_gpu, start_rig};
 use crate::task_list::{TaskList, WIDTH};
 use crate::ui::settings::Settings;
 use crate::ui::{Screen, Ui};
 use crate::window::arrow;
+use crate::{dash, picture_file};
 
-const SIZE: (u32, u32) = (1280, 720);
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// What is drawn without a window, and what draws it.
 pub struct Opened {
@@ -43,7 +40,7 @@ pub fn open(args: &Args) -> Result<Opened> {
         renderer.uploader().set_largest_texture(pixels);
     }
     let (content, mut camera) = Content::load(args, &mut renderer)?;
-    camera.fov = base_fov(args.set_fov, SIZE);
+    camera.fov = base_fov(args.set_fov, args.size);
     let rig = start_rig(args, camera, camera.fov);
     Ok(Opened {
         device,
@@ -55,7 +52,11 @@ pub fn open(args: &Args) -> Result<Opened> {
 }
 
 /// A picture to draw to, which can be read afterwards.
-pub fn target(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+pub fn target(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    (width, height): (u32, u32),
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("screenshot"),
         size: wgpu::Extent3d {
@@ -66,7 +67,7 @@ pub fn target(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Textu
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -121,9 +122,9 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         const LIT: f64 = 30.0;
         route.light_chimneys(LIT);
     }
-    let target = target(&device, SIZE);
+    let target = target(&device, FORMAT, args.size);
     let view = target.create_view(&Default::default());
-    content.draw(&mut renderer, &view, SIZE, &camera, args.time);
+    content.draw(&mut renderer, &view, args.size, &camera, args.time);
     // The window asks what to drive unless the command line said.
     let screen = match args.ui.as_deref() {
         Some("pause") => Screen::Pause,
@@ -157,36 +158,46 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         ui.driving = content.drive_mut().is_some();
         ui.open(screen);
         ui.wait();
-        ui.draw(&mut overlay, &renderer, SIZE);
+        ui.draw(&mut overlay, &renderer, args.size);
     } else if args.ui.as_deref() == Some("map") {
         let route = content.route_mut().ok_or("the map needs a route")?;
         let map = route.load_map(&mut overlay, &renderer);
         let (Some(mut map), Some(live)) = (map, route.on_map()) else {
             return Err("the map needs a train on the route".into());
         };
-        map.open(&live, SIZE);
+        map.open(&live, args.size);
         // `MAP_ZOOM` turns the wheel that many notches at the middle, down if below 0.
         let notches = std::env::var("MAP_ZOOM").ok().and_then(|n| n.parse().ok());
         let notches: i32 = notches.unwrap_or(0);
-        map.point([SIZE.0, SIZE.1].map(|side| f64::from(side) / 2.0), SIZE);
+        map.point(
+            [args.size.0, args.size.1].map(|side| f64::from(side) / 2.0),
+            args.size,
+        );
         for _ in 0..notches.abs() {
             map.wheel(notches as f32);
         }
-        map.update(2.0, &live, SIZE);
-        map.draw(&mut overlay, &live, SIZE);
-    } else if let Some(situation) = content.situation()
+        map.update(2.0, &live, args.size);
+        map.draw(&mut overlay, &live, args.size);
+    } else if let Some(mut situation) = content.situation()
         && let Some(route) = content.route_mut()
     {
         // `--hud` picks how much; the game's own pictures are kept for comparing with it.
         if std::env::var_os("CLASSIC_HUD").is_some() {
-            let hud = Hud::load(route.game_folder(), &mut overlay, &renderer);
-            let view_point = Viewpoint::of(rig.view());
-            hud.draw(&mut overlay, SIZE, args.hud, view_point, &situation);
+            let mut hud = Hud::new(route.game_folder());
+            let look = rig.look_of();
+            hud.draw(
+                &mut overlay,
+                &renderer,
+                args.size,
+                args.hud,
+                look,
+                &mut situation,
+            );
         } else if args.hud != Mode::Off {
             dash::draw(
                 &mut overlay,
-                SIZE,
-                Ui::hud_scale(SIZE.1),
+                args.size,
+                Ui::hud_scale(args.size.1),
                 args.hud,
                 &situation,
             );
@@ -209,78 +220,33 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
                 route.pick_task(Some(picked));
             }
             tasks.set_offers(route.offers());
-            let scale = Ui::hud_scale(SIZE.1);
+            let scale = Ui::hud_scale(args.size.1);
             let classic = std::env::var_os("CLASSIC_HUD").is_some();
             // As in the window, the list lies over it.
             if let Some(sign) = route.target_sign() {
-                tasks.draw_sign(&mut overlay, &sign, &camera, SIZE, scale, classic);
+                tasks.draw_sign(&mut overlay, &sign, &camera, args.size, scale, classic);
             }
             let about = route.about().ok_or("the task list needs a scenario")?;
             if classic {
-                tasks.draw(&mut overlay, &about, SIZE, scale);
+                tasks.draw(&mut overlay, &about, args.size, scale);
             } else {
-                tasks.draw_modern(&mut overlay, &about, SIZE, scale);
+                tasks.draw_modern(&mut overlay, &about, args.size, scale);
             }
-            beside = WIDTH * Ui::hud_scale(SIZE.1);
+            beside = WIDTH * Ui::hud_scale(args.size.1);
         }
-        route.draw_scenario(&mut overlay, &renderer, SIZE, args.hud != Mode::Off, beside);
+        route.draw_scenario(
+            &mut overlay,
+            &renderer,
+            args.size,
+            args.hud != Mode::Off,
+            beside,
+        );
     }
-    overlay.draw(&renderer, &view, SIZE);
+    overlay.draw(&renderer, &view, args.size);
 
-    let pixels = read_back(&device, renderer.queue(), &target, target.size())?;
-    let mut encoder = png::Encoder::new(BufWriter::new(File::create(output)?), SIZE.0, SIZE.1);
-    encoder.set_color(png::ColorType::Rgb);
-    let mut writer = encoder.write_header()?;
-    let rgb: Vec<u8> = pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|&[r, g, b, _]| [r, g, b])
-        .collect();
-    writer.write_image_data(&rgb)?;
-    writer.finish()?;
+    picture_file::save(&device, renderer.queue(), &target, output)?;
     println!("saved {}", output.display());
     Ok(())
-}
-
-/// Rows must need no padding, so the width has to be a multiple of 64.
-fn read_back(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    extent: wgpu::Extent3d,
-) -> Result<Vec<u8>> {
-    let bytes_per_row = extent.width * 4;
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("read back"),
-        size: u64::from(bytes_per_row) * u64::from(extent.height),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(bytes_per_row),
-                rows_per_image: None,
-            },
-        },
-        extent,
-    );
-    queue.submit([encoder.finish()]);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            // The receiver is only gone if this function has already returned.
-            let _ = sender.send(result);
-        });
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    receiver.recv()??;
-    Ok(buffer.get_mapped_range(..)?.to_vec())
 }
 
 /// Gives the camera the arrows among the `--keys`. Where it ends up, if there are any.
@@ -365,7 +331,7 @@ fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
         for (click, down) in args.clicks.iter().zip(&mut clicked) {
             if *down == 0 && now >= click.start {
                 *down = 1;
-                let (width, height) = (SIZE.0 as f32, SIZE.1 as f32);
+                let (width, height) = (args.size.0 as f32, args.size.1 as f32);
                 let at = [click.at[0] / width, 1.0 - click.at[1] / height];
                 let camera = content.camera(rig, 0.0, Default::default());
                 let node = content.cab_node(&camera, at, width / height);
@@ -385,7 +351,7 @@ fn run_for(args: &Args, content: &mut Content, rig: &mut Rig) {
             // when it comes in or goes.
             let camera = content.camera(rig, STEP, Default::default());
             if let Some(drive) = content.drive_mut() {
-                drive.listen(&camera, rig.inside(drive.driver()));
+                drive.listen(&camera, rig.inside(drive.seen_cab().vehicle));
             }
         }
         if step % 15 == 14

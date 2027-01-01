@@ -7,7 +7,9 @@ use render::Camera;
 use world::{CabCamera, Viewpoint};
 
 use super::head::Head;
-use super::{BASE_FOV, Held, Lens, Scene, Vehicle, angles, blueprint_angles, mounted};
+use super::{
+    BASE_FOV, Held, Lens, Scene, Step, Vehicle, angles, blueprint_angles, half_turn, mounted,
+};
 
 /// The most a seated head pitches, radians.
 const PITCH_MOST: f32 = 1.47;
@@ -44,6 +46,8 @@ struct Turn {
 #[derive(Debug, Clone, Default)]
 pub struct Seat {
     pub vehicle: usize,
+    /// In the cab at the vehicle's back.
+    turned: bool,
     /// The viewpoint, in the order of the camera's list.
     at: usize,
     glide: Option<Glide>,
@@ -72,6 +76,14 @@ impl Seat {
             fov: self.fov,
             ..Self::default()
         };
+    }
+
+    /// Sits down in another cab, if this is not the one.
+    pub fn change_to(&mut self, vehicle: usize, turned: bool) {
+        if (self.vehicle, self.turned) != (vehicle, turned) {
+            self.sit(vehicle);
+            self.turned = turned;
+        }
     }
 
     /// Turns to a point of the vehicle in `seconds`, and keeps looking there for `stay`.
@@ -171,6 +183,7 @@ impl Seat {
         *self = Self {
             at,
             vehicle: self.vehicle,
+            turned: self.turned,
             head: self.head,
             turn: self.turn,
             fov: self.fov,
@@ -214,11 +227,20 @@ impl Seat {
         let from = viewpoint(self.at)?;
         // Everything below is fixed to the vehicle as the head sees it.
         let seat = Vec3::from(viewpoints.first()?.offset);
+        let mut vehicle = vehicle.clone();
+        if self.turned {
+            vehicle.place = half_turn(vehicle.place);
+            vehicle.step = vehicle.step.map(|step| Step {
+                was: half_turn(step.was),
+                now: half_turn(step.now),
+                ..step
+            });
+        }
         let vehicle = &Vehicle {
             place: self
                 .head
-                .ride_vehicle(vehicle, seat, &camera.sway, scene.clock),
-            ..vehicle.clone()
+                .ride_vehicle(&vehicle, seat, &camera.sway, scene.clock),
+            ..vehicle
         };
         if let Some(glide) = self.glide {
             let to = viewpoint(glide.to)?;
@@ -309,6 +331,23 @@ mod tests {
         let camera = seat.update(0.0, Held::default(), &scene, cab).unwrap();
         assert!((camera.yaw - 1.75).abs() < 1e-5, "{}", camera.yaw);
         assert!((camera.pitch + 0.95).abs() < 1e-5, "{}", camera.pitch);
+    }
+
+    #[test]
+    fn the_cab_at_the_back_is_the_other_one_turned_round() {
+        let mut train = train();
+        let mut seat = Seat::default();
+        let ahead = seat.update(0.0, Held::default(), &scene(&train), cab);
+        seat.look(0.5, 0.0);
+        train[0].cab_turned = true;
+        seat.change_to(0, true);
+        let back = seat.update(0.0, Held::default(), &scene(&train), cab);
+        let (ahead, back) = (ahead.unwrap(), back.unwrap());
+        assert_eq!(back.position.x, -ahead.position.x);
+        assert_eq!(back.position.y, ahead.position.y);
+        assert_eq!(back.position.z, -ahead.position.z);
+        // Looking its own way again.
+        assert!(back.forward().dot(ahead.forward()) < -0.999);
     }
 
     #[test]

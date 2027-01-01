@@ -15,8 +15,9 @@ impl Train {
     ) {
         self.write_texts(eye);
         let Some(drive) = &self.drive else { return };
-        let texts = drive.texts(None, self.driver);
-        let children = drive.children(None, self.driver);
+        let seen = drive.seen_cab().vehicle;
+        let texts = drive.texts(None, seen);
+        let children = drive.children(None, seen);
         for part in &mut self.cab_parts {
             // Without characters to write with, the model stays as it is.
             let mute = part.primary.is_empty() && part.secondary.is_empty();

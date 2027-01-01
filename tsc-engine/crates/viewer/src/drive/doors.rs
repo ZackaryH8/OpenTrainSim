@@ -110,7 +110,7 @@ impl Drive {
     /// The key that works the doors: the vehicle's own for them, else the game's door key (T) if
     /// it has door controls.
     pub fn door_key(&self) -> Option<&str> {
-        let mapped = self.mapper.as_ref().and_then(|mapper| {
+        let mapped = self.desk.mapper.as_ref().and_then(|mapper| {
             DOORS.into_iter().find_map(|door| {
                 let entry = mapper.entries.iter().find(|entry| entry.control == door)?;
                 Some(entry.button.trim_start_matches("Button_"))

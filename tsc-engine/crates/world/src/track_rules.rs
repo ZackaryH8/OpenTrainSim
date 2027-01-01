@@ -26,6 +26,28 @@ pub struct TrackRules {
     pub cant: Cant,
     /// `TrackGauge` as written; [`Self::gauge`] is the one to build with.
     pub track_gauge: f32,
+    /// `GradientValue`: how gradients are told.
+    pub gradient: GradientUnit,
+}
+
+/// How a gradient is told (`eGradientValue`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GradientUnit {
+    #[default]
+    Percent,
+    /// 1 in so many.
+    OneInX,
+    PerMill,
+}
+
+impl GradientUnit {
+    fn named(name: &str) -> Self {
+        match name {
+            "OneInX" => Self::OneInX,
+            "PerMill" => Self::PerMill,
+            _ => Self::Percent,
+        }
+    }
 }
 
 /// Which trains a line is meant for (`eLineType`).
@@ -102,6 +124,7 @@ impl TrackRules {
             automatic_seconds: seconds("AutomaticJunctionEntity"),
             primary: limit.i32("Primary")?,
             secondary: limit.i32("Secondary")?,
+            gradient: GradientUnit::named(blueprint.find_text("GradientValue").unwrap_or_default()),
             metric: !blueprint
                 .text("SpeedUnitValue")?
                 .eq_ignore_ascii_case("mph"),
@@ -132,6 +155,7 @@ mod tests {
             <DefaultRideQuality><Network-iTrackNetworkRideQuality-cPropertyValue>
                 <LineUnevenness d:type="sFloat32">7</LineUnevenness>
             </Network-iTrackNetworkRideQuality-cPropertyValue></DefaultRideQuality>
+            <GradientValue d:type="cDeltaString">OneInX</GradientValue>
             <SpeedUnitValue d:type="cDeltaString">MPH</SpeedUnitValue>
             <ManualJunctionEntity><iTrackRulesBlueprint-sPatternEntityDesc>
                 <TransitionTime d:type="sFloat32">2</TransitionTime>
@@ -160,6 +184,7 @@ mod tests {
                 line: LineType::Freight,
                 electrified: true,
                 track_gauge: 1.0,
+                gradient: GradientUnit::OneInX,
             }
         );
     }

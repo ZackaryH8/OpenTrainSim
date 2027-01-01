@@ -45,7 +45,7 @@ numbers behave while moving and at rest, and what slows the train down.
    or braking. See Traction.
 6. **Speedometer**: the game writes `Speedometer` = `|speed|` (m/s), `SpeedometerMPH` = `|speed| · 2.23694`,
    `SpeedometerKPH` = `|speed| · 3.6`, `Accelerometer` (the consist's acceleration) and then the engine's own
-   dials (`Ammeter`; diesels `RpmDial`, `RpmDial2`, ...) into **every** engine of the train each tick, from that
+   dials (`Ammeter`; diesels `RPM`, `RPM2`, ... and `RpmDial`, `RpmDial2`, ...) into **every** engine of the train each tick, from that
    engine's own speed (*static*: `cEngineSimLocoBase::update` runs the engine's controller first thing).
    Scripts do not have to: the Just Trains S stock reads them, for its sounds and speed screen.
 7. **A stopped train does not reach zero.** See Edge cases.
@@ -92,7 +92,7 @@ Read from IDA (`cEngineSimDieselElectric::calcTractiveForce`, `cEngineSimDieselO
    - RPM target without thyristor control: `idle + throttle · (max - idle)`.
    - With it: `min(max, idle + (max - idle) · P_want / (0.7457 · MaxPower))`, `P_want = |v| · throttle · 4.4482 · MaxForce`
      kW. Below 2 m/s instead `P_want = throttle · MaxForce / u · 0.7457 · MaxPowerAtRail`, `u` a unit blueprint
-     field at +0x4C (not identified). So with thyristor control the throttle scales the force limit, not the curve.
+     field at +0x4C (inside its gearbox, no property of the file; not identified). So with thyristor control the throttle scales the force limit, not the curve.
    - RPM moves by `min(|target - rpm|, rate) · dt`: at `rate` while far off, then closing on the target.
    - `x = (rpm - idle) / (max - idle) · PowerProportion` (`PowerProportion` is set to 1), and
      `P_unit = 0.7457 · MaxPower · 1.25 · (1.4x - 0.6x²)` kW: `0.7457 · MaxPower` at full RPM. `P` of rule 1 adds

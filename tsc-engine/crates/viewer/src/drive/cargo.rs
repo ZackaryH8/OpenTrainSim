@@ -52,6 +52,12 @@ impl Load {
         self.takes(point, filling).then_some(filling)
     }
 
+    /// How full it is, 0 to 1, if `cargo` is what it holds.
+    pub(super) fn share_of(&self, cargo: Cargo) -> Option<f32> {
+        let hold = &self.hold;
+        (hold.cargo == cargo && hold.capacity > 0.0).then_some(self.level / hold.capacity)
+    }
+
     fn is_fuel(&self) -> bool {
         !matches!(self.hold.cargo, Cargo::Container | Cargo::Bulk)
     }

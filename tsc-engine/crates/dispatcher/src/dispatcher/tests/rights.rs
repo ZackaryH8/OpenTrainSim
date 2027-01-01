@@ -170,3 +170,19 @@ fn a_train_in_front_of_the_players_goes_first_whatever_its_class() {
     world.run(200, &player(400.0, 0.0, 0));
     assert_eq!(world.front(0).0, 4);
 }
+
+#[test]
+fn the_players_train_is_told_when_it_gets_to_its_calls() {
+    let (graph, track) = loop_line();
+    let player = player(100.0, 0.0, 3);
+    let journey = player.journey.unwrap();
+    let arrivals = journey.arrivals(50.0, &player.way, &graph, &track);
+    assert_eq!(arrivals.len(), 2);
+    // It stands at the first already, and has the way to the second still to go.
+    assert!((50.0..=54.0).contains(&arrivals[0]), "{arrivals:?}");
+    assert!(arrivals[1] > arrivals[0] + 30.0, "{arrivals:?}");
+    // From further off it takes longer, and without a way there is nothing to tell.
+    let later = journey.arrivals(80.0, &player.way, &graph, &track);
+    assert!((later[1] - arrivals[1] - 30.0).abs() < 0.01);
+    assert!(journey.arrivals(50.0, &[], &graph, &track).is_empty());
+}

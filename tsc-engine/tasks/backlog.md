@@ -11,9 +11,8 @@
 - Track drawing: third rail runs through junctions unchanged; not yet
   compared with the running game; no point levers or motors beside the track
 - Animation: coupling animations, look at animated scenery and cab clips
-- Cameras (camera-input.md): `CycleCamera` is built (`Rig::cycle`) but has no joystick input to call it. Missing:
-  derailment and untethered cameras (spec says nothing about what they do), scenery lift of the outside camera (query
-  not read), `SwitchToNextFrontCab` / `RearCab` (spec does not say which vehicle, or whether driving moves with it)
+- Cameras (camera-input.md): missing are derailment and untethered cameras (spec says nothing about what they do), and the
+  scenery lift of the outside camera (query not read)
 - Trains: `MaximumConsistLength` / power filtering (Q24), destinations, `ValidBuildAndDriveRoutes`
 - Diesel: start-up, field diverts; the geared model (Class 166) has assumed shift thresholds and gear units, and the flat unit power ignores the RPM curve (Q17, Q31)
 - Rendering: no rain on cab glass

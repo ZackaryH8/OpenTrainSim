@@ -16,7 +16,7 @@ use crate::camera::{Arrow, Held, Rig, View as Seen, base_fov};
 use crate::cursor;
 use crate::dash;
 use crate::fleet;
-use crate::hud::{Hud, Mode, Viewpoint};
+use crate::hud::{Hud, Mode};
 use crate::loader::{Content, Result, open_gpu, start_rig};
 use crate::panel::Panel;
 use crate::route::{CouplingPick, RouteView};
@@ -27,9 +27,11 @@ use crate::ui::{From, Request, Screen, Start, Ui};
 
 mod couplings;
 mod events;
+mod gamepad;
 mod hud;
 mod lock;
 mod map;
+mod picture;
 mod task_list;
 use events::Opening;
 pub use events::run;
@@ -91,6 +93,10 @@ struct View {
     looking: bool,
     /// What the mouse holds of the HUD.
     hud_held: Option<hud::Held>,
+    gamepads: Option<crate::gamepad::Gamepads>,
+    pad: crate::gamepad::Pad,
+    /// The next picture is to be kept in a file too.
+    takes_picture: bool,
     /// Where the pointer is in the window, pixels from the top left.
     pointer: [f64; 2],
     /// What the pointer is over in the cab.
@@ -177,10 +183,10 @@ impl View {
         let base_fov = base_fov(settings.fov, screen);
         let mut rig = start_rig(&args, camera, base_fov);
         let camera = content.camera(&mut rig, 0.0, Held::default());
-        let mut overlay = Overlay::new(&renderer);
+        let overlay = Overlay::new(&renderer);
         let hud = content
             .route_mut()
-            .map(|route| Hud::load(route.game_folder(), &mut overlay, &renderer));
+            .map(|route| Hud::new(route.game_folder()));
         let game = content
             .route_mut()
             .map_or_else(world::install_dir, |route| route.game_folder().to_owned());
@@ -222,6 +228,9 @@ impl View {
             keys: HashSet::new(),
             looking: false,
             hud_held: None,
+            gamepads: crate::gamepad::Gamepads::open(),
+            pad: crate::gamepad::Pad::default(),
+            takes_picture: false,
             title_wait: 0.0,
             last_frame: Instant::now(),
             time: args.time,
@@ -348,7 +357,7 @@ impl View {
             args.train = None;
             args.loco = None;
             let mut route = RouteView::open(&args, &mut self.renderer)?;
-            let hud = Hud::load(route.game_folder(), &mut self.overlay, &self.renderer);
+            let hud = Hud::new(route.game_folder());
             self.map = None;
             // The old route goes only once the new one has opened.
             route.set_distance(args.distance);
@@ -552,6 +561,18 @@ impl View {
             self.rig.select(view);
             return;
         }
+        // The game's keys for the cabs: the next one to the front (`SwitchToNextFrontCab`) and to the
+        // rear (`SwitchToNextRearCab`).
+        if self.held().ctrl
+            && let KeyCode::Equal | KeyCode::Minus = key
+        {
+            let by = if key == KeyCode::Equal { -1 } else { 1 };
+            let drive = self.content.drive_mut();
+            if drive.is_some_and(|drive| drive.change_cab(by)) {
+                self.rig.select(Seen::Cab);
+            }
+            return;
+        }
         // The game's keys for asking to pass a signal at danger: ahead, or with Control behind
         // (`PassAtDangerAhead`, `PassAtDangerBehind`).
         if key == KeyCode::Tab {
@@ -635,8 +656,10 @@ impl View {
         // Capped so that a pause does not throw the camera far away.
         let seconds = (now - self.last_frame).as_secs_f64().min(0.1);
         self.last_frame = now;
+        self.run_gamepad(seconds);
         // The interface pauses the drive.
         if self.ui.screen == Screen::Closed {
+            self.run_hud(seconds);
             self.run(seconds);
             self.run_map(seconds);
         }
@@ -673,18 +696,19 @@ impl View {
             self.draw_map();
         } else if shows_the_drive
             && self.ui.settings.hud != Mode::Off
-            && let Some(situation) = self.content.situation()
+            && let Some(mut situation) = self.content.situation()
         {
-            let view_point = Viewpoint::of(self.rig.view());
+            let look = self.rig.look_of();
             // Paused, the HUD would only show through the menu.
             if self.ui.screen == Screen::Closed {
-                match &self.hud {
+                match &mut self.hud {
                     Some(hud) if self.ui.settings.classic_hud => hud.draw(
                         &mut self.overlay,
+                        &self.renderer,
                         size,
                         self.ui.settings.hud,
-                        view_point,
-                        &situation,
+                        look,
+                        &mut situation,
                     ),
                     _ => dash::draw(
                         &mut self.overlay,
@@ -744,6 +768,9 @@ impl View {
             self.overlay.text(left + 6.0, 13.0, 14.0, [1.0; 4], &text);
         }
         self.overlay.draw(&self.renderer, &view, size);
+        if std::mem::take(&mut self.takes_picture) {
+            self.keep_picture(size);
+        }
         self.window.pre_present_notify();
         self.renderer.queue().present(target);
         self.dirty = false;
@@ -786,7 +813,7 @@ impl View {
             }
         }
         if let Some(drive) = self.content.drive_mut() {
-            let inside = self.rig.inside(drive.driver());
+            let inside = self.rig.inside(drive.seen_cab().vehicle);
             drive.listen(&self.camera, inside);
         }
         self.title_wait -= seconds;

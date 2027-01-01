@@ -76,6 +76,7 @@ The vehicle's own model follows its `ViewType` in the same way (`cSceneryRender:
 floor in an `AllViews` body.
 
 ## Cab (`cCabCameraUpdate`, camType 4) and passenger (camType 5)
+The cab view of a rear cab, and going from cab to cab: [consist.md](consist.md), "Changing cab".
 Both use `cCabCameraBlueprint`, named by the vehicle's `InteriorInterface` / `CarriageInteriorInterface`
 (`InteriorCamera`; the passenger one also has its own `InteriorGeometryID`).
 

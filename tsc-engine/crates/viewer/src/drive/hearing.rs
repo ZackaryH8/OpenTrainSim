@@ -100,33 +100,36 @@ impl Drive {
     /// Tells the scripts when the camera goes into a vehicle or out of it.
     ///
     /// The game does this for the cab and the passenger view alone: in the head-out view the
-    /// camera is outside. The cab end is 1 in the cab driven from, which here is always the A end,
-    /// and 0 in every other vehicle.
+    /// camera is outside. The cab end is 1 or 2 in the vehicle whose cab is looked from, and 0 in
+    /// every other one.
     pub(super) fn tell_camera(&mut self, inside: Option<(usize, bool)>) {
+        let seen = self.inside.seat;
         let inside = inside.and_then(|(vehicle, is_cab)| {
             let object: script::ObjectRef = self.fleet.get(vehicle)?.object.clone();
-            Some((object, !is_cab))
+            let end = match vehicle == seen.vehicle {
+                true => 1 + u8::from(seen.rear),
+                false => 0,
+            };
+            Some((object, !is_cab, end))
         });
         let same = match (&self.camera_inside, &inside) {
-            (Some((old, was_passenger)), Some((new, is_passenger))) => {
-                Rc::ptr_eq(old, new) && was_passenger == is_passenger
+            (Some((old, was_passenger, left)), Some((new, is_passenger, entered))) => {
+                Rc::ptr_eq(old, new) && was_passenger == is_passenger && left == entered
             }
             (old, new) => old.is_none() && new.is_none(),
         };
         if same {
             return;
         }
-        if let Some((left, _)) = std::mem::replace(&mut self.camera_inside, inside) {
+        if let Some((left, ..)) = std::mem::replace(&mut self.camera_inside, inside) {
             let leave = Callback::new("OnCameraLeave", vec![]);
             self.host.deliver_to_object(&left, &leave);
         }
-        if let Some((entered, is_passenger)) = &self.camera_inside {
-            let driven: script::ObjectRef = self.vehicle.clone();
-            let end = f32::from(u8::from(Rc::ptr_eq(entered, &driven)));
+        if let Some((entered, is_passenger, end)) = &self.camera_inside {
             let passenger = f32::from(u8::from(*is_passenger));
             let enter = Callback::new(
                 "OnCameraEnter",
-                vec![Value::Num(end), Value::Num(passenger)],
+                vec![Value::Num(f32::from(*end)), Value::Num(passenger)],
             );
             self.host.deliver_to_object(entered, &enter);
         }

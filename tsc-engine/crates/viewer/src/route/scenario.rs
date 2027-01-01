@@ -284,6 +284,11 @@ impl RouteView {
                         due: objective
                             .due
                             .map(|due| (start + f64::from(due)).rem_euclid(86_400.0) as u32),
+                        // Once there, when it came is no news.
+                        eta: self
+                            .goal()
+                            .filter(|goal| goal.metres.is_none_or(|left| left > 0.0))
+                            .and_then(|goal| goal.eta),
                     },
                 );
             }

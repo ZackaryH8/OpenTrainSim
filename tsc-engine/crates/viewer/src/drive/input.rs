@@ -19,7 +19,7 @@ impl Drive {
     }
 
     pub(super) fn press_or_release(&mut self, key: KeyCode, modifiers: Modifiers, pressed: bool) {
-        let (Some(button), Some(mapper)) = (button_name(key), &self.mapper) else {
+        let (Some(button), Some(mapper)) = (button_name(key), &self.desk.mapper) else {
             return;
         };
         let acts: Vec<_> = acting(mapper, &button, modifiers, pressed)
@@ -47,38 +47,39 @@ impl Drive {
     /// The left button goes down in the cab, at `at` (0 to 1 from the bottom left), pointing at
     /// `node` of the cab model. Whether the click was the cab's.
     pub fn cab_press(&mut self, node: Option<&str>, at: [f32; 2]) -> bool {
-        self.cab_input
+        self.desk
+            .input
             .press(node, at, &mut self.vehicle.borrow_mut())
     }
 
     /// The node of the cab model that works a control.
     pub fn cab_node_of(&self, control: &str) -> Option<&str> {
-        self.cab_input.node_of(control)
+        self.desk.input.node_of(control)
     }
 
     /// Whether `node` is one of the cab's inputs.
     pub fn cab_takes(&self, node: &str) -> bool {
-        self.cab_input.takes(node)
+        self.desk.input.takes(node)
     }
 
     /// The mouse moves to `at` while something in the cab is held.
     pub fn cab_drag(&mut self, at: [f32; 2]) {
-        self.cab_input.drag(at, &mut self.vehicle.borrow_mut());
+        self.desk.input.drag(at, &mut self.vehicle.borrow_mut());
     }
 
     /// The left button comes up.
     pub fn cab_release(&mut self) {
-        self.cab_input.release(&mut self.vehicle.borrow_mut());
+        self.desk.input.release(&mut self.vehicle.borrow_mut());
     }
 
     /// Whether the mouse holds something in the cab.
     pub fn cab_grabbed(&self) -> bool {
-        self.cab_input.grabbed()
+        self.desk.input.grabbed()
     }
 
     /// The tooltip for `node` of the cab model.
     pub fn cab_hover(&self, node: &str) -> Option<&str> {
-        self.cab_input.hover(node, &self.controls())
+        self.desk.input.hover(node, &self.controls())
     }
 }
 

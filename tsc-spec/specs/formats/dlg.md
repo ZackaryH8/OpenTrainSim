@@ -49,9 +49,15 @@ length and the characters: `text8` one byte each, `text16` UTF-16. `[vN]` is onl
 | SCRO | v, Control |
 | SLID | v, i32 range: two lows, two highs, Control |
 | SLBX | v, [v2] 4 f32 inner UV, 4 i32 border, u32, Control |
+| LBSL | v, 3 f32 low, high, step, Control: a slider with a readout; child 100 is its SLID, 101 the readout |
+| DRSL | v, 4 f32 low, high, step, seconds, Control: a handle that springs back (hud.md, rule 18); children as LBSL |
+| PBTN | v, f32 pressure per second, then a BUTT record: a button that counts how long it is held (hud.md, rule 15) |
+| MBTN | a BUTT record with one sprite per state |
 
 A tagged record is its stored type and the record. Style bits: 0x100 text to the left, 0x200 to the right, neither in the
 middle; 0x1000 a black copy at +1, +1; 0x2000 dots for what does not fit. An alpha of 128 is solid.
+A button's sprites say by their style when they are drawn: 1 normal, 2 under the mouse, 4 pressed, 8 checked. In a control's own style, 2
+makes a button stay down, and 0x80 makes its text a tooltip (on a STAT: a gauge).
 
 ## Control tree (from the HUD dialogs)
 - A control's children are stored before its own trailing fields, so tags come in pre-order and

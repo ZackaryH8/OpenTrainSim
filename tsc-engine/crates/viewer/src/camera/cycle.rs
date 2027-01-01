@@ -5,8 +5,7 @@ use super::{Rig, Scene, View};
 
 impl Rig {
     /// Asks for the next camera of the ring.
-    // The game has this on a joystick button only.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no joystick input yet"))]
+    // The game has this on a button of the gamepad only.
     pub fn cycle(&mut self) {
         self.queue.push(super::Input::Cycle);
     }
@@ -41,6 +40,13 @@ impl Rig {
                 self.goes_to(View::Front, scene);
             }
             View::Rear | View::Trackside | View::Yard | View::Placed => {}
+        }
+    }
+
+    /// The head out camera, out of this side.
+    pub(super) fn lean(&mut self, left: bool, scene: Option<&Scene>) {
+        if self.goes_to(View::HeadOut, scene) {
+            self.head_out.go_to(left);
         }
     }
 
@@ -108,6 +114,19 @@ mod tests {
             for view in [View::Free, View::Passenger, View::Coupling, View::Front] {
                 assert_eq!(step(&mut rig, &scene).0, view);
             }
+        }
+    }
+
+    #[test]
+    fn the_head_goes_out_of_the_side_asked_for() {
+        let train = [with_everything(true)];
+        let scene = scene(&train);
+        let mut rig = start();
+        for (left, x) in [(false, 1.5), (true, -1.5), (true, -1.5)] {
+            rig.lean_to(left);
+            let camera = rig.update(0.1, Held::default(), Some(&scene));
+            assert_eq!((rig.view(), camera.position.x), (View::HeadOut, x));
+            assert_eq!(rig.look_of().left, left);
         }
     }
 

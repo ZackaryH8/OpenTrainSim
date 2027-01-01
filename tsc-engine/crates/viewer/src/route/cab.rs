@@ -4,7 +4,7 @@ use super::*;
 use crate::drive::CabChild;
 use crate::popup::Popup;
 
-/// The inside of the driven vehicle's cab, if it has one.
+/// The inside of the cab looked from, if it has one.
 pub(super) fn load_cab(
     drive: Option<&Drive>,
     renderer: &mut Renderer,
@@ -14,6 +14,24 @@ pub(super) fn load_cab(
         .map(|(gpu, model)| (gpu, PickMesh::new(&model)))
         .inspect_err(|error| eprintln!("{error}"))
         .ok()
+}
+
+impl Train {
+    /// Reads the cab the player has gone to, if it is another one than was shown.
+    pub(super) fn follow_cab(&mut self, library: &Library, renderer: &mut Renderer) {
+        let Some(drive) = &mut self.drive else { return };
+        if !drive.take_new_cab() {
+            return;
+        }
+        let bytes = drive
+            .seen_vehicle()
+            .and_then(|path| assets::read_file(path).ok());
+        self.cab = load_cab(self.drive.as_ref(), renderer);
+        self.cab_pose = None;
+        self.cab_parts = bytes
+            .map(|bytes| load_cab_parts(library, &bytes, renderer))
+            .unwrap_or_default();
+    }
 }
 
 /// The vehicle's children that are only seen from inside.

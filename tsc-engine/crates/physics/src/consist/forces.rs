@@ -3,14 +3,16 @@
 use super::*;
 
 impl Consist {
+    /// Whether the driver faces the back of the train, which is forwards for the reverser
+    /// (`cRailVehicle::getDriveDirection`).
+    pub fn driver_turned(&self) -> bool {
+        let reversed = self.cars.get(self.driver).is_some_and(|car| car.reversed);
+        reversed != self.rear_cab
+    }
+
     /// The force of each car's engine along the train, kN.
     pub(super) fn drive_forces(&mut self, controls: Controls) -> Vec<f64> {
-        // Forwards is the way the driver's vehicle faces.
-        let facing = if self.cars.get(self.driver).is_some_and(|car| car.reversed) {
-            -1.0
-        } else {
-            1.0
-        };
+        let facing = if self.driver_turned() { -1.0 } else { 1.0 };
         let direction = if controls.reverser > 0.0 {
             1.0
         } else if controls.reverser < 0.0 {

@@ -75,6 +75,7 @@ impl Consist {
     /// Adds the vehicles of `other` in front of these, its last `gap` metres from the first.
     pub fn join_ahead(&mut self, mut other: Self, coupler: Coupler, gap: f64) {
         let driver = other.cars.len() + self.driver;
+        let own_rear_cab = self.rear_cab;
         let own = std::mem::replace(self, Self::new(Vec::new()));
         // What belongs to the driven train and not to its vehicles.
         other.spare = own.spare;
@@ -85,6 +86,7 @@ impl Consist {
         other.unmanned = own.unmanned;
         other.join_behind(own, coupler, gap);
         other.driver = driver;
+        other.rear_cab = own_rear_cab;
         *self = other;
     }
 

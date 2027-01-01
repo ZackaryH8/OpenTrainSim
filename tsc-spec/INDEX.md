@@ -10,6 +10,7 @@ Keep "Open questions" short; details live in the spec file.
 | Lua runtime (version, numbers, libraries, errors) | draft | specs/lua-runtime.md | Signal and scenario scripts not probed for libraries. Native results are never booleans (0/1 integers). Where are errors reported? Implemented in `tsc-engine/crates/lua` (own 5.0.2 VM). |
 | Lua API surface (catalogue) | draft | specs/lua-api/README.md | 177 names; args/returns from public docs for most; the 52 without one were read in IDA (unconfirmed by captures). 13 of 18 object types and all 5 `SysCall` managers traced (S02). |
 | Controls & control values | draft | specs/controls.md | Analogue input? |
+| Driver's HUD and gamepad | draft (static) | specs/hud.md | Steam values; how fast the stick turns the view |
 | Train physics (traction, resistance, adhesion) | draft | specs/physics.md | Electric traction, resistance and gradient traced (T07, T08, T13, T14); adhesion and diesel static only. Small force loss on the Class 166 unexplained. Slip onset? |
 | Brakes (air, vacuum, dynamic) | draft (all kinds but steam from IDA; air first car checked against captures) | specs/brakes.md | No capture of followers (the application grows along the train), vacuum, dual or loco brakes; gauge writers; steam brake |
 | Steam simulation | draft (static) | specs/steam.md | Heating, ejectors, compressor, troughs, simple control modes. Formulas not run in the oracle. |

@@ -18,7 +18,11 @@ impl EngineSimBlueprint {
                         .text("CsvFile")?
                         .to_owned(),
                 }
-            } else if system.class() == "EngineSimulation::cDieselHydraulicSubSystemBlueprint" {
+            } else if matches!(
+                system.class(),
+                "EngineSimulation::cDieselHydraulicSubSystemBlueprint"
+                    | "EngineSimulation::cDieselGearedSubSystemBlueprint"
+            ) {
                 let curve = |field: &'static str| {
                     system
                         .find(field)
@@ -42,6 +46,9 @@ impl EngineSimBlueprint {
                             rpm_change_per_second: unit
                                 .find_f32("MaxRpmChangePerSecond")
                                 .unwrap_or(0.0),
+                            automatic: unit
+                                .find("GearBox")
+                                .is_some_and(|gearbox| gearbox.flag("Automatic")),
                             gears: unit
                                 .find("GearBox")
                                 .map(|gearbox| {
@@ -124,6 +131,7 @@ impl EngineSimBlueprint {
                     .unwrap_or(0.0),
                 fuel: read_fuel_use(system),
                 max_current: system.find_f32("MaxCurrent").unwrap_or_default(),
+                max_power: system.find_f32("MaxPower").unwrap_or_default(),
                 current_limit: match system.flag("HasThyristorControl") {
                     true => String::new(),
                     false => system

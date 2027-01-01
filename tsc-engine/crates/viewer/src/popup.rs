@@ -189,6 +189,8 @@ pub struct Next {
     pub distance: Option<String>,
     /// Seconds since midnight, if it is timed.
     pub due: Option<u32>,
+    /// When the train will be there.
+    pub eta: Option<u32>,
     /// The score of a career, and what changed it last.
     pub score: Option<String>,
 }

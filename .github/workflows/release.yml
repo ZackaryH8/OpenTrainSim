@@ -18,6 +18,8 @@ jobs:
         working-directory: tsc-engine
     steps:
       - uses: actions/checkout@v4
+      # The gamepad library links it.
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev
       - run: rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
       - run: cargo test --workspace --locked
 
@@ -41,6 +43,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.101.0 --profile minimal --target ${{ matrix.target }} && rustup default 1.101.0
+      - name: Install the library that gamepads need
+        if: matrix.name == 'linux-x64'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
       # Zig links the Mac programs, against Apple's SDK as packaged by joseluisq/macosx-sdks.
       - name: Set up the Mac cross-compiler
         if: contains(matrix.target, 'apple')

@@ -1,8 +1,9 @@
 //! The HUD's levers and buttons: which control each works, and what the mouse does to it (spec:
-//! `controls.md`, "The HUD").
+//! `hud.md`).
 
 use super::*;
-use crate::hud_mouse::{HudLever, HudSwitch};
+use crate::hud::control as number;
+use crate::hud_mouse::HudLever;
 
 /// The places of the lights button, one after another.
 const LIGHTS: u8 = 3;
@@ -21,20 +22,9 @@ fn lever_control(controls: &ControlSet, lever: HudLever, combined: bool) -> Opti
         HudLever::Reverser => &["UserVirtualReverser", "Reverser"],
         HudLever::Brake if combined => &[],
         HudLever::Brake => &["VirtualBrake", "M8Brake", "TrainBrakeControl"],
+        HudLever::Numbered(_) => &[],
     };
     first_of(controls, names)
-}
-
-fn switch_control(controls: &ControlSet, switch: HudSwitch) -> Option<&'static str> {
-    let names = match switch {
-        HudSwitch::EmergencyBrake => ["VirtualEmergencyBrake", "EmergencyBrake"],
-        HudSwitch::Wipers => ["VirtualWipers", "Wipers"],
-        HudSwitch::Lights => ["VirtualHeadlights", "Headlights"],
-        HudSwitch::Sander => ["VirtualSander", "Sander"],
-        HudSwitch::Horn => ["VirtualHorn", "Horn"],
-        HudSwitch::Bell => ["VirtualBell", "Bell"],
-    };
-    first_of(controls, &names)
 }
 
 /// What the lights are set to at the next click: the number of the button's next picture, as the
@@ -46,61 +36,90 @@ fn next_light(value: f32) -> f32 {
 
 impl Drive {
     /// The control a lever of the HUD shows and moves.
-    pub(super) fn hud_control(&self, lever: HudLever) -> Option<&'static str> {
-        let combined = self.power == Some("ThrottleAndBrake");
-        lever_control(&self.controls(), lever, combined)
+    pub(super) fn hud_control(&self, lever: HudLever) -> Option<String> {
+        if let HudLever::Numbered(id) = lever {
+            // The one brake slider is that of the brake in hand.
+            let id = if id == number::TRAIN_BRAKE {
+                self.brake_in_hand()?
+            } else {
+                id
+            };
+            return self.desk.board.name(id).map(str::to_owned);
+        }
+        let combined = self.desk.power == Some("ThrottleAndBrake");
+        lever_control(&self.controls(), lever, combined).map(str::to_owned)
     }
 
     /// Puts a lever of the HUD at `share` of its range. Scripts hear of it, unlike of a drag in
     /// the cab.
     pub fn hud_drag(&mut self, lever: HudLever, share: f32) {
+        self.hud_place(lever, |_, minimum, maximum| {
+            minimum + (maximum - minimum) * share
+        });
+    }
+
+    /// Moves a lever of the HUD on by `gain`.
+    pub fn hud_turn(&mut self, lever: HudLever, gain: f32) {
+        self.hud_place(lever, |value, minimum, maximum| {
+            (value + gain).clamp(minimum, maximum)
+        });
+    }
+
+    /// Puts a lever of the HUD where `to` says, of its value, minimum and maximum.
+    fn hud_place(&mut self, lever: HudLever, to: impl Fn(f32, f32, f32) -> f32) {
         let Some(name) = self.hud_control(lever) else {
             return;
         };
-        if !self.vehicle.borrow().player_may_use(name) {
+        if !self.vehicle.borrow().player_may_use(&name) {
             return;
         }
         let mut controls = self.controls_mut();
-        if let (Some(minimum), Some(maximum)) = (controls.minimum(name), controls.maximum(name)) {
-            controls.place(name, minimum + (maximum - minimum) * share);
+        if let (Some(value), Some(minimum), Some(maximum)) = (
+            controls.value(&name),
+            controls.minimum(&name),
+            controls.maximum(&name),
+        ) {
+            controls.place(&name, to(value, minimum, maximum));
         }
     }
 
     /// Lets go of a lever of the HUD: it settles as when its key is let go.
     pub fn hud_release(&mut self, lever: HudLever) {
         if let Some(name) = self.hud_control(lever)
-            && self.vehicle.borrow().player_may_use(name)
+            && self.vehicle.borrow().player_may_use(&name)
         {
-            self.controls_mut().release(name);
+            self.controls_mut().release(&name);
         }
     }
 
-    /// A button of the HUD goes down or comes up. The horn sounds while it is held, the emergency
-    /// brake only goes on, and the others change over at each click.
-    pub fn hud_switch(&mut self, switch: HudSwitch, pressed: bool) {
-        let Some(name) = switch_control(&self.controls(), switch) else {
+    /// The button of the HUD for the control numbered `id` goes down or comes up. The horn sounds
+    /// and the warning is answered while it is held, the emergency brake only goes on, and the
+    /// others change over at each click.
+    pub fn hud_switch(&mut self, id: u32, pressed: bool) {
+        if id == number::HORN {
+            return self.press_horn(pressed);
+        }
+        let Some(name) = self.desk.board.name(id).map(str::to_owned) else {
             return;
         };
-        if !self.vehicle.borrow().player_may_use(name) {
+        if !self.vehicle.borrow().player_may_use(&name) {
             return;
         }
         let mut controls = self.controls_mut();
         let (Some(value), Some(minimum), Some(maximum)) = (
-            controls.target(name),
-            controls.minimum(name),
-            controls.maximum(name),
+            controls.target(&name),
+            controls.minimum(&name),
+            controls.maximum(&name),
         ) else {
             return;
         };
-        match (switch, pressed) {
-            (HudSwitch::Horn, true) | (HudSwitch::EmergencyBrake, true) => {
-                controls.set_target(name, maximum);
+        match (id, pressed) {
+            (number::AWS_RESET | number::EMERGENCY_BRAKE, true) => {
+                controls.set_target(&name, maximum);
             }
-            (HudSwitch::Horn, false) => controls.set_target(name, minimum),
-            (HudSwitch::Lights, true) => {
-                controls.set_target(name, next_light(value));
-            }
-            (_, true) => controls.toggle(name),
+            (number::AWS_RESET, false) => controls.set_target(&name, minimum),
+            (number::LIGHTS, true) => controls.set_target(&name, next_light(value)),
+            (_, true) => controls.toggle(&name),
             (_, false) => {}
         }
     }

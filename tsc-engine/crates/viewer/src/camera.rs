@@ -108,7 +108,10 @@ pub struct Vehicle {
     /// The front and the back end, each as metres along the vehicle from its origin and metres up
     /// (`FrontPivotX/Y`, `BackPivotX/Y`): where the coupling camera looks.
     pub ends: [[f32; 2]; 2],
+    /// Of the vehicle whose cab can be looked from.
     pub cab: Option<CabCamera>,
+    /// That is the cab at its back.
+    pub cab_turned: bool,
     pub passenger: Option<CabCamera>,
     pub head_out: Option<HeadOutCamera>,
 }
@@ -130,6 +133,14 @@ pub struct Scene<'a> {
     pub track: &'a dyn Fn(bool, f32) -> Option<(DVec3, Vec3)>,
     /// Whether nothing is in the way from the first place to the second.
     pub sees: &'a dyn Fn(DVec3, DVec3) -> bool,
+}
+
+impl Scene<'_> {
+    /// The vehicle with the cab to look from, and whether it is the one at its back.
+    fn cab(&self) -> Option<(usize, bool)> {
+        let at = self.vehicles.iter().position(|v| v.cab.is_some())?;
+        Some((at, self.vehicles[at].cab_turned))
+    }
 }
 
 /// Which camera keys are held.
@@ -163,6 +174,8 @@ pub enum Arrow {
 #[derive(Debug, Clone, Copy)]
 enum Input {
     Select(View),
+    /// The head out camera, on the left side or the right.
+    Lean(bool),
     Cycle,
     Press {
         arrow: Arrow,
@@ -261,6 +274,14 @@ fn mounted(
     };
     camera.roll = lean(&camera, vehicle.place.axes, local);
     camera
+}
+
+/// The place turned to face the other way (`cCabCameraUpdate::PlaceCamera` 0x180984700).
+pub fn half_turn(place: Placement) -> Placement {
+    Placement {
+        axes: place.axes * Mat3::from_diagonal(Vec3::new(-1.0, 1.0, -1.0)),
+        ..place
+    }
 }
 
 /// How far the picture of `camera` leans, when it looks along `local` in a frame of `axes`.
@@ -378,6 +399,20 @@ impl Rig {
         self.queue.push(Input::Select(view));
     }
 
+    /// Leans out of the cab on this side.
+    pub fn lean_to(&mut self, left: bool) {
+        self.back = None;
+        self.queue.push(Input::Lean(left));
+    }
+
+    /// The camera in use, for the HUD's buttons.
+    pub fn look_of(&self) -> crate::hud::Look {
+        crate::hud::Look {
+            view: self.view(),
+            left: self.head_out.is_left(),
+        }
+    }
+
     pub fn press(&mut self, arrow: Arrow, ctrl: bool) {
         self.queue.push(Input::Press { arrow, ctrl });
     }
@@ -439,6 +474,7 @@ impl Rig {
         for input in std::mem::take(&mut self.queue) {
             match input {
                 Input::Select(view) => self.switch(view, scene),
+                Input::Lean(left) => self.lean(left, scene),
                 Input::Cycle => self.next_camera(scene),
                 Input::Press { arrow, ctrl } => self.pressed(arrow, ctrl, scene),
                 Input::Release(arrow) => self.released(arrow),
@@ -471,7 +507,12 @@ impl Rig {
         }
         (self.jump, self.turn_to) = (None, None);
         let shown = scene.and_then(|scene| match self.view {
-            View::Cab => self.cab.update(seconds, held, scene, |v| v.cab.as_ref()),
+            View::Cab => {
+                if let Some((vehicle, turned)) = scene.cab() {
+                    self.cab.change_to(vehicle, turned);
+                }
+                self.cab.update(seconds, held, scene, |v| v.cab.as_ref())
+            }
             View::Passenger => self
                 .passenger
                 .update(seconds, held, scene, |v| v.passenger.as_ref()),
@@ -510,7 +551,7 @@ impl Rig {
         let Some(scene) = scene else { return };
         let driver = scene.vehicles.get(scene.driver);
         match view {
-            View::Cab if driver.is_some_and(|v| v.cab.is_some()) => {}
+            View::Cab if scene.cab().is_some() => {}
             View::Passenger => {
                 let Some(first) = scene.vehicles.iter().position(|v| v.passenger.is_some()) else {
                     return;
@@ -550,9 +591,6 @@ impl Rig {
                 return;
             }
             View::Free | View::Placed => return,
-        }
-        if view == View::Cab {
-            self.cab.vehicle = scene.driver;
         }
         // A head that has been looking elsewhere starts again at rest.
         if view != self.view {
@@ -610,6 +648,7 @@ pub(crate) mod test {
             length: 20.0,
             ends: [[10.0, 0.0], [-10.0, 0.0]],
             cab: None,
+            cab_turned: false,
             passenger: None,
             head_out: None,
         }

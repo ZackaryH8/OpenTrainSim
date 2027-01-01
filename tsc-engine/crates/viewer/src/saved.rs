@@ -8,12 +8,22 @@ use std::path::{Path, PathBuf};
 /// The file for a scenario of a route, given the folders of both. `None` where there is no home
 /// folder.
 pub fn file(route: &Path, scenario: &Path) -> Option<PathBuf> {
+    in_folder(&folder()?.join("saves"), route, scenario)
+}
+
+/// A new file for a picture of the window, taken `seconds` after 1970, in
+/// `opentrainsim/screenshots`.
+pub fn picture(seconds: u64) -> Option<PathBuf> {
+    Some(folder()?.join(format!("screenshots/{seconds}.png")))
+}
+
+fn folder() -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     let data = set("XDG_DATA_HOME")
         .or_else(|| cfg!(windows).then(|| set("APPDATA")).flatten())
         .map(PathBuf::from)
         .or_else(|| set("HOME").map(|home| Path::new(&home).join(".local/share")))?;
-    in_folder(&data.join("opentrainsim/saves"), route, scenario)
+    Some(data.join("opentrainsim"))
 }
 
 fn in_folder(saves: &Path, route: &Path, scenario: &Path) -> Option<PathBuf> {

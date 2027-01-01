@@ -223,6 +223,7 @@ pub(super) fn open_car(
         stores.fuel = simulation.fuel;
         dials = Dials {
             max_current: simulation.max_current,
+            max_power: simulation.max_power,
             current_limit: curve(&simulation.current_limit)?,
             units: simulation.power_units.clone(),
         };
@@ -286,6 +287,7 @@ pub(super) fn open_car(
                 gear_proportion,
                 units,
             } => {
+                let automatic = units.first().is_none_or(|unit| unit.automatic);
                 let units = units
                     .into_iter()
                     .map(|unit| {
@@ -302,7 +304,7 @@ pub(super) fn open_car(
                         )
                     })
                     .collect();
-                car.engine = Some(Engine::Geared(physics::Geared::new(
+                let mut geared = physics::Geared::new(
                     max_force,
                     max_continuous_force,
                     max_speed,
@@ -311,7 +313,9 @@ pub(super) fn open_car(
                     curve(&force_by_throttle)?,
                     curve(&gear_proportion)?,
                     units,
-                )));
+                );
+                geared.automatic = automatic;
+                car.engine = Some(Engine::Geared(geared));
             }
             Traction::Other(class) => {
                 eprintln!("{class} is not done yet: this vehicle has no power");

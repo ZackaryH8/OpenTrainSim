@@ -27,6 +27,8 @@ pub struct RouteProperties {
     pub projection: Option<MapProjection>,
     /// Seconds its clocks are ahead of universal time, and how much more in summer, if it says so.
     pub time_zone: Option<[f32; 2]>,
+    /// `HasSpeedsigns`: limits are told by the signs beside the track.
+    pub speed_signs: bool,
     /// The products whose files the route uses.
     pub products: Vec<BlueprintSet>,
 }
@@ -60,6 +62,7 @@ impl RouteProperties {
                 time_zone: is_true(root, "HasTimeZoneSet").then(|| {
                     ["TimeZone", "SummerTime"].map(|field| root.find_f32(field).unwrap_or_default())
                 }),
+                speed_signs: is_true(root, "HasSpeedsigns"),
                 products: read_products(root),
             })
         })
@@ -335,6 +338,7 @@ mod tests {
             </g></Origin><MapOffset><c><Easting d:type="sFloat64">195315.5</Easting>
                 <Northing d:type="sFloat64">5711210.25</Northing></c></MapOffset>
             <ZoneNumber d:type="sInt32">30</ZoneNumber></u></MapProjection></o></MapProjection>
+            <HasSpeedsigns d:type="bool">1</HasSpeedsigns>
             <RBlueprintSetPreLoad><s><Provider>P</Provider><Product>Q</Product></s>
             </RBlueprintSetPreLoad></cRouteProperties>"#,
             blueprint("summer.xml"),
@@ -347,6 +351,7 @@ mod tests {
         assert_eq!(route.skies[1].as_ref().unwrap().path, "summer.xml");
         assert_eq!(route.skies[0], None);
         assert_eq!(route.weather, None);
+        assert!(route.speed_signs);
         assert_eq!(route.origin, Some([53.5, -2.25]));
         let projection = route.projection.unwrap();
         assert_eq!(projection.zone, 30);

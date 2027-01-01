@@ -37,7 +37,7 @@ pub fn run(args: &Args, seconds: f64) -> Result<()> {
         mut rig,
         ..
     } = screenshot::open(args)?;
-    let target = screenshot::target(&device, SIZE);
+    let target = screenshot::target(&device, screenshot::FORMAT, SIZE);
     let view = target.create_view(&Default::default());
     let frames = (seconds / FRAME).ceil() as usize;
     let mut spent = [Spent::default(); PARTS.len()];
@@ -47,7 +47,7 @@ pub fn run(args: &Args, seconds: f64) -> Result<()> {
         content.advance(FRAME);
         let mut camera = content.camera(&mut rig, FRAME, Default::default());
         if let Some(drive) = content.drive_mut() {
-            drive.listen(&camera, rig.inside(drive.driver()));
+            drive.listen(&camera, rig.inside(drive.seen_cab().vehicle));
         }
         if args.fly != 0.0 {
             // North of where the train is, and above the houses.

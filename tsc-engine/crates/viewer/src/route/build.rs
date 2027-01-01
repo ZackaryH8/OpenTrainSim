@@ -98,6 +98,7 @@ impl Train {
             origin: Default::default(),
             clock: 0.0,
             metric: None,
+            zoom: Cell::default(),
             secondary: false,
             line: None,
             track_sounds,
@@ -159,6 +160,10 @@ impl Train {
                     at: spawn.at,
                     forward: spawn.direction != Direction::Backwards,
                 };
+                if graph.length(spawn.ribbon).is_none() {
+                    let start = &spawn.name;
+                    return Err(format!("the route no longer has the track {start} is on").into());
+                }
                 // The offset names the part of the train that stands on the spawn point.
                 if !follower.stand_train(&graph, spawn.front_ahead(behind), behind) {
                     return Err("the train does not fit on the track at the spawn point".into());
@@ -210,6 +215,7 @@ impl Train {
             origin: Default::default(),
             clock: 0.0,
             metric: None,
+            zoom: Cell::default(),
             secondary: false,
             line: None,
             track_sounds,

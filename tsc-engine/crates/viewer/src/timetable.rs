@@ -83,7 +83,7 @@ pub enum Outcome {
 }
 
 /// How far a stop has got.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub enum Stage {
     /// Not on the marker yet.
     Approaching,
@@ -474,6 +474,16 @@ impl Timetable {
     pub fn target(&self, (index, at): (usize, usize)) -> Option<(InstructionKind, &Target)> {
         let instruction = self.instructions.get(index)?;
         Some((instruction.kind, instruction.targets.get(at)?))
+    }
+
+    /// When the train stood at this target, seconds after the scenario's start, if it is the one
+    /// worked on and the train stands there, and how much of the loading there is done, 0 to 1.
+    pub fn stop_made(&self, at: (usize, usize)) -> Option<(f64, Option<f32>)> {
+        let here = at == (self.current, self.target) && self.stage >= Stage::Stopped;
+        let (kind, _) = self.target(at).filter(|_| here)?;
+        let loads = kind == InstructionKind::PickUpPassengers && self.stage == Stage::Loading;
+        let share = (self.waited / self.loads_for.max(0.1)).min(1.0) as f32;
+        Some((self.stood, loads.then_some(share)))
     }
 
     /// Whether this target is still to do.

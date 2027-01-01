@@ -2,13 +2,16 @@
 
 use super::stock::{Rails, Unevenness};
 use super::*;
+use crate::camera::half_turn;
+use crate::drive::CabSeat;
 
 impl Train {
     /// The vehicles as the cameras see them, front to back.
     pub(super) fn camera_vehicles(&self) -> Vec<camera::Vehicle> {
+        let seen = self.seen_cab();
         let vehicle = |index: usize, car: &TrainCar| {
             let [centre, width, length] = car.gear.collision;
-            let driven = self.drive.as_ref().filter(|_| index == self.driver);
+            let seated = self.drive.as_ref().filter(|_| index == seen.vehicle);
             Some(camera::Vehicle {
                 place: car.place?,
                 step: car.between,
@@ -16,7 +19,8 @@ impl Train {
                 width,
                 length,
                 ends: car.gear.ends,
-                cab: driven.and_then(Drive::cab).cloned(),
+                cab: seated.and_then(Drive::cab).cloned(),
+                cab_turned: seated.is_some() && seen.rear,
                 passenger: car.views.passenger.clone(),
                 head_out: car.views.head_out,
             })
@@ -138,6 +142,24 @@ impl Train {
     /// Where the driven car stands.
     pub(super) fn driver_placement(&self) -> Option<Placement> {
         self.stock.cars.get(self.driver)?.place
+    }
+
+    /// The cab looked from.
+    pub(super) fn seen_cab(&self) -> CabSeat {
+        let driven = CabSeat {
+            vehicle: self.driver,
+            rear: false,
+        };
+        self.drive.as_ref().map_or(driven, Drive::seen_cab)
+    }
+
+    /// Where the inside of the cab looked from stands. There is one model for both cabs of a
+    /// vehicle.
+    // ASSUMPTION(Q154): for the one at the back it is turned round with the camera.
+    pub(super) fn cab_placement(&self) -> Option<Placement> {
+        let seat = self.seen_cab();
+        let place = self.stock.cars.get(seat.vehicle)?.place?;
+        Some(if seat.rear { half_turn(place) } else { place })
     }
 
     /// The vehicles within `distance` metres of `eye`, without the outside of the one the camera is

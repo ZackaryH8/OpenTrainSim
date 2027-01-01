@@ -260,6 +260,15 @@ impl Signals {
         Some(self.sim.map_states(number)?.0.max(0))
     }
 
+    /// Whether trains stop at the signal that is this object. One without a blueprint counts as
+    /// such, as in the game (`IsStoppingSignal` 0x180AE3860).
+    pub fn is_stopping(&self, object: Guid) -> bool {
+        let number = self.numbers.get(&object);
+        number
+            .and_then(|&number| self.sim.is_stopping(number))
+            .unwrap_or(true)
+    }
+
     /// The signals by the ids of their objects, for the scenery to know which to keep.
     pub fn objects(&self) -> &Arc<HashMap<Guid, usize>> {
         &self.numbers

@@ -25,6 +25,8 @@ use brakes::*;
 /// The numbers of a vehicle's blueprint that the physics needs.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VehicleBlueprint {
+    /// What the blueprint calls itself (`Name`).
+    pub name: String,
     /// An engine, not a wagon or a tender.
     pub engine: bool,
     /// The game leaves the engine's emitters to its script (`ScriptDrivenParticles`).
@@ -70,9 +72,9 @@ pub struct VehicleBlueprint {
     pub controls: Vec<Setting>,
     /// The parts of the cab the mouse can work, in blueprint order.
     pub cab_elements: Vec<CabElement>,
-    /// The vehicle has a cab at each end (`NumberOfCabs` of the `InteriorInterface` is
-    /// `eDoubleCab`).
-    pub double_cab: bool,
+    /// How many cabs it has, 0 to 2 (`NumberOfCabs` of the `InteriorInterface`): one if the file
+    /// does not say. The second is at its back.
+    pub cabs: usize,
     /// The driver's cab camera file (`InteriorInterface`), for vehicles with a cab.
     pub cab_camera: Option<BlueprintId>,
     /// The model of the passenger view and its camera file (`CarriageInteriorInterface`).
@@ -99,8 +101,22 @@ pub struct VehicleBlueprint {
     pub bogie_audio: String,
     /// The sound control of its couplings (`CouplingAudioControlName`), the same way.
     pub coupling_audio: String,
+    /// Its own driver's HUD, if it has one.
+    pub hud: HudFiles,
     /// How much the cab shuts the outside sound out (`CabOcclusion` of the interior interface).
     pub cab_occlusion: Option<BlueprintId>,
+}
+
+/// The layouts a vehicle brings for the driver's HUD, relative to its product's folder. Empty for
+/// those of the game.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HudFiles {
+    pub full: String,
+    pub minimal: String,
+    /// A picture both use besides the game's.
+    pub picture: String,
+    /// The vehicle's own controls on them by their number (`HUDControlID`), from 500 on.
+    pub controls: Vec<(u32, String)>,
 }
 
 /// One end of a vehicle: which coupling it has and where.
@@ -288,6 +304,7 @@ impl VehicleBlueprint {
             let vehicle = root.expect("cBlueprintLoader")?.object("Blueprint")?;
             let body = vehicle.object("RailVehicleComponent")?;
             Ok(Self {
+                name: vehicle.find_text("Name").unwrap_or_default().to_owned(),
                 engine: vehicle.class() == "cEngineBlueprint",
                 scripted_emitters: body.find_text("ScriptDrivenParticles") == Some("eTrue"),
                 mass: body.f32("Mass")?,
@@ -332,6 +349,10 @@ impl VehicleBlueprint {
                     .find("ControlContainerComponent")
                     .map(read_controls)
                     .unwrap_or_default(),
+                hud: vehicle
+                    .find("ControlContainerComponent")
+                    .map(read_hud)
+                    .unwrap_or_default(),
                 cab_elements: vehicle
                     .find("ControlContainerComponent")
                     .map(cab::read_elements)
@@ -342,11 +363,15 @@ impl VehicleBlueprint {
                     .and_then(|interior| interior.find_text("InteriorGeometryID"))
                     .unwrap_or_default()
                     .to_owned(),
-                double_cab: vehicle
+                cabs: match vehicle
                     .find("ControlContainerComponent")
                     .and_then(|container| container.find("InteriorInterface"))
                     .and_then(|interior| interior.find_text("NumberOfCabs"))
-                    == Some("eDoubleCab"),
+                {
+                    Some("eDoubleCab") => 2,
+                    Some("eNoCab") => 0,
+                    _ => 1,
+                },
                 cab_camera: vehicle
                     .find("ControlContainerComponent")
                     .and_then(|container| container.find("InteriorInterface"))
@@ -450,6 +475,16 @@ pub struct PowerUnit {
     pub activation_speed: f32,
 }
 
+impl PowerUnit {
+    /// How fast it is to turn, giving this share of its power, in an engine going `speed` m/s.
+    pub fn aim(&self, share: f32, speed: f32) -> f32 {
+        if speed < self.activation_speed * 0.447_04 {
+            return 0.0;
+        }
+        self.idle_rpm + (self.max_rpm - self.idle_rpm) * share
+    }
+}
+
 /// How an engine turns its controls into force.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Traction {
@@ -497,6 +532,8 @@ pub struct GearedUnit {
     pub idle_rpm: f32,
     pub max_rpm: f32,
     pub rpm_change_per_second: f32,
+    /// The gearbox changes gear by itself, so there is no lever for it.
+    pub automatic: bool,
     /// Each gear's `MaxSpeed` and `MaximumTractiveEffort`.
     pub gears: Vec<(f32, f32)>,
 }
@@ -610,6 +647,8 @@ pub struct EngineSimBlueprint {
     pub fuel: FuelUse,
     /// `MaxCurrent`, amperes.
     pub max_current: f32,
+    /// `MaxPower`, horsepower.
+    pub max_power: f32,
     /// `TractiveEffortVThrottle`, kN against percent throttle, where it holds down the current
     /// shown (no `HasThyristorControl`); empty for none. Same form as a traction curve.
     pub current_limit: String,

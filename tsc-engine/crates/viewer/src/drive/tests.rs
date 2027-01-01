@@ -750,3 +750,43 @@ fn scripts_see_time_season_and_weather_in_initialise() {
     assert_eq!(host.global(id, "s").to_num(), Some(3.0));
     assert_eq!(host.global(id, "p").to_num(), Some(2.0));
 }
+
+/// Walks from one end of a Class 156 to the other and drives off:
+/// `cargo test -p viewer changing_ends -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the game's files"]
+fn changing_ends_turns_the_156_round() {
+    let library = Arc::new(Library::new(assets()));
+    let choices = fleet::list(&library, &["Steam"]);
+    let is_156 = |choice: &&fleet::Choice| choice.file.to_string_lossy().contains("Class156Pack01");
+    let choice = choices.iter().find(is_156).expect("no Class 156 installed");
+    let train = fleet::open(&library, &choice.file).unwrap();
+    let vehicles: Vec<_> = (train.vehicles.iter())
+        .map(|vehicle| Vehicle {
+            blueprint: vehicle.blueprint.clone(),
+            flipped: vehicle.flipped,
+            number: None,
+            cargo: None,
+            disabled: false,
+        })
+        .collect();
+    let mut drive = Drive::open_consist(&library, &vehicles, train.driver, 0.0).unwrap();
+    drive.advance(0.1, 0.0);
+    let (first, turned) = (drive.seat(), drive.driver_turned());
+    assert!(drive.can_change_cab());
+    assert!(drive.change_cab(1));
+    println!("{first:?} -> {:?}", drive.seat());
+    assert_ne!(drive.seat(), first);
+    assert_ne!(drive.driver_turned(), turned);
+    assert!(drive.take_new_cab() && !drive.take_new_cab());
+    let keys = |drive: &Drive| -> Vec<bool> {
+        let units = drive.fleet.iter();
+        units.map(|u| u.object.borrow().state.has_key).collect()
+    };
+    assert_eq!(keys(&drive).iter().filter(|&&key| key).count(), 1);
+    assert!(keys(&drive)[drive.driver()]);
+    assert!(drive.cab_model().is_some() && drive.cab().is_some());
+    // Round to where it began.
+    assert!(drive.change_cab(1));
+    assert_eq!(drive.seat(), first);
+}

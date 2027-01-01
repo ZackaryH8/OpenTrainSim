@@ -60,6 +60,21 @@ pub(super) fn metric_at(
     })
 }
 
+/// How the track rules at `place` have gradients told.
+pub(super) fn gradient_unit_at(
+    properties: &Properties,
+    rules: &Rules,
+    place: &TrackFollower,
+) -> world::GradientUnit {
+    let properties = properties.get(&place.ribbon).into_iter().flatten();
+    let mut covering = properties.filter(|p| p.from <= place.at && place.at <= p.to);
+    let unit = covering.find_map(|property| match &property.kind {
+        PropertyKind::TrackRule(Some(id)) => rules.get(id).map(|rules| rules.gradient),
+        _ => None,
+    });
+    unit.unwrap_or_default()
+}
+
 /// What a speed at `place` is times, to be in metres per second. Miles per hour without rules.
 pub(super) fn unit_at(properties: &Properties, rules: &Rules, place: &TrackFollower) -> f32 {
     match metric_at(properties, rules, place) {
@@ -111,21 +126,30 @@ pub(super) fn walk(
     }
 }
 
-/// How many metres of line the track profile shows: the game's four zoom steps by speed, the
-/// next one up when the train and a margin would not fit (0x180F073C0).
-pub(super) fn profile_reach(speed: f32, length: f32) -> f32 {
+/// How many metres of line the track profile shows: one of the game's four zoom steps by speed
+/// (m/s), a further one when the train and a margin would not fit (0x180F073C0). `zoom` is the
+/// step it has: it takes 1 m/s beyond the next one to change it, so that it does not flicker.
+pub(super) fn profile_reach(zoom: &Cell<usize>, speed: f32, length: f32) -> f32 {
     const REACH: [f32; 4] = [800.0, 1200.0, 1800.0, 3000.0];
     const SPEEDS: [f32; 4] = [0.0, 5.0, 10.0, 20.0];
     const MARGIN: [f32; 4] = [200.0, 400.0, 600.0, 1000.0];
-    let mut step = SPEEDS.iter().rposition(|&from| speed >= from).unwrap_or(0);
+    let mut step = zoom.get();
+    while step > 0 && speed < SPEEDS[step] - 1.0 {
+        step -= 1;
+    }
+    while step < 3 && speed > SPEEDS[step + 1] + 1.0 {
+        step += 1;
+    }
     while step < 3 && length + MARGIN[step] > REACH[step] {
         step += 1;
     }
+    zoom.set(step);
     REACH[step]
 }
 
 /// The signals and changes of speed limit within `reach` metres ahead of `from`, taking the
-/// points as they are set.
+/// points as they are set. `signal` gives the mark of a signal that faces the train, `None` for
+/// one not to be shown.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn marks_ahead(
     graph: &TrackGraph,
@@ -135,7 +159,7 @@ pub(super) fn marks_ahead(
     mut limit: Option<i32>,
     secondary: bool,
     reach: f32,
-    aspect: impl Fn(Guid) -> Option<i32>,
+    signal: impl Fn(Guid) -> Option<hud::Mark>,
     height: impl Fn(&TrackFollower) -> Option<f32>,
 ) -> Ahead {
     let mut marks = Vec::new();
@@ -196,8 +220,8 @@ pub(super) fn marks_ahead(
                     b <= property.from && property.from < a
                 };
                 if class == "Signal" && *link == Some(0) && *applies == forward && passed {
-                    let mark = hud::Mark::Signal(aspect(entity.id));
-                    marks.push((covered + (property.from - a).abs(), mark));
+                    let at = covered + (property.from - a).abs();
+                    marks.extend(signal(entity.id).map(|mark| (at, mark)));
                 }
             }
             covered += (b - a).abs();
@@ -250,11 +274,14 @@ pub(super) fn markers_along(
             }
             let (one, other) = ((over_low - a).abs(), (over_high - a).abs());
             let (start, end) = (covered + one.min(other), covered + one.max(other));
+            let way = if b < a { -1.0 } else { 1.0 };
+            let middle = covered + ((low + high) / 2.0 - a) * way;
             let stretch = found
                 .entry((entity.id, low.to_bits()))
                 .or_insert_with(|| Stretch {
                     start,
                     end,
+                    middle,
                     name: name.clone(),
                     kind,
                 });
@@ -289,6 +316,22 @@ pub(crate) fn marker_kind(entity: &world::Entity) -> Option<hud::MarkerKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scale_changes_a_little_beyond_each_step() {
+        let zoom = Cell::new(0);
+        let mut reach = |speed| profile_reach(&zoom, speed, 60.0);
+        assert_eq!(
+            [5.9, 6.1, 4.1, 3.9].map(&mut reach),
+            [800.0, 1200.0, 1200.0, 800.0]
+        );
+        assert_eq!(
+            [30.0, 19.5, 18.5, 0.0].map(&mut reach),
+            [3000.0, 3000.0, 1800.0, 800.0]
+        );
+        // A long train needs more room at any speed.
+        assert_eq!(profile_reach(&zoom, 0.0, 700.0), 1200.0);
+    }
 
     #[test]
     fn the_track_rules_say_the_unit() {
@@ -395,5 +438,84 @@ mod tests {
         assert_eq!(seen(750.0, true), []);
         // The same going the other way.
         assert_eq!(seen(550.0, false), [(-50.0, 150.0)]);
+    }
+
+    #[test]
+    fn shows_heads_facing_the_train_that_it_stops_at() {
+        let ribbon = Guid([1, 0]);
+        let graph = TrackGraph::new(&world::Network {
+            ribbons: vec![world::Ribbon {
+                id: ribbon,
+                length: 1000.0,
+                heights: vec![],
+                properties: vec![],
+                curves: vec![],
+                superelevated: false,
+                one_way: None,
+                edits: 0,
+            }],
+            ..Default::default()
+        });
+        let signal = |id, at, link, forward| Property {
+            from: at,
+            to: at,
+            kind: PropertyKind::Item {
+                class: "Signal".into(),
+                entity: Box::new(world::Entity {
+                    id: Guid([id, 0]),
+                    name: String::new(),
+                    blueprint: None,
+                    reskin: None,
+                    placement: None,
+                    child_matrices: vec![],
+                    saved_light: None,
+                    planting: None,
+                    volume: None,
+                    darkness: None,
+                    tunnel: None,
+                    palettes: None,
+                    water: None,
+                }),
+                link: Some(link),
+                label: None,
+                title: Default::default(),
+                distance: None,
+                wait_time: 0,
+                forward,
+                signal: None,
+            },
+        };
+        // The third is a distant, the fourth faces the other way.
+        let placed = vec![
+            signal(2, 105.0, 0, true),
+            signal(2, 125.0, 1, true),
+            signal(3, 205.0, 0, true),
+            signal(4, 305.0, 0, false),
+        ];
+        let properties = Properties::from([(ribbon, placed)]);
+        let seen = |at, forward| {
+            let from = TrackFollower {
+                ribbon,
+                at,
+                forward,
+            };
+            let shown = |id| (id != Guid([3, 0])).then_some(hud::Mark::Signal(Some(0)));
+            let rules = Rules::new();
+            let ahead = marks_ahead(
+                &graph,
+                &properties,
+                &rules,
+                from,
+                None,
+                false,
+                400.0,
+                shown,
+                |_| None,
+            );
+            let places = ahead.marks.iter().map(|mark| mark.0.round());
+            places.collect::<Vec<_>>()
+        };
+        assert_eq!(seen(0.0, true), [105.0]);
+        assert_eq!(seen(400.0, false), [95.0]);
     }
 }

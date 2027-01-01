@@ -80,7 +80,19 @@ pub struct Audio {
     output: Option<SyncSender<Vec<f32>>>,
 }
 
+fn read_occlusion(library: &Library, id: Option<&BlueprintId>) -> Option<Occlusion> {
+    let id = id?;
+    let bytes = library.read_blueprint(&id.provider, &id.product, &id.path)?;
+    Occlusion::read(&bytes.ok()?)
+}
+
 impl Audio {
+    /// The camera's cab is now that of a vehicle with this cab occlusion.
+    pub fn set_cab(&mut self, library: &Library, occlusion: Option<&BlueprintId>) {
+        let occlusion = read_occlusion(library, occlusion);
+        self.desk.system.set_cab_occlusion(occlusion);
+    }
+
     /// The sound with the driven train: `vehicles` are front to back, and `occlusion` the driven
     /// vehicle's cab occlusion. `None` if there is to be none.
     pub fn open(
@@ -95,11 +107,7 @@ impl Audio {
         let mut system = SoundSystem::new(config, Box::new(Samples::new(library.clone())));
         let mut controls = Controls::default();
         let own = TrainSound::new(library, vehicles, &mut controls);
-        if let Some(id) = occlusion
-            && let Some(bytes) = library.read_blueprint(&id.provider, &id.product, &id.path)
-        {
-            system.set_cab_occlusion(bytes.ok().and_then(|bytes| Occlusion::read(&bytes)));
-        }
+        system.set_cab_occlusion(read_occlusion(library, occlusion));
         let output = match Player::start(config.sample_rate) {
             Ok(mut player) => {
                 let (send, receive) = sync_channel::<Vec<f32>>(16);

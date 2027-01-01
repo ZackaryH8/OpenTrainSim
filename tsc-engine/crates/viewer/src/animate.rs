@@ -169,6 +169,25 @@ impl Animator {
         }
     }
 
+    /// Has the next [`step`](Self::step) tell all there is to a model of the cab that has just
+    /// been loaded. The vehicle's own hears it again too, which changes nothing there.
+    pub fn tell_again(&mut self, object: &mut VehicleObject) {
+        for slot in &mut self.cab {
+            slot.seen = None;
+        }
+        for slot in &mut self.visibility {
+            slot.seen = None;
+        }
+        self.nodes.clear();
+        self.part_nodes.clear();
+        self.off = false;
+        self.parts_off.clear();
+        object.clips.apply_again();
+        for part in object.parts.values_mut() {
+            part.clips.apply_again();
+        }
+    }
+
     /// Moves everything on by `seconds` for a player at `level`. `moved` is how far the consist
     /// ran; a `flipped` vehicle faces the other way, so its wheels turn the other way for it.
     pub fn step(

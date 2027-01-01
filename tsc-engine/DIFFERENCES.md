@@ -36,8 +36,8 @@ Asked for by the user: 2026-12-21. Status: implemented in `crates/viewer/src/ui`
 
 - **Original:** Flash menus run by Scaleform (menus.md) and a HUD of the game's `.dlg` pictures.
 - **Engine:** our own screens, drawn with `render::Overlay`: one setup screen (route, start, train, time,
-  season), pause, settings, controls, and a HUD bar. The original's HUD pictures stay as "HUD style:
-  Classic". The settings page has a field of view, which the original only has as `-SetFOV`. `menu-ui` runs the game's Flash menus as they are, with an Extras tile and an optional dark theme added; its consist editor saves to our config folder. The master volume works on everything (in the original nothing we found reads it).
+  season), pause, settings, controls, and a HUD bar. The original's HUD layouts stay as "HUD style:
+  Classic". Left out of those: the score, and the crosshair of a gamepad's right stick. A text a little too wide is made up to a tenth smaller before it is cut off. Left out of its track profile: the icons of points, tunnels, whistle boards and stopping points. Without Verdana its texts are in the Arial look-alike, as under Proton. The settings page has a field of view, which the original only has as `-SetFOV`. `menu-ui` runs the game's Flash menus as they are, with an Extras tile and an optional dark theme added; its consist editor saves to our config folder. The master volume works on everything (in the original nothing we found reads it).
 
 ## Track drawing
 

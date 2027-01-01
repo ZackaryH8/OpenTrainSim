@@ -80,7 +80,7 @@ loaded, but the key does not open it.
     leaves it out. If there is still nothing, 0, disabled.
 13. Always after those: 4 and 5, enabled if the next signal that way within 250 m is at stop (basic state 2, pro state 3);
     8 and 9, enabled if there are points that way within 250 m that are not locked; 10, enabled below 0.1 m/s if the train
-    has another cab.
+    has another cab (consist.md, "Changing cab").
 
 ### When a coupling job is done
 `cConsistOperations`, checked each update. "Listed" are the vehicle numbers of a target.

@@ -132,9 +132,13 @@ impl Dispatcher {
 
     /// Finds what the player's train has before the others.
     fn place_player(&self, now: f64, graph: &TrackGraph, player: &Player, rights: &mut Rights) {
-        let Some((train, bookings)) = player.train(now, graph, &self.track) else {
+        let journey = player.journey.as_ref();
+        let Some((journey, train)) =
+            journey.and_then(|own| Some((own, own.train(now, &player.way, graph, &self.track)?)))
+        else {
             return;
         };
+        let bookings = train.book(now, journey.length);
         let under = Holds::under(graph, &player.under).meetings;
         let mut theirs = HashSet::new();
         let mut late = 0.0;
@@ -307,42 +311,56 @@ impl Dispatcher {
     }
 }
 
-impl Player {
-    /// The player's train as if the computer drove it, and what it needs on its way.
+impl Journey {
+    /// The player's train as if the computer drove it along `way`.
     fn train(
         &self,
         now: f64,
+        way: &[Leg],
         graph: &TrackGraph,
         track: &super::Track,
-    ) -> Option<(Train, Vec<Booking>)> {
-        let journey = self.journey.as_ref()?;
-        let first = *self.way.first()?;
+    ) -> Option<Train> {
+        let first = *way.first()?;
         let course = Course::new(
-            &self.way,
-            &journey.reached,
-            &journey.calls,
+            way,
+            &self.reached,
+            &self.calls,
             (graph, track),
-            &journey.performance,
-            journey.length,
+            &self.performance,
+            self.length,
         );
         let mut train = Train::new(Service {
-            calls: journey.calls.clone(),
+            calls: self.calls.clone(),
             start: now,
-            start_speed: journey.speed,
-            class: journey.class,
+            start_speed: self.speed,
+            class: self.class,
             electric: false,
-            performance: journey.performance,
+            performance: self.performance,
         });
-        train.send(course, first, journey.ends);
-        if !train.locate(journey.ends) {
+        train.send(course, first, self.ends);
+        if !train.locate(self.ends) {
             return None;
         }
-        train.speed = journey.speed;
+        train.speed = self.speed;
         train.state = State::Running;
-        let bookings = train.book(now, journey.length);
-        Some((train, bookings))
+        Some(train)
     }
 
+    /// When the train gets to each of its calls if it goes as the computer would drive it and
+    /// nothing holds it up, seconds after the scenario's start.
+    pub fn arrivals(
+        &self,
+        now: f64,
+        way: &[Leg],
+        graph: &TrackGraph,
+        track: &super::Track,
+    ) -> Vec<f64> {
+        let train = self.train(now, way, graph, track);
+        train.map_or_else(Vec::new, |train| train.arrivals(now, self.length))
+    }
+}
+
+impl Player {
     /// The track it needs next, up to `reach` metres from it.
     pub(super) fn ahead_within(&self, reach: Option<f32>) -> Vec<Stretch> {
         let mut left = reach.unwrap_or(f32::INFINITY);

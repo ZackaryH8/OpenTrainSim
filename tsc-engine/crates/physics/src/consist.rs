@@ -110,6 +110,8 @@ pub struct Geared {
     /// `TractiveEffortVsGearProportion`. Empty for none.
     pub gear_proportion: Curve,
     pub units: Vec<GearUnit>,
+    /// The gearbox needs no lever.
+    pub automatic: bool,
     /// The sum of the units' force at the last update, kN, before the ramp.
     force: f32,
 }
@@ -217,6 +219,8 @@ pub struct Consist {
     pub cars: Vec<Car>,
     /// The vehicle the driver sits in; its brake valve works the train if it has one.
     pub driver: usize,
+    /// The driver sits in the cab at the back of that vehicle.
+    pub rear_cab: bool,
     /// Nobody drives it: no valve works the pipe, and each car's brake keeps to itself.
     unmanned: bool,
     /// The speed of each car, m/s.
@@ -257,6 +261,7 @@ impl Consist {
             gaps: Vec::new(),
             cars,
             driver: 0,
+            rear_cab: false,
             unmanned: false,
             acceleration: 0.0,
             effort: 0.0,
@@ -273,6 +278,7 @@ impl Consist {
     pub fn keep(&mut self, archive: &mut Archive) {
         let cars = self.cars.len();
         archive.value("unmanned", &mut self.unmanned);
+        archive.value("rear-cab", &mut self.rear_cab);
         archive.values("speeds", &mut self.speeds);
         archive.values("gaps", &mut self.gaps);
         archive.values("built", &mut self.built);

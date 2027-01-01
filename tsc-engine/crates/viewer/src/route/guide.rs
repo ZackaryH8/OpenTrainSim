@@ -38,6 +38,9 @@ pub(super) struct Guide {
     /// The calls the way was looked for by, and how many legs lead to each that can be reached.
     calls: Vec<Call>,
     reached: Vec<usize>,
+    /// When the train gets to each of `calls`, seconds after the scenario's start, as worked out
+    /// last.
+    pub(super) arrivals: Vec<Option<f64>>,
     /// Where the train turns round on the way to a target that has to be kept to.
     turns: Vec<Turn>,
     /// The `ServiceClass` of the driver.
@@ -80,12 +83,30 @@ impl Guide {
     }
 
     /// The calls ahead on the way, and how many of the legs [`Self::ahead`] lead to each.
-    fn calls_ahead(&self) -> (Vec<Call>, Vec<usize>) {
+    pub(super) fn calls_ahead(&self) -> (Vec<Call>, Vec<usize>) {
         let done = self.calls.len().saturating_sub(self.left);
         let calls = self.calls.iter().zip(&self.reached).skip(done);
         let ahead = calls.filter(|(_, reached)| **reached > self.gone);
         let ahead = ahead.map(|(call, reached)| (call.clone(), reached - self.gone));
         ahead.unzip()
+    }
+
+    /// Keeps when the train gets to the calls of [`calls_ahead`](Self::calls_ahead).
+    pub(super) fn keep_arrivals(&mut self, arrivals: Vec<f64>) {
+        let done = self.calls.len().saturating_sub(self.left);
+        let reached = self.reached.iter().enumerate().skip(done);
+        let ahead = reached.filter(|(_, reached)| **reached > self.gone);
+        let mut kept = vec![None; self.calls.len()];
+        for ((call, _), arrival) in ahead.zip(arrivals) {
+            kept[call] = Some(arrival);
+        }
+        self.arrivals = kept;
+    }
+
+    /// When the train gets to the call with `left` still to make, that one among them.
+    pub(super) fn arrival(&self, left: usize) -> Option<f64> {
+        let call = self.calls.len().checked_sub(left)?;
+        *self.arrivals.get(call)?
     }
 
     /// Finds the train on its way: the end that goes first and the other, each facing outwards.
@@ -184,7 +205,10 @@ impl RouteView {
         train.guide.class = service.map_or(0, |driver| driver.service_class);
         train.guide.left = stops_of(task).count();
         let traffic = Traffic::of(train.guide.class);
-        match train.follow_way(task, traffic) {
+        let notice = train.follow_way(task, traffic);
+        let began = self.scenario.as_ref().map_or(0.0, |of| of.began);
+        train.time_calls(self.clock - began);
+        match notice {
             Some(Notice::Astray(left)) => self.popups.push(Popup {
                 title: "Off path".to_owned(),
                 paragraphs: vec![format!(
@@ -300,6 +324,7 @@ impl Train {
         self.guide.reached = reached;
         self.guide.left = calls.len();
         self.guide.calls = calls;
+        self.guide.arrivals.clear();
         self.guide.gone = 0;
         self.guide.looked = Some(lead.into());
     }

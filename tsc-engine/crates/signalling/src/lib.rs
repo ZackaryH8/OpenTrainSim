@@ -841,6 +841,12 @@ impl Signalling {
         ))
     }
 
+    /// Whether trains stop at a signal; not at distants and repeaters.
+    pub fn is_stopping(&self, signal: usize) -> Option<bool> {
+        let data = self.shared.data.borrow();
+        Some(data.signals.get(signal)?.setup.stopping)
+    }
+
     /// A signal's control mode by its blueprint: 0 automatic, 1 controlled, 2 controlled with
     /// call on.
     pub fn control_mode(&self, signal: usize) -> Option<i32> {

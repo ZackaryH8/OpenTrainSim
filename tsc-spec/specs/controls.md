@@ -172,16 +172,7 @@ Checks for an implementation (Class 166, `s = 1`, notches 0, 0.08, 0.18, 0.25, 0
 | HUD control names | 0x1816B3710 | indexed by `HUDControlID`: 100 `Reverser`, 101 `Regulator`, 102 `ThrottleAndBrake`, 104 `TrainBrakeControl`, 105 `EngineBrakeControl`, 106 `DynamicBrake`, 107 `EmergencyBrake`, 111 `Horn`, 112 `Bell`, 113 `Wipers`, 114 `Sander`, 115 `Headlights` ... 159 |
 
 ## The HUD
-*Static* (IDA). The mouse on the driver's HUD; the readouts look their control up the same way (`cHUDControls::Update` 0x180eff7d0).
-1. The control's name is replaced by the first of these the vehicle has: `Regulator` by `VirtualThrottle`; `TrainBrakeControl` by `VirtualBrake`, then `M8Brake`; `Reverser` by `UserVirtualReverser` (not `VirtualReverser`); any other `X` by `VirtualX`.
-2. A locked control ignores the mouse.
-3. Dragging a slider sets both the target and the value to the place between minimum and maximum. The movement flag is raised, so scripts hear of it through `OnControlValueChange`; a drag in the cab (cab-input.md) does not do that.
-4. Letting go calls `IncreaseControlStop`: the lever settles as when its key is let go (rules 9 to 11).
-5. Buttons set the target to the maximum or the minimum. The horn is a push button: maximum while held.
-6. The lights button is a multi-state button (`kWin::cMultiStateButton`), one picture per state. A click shows the next
-   picture, the first after the last, and sets the control's target to the picture's number (0, 1, 2), whatever the
-   control's range. When that is lower than the target was, `cChildControl` slot 4 is called too (not identified). The
-   button counts its own clicks; no update of its picture from the control was found.
+See [hud.md](hud.md): the mouse on the HUD, its readouts and the gamepad.
 
 ## ApplyToConsist
 Settings: a control value in the vehicle blueprint (`cControlValue`, bool at +168, serialised as `ApplyToConsist`).

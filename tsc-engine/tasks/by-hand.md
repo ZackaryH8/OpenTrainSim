@@ -17,3 +17,7 @@ Only tested headless or by screenshot:
 - Headlight glare at night, beside the game: size, the diagonal streak (`/`), lens ghosts and their hiding (lights.md rule 5)
 - Smoke (particles.md): a diesel whose pack brings its own smoke settings, such as the AP HST, pulling away (the AP 156 is seen: Shift+C raises its "clag"); and the
   "Smoke and steam" setting changed while driving (the reach changes at once, the number of puffs when a vehicle or tile is loaded again).
+- HUD, both styles: drag every lever, hold the horn, each button; the game's layouts on a diesel, an electric and a train with one
+  lever for power and brake (only screenshots so far)
+- Gamepad (hud.md): nothing tried with a real one; is the right stick's speed comfortable (Q156)?
+- Changing cab: Ctrl+= and Ctrl+-, the F1 button, and the rear cab of an engine with two (Q154)
