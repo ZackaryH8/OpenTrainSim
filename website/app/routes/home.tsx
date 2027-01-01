@@ -5,14 +5,17 @@ import cab from "../images/cab.webp";
 import ely from "../images/ely.webp";
 import menu from "../images/menu.webp";
 import { pageMeta } from "../meta";
-import { COMPAT, DISCORD, DOWNLOADS, file, REPO } from "../project";
+import { COMPAT, DISCORD, DOWNLOADS, file, REPO, SITE } from "../project";
 
-export const meta = () =>
-  pageMeta(
+export const meta = () => [
+  ...pageMeta(
     "/",
-    "OpenTrainSim",
-    "A new engine for the trains, routes and scenarios of Train Simulator Classic. Early and unfinished. Needs your own copy of the game.",
-  );
+    "OpenTrainSim: a free engine for Train Simulator Classic",
+    "Drive your Train Simulator Classic routes, diesels and electrics in a separate free program for Windows and Linux. Early and unfinished.",
+  ),
+  // The name search results show for the site.
+  { "script:ld+json": { "@context": "https://schema.org", "@type": "WebSite", name: "OpenTrainSim", url: `${SITE}/` } },
+];
 
 /** When the two lists below were last checked against the engine’s task notes. Change it with them. */
 const CHECKED = { iso: "2026-12-31", text: "31 December 2026" };
@@ -55,13 +58,14 @@ export default function Home() {
         <div className="wrap title">
           <h1>A new engine for your Train Simulator Classic trains and routes</h1>
           <p className="lead">
-            OpenTrainSim is a separate program, written from scratch in Rust, that runs the content
-            you already have installed. It is early, and plenty is missing.
+            OpenTrainSim is a free, separate program for Windows and Linux, written from scratch in
+            Rust, that runs the content you already have installed. It is early, and plenty is
+            missing.
           </p>
           <p className="downloads">
             <a href={DOWNLOADS.windows}>Download for Windows</a>
             <a href={DOWNLOADS.linux}>Download for Linux</a>
-            <Link to="/getting-started#macos">macOS (untested)</Link>
+            <Link to="/getting-started/#macos">macOS (untested)</Link>
           </p>
           <p className="need">
             You need your own installed copy of Train Simulator Classic. No game files are included.
@@ -122,6 +126,37 @@ export default function Home() {
         </figure>
       </section>
 
+      <section className="wrap split" aria-labelledby="questions">
+        <h2 id="questions">Questions</h2>
+        <div>
+          <h3>Do I still need Train Simulator Classic?</h3>
+          <p>
+            Yes. OpenTrainSim has no routes or trains of its own. It reads them from your installed
+            copy of the game.
+          </p>
+          <h3>Is it free?</h3>
+          <p>
+            Yes, for noncommercial use. The source code is public, but the licence does not allow
+            selling it.
+          </p>
+          <h3>Does it run on Linux or the Steam Deck?</h3>
+          <p>
+            It runs on Linux without Proton. Nobody has reported trying it on a Steam Deck.{" "}
+            <Link to="/linux/">More about Linux</Link>.
+          </p>
+          <h3>Will it fix low frame rates or stutter?</h3>
+          <p>
+            We can’t say yet. Running faster than the original is the aim, but we haven’t published
+            any measurements.
+          </p>
+          <h3>Is it the same as Open Rails?</h3>
+          <p>
+            No. Open Rails is a different project, for Microsoft Train Simulator content.
+            OpenTrainSim is for Train Simulator Classic content.
+          </p>
+        </div>
+      </section>
+
       <section className="wrap split" aria-labelledby="try">
         <h2 id="try">Tried an add-on?</h2>
         <div>
@@ -145,7 +180,8 @@ export default function Home() {
           <p>
             We work out how the original behaves, <a href={`${REPO}/tree/master/tsc-spec/specs`}>write
             it down</a>, and then write our own code to do the same. Where we chose to do something
-            differently, it is on <a href={file("tsc-engine/DIFFERENCES.md")}>a list</a>.
+            differently, it is on <a href={file("tsc-engine/DIFFERENCES.md")}>a list</a>. The game’s{" "}
+            <Link to="/file-formats/">file formats</Link> have a page of their own.
           </p>
           <p>
             Pull requests are welcome. Start with{" "}

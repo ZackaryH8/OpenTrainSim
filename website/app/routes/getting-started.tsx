@@ -4,8 +4,8 @@ import { DISCORD, DOWNLOADS, file, REPO } from "../project";
 export const meta = () =>
   pageMeta(
     "/getting-started/",
-    "Getting started – OpenTrainSim",
-    "Installing OpenTrainSim on Windows, Linux and macOS, the first start, and the keys.",
+    "Install OpenTrainSim on Windows, Linux and macOS",
+    "How to download and run OpenTrainSim with your copy of Train Simulator Classic, what happens on the first start, and the driving and camera keys.",
   );
 
 // The same list as the program's own Controls page (KEYS in tsc-engine/crates/viewer/src/ui.rs).
@@ -66,7 +66,7 @@ export default function GettingStarted() {
     <>
       <div className="panel">
         <div className="wrap title">
-          <h1>Getting started</h1>
+          <h1>Installing OpenTrainSim</h1>
           <p className="lead">
             You need Train Simulator Classic installed. OpenTrainSim reads its trains and routes from
             there.

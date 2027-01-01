@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://opentrainsim.co.uk/sitemap.xml

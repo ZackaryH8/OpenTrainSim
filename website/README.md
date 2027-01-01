@@ -16,12 +16,15 @@ npm run preview     # shows what was built
 1. Write `app/routes/<name>.tsx`.
 2. Add it to `app/routes.ts`.
 3. Add its address to `prerender` in `react-router.config.ts`, or opening it directly gives a 404.
+4. Give it a title and description of its own with `pageMeta`, and add it to `public/sitemap.xml`.
+   Link to it with a trailing slash, which is how it is served.
 
 ## Keeping it true
 
 - Only say something works if it does. The two lists are at the top of `app/routes/home.tsx`; change
   the date there when you check them.
 - The keys in `app/routes/getting-started.tsx` follow the program's Controls page and `VIEWING.md`.
+- `app/routes/file-formats.tsx` sums up `tsc-spec/specs/formats/`: change it when a spec changes what a file holds.
 
 ## Cloudflare
 

@@ -39,7 +39,8 @@ export default function Root() {
             OpenTrainSim
           </Link>
           <nav aria-label="Main">
-            <NavLink to="/getting-started">Getting started</NavLink>
+            <NavLink to="/getting-started/">Getting started</NavLink>
+            <NavLink to="/linux/">Linux</NavLink>
             <a href={DISCORD}>Discord</a>
             <a href={REPO}>GitHub</a>
           </nav>
@@ -61,6 +62,9 @@ export default function Root() {
             </li>
             <li>
               <a href={REPO}>Source code</a>
+            </li>
+            <li>
+              <Link to="/file-formats/">File formats</Link>
             </li>
             <li>
               <a href={COMPAT}>Add-on reports</a>
