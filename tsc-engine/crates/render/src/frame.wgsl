@@ -28,6 +28,8 @@ struct Frame {
     // The tile the camera is in, and where in it: metres from its south-west corner and up.
     eye_tile: vec2i,
     eye: vec3f,
+    // From a place relative to the camera to where its cloud shadow is in `cloud_shadow_map`.
+    cloud_shadow: array<vec4f, 2>,
     lamps: array<Lamp, 256>,
     shades: array<Shade, 64>,
 }
@@ -61,11 +63,27 @@ struct Lamp {
 // how many there are; then those numbers. See `clusters.rs`.
 @group(0) @binding(3) var<storage, read> lamp_list: array<u32>;
 
+// How much of the sun's light the clouds let through. Group 0 of `clouds.rs` has an empty one.
+@group(0) @binding(5) var cloud_shadow_map: texture_2d<f32>;
+
 // Set for surfaces that are added to the picture.
 override FOG_TO_BLACK: bool = false;
 
 fn sunlight(normal: vec3f) -> f32 {
     return saturate(dot(normal, frame.sun_direction));
+}
+
+// What the clouds leave of the sun's light at a place relative to the camera. Towards the edge of the
+// picture their shadows fade.
+fn sun_left(position: vec3f) -> f32 {
+    let place = vec4f(position, 1.0);
+    let at = vec2f(dot(frame.cloud_shadow[0], place), dot(frame.cloud_shadow[1], place));
+    let out = saturate(2.0 * abs(2.0 * at - 1.0) - 1.0);
+    let edge = max(out.x, out.y);
+    if edge >= 1.0 {
+        return 1.0;
+    }
+    return max(textureSampleLevel(cloud_shadow_map, texture_sampler, at, 0.0).r, edge);
 }
 
 // The game's "global light colour": the ambient light plus the lights in use, divided by 1.33 times
@@ -184,14 +202,15 @@ fn shaded(lit: vec3f, albedo: vec3f, normal: vec3f, position: vec3f, glass: bool
     return colour;
 }
 
-// `openness` is how much of the ambient light gets there.
-fn daylight(albedo: vec3f, normal: vec3f, openness: f32) -> vec3f {
-    return albedo * (openness * frame.ambient + sunlight(normal) * frame.sun_colour);
+// `openness` is how much of the ambient light gets there. `position` is relative to the camera.
+fn daylight(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f) -> vec3f {
+    let sun = sunlight(normal) * sun_left(position) * frame.sun_colour;
+    return albedo * (openness * frame.ambient + sun);
 }
 
 // `position` is relative to the camera.
 fn diffuse(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reaching: vec2u) -> vec3f {
-    return shaded(daylight(albedo, normal, openness), albedo, normal, position, false)
+    return shaded(daylight(albedo, normal, openness, position), albedo, normal, position, false)
         + albedo * lamplight(position, normal, reaching);
 }
 

@@ -7,12 +7,24 @@
 use glam::{Mat3, Mat4, Vec3};
 
 pub(crate) use draw::{SkyMeshes, SkyPipelines};
+pub(crate) use open::{Backdrops, OpenSkyParts};
+pub use open::{OpenSky, OpenSkyArt, Star};
 
 mod draw;
+mod open;
 
 /// The sky of one frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sky {
+#[expect(clippy::large_enum_variant, reason = "there is one for each frame")]
+pub enum Sky {
+    Dome(Dome),
+    /// One worked out from the sun and the air.
+    Open(OpenSky),
+}
+
+/// A sky painted on a dome.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dome {
     pub upper: [f32; 3],
     pub lower: [f32; 3],
     pub glare: [f32; 3],
@@ -30,6 +42,14 @@ pub struct Sky {
     pub storm_turn: Mat3,
     /// How far into the sky the fog reaches, 0 to 1.
     pub fog_amount: f32,
+}
+
+/// What a frame draws behind everything.
+#[derive(Clone, Copy)]
+pub(crate) enum Behind<'a> {
+    Dome(&'a SkyMeshes, &'a Dome),
+    /// With the group that has the picture of the clouds.
+    Open(&'a OpenSkyParts, &'a OpenSky, Option<&'a wgpu::BindGroup>),
 }
 
 /// The sun or the moon.
@@ -76,12 +96,29 @@ fn placed(nodes: &[Mat4], turn: Mat3) -> Mat4 {
 }
 
 /// The turn `sky` gives a layer's mesh.
-fn turn(sky: &Sky, layer: Layer) -> Mat3 {
+fn turn(sky: &Dome, layer: Layer) -> Mat3 {
     match layer {
         Layer::Dome => Mat3::IDENTITY,
         Layer::Storm => sky.storm_turn,
         Layer::Thick | Layer::Wispy => sky.high_turn,
     }
+}
+
+/// Checks a shader, and gives the size of one of its structures.
+#[cfg(test)]
+pub(crate) fn validated_size(source: &str, name: &str) -> usize {
+    use wgpu::naga;
+    let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| {
+        panic!("{}", error.emit_to_string(source));
+    });
+    let flags = naga::valid::ValidationFlags::all();
+    let mut validator = naga::valid::Validator::new(flags, naga::valid::Capabilities::all());
+    if let Err(error) = validator.validate(&module) {
+        panic!("{}", error.emit_to_string(source));
+    }
+    let named = |(_, ty): &(_, &naga::Type)| ty.name.as_deref() == Some(name);
+    let found = module.types.iter().find(named);
+    found.unwrap().1.inner.size(module.to_ctx()) as usize
 }
 
 #[cfg(test)]

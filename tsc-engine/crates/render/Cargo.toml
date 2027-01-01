@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+atmosphere = { version = "0.1.0", path = "../atmosphere" }
 assets = { version = "0.1.0", path = "../assets" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 fontdue = "0.9.5"

@@ -1,6 +1,6 @@
 //! Weather going through its events.
 
-use world::{RAIN, SilverLiningTransition, WeatherEvent};
+use world::{CloudLayer, RAIN, SilverLiningTransition, WeatherEvent};
 
 use super::*;
 
@@ -103,6 +103,7 @@ fn a_new_chain_waits_for_the_old_one() {
 fn silver_lining_has_its_own_fog() {
     let fog = |fog_override| {
         let weather = WeatherBlueprint::SilverLining(SilverLiningWeather {
+            types: vec![SilverLiningType::default()],
             fog_override,
             ..Default::default()
         });
@@ -127,9 +128,21 @@ fn falling(kind: i32, wet_snow: bool, rate: f32) -> CloudLayer {
     }
 }
 
+fn seen(layer: &CloudLayer, fade: f32) -> SeenLayer<'_> {
+    SeenLayer {
+        number: 0,
+        layer,
+        fade,
+        base: layer.base_altitude,
+    }
+}
+
 #[test]
 fn what_falls_shortens_the_view() {
-    let end = |layers: &[CloudLayer]| Falls::of(layers.iter().map(|layer| (layer, 1.0))).fog_end();
+    let end = |layers: &[CloudLayer]| {
+        let seen: Vec<_> = layers.iter().map(|layer| seen(layer, 1.0)).collect();
+        Falls::of(&seen).fog_end()
+    };
     let rain = |rate| falling(PRECIPITATION_RAIN, false, rate);
     // The library's 2.1 km of sight in 15 mm an hour, 1.36 km in 30.
     assert!((end(&[rain(15.0)]) - 700.3).abs() < 1.0);
@@ -182,7 +195,7 @@ fn the_nearest_layer_makes_the_fog_of_a_change() {
     };
     let of = |rate, faded_in| {
         let layer = falling(PRECIPITATION_RAIN, false, rate);
-        Falls::of([(&layer, faded_in)].into_iter()).fog_end()
+        Falls::of(&[seen(&layer, faded_in)]).fog_end()
     };
     // Equally high: the later in the file.
     let level = [1000.0; 2];

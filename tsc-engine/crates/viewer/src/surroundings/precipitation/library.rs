@@ -142,7 +142,8 @@ impl Drops {
     pub fn frame(&mut self, conditions: &Conditions, step: &Step) -> Precipitation {
         let falls = conditions.falls;
         let (sine, cosine) = conditions.wind_direction.sin_cos();
-        let wind = Vec3::new(sine, 0.0, cosine) * conditions.wind_speed;
+        // Not the way the clouds go: the library turns its axes round for these.
+        let wind = Vec3::new(sine, 0.0, -cosine) * conditions.wind_speed;
         let mut found = Precipitation::default();
         let view = view(step.forward);
         if falls.rain > 0.0 {
@@ -324,8 +325,8 @@ mod tests {
         let [low, high] = found.kinds[0].ends;
         let lean = high - low;
         // Its top is where it came from.
-        assert!(lean.y > 0.0 && lean.z < 0.0);
-        assert!((lean.z / lean.y + 2.6 / 2.44).abs() < 0.01);
+        assert!(lean.y > 0.0 && lean.z > 0.0);
+        assert!((lean.z / lean.y - 2.6 / 2.44).abs() < 0.01);
     }
 
     #[test]

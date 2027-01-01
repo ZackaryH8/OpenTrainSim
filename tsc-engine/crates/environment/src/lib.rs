@@ -3,12 +3,16 @@
 //! Spec: `tsc-spec/specs/environment.md`; rule numbers below are from there.
 
 mod drift;
+mod layers;
+mod library;
 mod lighting;
 mod look;
 mod stand_in;
 mod weather;
 
 pub use drift::{CloudDrift, TurnRate};
+pub use layers::{CloudTravel, SeenLayer, overcast};
+pub use library::{LibrarySky, time_zone};
 pub use look::Look;
 pub use stand_in::stand_in_weather;
 pub use weather::Falls;

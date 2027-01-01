@@ -4,6 +4,7 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 
 ## Open
 
+- **E52** SilverLining weathers: sky, clouds and shadows are drawn; left is a comparison with the game, and the rarer clouds. [notes](tasks/E52.md)
 - **E50** Suspension: built from IDA; left is a capture from the game to compare with. [notes](tasks/E50.md)
 - **E43** The game's own menus (`menu-ui/`): every screen. [notes](tasks/E43.md)
 - **E41** Driver's HUD: works in the window; left are per-traction layouts, ETA, changing cab, gamepad. [notes](tasks/E41.md)

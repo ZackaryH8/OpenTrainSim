@@ -1,20 +1,26 @@
 //! The route's sky and weather: what gets lit how, as the clock runs.
 
+use std::path::PathBuf;
+
 use assets::Library;
+use atmosphere::{Moment, Place};
 use environment::{
-    CloudDrift, Conditions, Levels, Lighting, WeatherController, is_night, light, sky_fog,
-    stand_in_weather,
+    CloudDrift, Conditions, Levels, LibrarySky, Lighting, WeatherController, is_night, light,
+    overcast, sky_fog, stand_in_weather, time_zone,
 };
 use glam::{DVec3, Vec3};
-use render::{Camera, Environment, Light, Precipitation, Renderer, Sky};
+use render::{Camera, CloudLayer, Dome, Environment, Light, Precipitation, Renderer, Sky};
 use saves::Archive;
 use world::{
-    BlueprintId, RouteProperties, ScenarioProperties, SkyBlueprint, WeatherBlueprint,
+    BlueprintId, Date, RouteProperties, ScenarioProperties, SkyBlueprint, WeatherBlueprint,
     WeatherExtension,
 };
 
+mod clouds;
 mod dome;
+mod heavens;
 mod precipitation;
+mod tga;
 
 pub use precipitation::Shelter;
 
@@ -54,6 +60,15 @@ pub struct Surroundings {
     deferred: bool,
     /// The sky model and pictures the renderer was last given.
     given: Option<String>,
+    /// Where the route is, and the seconds its clocks are ahead of universal time.
+    place: Place,
+    zone: Option<[f32; 2]>,
+    /// The folder of the SilverLining library.
+    folder: PathBuf,
+    /// The sky of a SilverLining weather, which the library makes and not the dome.
+    open: Option<LibrarySky>,
+    clouds: clouds::Clouds,
+    eye: DVec3,
 }
 
 fn read(library: &Library, id: &BlueprintId) -> Option<Vec<u8>> {
@@ -85,6 +100,30 @@ fn load<T: Default>(
         .unwrap_or_default()
 }
 
+/// The middle of England, for a route that does not say where it is.
+const MIDDLE: Place = Place {
+    latitude: 52.5,
+    longitude: -1.5,
+};
+
+/// Midnight of a scenario's day, or of one in the middle of the season.
+fn day_of(date: Option<&Date>, season: usize) -> Moment {
+    let given = date.and_then(|date| {
+        let month = u32::try_from(date.month).ok()?;
+        let day = u32::try_from(date.day).ok()?;
+        let real = (1800..2200).contains(&date.year) && (1..=12).contains(&month);
+        (real && (1..=31).contains(&day)).then_some((date.year, month, day))
+    });
+    let (year, month, day) = given.unwrap_or((2012, [4, 7, 10, 1][season.min(3)], 15));
+    Moment {
+        year,
+        month,
+        day,
+        seconds: 0.0,
+        zone: 0.0,
+    }
+}
+
 impl Surroundings {
     /// A route with no scenario, at `time` seconds since midnight.
     pub fn new(library: &Library, route: &RouteProperties, time: f32) -> Self {
@@ -103,8 +142,17 @@ impl Surroundings {
             sheltered: false,
             deferred: true,
             given: None,
+            place: route.origin.map_or(MIDDLE, |[latitude, longitude]| Place {
+                latitude: latitude.into(),
+                longitude: longitude.into(),
+            }),
+            zone: route.time_zone,
+            folder: heavens::folder(library),
+            open: None,
+            clouds: Default::default(),
+            eye: DVec3::ZERO,
         };
-        new.load(library, None, None, time);
+        new.load(library, None, None, None, time);
         new
     }
 
@@ -115,6 +163,7 @@ impl Surroundings {
             library,
             scenario.weather.as_ref(),
             scenario.weather_extension.as_ref(),
+            Some(&scenario.date),
             scenario.start_time,
         );
     }
@@ -124,6 +173,7 @@ impl Surroundings {
         library: &Library,
         weather: Option<&BlueprintId>,
         extension: Option<&BlueprintId>,
+        date: Option<&Date>,
         time: f32,
     ) {
         self.sky = load(
@@ -146,37 +196,60 @@ impl Surroundings {
                     .ok()
             })
             .unwrap_or_default();
-        // The sky dome shows the clouds of the weather the game would fall back on.
-        let stand_in = match &weather {
-            WeatherBlueprint::SilverLining(silver) => {
+        // Without the library's files the game falls back on another weather.
+        let weather = match weather {
+            WeatherBlueprint::SilverLining(silver) if !heavens::is_there(&self.folder) => {
                 let name = stand_in_weather(&silver.archetype, time);
-                let path = format!("Weather/{name}.xml");
-                match load(library, None, &path, WeatherBlueprint::read) {
-                    WeatherBlueprint::Pattern(pattern) => Some(pattern),
-                    WeatherBlueprint::SilverLining(_) => None,
-                }
+                load(
+                    library,
+                    None,
+                    &format!("Weather/{name}.xml"),
+                    WeatherBlueprint::read,
+                )
             }
-            WeatherBlueprint::Pattern(_) => None,
+            weather => weather,
         };
         self.weather = WeatherController::new(weather, extension, time);
-        if let Some(pattern) = stand_in {
-            self.weather.set_stand_in(pattern);
-        }
-        self.update(time);
+        self.clouds.begin();
+        self.open = self.weather.silver_lining().map(|silver| {
+            let route = self.zone.map(|[zone, more]| (zone / 3600.0, more / 3600.0));
+            let summer = self.season == SUMMER;
+            let day = Moment {
+                zone: time_zone(silver.time_zone, route, self.place.longitude, summer),
+                ..day_of(date, self.season)
+            };
+            LibrarySky::new(self.place, day, time)
+        });
+        self.begin_at(time);
+    }
+
+    /// Jumps to `time`, seconds since midnight.
+    pub fn begin_at(&mut self, time: f32) {
+        self.update_to(time, true);
     }
 
     /// Moves on to `time`, seconds since midnight.
     pub fn update(&mut self, time: f32) {
+        self.update_to(time, false);
+    }
+
+    fn update_to(&mut self, time: f32, at_once: bool) {
         self.time = time.rem_euclid(86400.0);
         self.conditions = self
             .weather
             .update(self.time, sky_fog(&self.sky, self.time));
+        if let Some(open) = &mut self.open {
+            let height = self.eye.y as f32;
+            let overcast = overcast(&self.weather.layers(self.time), height);
+            open.update(self.time, height, overcast, at_once);
+        }
     }
 
     /// Tells where the camera is, and the volumes round it that keep rain and snow out.
     pub fn look_from(&mut self, eye: DVec3, shelters: Vec<Shelter>) {
         self.sheltered = shelters.iter().any(|shelter| shelter.contains(eye));
         self.shelters = shelters;
+        self.eye = eye;
         self.weather.look_from(eye.y as f32, self.sheltered);
     }
 
@@ -188,16 +261,47 @@ impl Surroundings {
             ..
         } = self.conditions;
         self.drift.advance(seconds, wind_direction, cloud_turn);
+        let layers = self.weather.layers(self.time);
+        self.clouds.advance(seconds, &self.conditions, &layers);
         self.falling.advance(seconds);
     }
 
     /// Gives the renderer the dome this sky is drawn on, if it has not got it.
     pub fn prepare_sky(&mut self, library: &Library, renderer: &mut Renderer) {
+        if let Some(open) = &self.open {
+            let moon = open.heavens().moon_picture();
+            let key = format!("moon {moon}");
+            if self.given.as_ref() != Some(&key) {
+                if let Some(art) = heavens::art(&self.folder, moon) {
+                    renderer.set_open_sky(&art);
+                }
+                self.given = Some(key);
+            }
+            if let Some(weather) = self.weather.silver_lining() {
+                let layers = self.weather.layers(self.time);
+                let eye = self.eye;
+                self.clouds
+                    .prepare(renderer, &self.folder, weather, &layers, open, eye);
+            }
+            return;
+        }
         let key = dome::key(&self.sky, self.season());
         if self.given.as_ref() != Some(&key) {
             dome::load(library, &self.sky, self.season(), renderer);
             self.given = Some(key);
         }
+    }
+
+    /// The clouds in an open sky, the farthest first.
+    pub fn clouds(&self) -> Vec<&CloudLayer> {
+        self.clouds.seen()
+    }
+
+    /// Whether they throw shadows.
+    pub fn cloud_shadows(&self) -> bool {
+        self.weather
+            .silver_lining()
+            .is_some_and(|weather| weather.terrain_shadows)
     }
 
     /// Gives the renderer the picture of the particles falling now.
@@ -223,7 +327,8 @@ impl Surroundings {
         if !archive.section("clouds", |archive| self.drift.keep(archive)) {
             self.drift = CloudDrift::default();
         }
-        self.update(self.time);
+        archive.section("cloud-layers", |archive| self.clouds.keep(archive));
+        self.begin_at(self.time);
     }
 
     /// `SetCurrentWeatherEventChain`.
@@ -269,38 +374,46 @@ impl Surroundings {
         since(sun.set, sun.rise) > since(sun.set, self.time)
     }
 
-    /// What the renderer needs.
-    pub fn environment(&self) -> Environment {
-        let lit = light(&self.sky, self.time, self.conditions.darkening, self.levels);
-        // The same, but with the darkening of the sky the dome shows.
-        let dome = light(
-            &self.sky,
-            self.time,
-            self.conditions.sky_darkening,
-            self.levels,
-        );
+    /// What the renderer needs for a picture from `camera`.
+    pub fn environment(&self, camera: &Camera) -> Environment {
+        let painted = light(&self.sky, self.time, self.conditions.darkening, self.levels);
         let mut fog = self.conditions.fog;
-        if self.conditions.fog_takes_ambient {
-            // The fog takes the library's ambient colour, which the player's level does not change.
-            let level = Levels::default();
-            let plain = light(&self.sky, self.time, self.conditions.darkening, level);
-            fog.colour = std::array::from_fn(|i| fog.colour[i] * plain.ambient[i]);
-        }
         // The air thickens exponentially, by 1 / (end − start) per metre (Q71).
         let depth = fog.end - fog.start;
         // Only fog that ends within a kilometre reaches into the sky.
         let near = ((1000.0 - fog.end) / 1000.0).clamp(0.0, 1.0);
         let mut in_sky = (near * near * (3.0 + 2.0 * near)).min(1.0);
-        if self.conditions.silver_lining && !self.conditions.fog_takes_ambient {
-            // The library's fog leaves the sky alone and has the colour of the sky at the horizon.
-            in_sky = 0.0;
-            fog.colour = dome.lower_sky;
-        }
-        // In deferred mode the distant haze takes its colour from the sky; only thick fog shows
-        // the weather's.
-        if self.deferred && !self.conditions.silver_lining {
-            let sky = sky_fog(&self.sky, self.time).colour;
-            fog.colour = haze(sky, dome.upper_sky, fog.colour, in_sky);
+        let (lit, background, sky);
+        if let Some(open) = &self.open {
+            lit = open.light(painted, self.levels);
+            let ahead = camera.forward();
+            let heading = f64::from(ahead.x.atan2(ahead.z));
+            let horizon = open.air().sky().horizon(heading, camera.fov.into());
+            let horizon = horizon.as_vec3().to_array();
+            if self.conditions.fog_takes_ambient {
+                // The library's ambient colour, which the player's level does not change.
+                let ambient = open.air().ambient() as f32;
+                fog.colour = fog.colour.map(|part| part * ambient);
+            } else {
+                // The library's own fog leaves the sky alone and has the colour of the horizon.
+                in_sky = 0.0;
+                fog.colour = horizon;
+            }
+            background = horizon;
+            sky = Sky::Open(heavens::open_sky(open, in_sky));
+        } else {
+            lit = painted;
+            // In deferred mode the distant haze takes its colour from the sky; only thick fog shows
+            // the weather's.
+            if self.deferred {
+                let sky = sky_fog(&self.sky, self.time).colour;
+                fog.colour = haze(sky, lit.upper_sky, fog.colour, in_sky);
+            }
+            // ASSUMPTION(Q120): below the dome's rim, the horizon's colour.
+            background = std::array::from_fn(|i| {
+                lit.lower_sky[i] + (fog.colour[i] - lit.lower_sky[i]) * in_sky
+            });
+            sky = Sky::Dome(self.dome(&lit, in_sky));
         }
         Environment {
             light: Light {
@@ -314,19 +427,16 @@ impl Surroundings {
                     colour: light.colour,
                 })
             }),
-            // ASSUMPTION(Q120): below the dome's rim, the horizon's colour.
-            background: std::array::from_fn(|i| {
-                dome.lower_sky[i] + (fog.colour[i] - dome.lower_sky[i]) * in_sky
-            }),
+            background,
             fog_colour: fog.colour,
             fog_density: if depth > 0.0 { 1.0 / depth } else { 0.0 },
             night: is_night(&self.sky, self.time),
-            sky: Some(self.sky_of(&dome, in_sky)),
+            sky: Some(sky),
         }
     }
 
-    fn sky_of(&self, lit: &Lighting, fog_amount: f32) -> Sky {
-        Sky {
+    fn dome(&self, lit: &Lighting, fog_amount: f32) -> Dome {
+        Dome {
             upper: lit.upper_sky,
             lower: lit.lower_sky,
             glare: lit.sun_glare,
@@ -355,6 +465,25 @@ fn haze(sky_fog: [f32; 3], upper_sky: [f32; 3], weather: [f32; 3], amount: f32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scenario_without_a_date_is_in_its_season() {
+        let date = Date {
+            year: 2009,
+            month: 5,
+            day: 7,
+        };
+        let day = |date, season| {
+            let Moment {
+                year, month, day, ..
+            } = day_of(date, season);
+            (year, month, day)
+        };
+        assert_eq!(day(Some(&date), 3), (2009, 5, 7));
+        let unset = Date { month: 0, ..date };
+        assert_eq!(day(Some(&unset), 3), (2012, 1, 15));
+        assert_eq!(day(None, SUMMER), (2012, 7, 15));
+    }
 
     #[test]
     fn haze_goes_from_the_skys_colour_to_the_weathers() {

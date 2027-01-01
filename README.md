@@ -61,4 +61,5 @@ are responsible for what you submit, including when it goes wrong.
 [OpenTrainSim Noncommercial Share-Source License 1.0](LICENSE.md). In short: free to use, change and
 share for noncommercial purposes; no selling and no paid access; anything you distribute or run for
 others must have its source public under the same terms. The licence text is what counts, not this
-summary. The bundled Liberation Sans font has its [own licence](tsc-engine/crates/render/fonts/LICENSE).
+summary. The bundled Liberation Sans font has its [own licence](tsc-engine/crates/render/fonts/LICENSE), and so has the
+[sky data](tsc-engine/crates/atmosphere/src/hosek/xyz.txt) of Hosek and Wilkie.

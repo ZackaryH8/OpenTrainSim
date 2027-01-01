@@ -5,7 +5,7 @@ use glam::DVec3;
 use super::{Seen, Surface, Water, Waves, in_view};
 use crate::camera::{Camera, View};
 use crate::renderer::{DEPTH_FORMAT, Uploader, layout, multisample_state, picture};
-use crate::sky::{Sky, SkyMeshes, SkyPipelines};
+use crate::sky::{Behind, SkyPipelines};
 use crate::texture::{self, GpuTexture};
 
 /// What water is drawn with.
@@ -277,15 +277,15 @@ impl Waters {
         encoder: &mut wgpu::CommandEncoder,
         frame: &wgpu::BindGroup,
         background: wgpu::Color,
-        sky: Option<(&SkyMeshes, &Sky)>,
+        sky: Option<Behind>,
         draw_ground: impl FnOnce(&mut wgpu::RenderPass),
     ) {
         let Some(pictures) = &self.pictures else {
             return;
         };
         let draw_sky = |pass: &mut wgpu::RenderPass| {
-            if let Some((meshes, sky)) = sky {
-                self.sky.draw(pass, meshes, sky);
+            if let Some(sky) = sky {
+                self.sky.draw(pass, sky);
             }
         };
         draw_sky(&mut begin(encoder, &pictures.sky, frame, background));

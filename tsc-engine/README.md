@@ -11,6 +11,7 @@ The simulator. One Rust crate per subsystem under `crates/`; the viewer is the p
 | `controls` | The named levers, buttons and gauges of a vehicle |
 | `physics` | Traction, resistance, gradient and brakes of a consist |
 | `animation` | Which animations of a model are at what time |
+| `atmosphere` | The sky of the newer weathers: sun, moon, stars, the light they give, and the shapes of clouds |
 | `environment` | The sky, light and weather at a time of day |
 | `script` | Runs the game's Lua scripts and answers their API calls |
 | `signalling` | Signal scripts, and the walk along the track between them |

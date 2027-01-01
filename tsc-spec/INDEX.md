@@ -21,8 +21,10 @@ Keep "Open questions" short; details live in the spec file.
 | AI trains | draft (static) | specs/ai-traffic.md | Stopping place, rescheduling, portals, coupling (G08). |
 | Scenarios, timetables & instructions | draft (static) | specs/scenarios.md | Relay scenarios and achievements not read. |
 | Passengers (platforms, boarding, seated) | draft (static) | specs/passengers.md | Platform sound, obstacle classes; no capture. |
-| Time, weather & environment | draft | specs/environment.md | Lighting, weather changes, legacy fog and sky dome done. SilverLining atmosphere model, fog and sky drawing; no capture. |
-| SilverLining integration | draft | specs/silverlining.md | Colour model equations, cloud drawing, fog override use. |
+| Time, weather & environment | draft | specs/environment.md | Lighting, weather changes, legacy fog and sky dome done. No capture. |
+| SilverLining integration | draft | specs/silverlining.md | No picture compared; whether it updates while paused. |
+| SilverLining sky and light colours | draft | specs/silverlining-sky.md | Colours checked by running the game's code. Drawing of sun, moon, stars and flare only read. |
+| SilverLining clouds | draft | specs/silverlining-clouds.md | Number, sizes and drift checked the same way. Light on them only read; no picture compared. |
 | Lights (lamps, headlights, glare) | draft | specs/lights.md | Lamp falloff, cones, night flag, head/tail lights, glare and lens ghosts from IDA; not compared with a capture (Q94, Q113). |
 | Terrain drawing (ground textures) | draft | specs/terrain.md | Triangle diagonal? Detail and distant textures. |
 | Antialiasing (FXAA, MSAA, SSAA) | draft (static) | specs/antialiasing.md | HUD order; not checked against the running game. |

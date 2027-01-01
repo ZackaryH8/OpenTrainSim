@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::MapProjection;
 use crate::types::BlueprintSet;
 use crate::view::{View, read};
+use crate::weather::is_true;
 use crate::{
     BlueprintId, Curve, Entity, Error, GroundHole, GroundMix, Guid, LocalisedText, Network,
     Scenario, Terrain, read_curve_tile, read_ground_mix, read_holes, read_network, read_scenery,
@@ -24,6 +25,8 @@ pub struct RouteProperties {
     pub origin: Option<[f32; 2]>,
     /// Where longitudes and latitudes are on the route.
     pub projection: Option<MapProjection>,
+    /// Seconds its clocks are ahead of universal time, and how much more in summer, if it says so.
+    pub time_zone: Option<[f32; 2]>,
     /// The products whose files the route uses.
     pub products: Vec<BlueprintSet>,
 }
@@ -54,6 +57,9 @@ impl RouteProperties {
                 map: BlueprintId::find(root, "MapBlueprint"),
                 origin,
                 projection: projection.and_then(|p| MapProjection::read(p).ok()),
+                time_zone: is_true(root, "HasTimeZoneSet").then(|| {
+                    ["TimeZone", "SummerTime"].map(|field| root.find_f32(field).unwrap_or_default())
+                }),
                 products: read_products(root),
             })
         })

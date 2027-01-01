@@ -243,9 +243,8 @@ pub(super) fn frame_bind_group(
     layout: &wgpu::BindGroupLayout,
     uniform: &wgpu::Buffer,
     sampler: &wgpu::Sampler,
-    reflection: &wgpu::TextureView,
-    lamp_list: &wgpu::Buffer,
-    bones: &wgpu::Buffer,
+    [reflection, cloud_shadow]: [&wgpu::TextureView; 2],
+    [lamp_list, bones]: [&wgpu::Buffer; 2],
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("frame"),
@@ -270,6 +269,10 @@ pub(super) fn frame_bind_group(
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: bones.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(cloud_shadow),
             },
         ],
     })

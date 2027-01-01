@@ -5,6 +5,7 @@
 //! Colours are lit as they are stored, without converting from sRGB, as the original does.
 
 mod camera;
+mod clouds;
 mod clusters;
 mod detail;
 mod flora;
@@ -24,6 +25,7 @@ mod texture;
 mod water;
 
 pub use camera::Camera;
+pub use clouds::{CloudArt, CloudLayer, CloudLook};
 pub use detail::Detail;
 pub use flora::{Meadow, Tuft};
 pub use ground::{
@@ -40,6 +42,6 @@ pub use renderer::{
     Uploader, most_samples,
 };
 pub use shade::Shade;
-pub use sky::{Sky, SkySprite};
+pub use sky::{Dome, OpenSky, OpenSkyArt, Sky, SkySprite, Star};
 pub use texture::GpuTexture;
 pub use water::Water;

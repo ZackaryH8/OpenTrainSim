@@ -4,6 +4,8 @@ use std::path::Path;
 
 use assets::{Image, PixelFormat, Texture};
 
+use crate::surroundings::tga;
+
 /// How many pictures there are of a drop as it wobbles.
 pub const OSCILLATIONS: usize = 10;
 
@@ -52,10 +54,11 @@ impl Pictures {
             let path = folder.join(&name);
             match std::fs::read(&path)
                 .ok()
-                .and_then(|bytes| tga(&bytes, size))
+                .and_then(|bytes| tga::read(&bytes))
+                .filter(|image| [image.width, image.height].map(|side| side as usize) == size)
             {
-                Some(rows) => {
-                    for (y, row) in rows.chunks_exact(size[0] * 4).enumerate() {
+                Some(image) => {
+                    for (y, row) in image.data.chunks_exact(size[0] * 4).enumerate() {
                         data[(y * WIDTH + left) * 4..][..row.len()].copy_from_slice(row);
                     }
                 }
@@ -102,47 +105,9 @@ fn brightness(table: &str) -> [[f32; OSCILLATIONS]; 5] {
     found
 }
 
-/// The pixels, blue first and from the top, of an uncompressed picture of this size with four
-/// bytes a pixel.
-fn tga(bytes: &[u8], [width, height]: [usize; 2]) -> Option<Vec<u8>> {
-    let header: &[u8; 18] = bytes.first_chunk()?;
-    let number = |at: usize| usize::from(u16::from_le_bytes([header[at], header[at + 1]]));
-    let plain = header[1] == 0 && header[2] == 2 && header[16] == 32;
-    if !plain || [number(12), number(14)] != [width, height] {
-        return None;
-    }
-    let start = 18 + usize::from(header[0]);
-    let pixels = bytes.get(start..start + width * height * 4)?;
-    let rows = pixels.chunks_exact(width * 4);
-    // Bit 5: the first row is the top one.
-    Some(if header[17] & 0x20 == 0 {
-        rows.rev().flatten().copied().collect()
-    } else {
-        pixels.to_vec()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn picture(descriptor: u8) -> Vec<u8> {
-        let mut bytes = vec![0; 18];
-        (bytes[2], bytes[12], bytes[14]) = (2, 1, 2);
-        (bytes[16], bytes[17]) = (32, descriptor);
-        bytes.extend([1, 2, 3, 4, 5, 6, 7, 8]);
-        bytes
-    }
-
-    #[test]
-    fn a_picture_is_read_from_the_top() {
-        assert_eq!(tga(&picture(8), [1, 2]), Some(vec![5, 6, 7, 8, 1, 2, 3, 4]));
-        let from_top = tga(&picture(0x28), [1, 2]);
-        assert_eq!(from_top, Some(vec![1, 2, 3, 4, 5, 6, 7, 8]));
-        assert_eq!(tga(&picture(8), [2, 1]), None);
-        assert_eq!(tga(&picture(8)[..20], [1, 2]), None);
-        assert_eq!(tga(b"", [1, 2]), None);
-    }
 
     #[test]
     fn the_table_may_be_short() {

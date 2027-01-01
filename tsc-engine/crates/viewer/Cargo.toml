@@ -12,6 +12,7 @@ workspace = true
 saves = { version = "0.1.0", path = "../saves" }
 animation = { version = "0.1.0", path = "../animation" }
 assets = { version = "0.1.0", path = "../assets" }
+atmosphere = { version = "0.1.0", path = "../atmosphere" }
 controls = { version = "0.1.0", path = "../controls" }
 dispatcher = { version = "0.1.0", path = "../dispatcher" }
 environment = { version = "0.1.0", path = "../environment" }

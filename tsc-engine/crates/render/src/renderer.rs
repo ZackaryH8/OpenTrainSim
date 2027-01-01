@@ -12,6 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec3};
 
 use crate::camera::{Camera, View};
+use crate::clouds::{CloudLayer, CloudPipelines};
 use crate::clusters;
 use crate::detail::Detail;
 use crate::flora::{Flora, Meadow};
@@ -24,7 +25,7 @@ use crate::model::{
 };
 use crate::precipitation::{Particles, Precipitation};
 use crate::shade::{self, GpuShade, MAX_SHADES, Shade};
-use crate::sky::{SkyMeshes, SkyPipelines, SkySprite};
+use crate::sky::{OpenSkyArt, SkySprite};
 use crate::texture;
 use crate::water::{self, Water, Waters};
 
@@ -34,6 +35,7 @@ mod frame;
 mod grove;
 mod pipelines;
 mod post;
+mod skies;
 mod still;
 mod uploader;
 pub use environment::{Environment, Light};
@@ -45,6 +47,7 @@ pub(crate) use pipelines::{layout, multisample_state};
 pub(crate) use post::picture;
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
+use skies::{Eye, Skies};
 pub use still::Stills;
 pub use uploader::Uploader;
 
@@ -79,6 +82,8 @@ struct FrameUniform {
     fill_colours: [[f32; 4]; 2],
     eye_tile: [i32; 4],
     eye: [f32; 4],
+    /// From a place to that of its cloud shadow.
+    cloud_shadow: [[f32; 4]; 2],
     lamps: [GpuLamp; MAX_LAMPS],
     shades: [GpuShade; MAX_SHADES],
 }
@@ -109,6 +114,10 @@ pub struct Scene<'a> {
     pub precipitation: Option<&'a Precipitation>,
     pub meadow: Option<&'a Meadow>,
     pub waters: &'a [Water],
+    /// The layers in an open sky, the farthest first.
+    pub clouds: &'a [&'a CloudLayer],
+    /// Whether they throw shadows.
+    pub cloud_shadows: bool,
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -264,8 +273,7 @@ pub struct Renderer {
     particles: Particles,
     flora: Flora,
     waters: Waters,
-    sky_pipelines: SkyPipelines,
-    sky_meshes: Option<SkyMeshes>,
+    skies: Skies,
     environment: Environment,
     instances: wgpu::Buffer,
     antialiasing: Antialiasing,
@@ -314,7 +322,11 @@ impl Renderer {
             has_dynamic_offset: false,
             min_binding_size: None,
         };
-        let frame_layout = layout(&device, "frame", &[uniform, sampler, cube, list, list]);
+        let frame_layout = layout(
+            &device,
+            "frame",
+            &[uniform, sampler, cube, list, list, image],
+        );
         let material_layout = layout(&device, "material", &[uniform, image, image, image, image]);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -350,6 +362,7 @@ impl Renderer {
         let lamp_list = lamp_list_buffer(&device, 4096);
         let bones = bone_buffer(&device, 256);
         let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
+        let skies = Skies::new(&device, &queue, format, &frame_layout, antialiasing.samples);
         let [frame_bind_group, mirror_bind_group] =
             [&frame_uniform, &mirror_uniform].map(|uniform| {
                 frame_bind_group(
@@ -357,9 +370,8 @@ impl Renderer {
                     &frame_layout,
                     uniform,
                     &sampler,
-                    &stand_in,
-                    &lamp_list,
-                    &bones,
+                    [&stand_in, skies.shadow()],
+                    [&lamp_list, &bones],
                 )
             });
         let flares = Flares::new(
@@ -369,7 +381,6 @@ impl Renderer {
             &material_layout,
             antialiasing.samples,
         );
-        let sky_pipelines = SkyPipelines::new(&device, format, &frame_layout, antialiasing.samples);
         let particles = Particles::new(&device, format, &frame_layout, antialiasing.samples);
         let flora = Flora::new(&device, format, &frame_layout, antialiasing.samples);
         let waters = Waters::new(&device, &queue, format, &frame_layout, antialiasing.samples);
@@ -378,8 +389,7 @@ impl Renderer {
             particles,
             flora,
             waters,
-            sky_pipelines,
-            sky_meshes: None,
+            skies,
             instances: instance_buffer(&device, 1024),
             uploader: Uploader::new(device, queue, material_layout, pipelines),
             format,
@@ -469,7 +479,7 @@ impl Renderer {
                 antialiasing.samples,
             );
             self.waters.set_waves(waves);
-            self.sky_pipelines = SkyPipelines::new(
+            self.skies.set_samples(
                 &self.uploader.device,
                 self.format,
                 &self.frame_layout,
@@ -502,8 +512,17 @@ impl Renderer {
         sun: &SkySprite,
         moon: &SkySprite,
     ) {
-        let meshes = SkyMeshes::new(&self.uploader, model, textures, sun, moon);
-        self.sky_meshes = Some(meshes);
+        self.skies
+            .set_dome(&self.uploader, model, textures, sun, moon);
+    }
+
+    /// The pictures of an open sky. Without them it is not drawn.
+    pub fn set_open_sky(&mut self, art: &OpenSkyArt) {
+        self.skies.set_open(&self.uploader, art);
+    }
+
+    pub(crate) fn cloud_pipelines(&self) -> &CloudPipelines {
+        self.skies.cloud_pipelines()
     }
 
     /// The picture that the drops of rain or snow are parts of.
@@ -538,9 +557,8 @@ impl Renderer {
                     &self.frame_layout,
                     uniform,
                     &self.sampler,
-                    &self.reflection,
-                    &self.lamp_list,
-                    &self.bones,
+                    [&self.reflection, self.skies.shadow()],
+                    [&self.lamp_list, &self.bones],
                 )
             });
     }
@@ -609,6 +627,13 @@ impl Renderer {
             1.0
         };
         let (eye_tile, eye) = tile_of(camera.position);
+        // Without deferred mode the game has no shadows of clouds either.
+        let shadows =
+            scene.cloud_shadows && !scene.clouds.is_empty() && surroundings.fill.is_none();
+        let towards = surroundings.light.towards;
+        let sun_view = self
+            .skies
+            .renew_shadow(shadows, time, camera.position, towards);
         let uniform = FrameUniform {
             view_projection: seen.matrix,
             sun_direction: surroundings
@@ -633,6 +658,7 @@ impl Renderer {
             fill_colours: fill.map(|light| pad(light.colour)),
             eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
             eye: pad(eye.to_array()),
+            cloud_shadow: self.skies.shadow_rows(camera.position),
             lamps,
             shades,
         };
@@ -703,10 +729,8 @@ impl Renderer {
             self.targets = Some(targets);
             self.waters.forget_pictures();
         }
-        let sky = self.sky_meshes.as_ref().zip(self.environment.sky.as_ref());
-        if let Some((meshes, sky)) = sky {
-            meshes.upload(&self.uploader.queue, sky);
-        }
+        let sky = self.environment.sky;
+        let in_lens = self.skies.upload(&self.uploader.queue, &seen, sky.as_ref());
         let water = (self.waters).upload(&self.uploader, &seen, scene.waters, time);
         let Some(targets) = &self.targets else {
             return;
@@ -722,7 +746,7 @@ impl Renderer {
             None => (scene_view, None),
         };
         // The ghosts of lens flares read the depths afterwards.
-        let depths_kept = !flares.ghosts.is_empty();
+        let depths_kept = in_lens || !flares.ghosts.is_empty();
         let begin = |encoder: &mut wgpu::CommandEncoder, part: Part| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -756,7 +780,27 @@ impl Renderer {
             pass.forget_lifetime()
         };
 
-        let mut encoder = self.device().create_command_encoder(&Default::default());
+        let device = &self.uploader.device;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        if let Some((axes, matrix)) = sun_view {
+            let uniform = FrameUniform {
+                view_projection: matrix,
+                camera_right: axes.x_axis.extend(0.0).to_array(),
+                camera_up: axes.y_axis.extend(0.0).to_array(),
+                ..uniform
+            };
+            let queue = &self.uploader.queue;
+            self.skies
+                .draw_shadow(queue, &mut encoder, &uniform, scene.clouds);
+        }
+        self.skies.draw_clouds(
+            device,
+            &mut encoder,
+            Eye::Camera,
+            &self.frame_bind_group,
+            scene.clouds,
+            drawn,
+        );
         if let Some(height) = self.waters.mirror_height().filter(|_| water) {
             let camera = water::mirrored(camera, height);
             let view = View::new(&camera, size.0 as f32 / size.1 as f32);
@@ -775,6 +819,10 @@ impl Renderer {
             self.queue()
                 .write_buffer(&self.mirror_uniform, 0, bytemuck::bytes_of(&uniform));
             let frame = &self.mirror_bind_group;
+            let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+            self.skies
+                .draw_clouds(device, &mut encoder, Eye::Mirror, frame, scene.clouds, half);
+            let sky = self.skies.behind(sky.as_ref(), Eye::Mirror);
             self.waters
                 .draw_mirrors(&mut encoder, frame, background, sky, |pass| {
                     if let Some((ground, tiles)) = scene.ground {
@@ -792,8 +840,8 @@ impl Renderer {
                 ground.draw(self, &mut pass, &seen, tiles.iter().copied(), None);
             }
             // Before anything see-through, which leaves no depth to keep the sky off it.
-            if let Some((meshes, sky)) = sky {
-                self.sky_pipelines.draw(&mut pass, meshes, sky);
+            if let Some(behind) = self.skies.behind(sky.as_ref(), Eye::Camera) {
+                self.skies.draw(&mut pass, behind);
             }
             self.draw_calls(&mut pass, &calls[solid..over_ground], time);
             if water {
@@ -808,6 +856,12 @@ impl Renderer {
             self.particles.draw(&mut pass);
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
+        }
+        if in_lens {
+            let pictures = [scene_view, &targets.depth_read];
+            let device = &self.uploader.device;
+            self.skies
+                .draw_ghosts(device, &mut encoder, &self.frame_bind_group, pictures);
         }
         self.flares.draw_ghosts(
             &self.uploader.device,

@@ -3,7 +3,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
-use super::{Layer, Sky, SkySprite, placed, turn};
+use super::{Backdrops, Behind, Dome, Layer, SkySprite, placed, turn};
 use crate::renderer::{DEPTH_FORMAT, Uploader, layout};
 use crate::texture::GpuTexture;
 
@@ -207,7 +207,7 @@ impl SkyMeshes {
     }
 
     /// Takes the sky of the next frame.
-    pub fn upload(&self, queue: &wgpu::Queue, sky: &Sky) {
+    pub fn upload(&self, queue: &wgpu::Queue, sky: &Dome) {
         let pad = |[x, y, z]: [f32; 3]| [x, y, z, 0.0];
         let mut parts = [Part::default(); PARTS];
         let [wispy, thick, storm] = sky.cloud_alphas;
@@ -246,6 +246,8 @@ impl SkyMeshes {
 
 /// The pipelines of the sky, which fit any dome.
 pub(crate) struct SkyPipelines {
+    /// Those of the open sky.
+    pub open: Backdrops,
     dome: wgpu::RenderPipeline,
     sprite: wgpu::RenderPipeline,
     cloud: wgpu::RenderPipeline,
@@ -317,14 +319,22 @@ impl SkyPipelines {
         };
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
         Self {
+            open: Backdrops::new(device, format, frame_layout, samples),
             dome: make(["vertex_dome", "fragment_dome"], &mesh, None),
             sprite: make(["vertex_sprite", "fragment_sprite"], &[], blend),
             cloud: make(["vertex_cloud", "fragment_cloud"], &mesh, blend),
         }
     }
 
-    /// Draws `sky`, as uploaded to `meshes`, into a pass that has the frame bound.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass, meshes: &SkyMeshes, sky: &Sky) {
+    /// Draws a sky, as it was uploaded, into a pass that has the frame bound.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass, behind: Behind) {
+        match behind {
+            Behind::Dome(meshes, sky) => self.draw_dome(pass, meshes, sky),
+            Behind::Open(parts, sky, clouds) => self.open.draw(pass, parts, sky, clouds),
+        }
+    }
+
+    fn draw_dome(&self, pass: &mut wgpu::RenderPass, meshes: &SkyMeshes, sky: &Dome) {
         pass.set_vertex_buffer(0, meshes.vertices.slice(..));
         pass.set_index_buffer(meshes.indices.slice(..), wgpu::IndexFormat::Uint32);
         let [wispy, thick, storm] = sky.cloud_alphas;
@@ -363,22 +373,7 @@ mod tests {
     /// Also checks that the shader's uniform is laid out as [`Uniform`].
     #[test]
     fn the_sky_shader_is_valid() {
-        let source = source();
-        let module = wgpu::naga::front::wgsl::parse_str(source).unwrap_or_else(|e| {
-            panic!("{}", e.emit_to_string(source));
-        });
-        let mut validator = wgpu::naga::valid::Validator::new(
-            wgpu::naga::valid::ValidationFlags::all(),
-            wgpu::naga::valid::Capabilities::all(),
-        );
-        validator.validate(&module).unwrap();
-        let sky = module
-            .types
-            .iter()
-            .find(|(_, ty)| ty.name.as_deref() == Some("Sky"))
-            .unwrap()
-            .1;
-        let size = sky.inner.size(module.to_ctx());
-        assert_eq!(size as usize, size_of::<Uniform>());
+        let size = crate::sky::validated_size(source(), "Sky");
+        assert_eq!(size, size_of::<Uniform>());
     }
 }

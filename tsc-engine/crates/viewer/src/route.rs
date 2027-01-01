@@ -903,6 +903,7 @@ impl RouteView {
     /// Makes the time of day now `seconds` after midnight.
     pub fn set_time_of_day(&mut self, seconds: u32) {
         self.midnight_offset = f64::from(seconds) - self.clock;
+        self.surroundings.begin_at(seconds as f32);
     }
 
     /// Lets the train's scripts and sounds know about the time and weather `seconds` ago, and
@@ -1453,7 +1454,7 @@ impl RouteView {
         self.surroundings.prepare_sky(&self.library, renderer);
         self.surroundings
             .prepare_precipitation(&self.library, renderer);
-        renderer.set_environment(self.surroundings.environment());
+        renderer.set_environment(self.surroundings.environment(camera));
         renderer.set_detail(detail_at(self.distance));
         let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
         let crowd_poses = self.crowd.poses();
@@ -1601,9 +1602,12 @@ impl RouteView {
         let precipitation = self.surroundings.precipitation(camera);
         let waters: Vec<_> = self.water_tiles.values().flatten().copied().collect();
         let shades: Vec<_> = self.shade_tiles.values().flatten().copied().collect();
+        let clouds = self.surroundings.clouds();
         let scene = Scene {
             shades: &shades,
             waters: &waters,
+            clouds: &clouds,
+            cloud_shadows: self.surroundings.cloud_shadows(),
             precipitation: precipitation.as_ref(),
             batches: &batches,
             stills: self.crowd.stills.as_ref(),

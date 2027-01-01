@@ -12,7 +12,7 @@ Skip editor and render classes (`*Editing`, `*Renderer`, `*Gizmo`, `*Save`, `kWi
 - **G07** Signalling: specified and implemented. Left: capture with AI trains or coupling (10/11); link `SpeedLimit` unit and `ApproachControl` values from a route that has them → signalling.md. Level crossings: specified; capture a drive over one (`OnConsistApproach` args, `SetState`) → level-crossings.md
 - **G08** AI trains: where at a marker they stop, rescheduling, starting in portals, coupling jobs → ai-traffic.md
 - **G10** Distant trains: `cSimLiteEngine*`, `cSimLiteVehicle` → physics.md
-- **G11** SilverLining atmosphere and fog, location events, the library's sky drawing (lowest) → environment.md
+- **G11** SilverLining: compare a screenshot of `SL_Cloudy`, `SL_Overcast` and a clear sunset with silverlining-sky.md and silverlining-clouds.md. Location events → environment.md
 
 ## Other
 

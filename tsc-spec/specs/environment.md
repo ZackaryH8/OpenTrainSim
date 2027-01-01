@@ -234,11 +234,12 @@ The game asks the library (`data/SilverLining/` resources) and then treats the r
 | Back fill, up light, sky, sun glare, cloud colours | still from the sky blueprint (rules 4–5) |
 
 The sun, moon and ambient colours themselves come from the library's physical atmosphere model
-(spectral transmission for latitude, date, time, then tone mapping); it has not been specified.
+(spectral transmission for latitude, date, time, then tone mapping): [silverlining-sky](silverlining-sky.md).
 Only the weather controller reaches the library (through `cSilverLiningWeather`); legacy weather,
-the sky blueprint and the lights do not depend on it. The engine uses a stand-in (a departure, not
-the original): the sky blueprint's sun, moon and ambient colours and sun direction with `c` = 0.5. For the sky it
-draws the dome as the game does with SilverLining off.
+the sky blueprint and the lights do not depend on it. The flattening of a body below the horizon (rule 3) applies to the library's directions too.
+
+Time and place: the route's origin and the scenario's date and clock. Universal time = clock − zone. The zone is the weather's own if it overrides it, else the
+route's `TimeZone` when `HasTimeZoneSet`, else longitude / 15 h. `SummerTime` is added when the scenario's `Season` is 1. The route's two values are in seconds.
 
 ## Reflection cube map
 The game loads `dev/cubemap.dds` (128×128 DXT1, all six faces, mipmaps) once, as the texture
@@ -412,7 +413,6 @@ Lights and sky colours are recomputed by the time-of-day update; the clock advan
   yet it is seen from inside; the engine culls nothing.
 - What shows below the dome's rim (the cleared target) and its colour.
 - What the flag at `cGraphicsEngine` +432, switched off while the sky draws, changes.
-- SilverLining integration: see silverlining.md (Unknowns).
+- SilverLining: see the open points of silverlining.md.
 - Capture or screenshot comparison of the whole chain.
-- The SilverLining atmosphere model (sun, moon, ambient colours) and its sky and cloud drawing.
 - Location events (local storms): how they move and draw. Where lightning colour is set.

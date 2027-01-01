@@ -87,6 +87,8 @@ pub(crate) struct View {
     pub matrix: Mat4,
     /// The way the camera looks, of length 1.
     pub ahead: Vec3,
+    /// The width of the picture over its height.
+    pub aspect: f32,
     /// What depths are multiplied by before a model picks its level of detail by them.
     pub detail: f32,
     /// Pointing inwards: left, right, bottom, top. The camera is on all of them.
@@ -101,6 +103,7 @@ impl View {
             eye: camera.position,
             matrix,
             ahead: camera.forward(),
+            aspect,
             detail: 1.0,
             sides: [w + x, w - x, w + y, w - y].map(Vec3::normalize),
         }
