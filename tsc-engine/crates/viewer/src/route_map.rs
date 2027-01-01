@@ -20,7 +20,7 @@ use assets::Library;
 use render::{Overlay, Renderer};
 use world::{End, Guid, MapBlueprint, TrackFollower, TrackGraph};
 
-use crate::signals::Signals;
+use crate::signals::{OnMap, Signals};
 use crate::timetable::Timetable;
 use art::Art;
 pub use chart::{Chart, Shapes};
@@ -70,6 +70,8 @@ pub struct Live<'a> {
     pub service: String,
     /// In a free roam scenario all points can be switched here, else only those worked by hand.
     pub free_roam: bool,
+    /// In a career scenario no signals are shown.
+    pub career: bool,
     pub timetable: Option<&'a Timetable>,
     /// Where the driven train's way turns round, ahead of it.
     pub turns: Vec<[f64; 2]>,
@@ -78,6 +80,11 @@ pub struct Live<'a> {
 impl Live<'_> {
     fn train(&self) -> Option<[f64; 2]> {
         Some(self.vehicles.get(self.driver)?.at)
+    }
+
+    /// What the signal that is this object shows here, if it is shown at all.
+    fn signal(&self, object: Guid) -> Option<OnMap> {
+        self.signals.filter(|_| !self.career)?.on_map(object)
     }
 
     /// The ribbons the points lead over from the front of the train, each way until `reach`

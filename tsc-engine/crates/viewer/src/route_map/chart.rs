@@ -232,7 +232,9 @@ impl Chart {
             if !entity.id.is_null() && !self.known.insert(entity.id) {
                 continue;
             }
-            let at = placement.position.metres();
+            // A signal is where its link is on the line, whatever the place of its post.
+            let linked = (class == "Signal").then(|| self.on_ribbon(ribbon, property.from));
+            let at = linked.flatten().unwrap_or(placement.position.metres());
             let mut cargo = None;
             let (kind, text) = match (class.as_str(), marker) {
                 (_, Some(kind)) => (ItemKind::Marker(kind), title.to_owned()),

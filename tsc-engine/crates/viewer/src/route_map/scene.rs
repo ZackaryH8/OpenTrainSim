@@ -196,7 +196,7 @@ impl RouteMap {
             let ItemKind::Signal(id) = item.kind else {
                 continue;
             };
-            let shown = live.signals.and_then(|signals| signals.on_map(id));
+            let shown = live.signal(id);
             if let Some(sprite) = shown.and_then(|shown| self.look.signals.get(picture(&shown))) {
                 pen.turned(sprite, item.at, item.heading, None, false);
                 let at = pen.view.on_screen(item.at);

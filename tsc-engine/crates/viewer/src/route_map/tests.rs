@@ -48,6 +48,7 @@ fn live<'a>(chart: &'a Chart, graph: &'a TrackGraph) -> Live<'a> {
         },
         service: String::new(),
         free_roam: false,
+        career: false,
         timetable: None,
         turns: Vec::new(),
     }
@@ -303,4 +304,27 @@ fn the_way_goes_on_from_both_ends_of_the_train() {
     let way = live(&chart, &graph).way(3000.0);
     // Two of 2000 m ahead make up the 3000, then what there is behind.
     assert_eq!(way, [1, 2, 3, 5].map(|id| Guid([id, 0])));
+}
+
+#[test]
+fn career_scenarios_show_no_signals() {
+    let object = Guid([1, 0]);
+    let setups = signalling::Setups {
+        signals: vec![signalling::Setup {
+            guid: object,
+            stopping: true,
+            ..Default::default()
+        }],
+        junctions: Vec::new(),
+        sounds: Vec::new(),
+    };
+    let chart = chart();
+    let graph = TrackGraph::new(&Network::default());
+    let library = std::sync::Arc::new(Library::new("no such folder"));
+    let signals = Signals::start(setups, graph.clone(), Vec::new(), &library, None, &[], true);
+    let mut live = live(&chart, &graph);
+    live.signals = Some(&signals);
+    assert!(live.signal(object).is_some());
+    live.career = true;
+    assert!(live.signal(object).is_none());
 }

@@ -321,6 +321,14 @@ A walk ahead of the train, up to the given distance. The first signal link count
 required way. Running past the distance limit ends the search, reporting the limit. So the state values are 0 = clear,
 1 = warning, 2 = stop (`cSignalProperty::vf10` is `Stopping and state in {1, 2}`).
 
+## Which signals the player is shown
+
+The HUD's track profile and the route map show a signal only at its link 0 and only if it is `Stopping`
+(`IsStoppingSignal`; one with no blueprint data counts as stopping). In a career scenario the map shows none. The profile also wants the link to face the way of
+the train. Nothing else about the object counts: not its script, its name or its state. So what a route builder
+made as a signal to give it a script or a plate (kilometre posts, switch numbers, speed figures, station name boards) is
+not shown, and neither are repeaters, departure lights and crossing lights with `Stopping` false. Buffer stops with it true are.
+
 ## Events on a signal's track links (`cPropertyContainerComponent::vf12`)
 
 The generic property event dispatcher calls these script functions on the owner of the property, with codes:
@@ -421,6 +429,8 @@ IDB names are used where they exist; the `sub_` ones listed here were renamed in
 | Walk filter | FindSignal visitor | 0x180AEC620 | start-seen, facing and skip-own tests |
 | Restrictive signal | `cConsist::FindNextRestrictiveSignal` (IDB `cConsist::vf144`), `cConsist::RestrictiveSignalPredicate` | 0x180C2B270, 0x180C3E070 | rules above |
 | Stopping flag | `Network::cSignalComponent::IsStoppingSignal` | 0x180AE3860 | blueprint `+12` |
+| Shown on the HUD | `kWin::cTLOPropertyEnumerator` (visitor) | 0x180F11FC0; signals (kind 5) at 0x180F122D7 | link index, `Stopping` (`cSignalProperty::vf7` 0x180AEB200), facing |
+| Shown on the map | `c2DMap` `cUberEnumerator::EnumerateProperty` | 0x1809A46A0; signals from 0x1809A4CFF | link index, `Stopping` |
 | Consist walk step | `cConsist::FindNextSignalLink` | 0x180C37170 | next link of a facing |
 | Enum tables | JunctionType, ControlMode | 0x181620568 | 24-byte rows: name pointer, value |
 | Plate text | `Network::cSignalComponent::WriteSignalText`, `WriteSignalTextTask` | 0x180AE4FC0, 0x180AE98F0 | ClientData, else Area / Number, to the own render's Primary/SecondaryText |
