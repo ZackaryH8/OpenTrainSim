@@ -1498,7 +1498,13 @@ impl RouteView {
     pub fn run_windows(&mut self, renderer: &mut Renderer) {
         let Some(train) = &mut self.train else { return };
         let uploader = renderer.uploader();
-        train.ready_windows(&self.library, uploader, self.inside, &self.surroundings);
+        train.ready_windows(
+            &self.library,
+            uploader,
+            self.inside,
+            &self.surroundings,
+            !self.in_play,
+        );
         if let Some(step) = train.windows.step() {
             renderer.move_glass(&step);
         }
@@ -1517,7 +1523,13 @@ impl RouteView {
         if let Some(train) = &mut self.train {
             train.update_text_models(renderer, camera.position, second);
             let uploader = renderer.uploader();
-            train.ready_windows(&self.library, uploader, self.inside, &self.surroundings);
+            train.ready_windows(
+                &self.library,
+                uploader,
+                self.inside,
+                &self.surroundings,
+                !self.in_play,
+            );
         }
         self.gather_smoke(camera, size);
         for (model, _) in &self.crowd.models {

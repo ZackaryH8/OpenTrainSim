@@ -4,6 +4,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use assets::Library;
 use environment::windscreen::{Rain, Shower, Step, on_glass};
@@ -19,6 +21,7 @@ use crate::surroundings::Surroundings;
 const WIND_SHARE: f32 = 0.1;
 
 /// The pictures of a pane: when its blades pass where, and which way the glass faces.
+#[derive(Default)]
 struct Pane {
     mask: Option<GpuTexture>,
     normals: Option<GpuTexture>,
@@ -30,6 +33,8 @@ pub(super) struct Windscreens {
     vehicle: Option<Rc<RefCell<VehicleObject>>>,
     rain: Rain,
     panes: Vec<Pane>,
+    /// Brings the panes with their pictures, while those are read. Until then the panes stay dry.
+    reading: Option<Receiver<Vec<Pane>>>,
     /// Where the blades were at the last step.
     blades: [[f32; 2]; PANES],
     /// Where the vehicle was, and its speed in the world's axes.
@@ -49,6 +54,7 @@ impl Default for Windscreens {
             vehicle: None,
             rain: Rain::default(),
             panes: Vec::new(),
+            reading: None,
             blades: Default::default(),
             before: None,
             velocity: Vec3::ZERO,
@@ -68,16 +74,46 @@ struct Moved {
 }
 
 impl Windscreens {
-    fn enter(&mut self, library: &Library, uploader: &Uploader, pairs: &[WiperPair]) {
-        let read = |name: &str| read(library, uploader, name);
-        let panes = pairs.iter().take(PANES).map(|pair| Pane {
-            mask: read(&pair.mask),
-            normals: read(&pair.normals),
-        });
-        self.panes = panes.collect();
+    /// Goes to a vehicle with these wipers. Its panes get their pictures later:
+    /// see [`take_pictures`](Self::take_pictures).
+    fn enter(&mut self, library: &Arc<Library>, uploader: &Uploader, pairs: &[WiperPair]) {
+        let pairs = &pairs[..pairs.len().min(PANES)];
+        self.panes = pairs.iter().map(|_| Pane::default()).collect();
         self.rain.enter(self.panes.len());
         self.before = None;
         self.velocity = Vec3::ZERO;
+        // What is still read for the vehicle before goes nowhere.
+        self.reading = (!pairs.is_empty()).then(|| {
+            let (send, reading) = channel();
+            let (library, uploader, pairs) = (library.clone(), uploader.clone(), pairs.to_vec());
+            std::thread::spawn(move || {
+                let read = |name: &str| read(&library, &uploader, name);
+                let panes = pairs.iter().map(|pair| Pane {
+                    mask: read(&pair.mask),
+                    normals: read(&pair.normals),
+                });
+                let _ = send.send(panes.collect());
+            });
+            reading
+        });
+    }
+
+    /// Gives the panes their pictures if they have been read. With `wait`, they have them
+    /// afterwards.
+    fn take_pictures(&mut self, wait: bool) {
+        let Some(reading) = &self.reading else { return };
+        let read = if wait {
+            reading.recv().map_err(|_| TryRecvError::Disconnected)
+        } else {
+            reading.try_recv()
+        };
+        match read {
+            Ok(panes) => self.panes = panes,
+            Err(TryRecvError::Empty) => return,
+            // They go without.
+            Err(TryRecvError::Disconnected) => {}
+        }
+        self.reading = None;
     }
 
     /// Notes that the vehicle got to `place` in `seconds`.
@@ -206,6 +242,10 @@ impl Train {
         surroundings: &Surroundings,
     ) {
         let Some(drive) = &self.drive else { return };
+        // The step that dries the panes takes no time, and does not need the pictures.
+        if seconds > 0.0 && self.windows.reading.is_some() {
+            return;
+        }
         let vehicle = self.windows.vehicle.as_ref();
         let Some(index) = vehicle.and_then(|own| drive.place_of(own)) else {
             return;
@@ -219,14 +259,17 @@ impl Train {
     }
 
     /// Makes ready what the water does in this frame, once. If the camera has got `inside`
-    /// another vehicle, its windows are the ones that get wet from now on.
+    /// another vehicle, its windows are the ones that get wet from now on, or once their pictures
+    /// are read if it does not `wait` for them.
     pub(super) fn ready_windows(
         &mut self,
-        library: &Library,
+        library: &Arc<Library>,
         uploader: &Uploader,
         inside: Option<(usize, bool)>,
         surroundings: &Surroundings,
+        wait: bool,
     ) {
+        self.windows.take_pictures(wait);
         if let (Some(drive), Some((index, _))) = (&self.drive, inside)
             && let Some(vehicle) = drive.vehicle(index)
             && !(self.windows.vehicle.as_ref()).is_some_and(|own| Rc::ptr_eq(own, vehicle))
@@ -234,8 +277,44 @@ impl Train {
             self.windows.vehicle = Some(vehicle.clone());
             let pairs = drive.wiper_pairs(index);
             self.windows.enter(library, uploader, pairs);
+            if wait {
+                self.windows.take_pictures(true);
+            }
             self.wet_windows(0.0, inside, surroundings);
         }
         self.windows.shown = self.windows.due.take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panes_wait_for_their_pictures_without_holding_anything_up() {
+        let (send, reading) = channel();
+        let mut windows = Windscreens {
+            reading: Some(reading),
+            ..Default::default()
+        };
+        windows.take_pictures(false);
+        assert!(windows.reading.is_some() && windows.panes.is_empty());
+        send.send(vec![Pane::default(), Pane::default()]).unwrap();
+        windows.take_pictures(false);
+        assert!(windows.reading.is_none());
+        assert_eq!(windows.panes.len(), 2);
+    }
+
+    #[test]
+    fn panes_whose_pictures_never_come_go_without() {
+        let (_, reading) = channel();
+        let mut windows = Windscreens {
+            panes: vec![Pane::default()],
+            reading: Some(reading),
+            ..Default::default()
+        };
+        windows.take_pictures(true);
+        assert!(windows.reading.is_none());
+        assert_eq!(windows.panes.len(), 1);
     }
 }
