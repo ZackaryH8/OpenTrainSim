@@ -30,7 +30,8 @@ pub use clouds::{CloudArt, CloudLayer, CloudLook};
 pub use detail::Detail;
 pub use flora::{Meadow, Tuft};
 pub use ground::{
-    Ground, GroundCut, GroundPictures, GroundPoint, GroundTile, GroundTileData, GroundTileLayer,
+    Ground, GroundCut, GroundLoader, GroundPictures, GroundPoint, GroundTile, GroundTileData,
+    GroundTileLayer,
 };
 pub use lamp::{Cone, Flare, FlareArt, Ghost, Lamp};
 pub use memory::{FrameCounts, MemoryReport};

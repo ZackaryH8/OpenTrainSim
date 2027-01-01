@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use assets::{Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
@@ -117,7 +118,9 @@ enum Job {
 }
 
 enum Done {
-    Ground(Option<GroundTileData>),
+    Ground(Option<GroundTile>),
+    /// The GPU had no room for the ground.
+    NoRoom,
     Scenery(SceneryTile),
 }
 
@@ -683,9 +686,11 @@ struct Trackside {
 type Cache<T> = Mutex<HashMap<Tile, Option<Arc<T>>>>;
 
 impl RouteView {
-    /// Tiles handed to the GPU in one frame at most, so that frames stay short. Without hurry it
-    /// is one.
-    const UPLOADS: usize = 2;
+    /// How long finished tiles are taken in for in one frame, so that frames stay short. The one
+    /// begun last may take longer.
+    const TAKING: Duration = Duration::from_millis(1);
+    /// The same while a tile is missing that can be seen.
+    const TAKING_IN_HURRY: Duration = Duration::from_millis(2);
 
     pub fn open(args: &Args, renderer: &mut Renderer) -> Result<Self> {
         let (folder, distance) = (std::path::absolute(&args.path)?, args.distance);
@@ -728,23 +733,29 @@ impl RouteView {
             shelters: Mutex::default(),
             waters: Mutex::default(),
         });
-        let workers = {
-            let source = source.clone();
-            Workers::new(move |job| match job {
-                Job::Ground(tile) => Done::Ground(source.ground(tile)),
-                Job::Scenery(tile) => Done::Scenery(source.scenery(tile)),
-            })
-        };
         let mut surroundings = Surroundings::new(&library, &source.route.properties, 12.0 * 3600.0);
         surroundings.set_deferred(!args.forward_lighting);
         load_reflection(renderer, root);
         load_waves(renderer, root);
         let ground_season = surroundings.season();
         let pictures = ground_pictures(&library, &source.style, ground_season);
+        let ground = Ground::new(renderer, &pictures, load_detail(root).as_ref());
+        let workers = {
+            let (source, loader) = (source.clone(), ground.loader(renderer));
+            Workers::new(move |job| match job {
+                Job::Ground(tile) => match source.ground(tile) {
+                    Some(data) => loader
+                        .tile(tile, &data)
+                        .map_or(Done::NoRoom, |ground| Done::Ground(Some(ground))),
+                    None => Done::Ground(None),
+                },
+                Job::Scenery(tile) => Done::Scenery(source.scenery(tile)),
+            })
+        };
         Ok(Self {
             people: People::new(&source),
             seen_from: None,
-            ground: Ground::new(renderer, &pictures, load_detail(root).as_ref()),
+            ground,
             ground_season,
             ground_tiles: HashMap::new(),
             scenery_tiles: HashMap::new(),
@@ -1312,28 +1323,30 @@ impl RouteView {
         }
         let hurry = wait || self.is_late(here);
         self.workers.hurry(hurry);
-        let most = if hurry { Self::UPLOADS } else { 1 };
-        let mut uploads = 0;
-        while wait || uploads < most {
+        let most = if hurry {
+            Self::TAKING_IN_HURRY
+        } else {
+            Self::TAKING
+        };
+        let start = Instant::now();
+        while wait || start.elapsed() < most {
             let done = if wait {
                 self.workers.wait()
             } else {
                 self.workers.take()
             };
             let Some((job, done)) = done else { break };
-            uploads += 1;
             let (Job::Ground(tile) | Job::Scenery(tile)) = job;
             if !self.is_near(tile, here, 1.0) {
                 continue;
             }
             match done {
-                Done::Ground(data) => {
-                    let uploaded = data.map(|data| self.ground.tile(renderer, tile, &data));
-                    // One there was no room for is asked for again.
-                    if !matches!(uploaded, Some(None)) {
-                        self.ground_tiles.insert(tile, uploaded.flatten());
-                    }
+                Done::Ground(ground) => {
+                    self.ground_tiles.insert(tile, ground);
                 }
+                // Asked for again. `keep_within` may have seen the refusal before this was taken,
+                // when the tile still counted as being worked on.
+                Done::NoRoom => self.chosen_at = None,
                 Done::Scenery(SceneryTile {
                     objects,
                     moved: (mut blades, mut levers),

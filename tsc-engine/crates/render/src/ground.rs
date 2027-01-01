@@ -1,6 +1,7 @@
 //! Drawing the ground: a grid of cells per tile, and the pictures laid over it.
 
 mod cut;
+mod loader;
 
 use std::sync::OnceLock;
 
@@ -16,6 +17,7 @@ use crate::texture;
 
 pub use cut::GroundCut;
 use cut::HoleBounds;
+pub use loader::GroundLoader;
 
 /// Cells along each side of a tile.
 const CELLS: usize = 128;
@@ -215,76 +217,6 @@ impl Ground {
     /// `DistantTerrainColour`, or the winter one.
     pub fn set_distant(&mut self, colour: [f32; 3]) {
         self.distant = colour;
-    }
-
-    /// Uploads a tile, counted from the route's origin. `None` if there is no room for it.
-    pub fn tile(
-        &self,
-        renderer: &Renderer,
-        tile: [i32; 2],
-        data: &GroundTileData,
-    ) -> Option<GroundTile> {
-        let device = renderer.device();
-        let buffer =
-            |contents: &[u8], usage| renderer.uploader().buffer("ground tile", contents, usage);
-        let cells: Vec<u32> = data
-            .cells
-            .iter()
-            .map(|cell| cell.start << 8 | cell.len().min(255) as u32)
-            .collect();
-        let cells = buffer(bytemuck::cast_slice(&cells), wgpu::BufferUsages::STORAGE)?;
-        let layers = buffer(
-            bytemuck::cast_slice(&data.layers),
-            wgpu::BufferUsages::STORAGE,
-        )?;
-        let (lowest, highest) = data
-            .points
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(low, high), point| {
-                (low.min(point.height), high.max(point.height))
-            });
-        let shape = data.cut.as_ref().map(|cut| {
-            let levels = cut.levels.iter().map(|triangles| {
-                let contents = bytemuck::cast_slice(triangles);
-                Some((
-                    buffer(contents, wgpu::BufferUsages::INDEX)?,
-                    triangles.len() as u32,
-                ))
-            });
-            levels.collect::<Option<Vec<_>>>()
-        });
-        let plain;
-        let vertices = match &data.cut {
-            Some(cut) => &cut.vertices,
-            None => {
-                plain = vertices(&data.points);
-                &plain
-            }
-        };
-        Some(GroundTile {
-            corner: DVec3::new(f64::from(tile[0]) * TILE, 0.0, f64::from(tile[1]) * TILE),
-            lowest,
-            highest,
-            vertices: buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX)?,
-            cut: match (shape, &data.cut) {
-                (Some(levels), Some(cut)) => Some((cut.bounds, levels?)),
-                _ => None,
-            },
-            bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("ground tile"),
-                layout: &self.tile_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: cells.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: layers.as_entire_binding(),
-                    },
-                ],
-            }),
-        })
     }
 
     /// Draws the tiles that can be seen. The frame's bind group has to be set already.
