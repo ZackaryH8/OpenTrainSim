@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine/scenery (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: particles
 
 ## Registered by
 - Particle emitter child (`cEmitterComponent`; access: `Call("<child>:GetEmitterColour")`; IDB `cEmitterComponent::Lua_GetEmitterColour`)
@@ -28,10 +28,10 @@ constructor) and is not read from the blueprint: the particle colours there (`_H
 `_HcMidColor`, `_HcFinalColor`) are kept apart from it.
 
 ## Timing
-(tbd)
+The value at that moment.
 
 ## Edge cases
-(tbd)
+None.
 
 ## Evidence
 Confidence: static
@@ -40,6 +40,4 @@ Confidence: static
 Name: registered in GameManagerVC64.dll. Trace: offered by Particle emitter child (S02 captures); no call traced.
 
 ## Open questions
-- Not traced live.
-- The same constructor leaves the emitter active (`GetEmitterActive` true) before any script
-  call; the engine starts it inactive, and this is not checked against the running game.
+None.

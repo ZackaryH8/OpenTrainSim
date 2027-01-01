@@ -12,10 +12,12 @@ Keep "Open questions" short; details live in the spec file.
 | Controls & control values | draft | specs/controls.md | Analogue input? |
 | Train physics (traction, resistance, adhesion) | draft | specs/physics.md | Electric traction, resistance and gradient traced (T07, T08, T13, T14); adhesion and diesel static only. Small force loss on the Class 166 unexplained. Slip onset? |
 | Brakes (air, vacuum, dynamic) | draft (all kinds but steam from IDA; air first car checked against captures) | specs/brakes.md | No capture of followers (the application grows along the train), vacuum, dual or loco brakes; gauge writers; steam brake |
-| Steam simulation | none | specs/steam.md | — |
+| Steam simulation | draft (static) | specs/steam.md | Heating, ejectors, compressor, troughs, simple control modes. Formulas not run in the oracle. |
+| Particle emitters | complete (static) | specs/particles.md | No picture compared. |
+| Road traffic | draft (static) | specs/road-traffic.md | Side of the road, where crossings stop it; no picture compared. |
 | Consist, coupling & consist messages | draft (bogie and body placement, follower movement, coupling, uncoupling, collisions, reversing, vehicle numbering) | specs/consist.md | Coupling not captured; message delivery order and direction? |
 | Signalling & signal scripts | draft | specs/signalling.md | One Quick Drive capture. Plate text, GetId and OnConsistPass facing read in IDA. 10/11 unseen at run time; link speed unit; approach control values. |
-| Level crossings | draft | specs/level-crossings.md | When `SetState` is called; road traffic; no capture with a train near. |
+| Level crossings | draft | specs/level-crossings.md | When `SetState` is called; no capture with a train near. |
 | Track, routing & junctions | stub | specs/track.md | Class survey and script queries for limits and curvature done. Follower overrides, node ribbon choice, how consists use followers. |
 | Route setting & dispatcher | draft (static) | specs/dispatcher.md | - |
 | AI trains | draft (static) | specs/ai-traffic.md | Stopping place, rescheduling, portals, coupling (G08). |
@@ -27,7 +29,7 @@ Keep "Open questions" short; details live in the spec file.
 | SilverLining clouds | draft | specs/silverlining-clouds.md | Number, sizes and drift checked the same way. Light on them only read; no picture compared. |
 | Lights (lamps, headlights, glare) | draft | specs/lights.md | Lamp falloff, cones, night flag, head/tail lights, glare and lens ghosts from IDA; not compared with a capture (Q94, Q113). |
 | Terrain drawing (ground textures) | draft | specs/terrain.md | Triangle diagonal? Detail and distant textures. |
-| Antialiasing (FXAA, MSAA, SSAA) | draft (static) | specs/antialiasing.md | HUD order; not checked against the running game. |
+| Antialiasing (FXAA, MSAA, SSAA) | draft (static) | specs/antialiasing.md | Not checked against the running game. |
 | Water surfaces | draft (static, one screenshot) | specs/water.md | Which look each `DetailWater` value gives; fog. |
 | Animation, nodes & cab display | draft | specs/animation.md | — |
 | Sound | draft | specs/sound.md, specs/sound-train.md | crates/sound |

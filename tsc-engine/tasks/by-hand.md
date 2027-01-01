@@ -15,3 +15,5 @@ Only tested headless or by screenshot:
 - Level crossings: compare the bell and motor with the game by ear (level-crossings.md)
 - Theatre indicator: see a letter on one in the window (only the script's `SetText` checked)
 - Headlight glare at night, beside the game: size, the diagonal streak (`/`), lens ghosts and their hiding (lights.md rule 5)
+- Smoke (particles.md): a diesel whose pack brings its own smoke settings, such as the AP HST, pulling away (the AP 156 is seen: Shift+C raises its "clag"); and the
+  "Smoke and steam" setting changed while driving (the reach changes at once, the number of puffs when a vehicle or tile is loaded again).

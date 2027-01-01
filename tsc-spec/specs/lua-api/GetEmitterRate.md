@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine/scenery (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: particles
 
 ## Registered by
 - Particle emitter child (`cEmitterComponent`; access: `Call("<child>:GetEmitterRate")`; IDB `cEmitterComponent::Lua_GetEmitterRate`)
@@ -23,7 +23,7 @@ Subsystem: (tbd)
 the blueprint's `_fEmissionRate` (`cEmitterComponentBlueprint`, `_sEmitterProperties`); a blueprint
 value of exactly 0 becomes 0.0001 (0x180b56403). `SetEmitterRate` writes the same number as it is,
 so after `SetEmitterRate(0)` the getter returns 0. The documentation calls it a multiplier with 1
-as the default; the code holds the rate itself.
+as the default; the code holds the rate itself, in seconds between releases. 0 stops the emitter (../particles.md, rule 8).
 
 ## Timing
 (tbd)
@@ -39,4 +39,3 @@ Name: registered in GameManagerVC64.dll. Trace: offered by Particle emitter chil
 
 ## Open questions
 - The docs' scenario example calls GetEmitRate, which is not a registered name.
-- Whether a rate of 0 stops the particles altogether (the documentation says so) is not traced.

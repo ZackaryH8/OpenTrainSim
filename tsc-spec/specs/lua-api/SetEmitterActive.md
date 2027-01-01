@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine/scenery (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: particles
 
 ## Registered by
 - Particle emitter child (`cEmitterComponent`; access: `Call("<child>:SetEmitterActive")`; IDB `cEmitterComponent::Lua_SetEmitterActive`)
@@ -19,19 +19,19 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+*Static* (IDA, 0x180B513D0). Any number but 0 switches the emitter on, 0 off. Particles already out live on. Off does not build up a backlog (../particles.md, rule 8).
 
 ## Timing
-(tbd)
+At once; seen from the next update of the emitter.
 
 ## Edge cases
-(tbd)
+The engine may switch it again (../particles.md, rules 18 and 20).
 
 ## Evidence
-Confidence: doc
+Confidence: static
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Particle emitter child (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+None.

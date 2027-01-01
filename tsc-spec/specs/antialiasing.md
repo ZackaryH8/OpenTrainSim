@@ -39,6 +39,7 @@ Read as a number from 0 up. The menu lists 0 to 9; 10 and 11 are in the table bu
    last full-screen stage (stage 5, priority 1000), after all forward drawing (stage 4).
 6. **`-MLAA`** on the command line, at any level above 0, uses `MLAA.fx` in place of FXAA.
 7. Cut-out materials (alpha test) keep or drop whole pixels: no alpha to coverage was found.
+8. Smoke and the other particles, then the HUD, are drawn onto the picture after FXAA (render stage 6, particles.md rule 17), so neither is smoothed.
 
 ## IDA references
 | Rule | Function | Address | What is there |
@@ -53,5 +54,4 @@ Read as a number from 0 up. The menu lists 0 to 9; 10 and 11 are in the table bu
 | 5 | `cGraphicsEngine::cFinalFSEffectRenderer::vf1` | 0x18090C2A0 | Runs the effects of the last stage |
 
 ## Open questions
-- Is the HUD drawn after FXAA? Expected, but its place in the frame was not read.
 - Rules 2 and 7 are not checked against the running game.

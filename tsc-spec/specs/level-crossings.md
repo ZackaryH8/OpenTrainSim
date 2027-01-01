@@ -105,7 +105,7 @@ sides overlap at the faint levels.
 ## Open questions
 
 - Whether `SetState` ever reaches the script (see above; a resumed save is the only case where it would matter).
-- Road traffic: what `SetRoadOpen` does to vehicles on the road.
+- Where on the road `SetRoadOpen` puts its stop points. What traffic does at them: road-traffic.md, rules 10 and 20.
 - `OnConsistApproach` itself has not been seen in a capture.
 - Whether the German crossing is silent in the game (nothing seems to feed its `AnimationTime_*`).
 - The crossing sounds have not been compared with the game by ear.

@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine/scenery (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: particles
 
 ## Registered by
 - Particle emitter child (`cEmitterComponent`; access: `Call("<child>:SetEmitterColour")`; IDB `cEmitterComponent::Lua_SetEmitterColour`)
@@ -22,19 +22,20 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+*Static* (IDA, 0x180B51080). Sets the tint that particles released from now on are multiplied by (../particles.md, rules 10 and 15).
+With three numbers alpha becomes 1.
 
 ## Timing
-(tbd)
+At once; seen from the next update of the emitter.
 
 ## Edge cases
-(tbd)
+With fewer than three numbers nothing changes.
 
 ## Evidence
-Confidence: doc
+Confidence: static
 - http://ts1sdk.dovetailgames.com/reference-manual/scripting-function-reference/engine-function-reference
 
 Name: registered in GameManagerVC64.dll. Trace: offered by Particle emitter child (S02 captures); no call traced.
 
 ## Open questions
-- Arguments and returns are not traced, only that the name is offered.
+None.

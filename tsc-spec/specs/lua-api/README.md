@@ -113,14 +113,14 @@ A function that is offered is not proof that it works there: the table says only
 | [Set2DMapProSignalState](Set2DMapProSignalState.md) | Signal | signal | `Call("Set2DMapProSignalState")` | state | none | static | `Network::cSignalComponent::Lua_Set2DMapProSignalState` |
 | [GetId](GetId.md) | Signal | signal | `Call("GetId")` | none | signal ID field | usage | `Network::cSignalComponent::Lua_GetId` |
 | [SetCrossingState](SetCrossingState.md) | Level crossing | level crossing | `Call("SetCrossingState")` | state 0-4 | none | static | `Network::cLevelCrossingComponent::Lua_SetCrossingState` |
-| [SetEmitterColour](SetEmitterColour.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterColour")` | r, g, b, a | none documented | doc | `cEmitterComponent::Lua_SetEmitterColour` |
-| [SetEmitterRate](SetEmitterRate.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterRate")` | rate | none documented | doc | `cEmitterComponent::Lua_SetEmitterRate` |
-| [SetEmitterActive](SetEmitterActive.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterActive")` | active | none documented | doc | `cEmitterComponent::Lua_SetEmitterActive` |
-| [GetEmitterColour](GetEmitterColour.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterColour")` | none | r; g; b; a | doc | `cEmitterComponent::Lua_GetEmitterColour` |
+| [SetEmitterColour](SetEmitterColour.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterColour")` | r, g, b, a | none documented | static | `cEmitterComponent::Lua_SetEmitterColour` |
+| [SetEmitterRate](SetEmitterRate.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterRate")` | rate | none documented | static | `cEmitterComponent::Lua_SetEmitterRate` |
+| [SetEmitterActive](SetEmitterActive.md) | Particle emitter child | engine/scenery | `Call("<child>:SetEmitterActive")` | active | none documented | static | `cEmitterComponent::Lua_SetEmitterActive` |
+| [GetEmitterColour](GetEmitterColour.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterColour")` | none | r; g; b; a | static | `cEmitterComponent::Lua_GetEmitterColour` |
 | [GetEmitterRate](GetEmitterRate.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterRate")` | none | emission rate, from the blueprint until set | static | `cEmitterComponent::Lua_GetEmitterRate` |
-| [GetEmitterActive](GetEmitterActive.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterActive")` | none | true if active | doc | `cEmitterComponent::Lua_GetEmitterActive` |
-| [RestartEmitter](RestartEmitter.md) | Particle emitter child | engine/scenery | `Call("<child>:RestartEmitter")` | none | none documented | doc | `cEmitterComponent::Lua_RestartEmitter` |
-| [SetInitialVelocityMultiplier](SetInitialVelocityMultiplier.md) | Particle emitter child | engine/scenery | `Call("<child>:SetInitialVelocityMultiplier")` | value | none documented | doc | `cEmitterComponent::Lua_SetInitialVelocityMultiplier` |
+| [GetEmitterActive](GetEmitterActive.md) | Particle emitter child | engine/scenery | `Call("<child>:GetEmitterActive")` | none | 1 if active, else 0 | static | `cEmitterComponent::Lua_GetEmitterActive` |
+| [RestartEmitter](RestartEmitter.md) | Particle emitter child | engine/scenery | `Call("<child>:RestartEmitter")` | none | none documented | static | `cEmitterComponent::Lua_RestartEmitter` |
+| [SetInitialVelocityMultiplier](SetInitialVelocityMultiplier.md) | Particle emitter child | engine/scenery | `Call("<child>:SetInitialVelocityMultiplier")` | value | none documented | static | `cEmitterComponent::Lua_SetInitialVelocityMultiplier` |
 | [ControlExists](ControlExists.md) | Cab controls | engine | `Call("ControlExists")` | name, index | true if the control exists | doc | `cControlContainer::Lua_ControlExists` |
 | [GetControlValue](GetControlValue.md) | Cab controls | engine | `Call("GetControlValue")` | name, index | current value | doc | `cControlContainer::Lua_GetControlValue` |
 | [SetControlValue](SetControlValue.md) | Cab controls | engine | `Call("SetControlValue")` | name, index, value | none documented | doc | `cControlContainer::Lua_SetControlValue` |

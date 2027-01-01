@@ -55,7 +55,7 @@
   (try the HST in `Kuju/RailSimulator/PreLoad/OxfoPadd`, at night)
 - Precipitation ramp (silverlining.md, Q101): real frame time capped at 1/15 s, target 0 above the layers (done)
 - Game menus: what is left is in `tasks/E43.md`
-- `ActivateEntity`: does not switch particle emitters (not drawn yet) or a vehicle's bogie and coupling sounds
+- `ActivateEntity`: does not switch a vehicle's bogie and coupling sounds
 - Signals: one that is also a speed sign (`cSignalComponent::WriteSpeedSignText`) writes nothing; no installed route has
   one. Level crossings: no road traffic; a resumed save does not call `SetState` (Q89)
 - GPU memory (`viewer/src/budget.rs`, `gauge.rs`): tried with made-up limits and refusals on an Intel laptop, not on a
