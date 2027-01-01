@@ -1,19 +1,30 @@
 //! The cab model and its parts, and text drawn on models.
 
+use super::windscreen::Windscreens;
 use super::*;
 use crate::drive::CabChild;
+use crate::loader::{read_model, texture_beside};
 use crate::popup::Popup;
 
 /// The inside of the cab looked from, if it has one.
 pub(super) fn load_cab(
+    library: &Library,
     drive: Option<&Drive>,
     renderer: &mut Renderer,
-) -> Option<(GpuModel, PickMesh)> {
-    let path = drive?.cab_model()?;
-    open_model(path, &[], renderer)
-        .map(|(gpu, model)| (gpu, PickMesh::new(&model)))
+) -> Option<(GpuModel, PickMesh, Windscreens)> {
+    let drive = drive?;
+    let path = drive.cab_model()?;
+    let mut model = read_model(path)
         .inspect_err(|error| eprintln!("{error}"))
-        .ok()
+        .ok()?;
+    let uploader = renderer.uploader();
+    let windows = Windscreens::new(library, drive.wiper_pairs(), &mut model, uploader);
+    let gpu = GpuModel::new(uploader, &model, |name| {
+        let map = windows.texture(name);
+        map.or_else(|| texture_beside(uploader, path, name))
+    });
+    renderer.prepare(&gpu);
+    Some((gpu, PickMesh::new(&model), windows))
 }
 
 impl Train {
@@ -26,7 +37,7 @@ impl Train {
         let bytes = drive
             .seen_vehicle()
             .and_then(|path| assets::read_file(path).ok());
-        self.cab = load_cab(self.drive.as_ref(), renderer);
+        self.cab = load_cab(library, self.drive.as_ref(), renderer);
         self.cab_pose = None;
         self.cab_parts = bytes
             .map(|bytes| load_cab_parts(library, &bytes, renderer))

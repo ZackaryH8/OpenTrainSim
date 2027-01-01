@@ -61,10 +61,18 @@ impl Train {
         }
     }
 
+    /// Lets it rain on the cab's windows for `seconds`.
+    pub(super) fn wet_windows(&mut self, seconds: f64, surroundings: &Surroundings) {
+        let place = self.driver_placement();
+        if let (Some((.., windows)), Some(drive)) = (&mut self.cab, &self.drive) {
+            windows.advance(seconds, drive, place, surroundings);
+        }
+    }
+
     /// The model seen from inside in this view, if the camera is in one that has been loaded.
     pub(super) fn interior(&self, (car, cab): (usize, bool)) -> Option<&GpuModel> {
         if cab {
-            return self.cab.as_ref().map(|(model, _)| model);
+            return self.cab.as_ref().map(|(model, ..)| model);
         }
         let path = self.stock.cars.get(car)?.views.interior.as_ref()?;
         self.interiors.get(path)?.as_ref()

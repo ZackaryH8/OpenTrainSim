@@ -165,6 +165,15 @@ Asked for by the user: 2026-12-31. Status: implemented in `viewer::target_sign::
 - **Engine:** the modern HUD has a card with the job, the name and the distance on a stem. It is always as large, and a chevron
   shows the way to a place out of view, or under the task list.
 
+## D07 Rain on the glass is single drops
+
+Status: implemented in `environment::windscreen`.
+
+- **Original:** water lives in a square grid laid over the glass and moves from cell to cell, and some gathers beside a
+  wiper blade. See rules 3 to 10 of `../tsc-spec/specs/windscreen-rain.md`.
+- **Engine:** each drop is a thing of its own that lands, joins others, runs, leaves smaller drops as its trail and is
+  wiped away. Nothing gathers at a blade. How many there are, how large and how fast is chosen by eye (Q161).
+
 ## Signals have settled before a drive begins
 
 - **Original:** not looked up.

@@ -1013,6 +1013,36 @@ fn an_animation_is_moved_on_the_first_that_has_it() {
 }
 
 #[test]
+fn a_wiper_is_where_its_animation_is() {
+    let v = vehicle();
+    {
+        let mut v = v.borrow_mut();
+        let animation = assets::Animation {
+            name: "sweep".to_owned(),
+            duration: 4.0,
+            tracks: Vec::new(),
+        };
+        v.clips.add("sweep", Arc::new(animation));
+        v.wiper_clips = vec![["Sweep".to_owned(), String::new()], Default::default()];
+        v.clips.set_time("sweep", 1.0);
+    }
+    assert_eq!(ask(&v, "", "GetWiperPairCount", &[]), Some(vec![2.0]));
+    let value = |pair: f32, blade: f32| ask(&v, "", "GetWiperValue", &[pair, blade]);
+    assert_eq!(value(0.0, 0.0), Some(vec![0.25]));
+    ask(&v, "", "SetWiperValue", &[0.0, 0.0, 0.5]);
+    assert_eq!(v.borrow().clips.time("sweep"), Some(2.0));
+    assert_eq!(value(0.0, 0.0), Some(vec![0.5]));
+    // A blade without an animation is where the script put it.
+    assert_eq!(v.borrow().wiper(0, 1), None);
+    assert_eq!(value(0.0, 1.0), Some(vec![0.0]));
+    ask(&v, "", "SetWiperValue", &[0.0, 1.0, 0.75]);
+    assert_eq!(value(0.0, 1.0), Some(vec![0.75]));
+    // There is no such pair.
+    assert_eq!(v.borrow().wiper(7, 0), None);
+    assert_eq!(v.borrow().wiper(-1, 0), None);
+}
+
+#[test]
 fn what_a_child_is_told_stays_on_it() {
     let v = vehicle();
     v.borrow_mut().children = Some(

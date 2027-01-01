@@ -10,6 +10,7 @@ One line per open item. Notes are in `tasks/<ID>.md`: read only the one you pick
 - **E17** Scripts on vehicles, follow-ups: combined-lever brake side, mappers beyond Expert. [notes](tasks/E17.md)
 - **E54** Road traffic: specified, nothing built. [notes](tasks/E54.md)
 - **E55** Steam engines: specified, left out of the menu until built. [notes](tasks/E55.md)
+- **E56** Rain on the windscreen: drawn and wiped in the cab; left is a comparison with the game, and other windows. [notes](tasks/E56.md)
 - **Try by hand** (needs the window): cab clicks, cameras, bogies on a curve, menu keys. [notes](tasks/by-hand.md)
 - **Backlog** Small leftovers from finished items. [notes](tasks/backlog.md)
 

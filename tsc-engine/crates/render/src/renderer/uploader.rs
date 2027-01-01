@@ -24,6 +24,8 @@ pub struct Uploader {
     pub(crate) grey: GpuTexture,
     pub(crate) white: GpuTexture,
     pub(crate) flat_normal: GpuTexture,
+    /// Drops on glass that has none.
+    pub(crate) dry: GpuTexture,
     /// The game's named shaders, which older blended materials are drawn by.
     pub(super) named_shaders: Arc<NamedShaders>,
     /// Zeros, for what a draw does not use of a vertex.
@@ -95,6 +97,7 @@ impl Uploader {
             grey: texture::solid(&device, &queue, [128, 128, 128, 255]),
             white: texture::solid(&device, &queue, [255; 4]),
             flat_normal: texture::solid(&device, &queue, [128, 128, 255, 255]),
+            dry: texture::solid(&device, &queue, crate::windscreen::DRY),
             nothing: zeros("nothing", NOTHING.len() as u64, either),
             plain: zeros("material", MATERIAL_BYTES, wgpu::BufferUsages::UNIFORM),
             material_layout,

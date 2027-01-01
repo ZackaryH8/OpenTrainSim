@@ -315,6 +315,11 @@ impl Surroundings {
             .prepare(library, renderer, &self.conditions, texture);
     }
 
+    /// Whether something keeps rain and snow off the camera.
+    pub fn sheltered(&self) -> bool {
+        self.sheltered
+    }
+
     /// The rain or snow round `camera`. Call it once a frame.
     pub fn precipitation(&mut self, camera: &Camera) -> Option<Precipitation> {
         self.falling

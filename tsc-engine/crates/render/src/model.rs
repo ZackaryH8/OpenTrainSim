@@ -13,6 +13,7 @@ use crate::camera::View;
 use crate::renderer::Uploader;
 use crate::stages::{MAX_TEXTURES, StageProgram, first_pass_blend, later_passes, textures_used};
 use crate::texture::GpuTexture;
+use crate::windscreen::DROPS_TEXTURE;
 
 mod bones;
 mod mesh;
@@ -65,6 +66,8 @@ pub(crate) enum Look {
     /// As [`Glossy`](Self::Glossy), with a normal map.
     Bumped,
     Glass,
+    /// Lit, with raindrops that bend the view: see [`DROPS_TEXTURE`].
+    WetGlass,
     /// Lit. The first texture says how much of either palette there is (red and green) and how
     /// light it is (alpha), and the next two are the palettes.
     Palettes,
@@ -193,6 +196,12 @@ fn under_sorter(materials: usize, draws: &[Draw]) -> Vec<bool> {
     under
 }
 
+/// The name of the drops on a glass material, if it can get wet.
+fn drop_map(material: &Material) -> Option<&String> {
+    let map = material.textures.get(1);
+    map.filter(|name| name.starts_with(DROPS_TEXTURE))
+}
+
 /// `None` if the material is never visible. `named` are the game's named shaders, and `sorted`
 /// is whether the material is [under a Z sorter](under_sorter).
 fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Option<Style<'a>> {
@@ -269,8 +278,11 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
             key.two_sided = false;
             stage = Stage::Sorted;
         }
-        // Rain is not drawn yet. Without it, this is plain glass that does not reflect.
+        // Without drops this is plain glass that does not reflect.
         "trainglassweathereffects" => {
+            if drop_map(material).is_some() {
+                key.look = Look::WetGlass;
+            }
             key.blend = AlphaBlend::Blend;
             key.depth_write = false;
             stage = Stage::Sorted;
@@ -428,6 +440,9 @@ impl<'a, F: FnMut(&str) -> Option<GpuTexture>> Textures<'a, F> {
             }
             (Look::LightMapped, _) => {
                 others[0] = self.get(material.textures.get(1), &uploader.white);
+            }
+            (Look::WetGlass, _) => {
+                others[0] = self.get(drop_map(material), &uploader.dry);
             }
             (Look::Palettes, _) => {
                 for (slot, other) in others.iter_mut().take(2).enumerate() {
@@ -1058,6 +1073,12 @@ mod tests {
             ),
             ("TrainGlass.fx", Look::Glass, Shape::Mesh, Stage::Sorted),
             (
+                "TrainGlassWeatherEffects.fx",
+                Look::Lit,
+                Shape::Mesh,
+                Stage::Sorted,
+            ),
+            (
                 "SkinDiffusePallete2.fx",
                 Look::Palettes,
                 Shape::Mesh,
@@ -1083,6 +1104,16 @@ mod tests {
         for shader in ["StencilShadow.fx", "TrainShadowOnly.fx", "Invisible"] {
             assert_eq!(drawn(shader), None, "{shader}");
         }
+    }
+
+    #[test]
+    fn glass_with_drops_shows_what_is_behind_it() {
+        let mut glass = material("TrainGlassWeatherEffects.fx");
+        let look = |glass: &Material| style(glass, &NONE, false).unwrap().key.look;
+        glass.textures = vec!["glass".to_owned(), "normals".to_owned()];
+        assert_eq!(look(&glass), Look::Lit);
+        glass.textures[1] = format!("{DROPS_TEXTURE}0");
+        assert_eq!(look(&glass), Look::WetGlass);
     }
 
     #[test]

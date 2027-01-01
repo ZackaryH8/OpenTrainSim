@@ -64,6 +64,8 @@ impl Renderer {
 pub(crate) struct ModelPipelines {
     device: wgpu::Device,
     layout: wgpu::PipelineLayout,
+    /// With what is behind the glass as well, for [`Look::WetGlass`].
+    glass_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     samples: AtomicU32,
@@ -77,7 +79,7 @@ type Made = HashMap<(u32, PipelineKey), wgpu::RenderPipeline>;
 impl ModelPipelines {
     pub fn new(
         device: wgpu::Device,
-        layout: wgpu::PipelineLayout,
+        [layout, glass_layout]: [wgpu::PipelineLayout; 2],
         shader: wgpu::ShaderModule,
         format: wgpu::TextureFormat,
         samples: u32,
@@ -85,6 +87,7 @@ impl ModelPipelines {
         Self {
             device,
             layout,
+            glass_layout,
             shader,
             format,
             samples: AtomicU32::new(samples),
@@ -152,7 +155,10 @@ impl ModelPipelines {
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(&format!("{key:?}")),
-                layout: Some(&self.layout),
+                layout: Some(match key.look {
+                    Look::WetGlass => &self.glass_layout,
+                    _ => &self.layout,
+                }),
                 vertex: wgpu::VertexState {
                     module: &self.shader,
                     entry_point: Some(match key.shape {
@@ -197,6 +203,7 @@ impl ModelPipelines {
                         Look::Glossy => "fragment_glossy",
                         Look::Bumped => "fragment_bumped",
                         Look::Glass => "fragment_glass",
+                        Look::WetGlass => "fragment_wet_glass",
                         Look::Wire => "fragment_wire",
                         Look::Palettes => "fragment_palettes",
                         Look::Stages => "fragment_stages",

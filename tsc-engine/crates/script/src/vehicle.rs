@@ -121,7 +121,9 @@ pub struct VehicleObject {
     pub parts: HashMap<String, ModelPart>,
     pub emitters: HashMap<String, Emitter>,
     pub lights: HashMap<String, Light>,
-    pub wiper_pairs: i32,
+    /// The clips that move the two blades of each wiper pair. An empty name moves none.
+    pub wiper_clips: Vec<[String; 2]>,
+    /// What `SetWiperValue` gave, by pair and blade.
     wipers: HashMap<(i32, i32), f32>,
     /// `SetFailureValue` / `SetBrakeFailureValue`.
     pub failures: HashMap<String, f32>,
@@ -168,7 +170,7 @@ impl VehicleObject {
             parts: HashMap::new(),
             emitters: HashMap::new(),
             lights: HashMap::new(),
-            wiper_pairs: 0,
+            wiper_clips: Vec::new(),
             wipers: HashMap::new(),
             failures: HashMap::new(),
             power_proportion: HashMap::new(),
@@ -239,6 +241,24 @@ impl VehicleObject {
         self.controls.exists(&name).then_some(name)
     }
 
+    /// The animation that moves this blade of this wiper pair, if it has one.
+    // ASSUMPTION(Q163): scripts count pairs and blades from 0.
+    fn wiper_clip(&self, pair: i32, blade: i32) -> Option<&str> {
+        let pair = self.wiper_clips.get(usize::try_from(pair).ok()?)?;
+        let name = pair.get(usize::try_from(blade).ok()?)?;
+        self.clips.contains(name).then_some(name)
+    }
+
+    /// How far a blade of a wiper pair has got, 0 to 1: as its animation has, or else where a
+    /// script put it. `None` if nothing moves it.
+    pub fn wiper(&self, pair: i32, blade: i32) -> Option<f32> {
+        let Some(clip) = self.wiper_clip(pair, blade) else {
+            return self.wipers.get(&(pair, blade)).copied();
+        };
+        let length = self.clips.length(clip).filter(|&length| length > 0.0)?;
+        Some(self.clips.time(clip)? / length)
+    }
+
     fn call_control(&mut self, func: &str, a: &[Value]) -> Option<Vec<Value>> {
         Some(match func {
             "GetControlValue" => self
@@ -297,13 +317,19 @@ impl VehicleObject {
                 .control(a)
                 .map(|c| vec![b(self.locked.contains(&c))])
                 .unwrap_or_default(),
-            "GetWiperPairCount" => vec![n(self.wiper_pairs as f32)],
-            "GetWiperValue" => vec![n(*self
-                .wipers
-                .get(&(int(a, 0)?, int(a, 1)?))
-                .unwrap_or(&0.0))],
+            "GetWiperPairCount" => vec![n(self.wiper_clips.len() as f32)],
+            "GetWiperValue" => {
+                let blade = (int(a, 0)?, int(a, 1)?);
+                vec![n(self.wiper(blade.0, blade.1).unwrap_or(0.0))]
+            }
             "SetWiperValue" => {
-                self.wipers.insert((int(a, 0)?, int(a, 1)?), num(a, 2)?);
+                let (blade, value) = ((int(a, 0)?, int(a, 1)?), num(a, 2)?);
+                if let Some(clip) = self.wiper_clip(blade.0, blade.1).map(str::to_owned)
+                    && let Some(length) = self.clips.length(&clip)
+                {
+                    self.clips.set_time(&clip, value * length);
+                }
+                self.wipers.insert(blade, value);
                 vec![]
             }
             _ => return None,

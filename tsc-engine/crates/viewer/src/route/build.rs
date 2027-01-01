@@ -103,7 +103,7 @@ impl Train {
             line: None,
             track_sounds,
             speed: args.speed,
-            cab: load_cab(drive.as_ref(), renderer),
+            cab: load_cab(library, drive.as_ref(), renderer),
             cab_pose: None,
             cab_parts: args
                 .loco
@@ -220,7 +220,7 @@ impl Train {
             line: None,
             track_sounds,
             speed: 0.0,
-            cab: load_cab(Some(&drive), renderer),
+            cab: load_cab(library, Some(&drive), renderer),
             cab_pose: None,
             cab_parts: train
                 .vehicles

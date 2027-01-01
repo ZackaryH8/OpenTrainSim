@@ -79,6 +79,29 @@ pub struct VehicleAnimations {
     pub exterior: Vec<ExteriorAnimation>,
     pub cab: Vec<CabAnimation>,
     pub visibility: Vec<VisibilityObject>,
+    /// The wiper pairs of the control container, in its order.
+    pub wipers: Vec<WiperPair>,
+}
+
+/// Two wiper blades and the glass they wipe (`cWiperPair`; spec: `windscreen-rain.md`). What a pair
+/// does not have is empty.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WiperPair {
+    /// The [`NamedAnimation`] that moves each blade.
+    pub animations: [String; 2],
+    /// The texture that tells when each blade passes where.
+    pub mask: String,
+    /// The texture that tells which way the glass faces.
+    pub normals: String,
+}
+
+fn wiper_pair(pair: View) -> WiperPair {
+    let text = |field| pair.find_text(field).unwrap_or_default().trim().to_owned();
+    WiperPair {
+        animations: ["SlaveToAnimationA", "SlaveToAnimationB"].map(text),
+        mask: text("TextureID"),
+        normals: text("NormalsTextureID"),
+    }
 }
 
 /// Reads the animation lists of a vehicle (`vehicle` is the blueprint, `container` its
@@ -102,6 +125,7 @@ pub(crate) fn read(vehicle: View, container: Option<View>) -> VehicleAnimations 
     let Some(container) = container else {
         return result;
     };
+    result.wipers = container.objects("WiperPairs").map(wiper_pair).collect();
     for value in container.objects("ControlValues") {
         let Some(control) = value.find_text("ControlName") else {
             continue;

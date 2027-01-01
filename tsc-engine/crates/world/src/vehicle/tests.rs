@@ -329,7 +329,13 @@ fn reads_animations_and_what_moves_them() {
               </cControlContainerBlueprint-cInteriorVisibilityObject>
             </InterfaceElements>
           </cControlContainerBlueprint-cControlValue>
-        </ControlValues></cControlContainerBlueprint></ControlContainerComponent>
+        </ControlValues><WiperPairs>
+          <cControlContainerBlueprint-cWiperPair>
+            <TextureID d:type="cDeltaString">P\Q\mask</TextureID>
+            <SlaveToAnimationA d:type="cDeltaString">wiper</SlaveToAnimationA>
+            <SlaveToAnimationB d:type="cDeltaString"></SlaveToAnimationB>
+          </cControlContainerBlueprint-cWiperPair>
+        </WiperPairs></cControlContainerBlueprint></ControlContainerComponent>
         </cEngineBlueprint></Blueprint></cBlueprintLoader>"#
     );
     let animations = VehicleBlueprint::read(xml.as_bytes()).unwrap().animations;
@@ -351,6 +357,14 @@ fn reads_animations_and_what_moves_them() {
         ("lamp", 1.0, 2.0)
     );
     assert!(lamp.by_target);
+    let [wipers] = animations.wipers.as_slice() else {
+        panic!("one pair");
+    };
+    assert_eq!(wipers.animations, ["wiper", ""]);
+    assert_eq!(
+        (wipers.mask.as_str(), wipers.normals.as_str()),
+        (r"P\Q\mask", "")
+    );
 }
 
 #[test]

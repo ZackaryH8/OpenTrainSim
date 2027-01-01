@@ -29,11 +29,13 @@ use crate::sky::{OpenSkyArt, SkySprite};
 use crate::smoke::{Smoke, SmokePipelines};
 use crate::texture;
 use crate::water::{self, Water, Waters};
+use crate::windscreen::{self, WetGlass, Windscreen};
 
 mod environment;
 mod flares;
 mod frame;
 mod grove;
+mod passes;
 mod pipelines;
 mod post;
 mod skies;
@@ -43,6 +45,7 @@ pub use environment::{Environment, Light};
 use flares::Flares;
 use frame::*;
 pub use grove::Grove;
+use passes::{Next, Part, scene_pass};
 use pipelines::*;
 pub(crate) use pipelines::{layout, multisample_state};
 pub(crate) use post::picture;
@@ -121,6 +124,8 @@ pub struct Scene<'a> {
     pub clouds: &'a [&'a CloudLayer],
     /// Whether they throw shadows.
     pub cloud_shadows: bool,
+    /// The panes with drops on them.
+    pub windscreens: &'a [Windscreen<'a>],
 }
 
 /// What a pipeline is made of, apart from what they all share.
@@ -225,39 +230,6 @@ fn tile_of(position: DVec3) -> ([i32; 2], Vec3) {
     (tile.map(|at| at as i32), (position - corner).as_vec3())
 }
 
-/// What a pass draws of the scene. One does for everything unless there is water to see.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Whole,
-    /// What water lies in front of or above.
-    Solid,
-    Water,
-    /// What is see-through, over the water.
-    Rest,
-}
-
-impl Part {
-    fn is_last(self) -> bool {
-        matches!(self, Self::Whole | Self::Rest)
-    }
-
-    /// The first starts from `clear`, the others from what is there.
-    fn load<V>(self, clear: V) -> wgpu::LoadOp<V> {
-        match self {
-            Self::Whole | Self::Solid => wgpu::LoadOp::Clear(clear),
-            Self::Water | Self::Rest => wgpu::LoadOp::Load,
-        }
-    }
-}
-
-fn keep(kept: bool) -> wgpu::StoreOp {
-    if kept {
-        wgpu::StoreOp::Store
-    } else {
-        wgpu::StoreOp::Discard
-    }
-}
-
 pub struct Renderer {
     uploader: Uploader,
     format: wgpu::TextureFormat,
@@ -278,6 +250,7 @@ pub struct Renderer {
     flora: Flora,
     waters: Waters,
     skies: Skies,
+    wet_glass: WetGlass,
     environment: Environment,
     instances: wgpu::Buffer,
     antialiasing: Antialiasing,
@@ -332,10 +305,14 @@ impl Renderer {
             &[uniform, sampler, cube, list, list, image],
         );
         let material_layout = layout(&device, "material", &[uniform, image, image, image, image]);
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
-            immediate_size: 0,
+        let behind_layout = windscreen::behind_layout(&device);
+        let groups = [&frame_layout, &material_layout, &behind_layout].map(Some);
+        let pipeline_layouts = [&groups[..2], &groups[..]].map(|bind_group_layouts| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts,
+                immediate_size: 0,
+            })
         });
 
         let [frame_uniform, mirror_uniform] = ["frame", "mirrored frame"].map(|label| {
@@ -357,7 +334,7 @@ impl Renderer {
         });
         let pipelines = ModelPipelines::new(
             device.clone(),
-            pipeline_layout,
+            pipeline_layouts,
             shader,
             format,
             antialiasing.samples,
@@ -395,6 +372,9 @@ impl Renderer {
         );
         let flora = Flora::new(&device, format, &frame_layout, antialiasing.samples);
         let waters = Waters::new(&device, &queue, format, &frame_layout, antialiasing.samples);
+        let instances = instance_buffer(&device, 1024);
+        let uploader = Uploader::new(device, queue, material_layout, pipelines);
+        let wet_glass = WetGlass::new(uploader.device(), format, &uploader.dry);
         Self {
             flares,
             particles,
@@ -402,8 +382,9 @@ impl Renderer {
             flora,
             waters,
             skies,
-            instances: instance_buffer(&device, 1024),
-            uploader: Uploader::new(device, queue, material_layout, pipelines),
+            wet_glass,
+            instances,
+            uploader,
             format,
             frame_layout,
             frame_uniform,
@@ -432,6 +413,7 @@ impl Renderer {
     /// Makes what every frame needs anew, after some of it may not have fitted the GPU.
     pub fn rebuild_frame(&mut self) {
         self.targets = None;
+        self.wet_glass.forget();
         self.instances = instance_buffer(self.device(), 1024);
         self.lamp_list = lamp_list_buffer(self.device(), 4096);
         self.bones = bone_buffer(self.device(), 256);
@@ -757,6 +739,17 @@ impl Renderer {
         let sky = self.environment.sky;
         let in_lens = self.skies.upload(&self.uploader.queue, &seen, sky.as_ref());
         let water = (self.waters).upload(&self.uploader, &seen, scene.waters, time);
+        // What shows through wet glass is drawn first, into a picture of its own.
+        let wet = !scene.windscreens.is_empty();
+        let is_glass = |call: &Call| call.key.look == Look::WetGlass;
+        let glass = calls[over_ground..].iter().position(is_glass);
+        let glass = glass.filter(|_| wet).map(|at| over_ground + at);
+        if glass.is_some() {
+            let (device, format) = (&self.uploader.device, self.format);
+            self.wet_glass.prepare(device, format, drawn);
+        } else if !wet {
+            self.wet_glass.forget();
+        }
         let Some(targets) = &self.targets else {
             return;
         };
@@ -766,40 +759,22 @@ impl Renderer {
                 .prepare(device, self.format, &targets.depth_read);
         }
         let scene_view = targets.scene.as_ref().unwrap_or(view);
-        let (colour, resolve_target) = match &targets.colour {
-            Some(colour) => (colour, Some(scene_view)),
-            None => (scene_view, None),
-        };
         // The ghosts of lens flares and the smoke read the depths afterwards.
         let depths_kept = in_lens || !flares.ghosts.is_empty() || smoke.is_some();
-        let begin = |encoder: &mut wgpu::CommandEncoder, part: Part| {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: colour,
-                    depth_slice: None,
-                    resolve_target: resolve_target.filter(|_| part.is_last()),
-                    ops: wgpu::Operations {
-                        load: part.load(background),
-                        store: keep(!part.is_last() || resolve_target.is_none()),
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth,
-                    // Water reads them, so they cannot be changed.
-                    depth_ops: (part != Part::Water).then(|| wgpu::Operations {
-                        load: part.load(0.0),
-                        store: keep(!part.is_last() || depths_kept),
-                    }),
-                    stencil_ops: (part != Part::Water).then(|| wgpu::Operations {
-                        load: part.load(0),
-                        store: keep(!part.is_last()),
-                    }),
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+        let end = Next::Nothing(if depths_kept {
+            wgpu::StoreOp::Store
+        } else {
+            wgpu::StoreOp::Discard
+        });
+        let behind = glass.and_then(|_| self.wet_glass.view());
+        let unglazed = if behind.is_some() { Next::Glass } else { end };
+        let begin = |encoder: &mut wgpu::CommandEncoder, view, begins, reads_depths, next| {
+            let part = Part {
+                begins,
+                reads_depths,
+                next,
+            };
+            let mut pass = scene_pass(encoder, targets, view, part);
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
             pass.set_stencil_reference(UNLIT_MARK);
             pass.forget_lifetime()
@@ -807,6 +782,8 @@ impl Renderer {
 
         let device = &self.uploader.device;
         let mut encoder = device.create_command_encoder(&Default::default());
+        self.wet_glass
+            .draw_maps(&self.uploader.device, &mut encoder, scene.windscreens);
         if let Some((axes, matrix)) = sun_view {
             let uniform = FrameUniform {
                 view_projection: matrix,
@@ -856,29 +833,43 @@ impl Renderer {
                 });
         }
         {
-            let first = if water { Part::Solid } else { Part::Whole };
-            let mut pass = begin(&mut encoder, first);
+            // What is behind wet glass goes into a picture of its own.
+            let picture = behind.unwrap_or(scene_view);
+            let next = if water { Next::More } else { unglazed };
+            let mut pass = begin(&mut encoder, picture, Some(background), false, next);
             // The ground costs the most for each pixel, so what hides it comes first. Decals lie
             // on it and come after.
-            self.draw_calls(&mut pass, &calls[..solid], time);
+            self.draw_calls(&mut pass, &calls[..solid], time, false);
             if let Some((ground, tiles)) = scene.ground {
                 ground.draw(self, &mut pass, &seen, tiles.iter().copied(), None);
             }
             // Before anything see-through, which leaves no depth to keep the sky off it.
-            if let Some(behind) = self.skies.behind(sky.as_ref(), Eye::Camera) {
-                self.skies.draw(&mut pass, behind);
+            if let Some(sky_behind) = self.skies.behind(sky.as_ref(), Eye::Camera) {
+                self.skies.draw(&mut pass, sky_behind);
             }
-            self.draw_calls(&mut pass, &calls[solid..over_ground], time);
+            self.draw_calls(&mut pass, &calls[solid..over_ground], time, false);
             if water {
                 drop(pass);
-                self.waters.draw(&mut begin(&mut encoder, Part::Water));
-                pass = begin(&mut encoder, Part::Rest);
+                let mut on_water = begin(&mut encoder, picture, None, true, Next::More);
+                self.waters.draw(&mut on_water);
+                drop(on_water);
+                pass = begin(&mut encoder, picture, None, false, unglazed);
                 self.waters.draw_depth(&mut pass);
             }
             // ASSUMPTION(Q145): it leaves no depth and goes under all that is sorted.
             self.flora.draw(&mut pass);
-            self.draw_calls(&mut pass, &calls[over_ground..], time);
+            let before_glass = glass.unwrap_or(calls.len());
+            self.draw_calls(&mut pass, &calls[over_ground..before_glass], time, false);
             self.particles.draw(&mut pass);
+            if behind.is_some() {
+                drop(pass);
+                pass = begin(&mut encoder, scene_view, None, false, end);
+                if targets.colour.is_none() {
+                    self.wet_glass.draw_behind(&mut pass);
+                    pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                }
+                self.draw_calls(&mut pass, &calls[before_glass..], time, true);
+            }
             // Glare is added over everything, so it comes last.
             self.flares.draw_glares(&mut pass, &flares);
         }
@@ -910,7 +901,8 @@ impl Renderer {
         self.queue().submit([encoder.finish()]);
     }
 
-    fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {
+    /// With `wet`, glass shows the scene behind it, which has to be drawn by then.
+    fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64, wet: bool) {
         let pipelines = self.uploader.pipelines.made();
         // What is set already is left, as every change is checked and tracked anew.
         let mut pipeline_set: Option<(PipelineKey, &wgpu::RenderPipeline)> = None;
@@ -935,6 +927,9 @@ impl Renderer {
             };
             if same.is_none() {
                 pass.set_pipeline(pipeline);
+                if key.look == Look::WetGlass {
+                    pass.set_bind_group(2, self.wet_glass.group(wet), &[]);
+                }
                 pipeline_set = Some((*key, pipeline));
             }
             let group = material.at(time);

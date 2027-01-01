@@ -118,6 +118,8 @@ impl Animator {
                 object.clips.add(&named.id, animation);
             }
         }
+        let pairs = list.wipers.iter();
+        object.wiper_clips = pairs.map(|pair| pair.animations.clone()).collect();
         let exterior = list
             .exterior
             .iter()

@@ -61,6 +61,7 @@ use crate::ui::Ui;
 use crate::work::Workers;
 use render::Overlay;
 use script::MessageKind;
+use windscreen::Windscreens;
 
 mod ahead;
 mod build;
@@ -91,6 +92,7 @@ mod target;
 mod task_list;
 mod traffic;
 mod tufts;
+mod windscreen;
 use ahead::*;
 pub(crate) use ahead::{marker_kind, pick};
 use cab::*;
@@ -522,8 +524,9 @@ struct Train {
     track_sounds: TrackSounds,
     /// Physics and levers, when the train is driven.
     drive: Option<Drive>,
-    /// The driven car's cab seen from inside, and its surfaces for the mouse to hit.
-    cab: Option<(GpuModel, PickMesh)>,
+    /// The driven car's cab seen from inside, its surfaces for the mouse to hit, and the rain on
+    /// its windows.
+    cab: Option<(GpuModel, PickMesh, Windscreens)>,
     cab_pose: Option<NodePose>,
     /// The driven vehicle's other models that are only seen from inside, such as the AP
     /// Class 365's `CabChild` with its clock and lamps.
@@ -1112,6 +1115,7 @@ impl RouteView {
         if let Some(train) = &mut self.train {
             train.traffic.now = self.clock - began;
             train.advance(seconds);
+            train.wet_windows(seconds, &self.surroundings);
             if let Some(signals) = &mut train.signals {
                 signals.dress_changed(&mut self.crowd, &self.source.loader);
             }
@@ -1196,7 +1200,7 @@ impl RouteView {
         /// How far the game's pointing ray reaches.
         const REACH: f32 = 50.0;
         let train = self.train.as_ref()?;
-        let (model, mesh) = train.cab.as_ref()?;
+        let (model, mesh, _) = train.cab.as_ref()?;
         let drive = train.drive.as_ref()?;
         // Another cab than the driver's is only looked at.
         if drive.seen_cab() != drive.seat() {
@@ -1464,6 +1468,11 @@ impl RouteView {
         let second = (self.midnight_offset + self.clock).rem_euclid(86400.0) as u32;
         if let Some(train) = &mut self.train {
             train.update_text_models(renderer, camera.position, second);
+            if let Some((_, true)) = self.inside
+                && let Some((.., windows)) = &mut train.cab
+            {
+                windows.prepare();
+            }
             if let Some((car, false)) = self.inside {
                 train.load_interior(car, renderer);
             }
@@ -1549,7 +1558,7 @@ impl RouteView {
                     poses,
                 });
             }
-            if let Some((model, _)) = &train.cab {
+            if let Some((model, ..)) = &train.cab {
                 batches.push(Batch {
                     model,
                     placements: &cab_place,
@@ -1633,6 +1642,10 @@ impl RouteView {
         let waters: Vec<_> = self.water_tiles.values().flatten().copied().collect();
         let shades: Vec<_> = self.shade_tiles.values().flatten().copied().collect();
         let clouds = self.surroundings.clouds();
+        let from_cab = matches!(self.inside, Some((_, true)));
+        let cab = self.train.as_ref().and_then(|train| train.cab.as_ref());
+        let windows = cab.filter(|_| from_cab).map(|(.., windows)| windows);
+        let windscreens = windows.map(Windscreens::drawn).unwrap_or_default();
         let scene = Scene {
             shades: &shades,
             waters: &waters,
@@ -1644,6 +1657,7 @@ impl RouteView {
             stills: self.crowd.stills.as_ref(),
             groves: &groves,
             meadow: Some(self.tufts.meadow()),
+            windscreens: &windscreens,
             ground: Some((&self.ground, &tiles)),
             lamps: &lamp_list,
             flares: &flares,
