@@ -167,7 +167,7 @@ Asked for by the user: 2026-12-31. Status: implemented in `viewer::target_sign::
 
 ## D07 Rain on the glass is single drops
 
-Status: implemented in `environment::windscreen`.
+Agreed: 2027-01-01. Status: implemented in `environment::windscreen`.
 
 - **Original:** water lives in a square grid laid over the glass and moves from cell to cell, and some gathers beside a
   wiper blade. See rules 3 to 10 of `../tsc-spec/specs/windscreen-rain.md`.
