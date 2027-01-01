@@ -354,7 +354,7 @@ impl Drive {
             library.use_pack_of(&vehicle.blueprint);
         }
         let mut controls = ControlSet::new(blueprint.controls.clone());
-        let desk = Desk::of(library, &opened, &driven.blueprint, &mut controls);
+        let desk = Desk::of(&mut opener, &opened, &driven.blueprint, &mut controls);
         let (power, brake) = (desk.power, desk.brake);
         println!(
             "keys: {}",

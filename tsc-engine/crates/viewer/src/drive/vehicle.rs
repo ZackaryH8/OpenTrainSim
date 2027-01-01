@@ -65,7 +65,12 @@ pub(super) fn next_random(seed: &mut u32) -> u32 {
 /// The game looks through the blueprints of every pack in use for the name inside the mapper,
 /// first with the player's language behind it. The mapper's folder and file name do not matter
 /// (spec: controls, "Input mappers").
-pub(super) fn find_mapper(library: &Library, names: &[String; 3]) -> Option<InputMapper> {
+/// `known` keeps the mappers of each pack: going through all its blueprints takes long.
+pub(super) fn find_mapper(
+    library: &Library,
+    names: &[String; 3],
+    known: &mut HashMap<assets::Pack, Mappers>,
+) -> Option<InputMapper> {
     // The blueprint lists stop-and-go, intermediate, expert. The game has a mapper for vehicles
     // that name none.
     let [_, _, expert] = names;
@@ -74,11 +79,13 @@ pub(super) fn find_mapper(library: &Library, names: &[String; 3]) -> Option<Inpu
     } else {
         expert
     };
-    let packs: Vec<_> = library
-        .packs()
-        .iter()
-        .map(|pack| mappers_of(library, pack))
-        .collect();
+    let packs = library.packs();
+    for pack in &packs {
+        if !known.contains_key(pack) {
+            known.insert(pack.clone(), mappers_of(library, pack));
+        }
+    }
+    let packs: Vec<_> = packs.iter().filter_map(|pack| known.get(pack)).collect();
     choose_mapper(&packs, &format!("{name}_{LANGUAGE}"))
         .or_else(|| choose_mapper(&packs, name))
         .cloned()
@@ -89,7 +96,7 @@ const LANGUAGE: &str = "en";
 
 /// The mappers of a pack in the order the game loads them, each with whether it is the pack's
 /// very first blueprint.
-type Mappers = Vec<(bool, InputMapper)>;
+pub(super) type Mappers = Vec<(bool, InputMapper)>;
 
 fn mappers_of(library: &Library, pack: &assets::Pack) -> Mappers {
     /// What every mapper names its class, in the binary and the XML form.
@@ -110,7 +117,7 @@ fn mappers_of(library: &Library, pack: &assets::Pack) -> Mappers {
 
 /// The first mapper with the name, case included. The game does not stop there: of every later
 /// pack it still looks at the first blueprint, and takes that if it is a mapper with the name.
-fn choose_mapper<'a>(packs: &'a [Mappers], name: &str) -> Option<&'a InputMapper> {
+fn choose_mapper<'a>(packs: &[&'a Mappers], name: &str) -> Option<&'a InputMapper> {
     packs.iter().fold(None, |found, mappers| {
         mappers
             .iter()

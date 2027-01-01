@@ -14,7 +14,7 @@ const CORE: (&str, &str) = ("kuju", "railsimulatorcore");
 const AT_START: [&str; 3] = ["PreLoad", "TemplateRoutes", "TemplateConsists"];
 
 /// A provider's product: a folder `Assets/<provider>/<product>`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Pack {
     /// `<provider>/<product>`.
     folder: String,

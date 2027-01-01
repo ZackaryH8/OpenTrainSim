@@ -33,7 +33,12 @@ pub(super) struct Desk {
 
 impl Desk {
     /// The desk of a vehicle, whose levers are made to work at the player's level.
-    pub fn of(library: &Library, opened: &Opened, path: &Path, controls: &mut ControlSet) -> Self {
+    pub fn of(
+        opener: &mut Opener,
+        opened: &Opened,
+        path: &Path,
+        controls: &mut ControlSet,
+    ) -> Self {
         let blueprint = &opened.blueprint;
         controls.set_level(LEVEL);
         let named =
@@ -45,8 +50,8 @@ impl Desk {
                 Some(_) => None,
                 None => named(&["TrainBrakeControl"]),
             },
-            board: Board::of(library, opened, path, controls),
-            mapper: find_mapper(library, &blueprint.mappers),
+            board: Board::of(&opener.library, opened, path, controls),
+            mapper: find_mapper(&opener.library, &blueprint.mappers, &mut opener.mappers),
             input: CabInput::new(blueprint.cab_elements.clone()),
         }
     }
@@ -227,12 +232,16 @@ impl Drive {
             return;
         }
         self.vehicle.borrow_mut().state.has_key = false;
-        let library = self.opener.library.clone();
         self.vehicle = unit.object.clone();
         {
             let mut taken = self.vehicle.borrow_mut();
             taken.state.has_key = true;
-            self.desk = Desk::of(&library, &unit.opened, &unit.path, &mut taken.controls);
+            self.desk = Desk::of(
+                &mut self.opener,
+                &unit.opened,
+                &unit.path,
+                &mut taken.controls,
+            );
         }
         self.scripted = unit.opened.blueprint.script.is_some();
         self.aws = Aws::Idle;

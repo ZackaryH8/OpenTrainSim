@@ -45,6 +45,8 @@ pub(super) struct Opener {
     pub library: Arc<Library>,
     opened: HashMap<PathBuf, Rc<Opened>>,
     numbering: HashMap<String, Vec<u32>>,
+    /// The input mappers of each pack gone through so far.
+    pub mappers: HashMap<assets::Pack, Mappers>,
     seed: u32,
 }
 
@@ -54,6 +56,7 @@ impl Opener {
             library,
             opened: HashMap::new(),
             numbering: HashMap::new(),
+            mappers: HashMap::new(),
             seed: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()

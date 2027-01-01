@@ -93,7 +93,8 @@ fn a_mapper_is_found_by_the_name_inside_it() {
     library.use_pack("Alpha", "Used");
     let find = |name: &str| {
         let names = [String::new(), String::new(), name.to_owned()];
-        find_mapper(&library, &names).map(|mapper| mapper.entries[0].control.clone())
+        find_mapper(&library, &names, &mut HashMap::new())
+            .map(|mapper| mapper.entries[0].control.clone())
     };
     let names = [
         "Unit", "Loose", "Shared", "Ready", "", "Both", "Quirk", "unit", "Missing",
