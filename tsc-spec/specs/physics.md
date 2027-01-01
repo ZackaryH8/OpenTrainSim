@@ -47,6 +47,7 @@ numbers behave while moving and at rest, and what slows the train down.
    `SpeedometerKPH` = `|speed| · 3.6`, `Accelerometer` (the consist's acceleration) and then the engine's own
    dials (`Ammeter`; diesels `RpmDial`, `RpmDial2`, ...) into **every** engine of the train each tick, from that
    engine's own speed (*static*: `cEngineSimLocoBase::update` runs the engine's controller first thing).
+   A geared engine also writes `RPM`, `RPM2`, ... from the RPM of each of its units, so the engine sound follows it.
    Scripts do not have to: the Just Trains S stock reads them, for its sounds and speed screen.
 7. **A stopped train does not reach zero.** See Edge cases.
 

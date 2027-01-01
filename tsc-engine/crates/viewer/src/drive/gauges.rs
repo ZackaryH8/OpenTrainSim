@@ -75,6 +75,15 @@ fn show_grip(controls: &mut ControlSet) {
     controls.apply("Wheelslip", 1.0);
 }
 
+/// Writes the RPM of power unit `index` of an engine: `RPM` for the first, `RPM2`, `RPM3`, ... for
+/// the others.
+fn write_rpm(controls: &mut ControlSet, index: usize, rpm: f32) {
+    match index {
+        0 => controls.apply("RPM", rpm),
+        _ => controls.apply(&format!("RPM{}", index + 1), rpm),
+    }
+}
+
 /// Moves the speed of a power unit on for `seconds` at this part of its engine's force.
 fn turn(rpm: f32, unit: &PowerUnit, effort: f32, speed: f32, seconds: f32) -> f32 {
     let target = if speed < unit.activation_speed * 0.447_04 {
@@ -121,6 +130,11 @@ impl Drive {
             if let Some(current) = current {
                 controls.apply("Ammeter", current);
             }
+            if let Some(Engine::Geared(engine)) = &car.engine {
+                for (index, unit) in engine.units.iter().enumerate() {
+                    write_rpm(controls, index, unit.rpm());
+                }
+            }
         }
     }
 }
@@ -150,10 +164,7 @@ impl Other {
             controls.apply("Current", effort * dials.max_current);
             for (index, (rpm, kind)) in unit.rpm.iter_mut().zip(&dials.units).enumerate() {
                 *rpm = turn(*rpm, kind, effort, speed.abs(), seconds);
-                match index {
-                    0 => controls.apply("RPM", *rpm),
-                    _ => controls.apply(&format!("RPM{}", index + 1), *rpm),
-                };
+                write_rpm(controls, index, *rpm);
             }
         }
     }
@@ -210,6 +221,16 @@ mod tests {
         let mut controls = ControlSet::new(vec![wheelslip]);
         show_grip(&mut controls);
         assert_eq!(controls.value("Wheelslip"), Some(1.0));
+    }
+
+    #[test]
+    fn each_power_unit_writes_its_own_rpm_control() {
+        let rpm = |name| controls::Setting::new(name, 0.0, 3000.0, 0.0);
+        let mut controls = ControlSet::new(vec![rpm("RPM"), rpm("RPM2")]);
+        write_rpm(&mut controls, 0, 800.0);
+        write_rpm(&mut controls, 1, 1200.0);
+        assert_eq!(controls.value("RPM"), Some(800.0));
+        assert_eq!(controls.value("RPM2"), Some(1200.0));
     }
 
     #[test]
