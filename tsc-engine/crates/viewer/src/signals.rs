@@ -208,12 +208,12 @@ impl Signals {
         })
     }
 
-    /// Whether a night light at `slots` of this object is on, if it has been switched off and on
-    /// again and so no longer follows the night.
-    pub fn held(&self, object: Guid, slots: &[usize]) -> Option<bool> {
+    /// What the script of the signal or crossing that is this object has done to its light at
+    /// `slots`, if anything.
+    pub fn light(&self, object: Guid, slots: &[usize]) -> Option<script::Light> {
         let &number = self.numbers.get(&object)?;
         self.sim
-            .look(number, |look| look.relit.get(slots).copied())?
+            .look(number, |look| look.lights.get(slots).cloned())?
     }
 
     pub fn set_night(&mut self, night: bool) {

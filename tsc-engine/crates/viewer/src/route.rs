@@ -1575,11 +1575,18 @@ impl RouteView {
         let mut flares = Vec::new();
         let signals = self.train.as_ref().and_then(|train| train.signals.as_ref());
         for lamp in self.lamp_tiles.values().flatten() {
-            if signals.is_some_and(|s| s.is_off(lamp.object, &lamp.mount.slots)) {
+            let slots = &lamp.mount.slots;
+            let off = signals.is_some_and(|s| s.is_off(lamp.object, slots));
+            let state = signals.and_then(|s| s.light(lamp.object, slots));
+            let state = state.unwrap_or_default();
+            if off && !state.awake {
                 continue;
             }
-            let held = signals.and_then(|s| s.held(lamp.object, &lamp.mount.slots));
-            lamp.add(eye, darkness, held, seconds, &mut lamp_list, &mut flares);
+            let shown = flares.len();
+            lamp.add(eye, darkness, &state, seconds, &mut lamp_list, &mut flares);
+            if off {
+                flares.truncate(shown);
+            }
         }
         if let Some(train) = &self.train {
             train.add_lamps(

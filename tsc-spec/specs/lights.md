@@ -44,6 +44,11 @@ and stand at the front end (z ≈ +10 m of a 20 m car).
    are copied in only when `Saved` = 0. Routes rely on this: on route 00000001 most `pointlight_100mdiffuse` are saved as
    100 m at (0.49, 0.49, 0.25), and those along the platforms as 20 m. Only the entity's own light is saved this way, not
    lights in its children.
+   **A signal's or crossing's script** sets the lights in its children by name with the same calls as a vehicle's
+   (`Activate`, `SetColour`, `SetRange`, `SetUmbraAngle` ...), and its values win over the saved ones. The AP signal heads
+   rely on this: each aspect has a white night `spotlight-<aspect>` of 30 m and 65 degrees. The Signal Enhancement Pack's
+   scripts narrow it to 50 degrees (35 and 45 m for LED heads), colour it by the aspect times its fade, and keep it on only
+   while the fade is above 0. Without the calls every aspect floodlights the track in white.
 2. **Vehicle lights.** At activation every light, children included, turns on if `DayNightCycle` is false or it is night
    (`vf15`). Then the rail vehicle (`RefreshLightsAndAttachMatrix`) turns off the **named** ones: children whose name
    contains `Fwd_Headlight`, `Fwd_Taillight`, `Bwd_Headlight` or `Bwd_Taillight`. All others (cab, interior) stay as

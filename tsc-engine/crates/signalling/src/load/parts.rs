@@ -1,5 +1,7 @@
 //! What an object of a blueprint holds: its parts, where they are, their animations and sounds.
 
+use script::LightDefaults;
+
 use super::*;
 
 /// How deep children are looked for: a blueprint may hold itself.
@@ -113,6 +115,19 @@ impl Contents {
     }
 }
 
+/// The colour, range and cone a light's blueprint gives it.
+pub fn light_defaults(light: &world::LightSpec) -> LightDefaults {
+    LightDefaults {
+        cone: match light.shape {
+            world::LightShape::Spot { outer, inner } => Some([outer, inner]),
+            world::LightShape::Point => None,
+        },
+        colour: light.colour,
+        range: light.radius,
+        day_night: light.day_night,
+    }
+}
+
 #[derive(Default)]
 struct Found {
     parts: Vec<Part>,
@@ -144,6 +159,7 @@ impl Found {
         self.spots.push(spot.clone());
         self.parts.push(Part {
             model: object.geometry.is_some(),
+            light: object.light.as_ref().map(light_defaults),
             ..part
         });
         let installed = |id: &BlueprintId| {

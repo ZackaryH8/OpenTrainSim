@@ -291,30 +291,30 @@ fn anim_colours(texture: &assets::Texture) -> Option<Vec<[f32; 3]>> {
 
 impl Placed {
     /// Adds what it lights, if it is on and could reach anything near `eye`. `darkness` is 0
-    /// by day and 1 at night. `held` is whether it is on for a light that no longer follows that.
+    /// by day and 1 at night. `script` is what its object's script has done to it.
     pub fn add<'a>(
         &'a self,
         eye: DVec3,
         darkness: f32,
-        held: Option<bool>,
+        script: &script::Light,
         seconds: f64,
         lamps: &mut Vec<Lamp>,
         flares: &mut Vec<Flare<'a>>,
     ) {
-        let strength = match held {
-            _ if !self.mount.spec.day_night => 1.0,
+        let strength = match script.active {
             Some(lit) => f32::from(u8::from(lit)),
-            None => darkness,
+            None if self.mount.spec.day_night => darkness,
+            None => 1.0,
         };
         let saved = self.saved.unwrap_or_default();
         let lit = Lit {
             strength,
             seconds,
-            colour: saved.colour,
+            colour: script.colour.or(saved.colour),
             saved_colour: saved.colour,
-            range: saved.radius,
-            outer: saved.phi,
-            inner: saved.theta,
+            range: script.range.or(saved.radius),
+            outer: script.umbra.or(saved.phi),
+            inner: script.penumbra.or(saved.theta),
         };
         add(&self.mount, self.origin, self.axes, eye, lit, lamps, flares);
     }

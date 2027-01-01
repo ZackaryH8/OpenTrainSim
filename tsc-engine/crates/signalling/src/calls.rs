@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use lua::{LResult, Lua, Throw, Value};
+use script::LightDefaults;
 
 use crate::{CURRENT_MODE, LinkId, Part, Shared, Signal, pass, run};
 
@@ -394,6 +395,19 @@ fn own(shared: &Shared, me: usize, child: &str, function: &str, args: &[Value]) 
             {
                 signal.look.sounds.insert((part, text(args, 0)), value);
             }
+        }
+        "Activate" | "SetColour" | "GetColour" | "SetRange" | "GetRange" | "SetUmbraAngle"
+        | "GetUmbraAngle" | "SetPenumbraAngle" | "GetPenumbraAngle" => {
+            // A point light has no cone, and does not have the functions for it.
+            let answers =
+                |light: LightDefaults| light.cone.is_some() || !function.ends_with("mbraAngle");
+            let Some(part) = setup.part(child, |part| part.light.is_some_and(answers)) else {
+                return Vec::new();
+            };
+            let defaults = setup.parts.iter().find(|known| known.id == part);
+            let defaults = defaults.and_then(|known| known.light);
+            let light = signal.look.lights.entry(part).or_default();
+            return light.call(function, args, defaults).unwrap_or_default();
         }
         "SetText" => {
             let Some(part) = setup.part(child, |part| part.model) else {

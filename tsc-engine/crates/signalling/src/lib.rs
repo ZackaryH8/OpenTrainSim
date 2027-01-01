@@ -22,11 +22,11 @@ use std::sync::Arc;
 use animation::Clips;
 use assets::Animation;
 use lua::{Lua, OpenCalls, Table, Value};
-use script::ScenarioRef;
+use script::{Light, LightDefaults, ScenarioRef};
 use world::{End, Guid, NearOrigin, TrackFollower, TrackGraph};
 
 pub use links::{Found, LinkId, Links, Place, Walk};
-pub use load::{PlacedSound, Setups, read_setups};
+pub use load::{PlacedSound, Setups, light_defaults, read_setups};
 use pass::Approval;
 pub use pass::{Beyond, Permission};
 
@@ -53,6 +53,8 @@ pub struct Part {
     pub model: bool,
     /// It is a sound, so it answers `SetParameter`.
     pub sound: bool,
+    /// Set if it is a light, so it answers calls about those: what its blueprint gives it.
+    pub light: Option<LightDefaults>,
 }
 
 /// One signal or level crossing as the route and its blueprint have it.
@@ -134,9 +136,8 @@ pub struct Look {
     pub nodes: BTreeMap<(PartId, String), bool>,
     /// The parts that are switched off (`ActivateEntity`), each for itself.
     pub inactive: BTreeSet<PartId>,
-    /// The parts that have been switched off and on again, and whether it was night then. A light
-    /// that followed the night keeps what that made it (spec: `lua-api/ActivateEntity.md`).
-    pub relit: BTreeMap<PartId, bool>,
+    /// What was done to its lights (`Activate`, `SetColour` and so on, and `ActivateEntity`).
+    pub lights: BTreeMap<PartId, Light>,
     /// `SetText`: by (part, text set).
     pub texts: BTreeMap<(PartId, i32), String>,
     /// Nodes its animations have moved, by (part, node).
@@ -157,11 +158,17 @@ impl Look {
             self.inactive.insert(part.clone())
         };
         if changed {
-            if on {
-                self.relit.insert(part.clone(), night);
-            } else {
+            if !on {
                 // A sound switched off is stopped, and later starts anew.
                 self.sounds.retain(|(of, _), _| of != part);
+            }
+            let known = parts.iter().find(|known| known.id == *part);
+            if let Some(defaults) = known.and_then(|known| known.light) {
+                let light = self.lights.entry(part.clone()).or_default();
+                light.awake = false;
+                if on {
+                    light.relight(defaults.day_night, night);
+                }
             }
             let inside = parts.iter().filter(|inner| {
                 inner.id.len() == part.len() + 1 && inner.id.starts_with(part.as_slice())

@@ -2,7 +2,8 @@
 
 use glam::Mat4;
 use render::{NodePose, Nodes};
-use script::{Child, ChildKind, LightDefaults};
+use script::{Child, ChildKind};
+use signalling::light_defaults;
 
 use super::*;
 
@@ -114,19 +115,6 @@ impl Children {
 /// The emission rate an emitter starts with. The game puts 0.0001 where the blueprint has 0.
 fn emitter_rate(rate: f32) -> f32 {
     if rate == 0.0 { 0.0001 } else { rate }
-}
-
-/// The colour, range and cone a light's blueprint gives it.
-fn light_defaults(light: &world::LightSpec) -> LightDefaults {
-    LightDefaults {
-        cone: match light.shape {
-            world::LightShape::Spot { outer, inner } => Some([outer, inner]),
-            world::LightShape::Point => None,
-        },
-        colour: light.colour,
-        range: light.radius,
-        day_night: light.day_night,
-    }
 }
 
 /// The key of a child in [`VehicleObject::parts`].
@@ -450,7 +438,7 @@ mod tests {
         };
         assert_eq!(
             light_defaults(&spec),
-            LightDefaults {
+            script::LightDefaults {
                 colour: [0.5, 0.25, 0.0],
                 range: 40.0,
                 day_night: false,

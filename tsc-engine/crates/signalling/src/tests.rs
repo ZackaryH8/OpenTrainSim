@@ -78,7 +78,7 @@ fn part(id: &[usize], name: &str) -> Part {
         id: id.to_vec(),
         name: name.to_owned(),
         model: true,
-        sound: false,
+        ..Part::default()
     }
 }
 
@@ -429,7 +429,7 @@ fn switching_a_part_switches_what_it_holds_with_it() {
 }
 
 #[test]
-fn a_part_switched_off_and_on_forgets_its_sounds_and_the_night() {
+fn a_part_switched_off_and_on_forgets_its_sounds() {
     let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
         (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
     });
@@ -450,12 +450,86 @@ fn a_part_switched_off_and_on_forgets_its_sounds_and_the_night() {
         "Call('bell:ActivateEntity', 0)\nCall('bell:SetParameter', 'Ring', 1)",
     );
     assert_eq!(sounds(&signals), 0);
-    assert!(signals.look(0, |look| look.relit.is_empty()).unwrap());
+}
+
+/// A signal with a night light as its child, a cone unless it is a `point` light.
+fn with_lamp(point: bool) -> Signalling {
+    let mut signals = Signalling::new(graph(), Vec::new(), ScenarioState::new().into_ref(), |p| {
+        (p == "Signal.lua").then(|| SCRIPT.as_bytes().to_vec())
+    });
+    let lamp = Part {
+        model: false,
+        light: Some(script::LightDefaults {
+            colour: [1.0; 3],
+            range: 30.0,
+            day_night: true,
+            cone: (!point).then_some([65.0, 0.0]),
+        }),
+        ..part(&[0, 0], "spotlight-red")
+    };
+    signals.load(vec![Setup {
+        // A model of the same name does not answer calls about lights.
+        parts: [part(&[], ""), part(&[0], "spotlight-red"), lamp].into(),
+        ..signal(&[place(1, 100.0)])
+    }]);
+    signals
+}
+
+#[test]
+fn a_signals_lights_are_as_its_script_sets_them() {
+    let mut signals = with_lamp(false);
+    let light = |signals: &Signalling| {
+        let light = signals.look(0, |look| look.lights.get([0, 0].as_slice()).cloned());
+        light.unwrap()
+    };
+    assert!(light(&signals).is_none());
+    tell(
+        &mut signals,
+        0,
+        "range = Call('spotlight-red:GetRange')\n\
+         Call('spotlight-red:SetUmbraAngle', 50)\n\
+         Call('spotlight-red:SetRange', 45)\n\
+         Call('spotlight-red:SetColour', 0.5, 0.25, 0)\n\
+         Call('spotlight-red:Activate', 0)",
+    );
+    assert_eq!(signals.global(0, "range").to_display(), "30");
+    let set = light(&signals).unwrap();
+    assert_eq!((set.active, set.range), (Some(false), Some(45.0)));
+    assert_eq!(set.colour, Some([0.5, 0.25, 0.0]));
+    assert_eq!((set.umbra, set.penumbra), (Some(50.0), None));
+    // By day too: once told, it no longer goes by the night.
+    tell(&mut signals, 0, "Call('spotlight-red:Activate', 1)");
+    assert_eq!(light(&signals).unwrap().active, Some(true));
+}
+
+#[test]
+fn a_point_light_has_no_cone_to_set() {
+    let mut signals = with_lamp(true);
+    tell(&mut signals, 0, "Call('spotlight-red:SetUmbraAngle', 50)");
+    assert!(signals.look(0, |look| look.lights.is_empty()).unwrap());
+}
+
+#[test]
+fn a_night_light_switched_off_and_on_stays_as_the_night_made_it() {
+    let mut signals = with_lamp(false);
+    let active = |signals: &Signalling| {
+        let light = signals.look(0, |look| look.lights[[0, 0].as_slice()].clone());
+        let light = light.unwrap();
+        (light.active, light.awake)
+    };
     signals.set_night(true);
-    tell(&mut signals, 0, "Call('bell:ActivateEntity', 1)");
+    tell(&mut signals, 0, "Call('spotlight-red:ActivateEntity', 0)");
+    assert_eq!(active(&signals), (None, false));
+    tell(&mut signals, 0, "Call('spotlight-red:ActivateEntity', 1)");
     signals.set_night(false);
-    let relit = signals.look(0, |look| look.relit.get([0].as_slice()).copied());
-    assert_eq!(relit, Some(Some(true)));
+    assert_eq!(active(&signals), (Some(true), false));
+    // `Activate` lights it even while it is switched off.
+    tell(
+        &mut signals,
+        0,
+        "Call('spotlight-red:ActivateEntity', 0) Call('spotlight-red:Activate', 1)",
+    );
+    assert_eq!(active(&signals), (Some(true), true));
 }
 
 #[test]

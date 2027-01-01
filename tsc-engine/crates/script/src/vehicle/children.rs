@@ -414,14 +414,15 @@ impl Light {
     /// followed the night, as its blueprint has it (`by_night`), is lit if it is `night` now, and
     /// then stays as it is: the game does not put it back on the list of those it checks
     /// (`cPointLightComponent::Activate` 0x1809bc5c0).
-    fn relight(&mut self, by_night: bool, night: bool) {
+    pub fn relight(&mut self, by_night: bool, night: bool) {
         self.active = Some(self.settled || !by_night || night);
         self.settled = true;
         self.written = false;
     }
 
-    /// `defaults` is what the blueprint gives, if the vehicle knows its children.
-    fn call(
+    /// What a script's `func` does to it and answers. `None` if lights have no such function, or
+    /// an argument is no number. `defaults` is what the blueprint gives, if that is known.
+    pub fn call(
         &mut self,
         func: &str,
         a: &[Value],

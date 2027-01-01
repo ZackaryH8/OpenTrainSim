@@ -14,6 +14,7 @@ use crate::{JunctionEnds, Link, Part, PartId, Place, Setup};
 
 mod parts;
 use parts::Contents;
+pub use parts::light_defaults;
 
 /// The signals and level crossings of a route, ready to [load](crate::Signalling::load).
 pub struct Setups {
