@@ -66,7 +66,9 @@ On black, from the bottom; in a layer lines come before pictures, and those befo
      The ways themselves are not drawn in play: `c2DMap::drawSearchPaths` 0x18099DAB0 serves the scenario editor's timetable view only.
 
 ### Signals
-9. Only link 0 of a `Stopping` signal is drawn ([signalling.md](signalling.md), "Which signals the player is shown"). The pro state decides if it is not −1, else the basic one. `SignalDescriptor` pictures:
+9. Only link 0 of a `Stopping` signal is drawn ([signalling.md](signalling.md), "Which signals the player is shown"), and **none in a career
+   scenario** (`cScenarioManager::IsCareerScenario`). It is drawn where that link is on the line, not where its post stands; only the way it faces is
+   the post's. The pro state decides if it is not −1, else the basic one. `SignalDescriptor` pictures:
 
 | Pro state | Mode 0 | Mode not 0, current mode 0 | Current mode not 0 |
 |---|---|---|---|
@@ -127,6 +129,7 @@ Every frame while shown. The drive is not paused. The HUD is hidden.
 | 5–6 | `c2DMapBluePrint::cSpriteDescriptor::loadTextures`, `c2DMap::addSprite` | 0x1809aa170, 0x1809a2200 | |
 | Layers | `c2DMap::render`, `drawGrid`, `drawTrackAndLinkedObjects` | 0x180999860, 0x18099d3c0, 0x18099c990 | |
 | Layers | `cUberEnumerator::EnumerateRibbon`, `EnumerateProperty` | 0x1809a4550, 0x1809a46a0 | tunnels, items, signals (9) |
+| 9 | `cScenarioManager::IsCareerScenario`, `Network::cNetworkRibbon::vf39` | 0x180c95890, 0x180b1c6d0 | called at 0x1809a4ccf (no signals) and 0x1809a4d97 (the place on the line) |
 | 8 | `cUberEnumerator::Enumerate` | 0x1809a3450 | way lines and points pictures; junction slot `+0xC0` gates them |
 | 6 | `c2DMap::drawPathAhead` | 0x18099fbe0 | |
 | 7, 8 | `c2DMap::drawTrackMarker` | 0x18099f6a0 | |
@@ -144,6 +147,6 @@ Every frame while shown. The drive is not paused. The HUD is hidden.
 | 22 | `cFontRenderer::loadFont` | 0x180948480 | |
 
 ## Open questions
-- Mileposts, whistle signs and signals can each be hidden by a virtual call that was not followed.
+- Mileposts and whistle signs can each be hidden by a virtual call that was not followed.
 - The task texts have colour 0 in their dialogs; taken as white.
 - Which axis of an object is the way it faces: +Z is assumed.

@@ -324,7 +324,7 @@ required way. Running past the distance limit ends the search, reporting the lim
 ## Which signals the player is shown
 
 The HUD's track profile and the route map show a signal only at its link 0 and only if it is `Stopping`
-(`IsStoppingSignal`; one with no blueprint data counts as stopping). The profile also wants the link to face the way of
+(`IsStoppingSignal`; one with no blueprint data counts as stopping). In a career scenario the map shows none. The profile also wants the link to face the way of
 the train. Nothing else about the object counts: not its script, its name or its state. So what a route builder
 made as a signal to give it a script or a plate (kilometre posts, switch numbers, speed figures, station name boards) is
 not shown, and neither are repeaters, departure lights and crossing lights with `Stopping` false. Buffer stops with it true are.

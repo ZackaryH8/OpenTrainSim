@@ -94,3 +94,58 @@ fn slips_show_every_ribbon_of_the_way() {
     assert!(ways("cSingleSlipPattern", 2, &middle, part).is_none());
     assert!(ways("cCrossingPattern", 0, &middle, part).is_none());
 }
+
+#[test]
+fn signals_are_where_their_link_is_on_the_line() {
+    let ribbon = Guid([1, 0]);
+    let signal = |id, ribbon| {
+        let entity = world::Entity {
+            id: Guid([id, 0]),
+            name: String::new(),
+            blueprint: None,
+            reskin: None,
+            // Its post is 3 m beside the line and 40 m short of the link, and faces east.
+            placement: Some(world::Placement {
+                position: Position {
+                    tile: [0, 0],
+                    offset: [103.0, 210.0],
+                },
+                height: 0.0,
+                axes: [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+                scale: [1.0; 3],
+            }),
+            child_matrices: vec![],
+            saved_light: None,
+            planting: None,
+            volume: None,
+            darkness: None,
+            tunnel: None,
+            palettes: None,
+            water: None,
+        };
+        let kind = PropertyKind::Item {
+            class: "Signal".into(),
+            entity: Box::new(entity),
+            link: Some(0),
+            label: None,
+            title: Box::default(),
+            distance: None,
+            wait_time: 0,
+            forward: true,
+            signal: None,
+        };
+        let (from, to) = (50.0, 50.0);
+        (ribbon, Property { from, to, kind })
+    };
+    let mut chart = Chart::default();
+    chart
+        .lines
+        .insert(ribbon, Line::new(&[straight(500.0)]).unwrap());
+    // The second is on a ribbon without a shape.
+    let signals = [signal(2, ribbon), signal(3, Guid([9, 0]))];
+    let properties = signals.iter().map(|(ribbon, property)| (*ribbon, property));
+    chart.include(properties, &Library::new("no such folder"));
+    let places: Vec<_> = chart.items.iter().map(|item| item.at).collect();
+    assert_eq!(places, [[100.0, 250.0], [103.0, 210.0]]);
+    assert_eq!(chart.items[0].heading, [1.0, 0.0]);
+}
