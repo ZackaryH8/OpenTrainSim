@@ -49,6 +49,8 @@ fn a_blade_sweeps_from_where_it_was() {
     };
     let step = GlassStep {
         anew: false,
+        cells: &[],
+        before: &[],
         panes: Vec::new(),
         axes: Mat3::IDENTITY,
         air: Vec3::new(0.0, 0.0, -10.0),
@@ -277,13 +279,18 @@ fn the_grid_follows_the_rules() {
             _ => [255, (random() % 255) as u8],
         };
         let landing: Vec<_> = (0..GRID * GRID).map(drop).collect();
+        let places = (0..GRID * GRID).map(|index| [index % GRID, index / GRID]);
+        let places = places.map(|at| at.map(|place| place as u16));
+        let changes: Vec<_> = places.zip(landing.iter().copied()).collect();
         let at = |round: i32| round.max(0) as f32 / 20.0;
         let step = GlassStep {
             anew: round == 0,
+            cells: &[],
+            before: &[],
             panes: vec![GlassPane {
                 mask: Some(&mask),
                 normals: Some(&normals),
-                landing: &landing,
+                landing: &changes,
                 blades: [[at(round - 1), at(round)], [0.0; 2]],
             }],
             axes: Mat3::from_rotation_y(0.6),
@@ -293,7 +300,7 @@ fn the_grid_follows_the_rules() {
         };
         let mut encoder = device.create_command_encoder(&Default::default());
         wet.step(uploader, &mut encoder, true, Some(&step));
-        let moved = read_back((&device, &queue), encoder, &wet.pools[0].water);
+        let moved = read_back((&device, &queue), encoder, &wet.pools[0]);
         let uniform = uniform(&step, &step.panes[0]);
         let mut wrong = 0;
         // Each round looks at other cells, as all of them take long.

@@ -62,8 +62,8 @@ pub const REQUIRED_FEATURES: wgpu::Features =
 
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32FloatStencil8;
 
-/// The mark of pixels whose surface is unlit; others have 0.
-const UNLIT_MARK: u32 = 1;
+/// The mark of pixels whose surface is unlit; others have 0. The bits below count panes of glass.
+const UNLIT_MARK: u32 = 0x80;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -748,15 +748,17 @@ impl Renderer {
         let sky = self.environment.sky;
         let in_lens = self.skies.upload(&self.uploader.queue, &seen, sky.as_ref());
         let water = (self.waters).upload(&self.uploader, &seen, scene.waters, time);
-        // What shows through the glass is drawn first, into a picture of its own.
-        let (calls, panes) = calls.split_at(glass);
-        if !panes.is_empty() {
-            let (device, format) = (&self.uploader.device, self.format);
-            self.wet_glass.prepare(device, format, drawn);
-        }
         let mut encoder = self.device().create_command_encoder(&Default::default());
         let deferred = self.environment.fill.is_none();
         (self.wet_glass).step(&self.uploader, &mut encoder, deferred, scene.glass);
+        // What shows through wet glass is drawn first, into a picture of its own.
+        let (calls, panes) = calls.split_at(glass);
+        let bends =
+            (panes.iter()).any(|call| call.key.faded || self.wet_glass.bends(call.draw.water_map));
+        if bends {
+            let (device, format) = (&self.uploader.device, self.format);
+            self.wet_glass.prepare(device, format, drawn);
+        }
         let Some(targets) = &self.targets else {
             return;
         };
@@ -773,7 +775,7 @@ impl Renderer {
         } else {
             wgpu::StoreOp::Discard
         });
-        let behind = self.wet_glass.view().filter(|_| !panes.is_empty());
+        let behind = self.wet_glass.view().filter(|_| bends);
         let unglazed = if behind.is_some() { Next::Glass } else { end };
         let begin = |encoder: &mut wgpu::CommandEncoder, view, begins, reads_depths, next| {
             let part = Part {
@@ -873,7 +875,19 @@ impl Renderer {
                     self.wet_glass.draw_behind(&mut pass);
                     pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 }
+            }
+            if panes.iter().any(|call| call.key.faded) {
                 self.draw_calls(&mut pass, panes, time);
+            } else if !panes.is_empty() {
+                pass.set_stencil_reference(1);
+                for turn in 0..2 {
+                    let panes = panes.iter().map(|call| Call {
+                        key: call.key.of_panes(bends)[turn],
+                        instances: call.instances.clone(),
+                        ..*call
+                    });
+                    self.draw_calls(&mut pass, &panes.collect::<Vec<_>>(), time);
+                }
             }
         }
         if in_lens {

@@ -51,6 +51,9 @@ pub struct Shower {
     pub boost: f32,
 }
 
+/// What lands in a cell from now on: its column and row, and 255 less the water with a random number.
+pub type Landing = ([u16; 2], [u8; 2]);
+
 /// One step of the water on all panes.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Step {
@@ -60,8 +63,10 @@ pub struct Step {
     pub density: f32,
     /// What each cell loses.
     pub evaporation: f32,
-    /// For each pane, two bytes for each cell: 255 less what lands there, and a random number.
-    pub landing: Vec<Vec<[u8; 2]>>,
+    /// What has changed before the first pane's turn.
+    pub before: Vec<Landing>,
+    /// What changes at each pane's turn. All panes look at the same cells, one after another.
+    pub landing: Vec<Vec<Landing>>,
 }
 
 /// Where a drop landed, and whether it splashed.
@@ -99,6 +104,8 @@ pub struct Rain {
     /// What lands in each cell, as blue, green, red and random bytes from the lowest. All panes
     /// share it, so each also gets the drops that the others have not taken away yet.
     cells: Vec<u32>,
+    /// What changed when the camera went to another vehicle.
+    before: Vec<Landing>,
     elapsed: f32,
     evaporation: f32,
     anew: bool,
@@ -120,6 +127,7 @@ impl Default for Rain {
             dice: Dice(1),
             panes: Vec::new(),
             cells,
+            before: Vec::new(),
             elapsed: 0.0,
             evaporation: 0.0,
             anew: false,
@@ -131,11 +139,21 @@ impl Default for Rain {
 impl Rain {
     /// Goes to a vehicle with this many panes, which are dry.
     pub fn enter(&mut self, panes: usize) {
-        self.cells.iter_mut().for_each(|cell| *cell |= NOTHING);
-        self.panes.iter_mut().for_each(|pane| pane.landed.clear());
+        for pane in 0..self.panes.len() {
+            let taken = self.take_away(pane);
+            let taken = taken.into_iter().map(|at| self.landing(at));
+            let taken: Vec<_> = taken.collect();
+            self.before.extend(taken);
+        }
         self.panes.resize_with(panes.min(PANES), Pane::default);
         self.anew = true;
         self.wet = false;
+    }
+
+    /// For each cell, row by row, a number with a random one in its highest byte. It is what there is
+    /// before anything lands.
+    pub fn cells(&self) -> &[u32] {
+        &self.cells
     }
 
     /// How many panes there are.
@@ -177,6 +195,7 @@ impl Rain {
             anew,
             density: shower.density,
             evaporation: self.evaporation,
+            before: std::mem::take(&mut self.before),
             landing,
         })
     }
@@ -200,17 +219,25 @@ impl Rain {
         count as usize
     }
 
-    /// Takes away what landed on a pane in the last step and lets `count` drops land. Gives what
-    /// then lands in each cell.
-    fn land(&mut self, pane: usize, count: usize) -> Vec<[u8; 2]> {
+    /// Takes away what landed on a pane in the last step. Gives the cells it was in.
+    fn take_away(&mut self, pane: usize) -> Vec<[usize; 2]> {
+        let mut changed = Vec::new();
         for Landed { at, splashed } in std::mem::take(&mut self.panes[pane].landed) {
-            self.cells[index(at)] |= NOTHING;
+            changed.push(at);
             if splashed {
-                for near in round(at) {
-                    self.cells[index(near)] |= NOTHING;
-                }
+                changed.extend(round(at));
             }
         }
+        for &at in &changed {
+            self.cells[index(at)] |= NOTHING;
+        }
+        changed
+    }
+
+    /// Takes away what landed on a pane in the last step and lets `count` drops land. Gives the
+    /// cells that changes.
+    fn land(&mut self, pane: usize, count: usize) -> Vec<Landing> {
+        let mut changed = self.take_away(pane);
         let places: Vec<_> = (0..count)
             .map(|_| [(); 2].map(|()| (self.dice.roll() % MOST) as usize))
             .collect();
@@ -220,6 +247,7 @@ impl Rain {
             let mut wet = |at, mass: u32| {
                 let cell = &mut self.cells[index(at)];
                 *cell = cell.wrapping_sub(mass << 16 | 0x8080);
+                changed.push(at);
             };
             if splashed {
                 wet(at, mass / 2);
@@ -230,11 +258,13 @@ impl Rain {
             Landed { at, splashed }
         });
         self.panes[pane].landed = landed.collect();
-        let bytes = self.cells.iter().map(|cell| {
-            let [_, _, red, random] = cell.to_le_bytes();
-            [red, random]
-        });
-        bytes.collect()
+        changed.into_iter().map(|at| self.landing(at)).collect()
+    }
+
+    /// What lands in a cell now.
+    fn landing(&self, at: [usize; 2]) -> Landing {
+        let [_, _, red, random] = self.cells[index(at)].to_le_bytes();
+        (at.map(|place| place as u16), [red, random])
     }
 }
 

@@ -118,6 +118,13 @@ impl ModelPipelines {
     /// Makes the pipeline for `key` if there is none yet.
     pub fn prepare(&self, key: PipelineKey) {
         let samples = self.samples.load(Ordering::Relaxed);
+        if key.look == Look::WetGlass && key.mark == Mark::Ignore && !key.faded {
+            let turns = [true, false].map(|wet| key.of_panes(wet));
+            turns
+                .as_flattened()
+                .iter()
+                .for_each(|&key| self.prepare(key));
+        }
         if self.made().contains_key(&(samples, key)) {
             return;
         }
@@ -204,6 +211,8 @@ impl ModelPipelines {
                         Look::Bumped => "fragment_bumped",
                         Look::Glass => "fragment_glass",
                         Look::WetGlass => "fragment_wet_glass",
+                        Look::DryGlass if key.mark == Mark::CountPanes => "fragment_no_glass",
+                        Look::DryGlass => "fragment_dry_glass",
                         Look::Wire => "fragment_wire",
                         Look::Palettes => "fragment_palettes",
                         Look::Stages => "fragment_stages",
@@ -225,7 +234,10 @@ impl ModelPipelines {
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.format,
                         blend: blend_state(blend),
-                        write_mask: wgpu::ColorWrites::COLOR,
+                        write_mask: match key.mark {
+                            Mark::CountPanes => wgpu::ColorWrites::empty(),
+                            _ => wgpu::ColorWrites::COLOR,
+                        },
                     })],
                 }),
                 multiview_mask: None,
@@ -270,17 +282,30 @@ fn stencil_state(mark: Mark) -> wgpu::StencilState {
         Mark::SetUnlit => (CompareFunction::Always, StencilOperation::Replace),
         Mark::OnlyOnLit => (CompareFunction::NotEqual, StencilOperation::Keep),
         Mark::OnlyOnUnlit => (CompareFunction::Equal, StencilOperation::Keep),
+        Mark::CountPanes => (CompareFunction::Always, StencilOperation::IncrementClamp),
+        Mark::LastPane => (CompareFunction::Equal, StencilOperation::Keep),
     };
+    let counts = matches!(mark, Mark::CountPanes | Mark::LastPane);
     let face = wgpu::StencilFaceState {
         compare,
         pass_op,
+        // One pane less is to come, until the last finds 1.
+        fail_op: match mark {
+            Mark::LastPane => StencilOperation::DecrementClamp,
+            _ => StencilOperation::Keep,
+        },
         ..Default::default()
+    };
+    let bits = if counts {
+        !UNLIT_MARK & 0xff
+    } else {
+        UNLIT_MARK
     };
     wgpu::StencilState {
         front: face,
         back: face,
-        read_mask: 0xff,
-        write_mask: 0xff,
+        read_mask: bits,
+        write_mask: bits,
     }
 }
 

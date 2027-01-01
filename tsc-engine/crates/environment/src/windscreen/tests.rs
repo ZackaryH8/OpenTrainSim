@@ -15,9 +15,18 @@ fn rain(panes: usize) -> Rain {
     rain
 }
 
-/// How much lands in all of a pane's cells, of 255.
-fn mass(landing: &[[u8; 2]]) -> u32 {
-    landing.iter().map(|cell| u32::from(255 - cell[0])).sum()
+/// What a step lets land in all cells at each pane's turn, of 255.
+#[derive(Default)]
+struct Seen(std::collections::HashMap<[u16; 2], u32>);
+
+impl Seen {
+    fn mass(&mut self, step: &Step, pane: usize) -> u32 {
+        let before = step.before.iter().filter(|_| pane == 0);
+        for &(at, [left, _]) in before.chain(&step.landing[pane]) {
+            self.0.insert(at, u32::from(255 - left));
+        }
+        self.0.values().sum()
+    }
 }
 
 #[test]
@@ -81,30 +90,44 @@ fn drops_land_as_hard_as_it_rains() {
     };
     // Blades may still gather water.
     let step = rain.advance(1.0, sheltered).unwrap();
-    assert_eq!((mass(&step.landing[0]), step.density), (0, 1.0));
+    assert_eq!((Seen::default().mass(&step, 0), step.density), (0, 1.0));
 }
 
 #[test]
 fn a_drop_is_taken_away_in_the_next_step() {
     let mut rain = rain(1);
+    let mut seen = Seen::default();
     let step = rain.advance(1.0, DOWNPOUR).unwrap();
     let landed = rain.panes[0].landed.len() as u32;
     assert!(landed > 0);
     // 12 to 199 each.
-    assert!((landed * 12..landed * 200).contains(&mass(&step.landing[0])));
+    assert!((landed * 12..landed * 200).contains(&seen.mass(&step, 0)));
     let step = rain.advance(1.0, Shower::default()).unwrap();
-    assert_eq!(mass(&step.landing[0]), 0);
+    assert_eq!(seen.mass(&step, 0), 0);
 }
 
 #[test]
 fn panes_share_what_has_not_been_taken_away() {
     let mut rain = rain(2);
     let step = rain.advance(1.0, DOWNPOUR).unwrap();
-    assert!(mass(&step.landing[1]) > mass(&step.landing[0]));
+    let mut seen = Seen::default();
+    let first = seen.mass(&step, 0);
+    assert!(seen.mass(&step, 1) > first);
     // The second pane's are still there when the first has taken away its own.
     let step = rain.advance(1.0, Shower::default()).unwrap();
-    assert!(mass(&step.landing[0]) > 0);
-    assert_eq!(mass(&step.landing[1]), 0);
+    assert!(seen.mass(&step, 0) > 0);
+    assert_eq!(seen.mass(&step, 1), 0);
+}
+
+#[test]
+fn nothing_goes_along_to_another_vehicle() {
+    let mut rain = rain(2);
+    let mut seen = Seen::default();
+    let step = rain.advance(1.0, DOWNPOUR).unwrap();
+    assert!(seen.mass(&step, 0) > 0 && seen.mass(&step, 1) > 0);
+    rain.enter(1);
+    let step = rain.advance(0.0, Shower::default()).unwrap();
+    assert_eq!(seen.mass(&step, 0), 0);
 }
 
 #[test]

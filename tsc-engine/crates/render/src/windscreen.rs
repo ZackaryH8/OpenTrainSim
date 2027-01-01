@@ -12,6 +12,10 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use crate::renderer::{DEPTH_FORMAT, Uploader, layout};
 use crate::texture::GpuTexture;
 
+mod pictures;
+pub(crate) use pictures::maps;
+use pictures::{over, pass, picture};
+
 /// The most panes that get wet.
 pub const PANES: usize = 8;
 /// Cells along a side of the grid.
@@ -42,6 +46,9 @@ const DRY: wgpu::Color = wgpu::Color {
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const AIR_SHARE: f32 = 0.4;
 
+/// What lands in a cell from now on: its column and row, and 255 less the water with a random number.
+type Landing = ([u16; 2], [u8; 2]);
+
 /// What one pane needs for a step.
 #[derive(Debug, Clone, Copy)]
 pub struct GlassPane<'a> {
@@ -50,8 +57,8 @@ pub struct GlassPane<'a> {
     pub mask: Option<&'a GpuTexture>,
     /// Which way the glass faces, in its model's axes, with alpha 1 where there is glass.
     pub normals: Option<&'a GpuTexture>,
-    /// For each cell 255 less what lands there, and a random number.
-    pub landing: &'a [[u8; 2]],
+    /// What changes in the cells at this pane's turn.
+    pub landing: &'a [Landing],
     /// Of each blade, where it was at the last step and where it is now, 0 to 1.
     pub blades: [[f32; 2]; 2],
 }
@@ -61,6 +68,10 @@ pub struct GlassPane<'a> {
 pub struct GlassStep<'a> {
     /// They are dry before it.
     pub anew: bool,
+    /// For each cell, row by row, a number with a random one in its highest byte.
+    pub cells: &'a [u32],
+    /// What has changed in the cells before the first pane's turn.
+    pub before: &'a [Landing],
     pub panes: Vec<GlassPane<'a>>,
     /// The axes of the model that the glass is in.
     pub axes: Mat3,
@@ -88,7 +99,7 @@ struct PaneUniform {
 /// The pane that a material's name says it is, from 0: `weatherglass_1` is the first. As the C
 /// library reads numbers, one that begins with 0 is octal, or hexadecimal or binary after `0x` and
 /// `0b`. What follows the number does not count.
-pub(crate) fn pane_of(material: &str) -> Option<usize> {
+fn pane_of(material: &str) -> Option<usize> {
     let name = material.to_ascii_lowercase();
     let number = name.strip_prefix("weatherglass_")?;
     let (radix, digits) = match number.as_bytes() {
@@ -105,44 +116,17 @@ pub(crate) fn pane_of(material: &str) -> Option<usize> {
     (pane < PANES).then_some(pane)
 }
 
-fn picture(
-    device: &wgpu::Device,
-    label: &str,
-    size: (u32, u32),
-    format: wgpu::TextureFormat,
-    usage: wgpu::TextureUsages,
-) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: size.0,
-            height: size.1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    })
+/// Which of the [`maps`] glass shows whose material has this name.
+pub(crate) fn map_of(material: &str) -> usize {
+    pane_of(material).unwrap_or(PANES)
 }
 
-/// How the water on each pane tilts, and last what glass shows that is none. They are filled once
-/// a frame has been drawn.
-pub(crate) fn maps(device: &wgpu::Device) -> [GpuTexture; MAPS] {
-    std::array::from_fn(|_| {
-        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let map = picture(device, "water tilt", (GRID, GRID), MAP, usage);
-        GpuTexture(map.create_view(&Default::default()).into())
-    })
-}
-
-/// The water on a pane.
-struct Pool {
-    water: wgpu::TextureView,
-    landing: wgpu::Texture,
+/// A [`Landing`] as a point to draw.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Point {
+    at: [u16; 2],
+    cell: [u8; 4],
 }
 
 /// The scene behind the glass, as large as the scene is drawn.
@@ -156,10 +140,16 @@ struct Behind {
 pub(crate) struct WetGlass {
     moves: wgpu::RenderPipeline,
     tilts: wgpu::RenderPipeline,
+    lands: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     pane_layout: wgpu::BindGroupLayout,
     behind_layout: wgpu::BindGroupLayout,
-    pools: Vec<Pool>,
+    /// The water on each pane.
+    pools: Vec<wgpu::TextureView>,
+    /// There may be water in them.
+    wet: bool,
+    /// What lands in each cell. All panes share it, and each changes only a few cells.
+    landing: Option<wgpu::TextureView>,
     /// Where the water moves to. It changes places with that of the pane afterwards.
     spare: Option<wgpu::TextureView>,
     /// How many maps the vehicle has panes for. All, until there is a vehicle.
@@ -180,30 +170,6 @@ pub(crate) fn behind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     layout(device, "behind", &[PICTURE])
 }
 
-/// Begins a pass that draws all of `view`.
-fn over<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    view: &wgpu::TextureView,
-    colour: wgpu::Color,
-) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("windscreen"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(colour),
-                store: wgpu::StoreOp::Store,
-            },
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    })
-}
-
 impl WetGlass {
     /// `format` is that of the scene.
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
@@ -220,9 +186,17 @@ impl WetGlass {
             source: wgpu::ShaderSource::Wgsl(include_str!("windscreen.wgsl").into()),
         });
         let pipeline = |fragment, bindings: &wgpu::BindGroupLayout, format, in_scene: bool| {
+            let points = fragment == "fragment_land";
+            let attributes = wgpu::vertex_attr_array![0 => Uint16x2, 1 => Unorm8x4];
+            let point = Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<Point>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attributes,
+            });
+            let bindings = [Some(bindings)];
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(fragment),
-                bind_group_layouts: &[Some(bindings)],
+                bind_group_layouts: if points { &[] } else { &bindings },
                 immediate_size: 0,
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -230,11 +204,26 @@ impl WetGlass {
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vertex_screen"),
+                    entry_point: Some(if points {
+                        "vertex_land"
+                    } else {
+                        "vertex_screen"
+                    }),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: if points {
+                        std::slice::from_ref(&point)
+                    } else {
+                        &[]
+                    },
                 },
-                primitive: Default::default(),
+                primitive: wgpu::PrimitiveState {
+                    topology: if points {
+                        wgpu::PrimitiveTopology::PointList
+                    } else {
+                        wgpu::PrimitiveTopology::TriangleList
+                    },
+                    ..Default::default()
+                },
                 // In the scene's own pass, whose depths it leaves alone.
                 depth_stencil: in_scene.then(|| wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
@@ -261,10 +250,13 @@ impl WetGlass {
         Self {
             moves: pipeline("fragment_move", &pane_layout, WATER, false),
             tilts: pipeline("fragment_tilt", &pane_layout, MAP, false),
+            lands: pipeline("fragment_land", &pane_layout, LANDING, false),
             copy: pipeline("fragment_copy", &behind_layout, format, true),
             pane_layout,
             behind_layout,
             pools: Vec::new(),
+            wet: false,
+            landing: None,
             spare: None,
             panes: MAPS,
             level: None,
@@ -319,6 +311,11 @@ impl WetGlass {
         pass.draw(0..3, 0..1);
     }
 
+    /// Whether glass with this map bends what is behind it. Else it is plain glass.
+    pub fn bends(&self, map: usize) -> bool {
+        self.wet && map < self.pools.len() || self.level.is_some_and(|level| map >= level)
+    }
+
     /// Moves the water on, if it is time to. Without deferred mode glass stays dry.
     pub fn step(
         &mut self,
@@ -342,6 +339,8 @@ impl WetGlass {
         }
         if !deferred {
             self.pools.clear();
+            self.landing = None;
+            self.wet = false;
             return;
         }
         let Some(step) = step else { return };
@@ -354,45 +353,63 @@ impl WetGlass {
             picture(device, "water", (GRID, GRID), WATER, usage).create_view(&Default::default())
         };
         while self.pools.len() < step.panes.len().min(PANES) {
-            let usage = wgpu::TextureUsages::COPY_DST;
-            let pool = Pool {
-                water: water(),
-                landing: picture(device, "landing", (GRID, GRID), LANDING, usage),
-            };
-            over(encoder, &pool.water, DRY);
+            let pool = water();
+            over(encoder, &pool, DRY);
             self.pools.push(pool);
         }
         if anew {
             for pool in &self.pools {
-                over(encoder, &pool.water, DRY);
+                over(encoder, pool, DRY);
             }
+            self.wet = false;
+        }
+        let landing = self
+            .landing
+            .get_or_insert_with(|| no_landing(uploader, step));
+        let turns = std::iter::once(step.before).chain(step.panes.iter().map(|pane| pane.landing));
+        let points: Vec<_> = (turns.clone().flatten())
+            .map(|&(at, [left, random])| Point {
+                at,
+                cell: [left, random, 0, 0],
+            })
+            .collect();
+        self.wet |= step.density > 0.0 || !points.is_empty();
+        let points = (!points.is_empty()).then(|| {
+            device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("landing"),
+                contents: bytemuck::cast_slice(&points),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        let mut drawn = 0;
+        let mut ends = turns.scan(0, |end, turn| {
+            *end += turn.len() as u32;
+            Some(*end)
+        });
+        // What changed before belongs to the first pane's turn.
+        ends.next();
+        if !self.wet {
+            return;
         }
         let mut spare = self.spare.take().unwrap_or_else(water);
-        let panes = step.panes.iter().zip(&mut self.pools);
-        for ((pane, pool), map) in panes.zip(&uploader.water_maps) {
-            if pane.landing.len() < (GRID * GRID) as usize {
-                continue;
+        let panes = step.panes.iter().zip(&mut self.pools).zip(ends);
+        for (((pane, pool), end), map) in panes.zip(&uploader.water_maps) {
+            if let Some(points) = points.as_ref().filter(|_| end > drawn) {
+                let mut pass = pass(encoder, landing, wgpu::LoadOp::Load);
+                pass.set_pipeline(&self.lands);
+                pass.set_vertex_buffer(0, points.slice(..));
+                pass.draw(drawn..end, 0..1);
+                drawn = end;
             }
-            uploader.queue.write_texture(
-                pool.landing.as_image_copy(),
-                bytemuck::cast_slice(pane.landing),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(GRID * 2),
-                    rows_per_image: None,
-                },
-                pool.landing.size(),
-            );
             let uniform = device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("pane"),
                 contents: bytemuck::bytes_of(&uniform(step, pane)),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-            let landing = pool.landing.create_view(&Default::default());
             let group = |water: &wgpu::TextureView| {
                 let mask = pane.mask.unwrap_or(&uploader.white);
                 let normals = pane.normals.unwrap_or(&uploader.flat_normal);
-                let pictures = [water, &landing, &mask.0, &normals.0];
+                let pictures = [water, &*landing, &mask.0, &normals.0];
                 let pictures = pictures.map(wgpu::BindingResource::TextureView);
                 let resources = std::iter::once(uniform.as_entire_binding()).chain(pictures);
                 let entries: Vec<_> = (0..)
@@ -405,20 +422,37 @@ impl WetGlass {
                     entries: &entries,
                 })
             };
-            let passes = [
-                (&self.moves, &pool.water, &spare),
-                (&self.tilts, &spare, &map.0),
-            ];
+            let passes = [(&self.moves, &*pool, &spare), (&self.tilts, &spare, &map.0)];
             for (pipeline, from, to) in passes {
                 let mut pass = over(encoder, to, DRY);
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &group(from), &[]);
                 pass.draw(0..3, 0..1);
             }
-            std::mem::swap(&mut spare, &mut pool.water);
+            std::mem::swap(&mut spare, pool);
         }
         self.spare = Some(spare);
     }
+}
+
+/// The picture of what lands, with nothing but the random numbers.
+fn no_landing(uploader: &Uploader, step: &GlassStep) -> wgpu::TextureView {
+    let usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT;
+    let landing = picture(uploader.device(), "landing", (GRID, GRID), LANDING, usage);
+    let random = step.cells.iter().map(|cell| [255, cell.to_le_bytes()[3]]);
+    let mut texels: Vec<[u8; 2]> = random.collect();
+    texels.resize((GRID * GRID) as usize, [255, 0]);
+    uploader.queue.write_texture(
+        landing.as_image_copy(),
+        bytemuck::cast_slice(&texels),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(GRID * 2),
+            rows_per_image: None,
+        },
+        landing.size(),
+    );
+    landing.create_view(&Default::default())
 }
 
 fn uniform(step: &GlassStep, pane: &GlassPane) -> PaneUniform {

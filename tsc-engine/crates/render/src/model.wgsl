@@ -395,6 +395,27 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
 // How far water shifts what is seen through it, in widths of the picture.
 const BEND = 0.3;
 
+fn glass_colour(in: VertexOut, colour: vec3f) -> vec3f {
+    // The sun's colour counts twice. No lamp reaches it, nor fog.
+    let normal = normalize(in.normal);
+    let sun = sunlight(normal) * sun_left(in.position) * frame.sun_colour * frame.sun_colour;
+    let lit = colour * (sun + fill_light(normal) + frame.ambient);
+    return shaded(lit, colour, normal, in.position, true);
+}
+
+// Only counted.
+@fragment
+fn fragment_no_glass(in: VertexOut) -> @location(0) vec4f {
+    return diffuse_texel(in);
+}
+
+// The same glass where its water is level.
+@fragment
+fn fragment_dry_glass(in: VertexOut) -> @location(0) vec4f {
+    let texel = diffuse_texel(in);
+    return vec4f(glass_colour(in, texel.rgb), alpha_out(in, texel.a));
+}
+
 // As the original's `TrainGlassWeatherEffects.fx`. The second map has how the water tilts, in texture
 // coordinates, which here are taken for the screen's: see `windscreen.rs`. All that is behind it has
 // been drawn, so this covers it.
@@ -410,11 +431,7 @@ fn fragment_wet_glass(in: VertexOut) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(behind));
     let place = in.clip.xy + tilt * abs(tilt) * BEND * size.x;
     let through = textureLoad(behind, vec2i(clamp(place, vec2f(0.5), size - 0.5)), 0).rgb;
-    // The sun's colour counts twice. No lamp reaches it, nor fog.
-    let normal = normalize(in.normal);
-    let sun = sunlight(normal) * sun_left(in.position) * frame.sun_colour * frame.sun_colour;
-    let lit = texel.rgb * (sun + fill_light(normal) + frame.ambient);
-    let glass = shaded(lit, texel.rgb, normal, in.position, true);
+    let glass = glass_colour(in, texel.rgb);
     return vec4f(mix(through, glass, own), alpha_out(in, 1.0));
 }
 

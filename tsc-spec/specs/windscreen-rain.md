@@ -51,7 +51,7 @@ In rain, drops land on a vehicle's windows, join, run down and bend the view thr
 14. **Look.** The glass shows what is behind it, moved by tilt × |tilt| × 0.3 of the screen's width, across mirrored. A tilt under 0.004
     is none. The glass's own texture fades with the tilt. The sun's colour counts twice; fog and point lamps do not reach it.
 15. **Order.** The glass is drawn after everything sorted, precipitation and headlight flares, from one copy of the picture taken before
-    all glass. Smoke comes later.
+    all glass. Each pane is opaque and shows that copy, so where panes overlap only the last one drawn is seen. Smoke comes later.
 
 ## Timing
 A step is due once 0.03 s have gone by, at most one in a frame, and at once on entering a vehicle. It uses all the time since the last.

@@ -42,6 +42,23 @@ fn vertex_screen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f 
     return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
 }
 
+struct Landing {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) cell: vec4f,
+}
+
+// One cell in which something else lands than before.
+@vertex
+fn vertex_land(@location(0) at: vec2u, @location(1) cell: vec4f) -> Landing {
+    let place = (vec2f(at) + 0.5) / f32(GRID) * 2.0 - 1.0;
+    return Landing(vec4f(place.x, -place.y, 0.0, 1.0), cell);
+}
+
+@fragment
+fn fragment_land(in: Landing) -> @location(0) vec4f {
+    return in.cell;
+}
+
 // The texel of a picture of any size at the middle of a cell.
 fn at_cell(picture: texture_2d<f32>, cell: vec2i) -> vec4f {
     let size = textureDimensions(picture);
@@ -106,6 +123,9 @@ fn fragment_move(@builtin(position) position: vec4f) -> @location(0) vec4f {
     // It comes from the cells beside this one that run towards it.
     var liking = vec2f(0.0);
     var neighbours = NEIGHBOURS;
+    // Blades that stand still gather nothing.
+    let sweeps = pane.has_mask != 0u
+        && (pane.blade_a.y > pane.blade_a.x || pane.blade_b.y > pane.blade_b.x);
     for (var number = 0; number < 8; number++) {
         let offset = neighbours[number];
         let beside = cell + offset;
@@ -118,7 +138,7 @@ fn fragment_move(@builtin(position) position: vec4f) -> @location(0) vec4f {
         mass += comes * other.r * SHARE;
         speed += comes * its_speed;
         liking += vec2f(offset) * comes * max(mass - other.r, 0.0) * WET * SHARE;
-        if pane.has_mask != 0u {
+        if sweeps {
             let places = passed(beside);
             mass += gathered(places.x, pane.blade_a, fresh.g);
             mass += gathered(places.y, pane.blade_b, fresh.g);

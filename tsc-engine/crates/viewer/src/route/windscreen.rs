@@ -131,6 +131,10 @@ impl Windscreens {
         };
         if let Some(missed) = self.due.take() {
             moved.step.anew |= missed.step.anew;
+            let mut before = missed.step.before;
+            before.extend(missed.step.landing.into_iter().flatten());
+            before.append(&mut moved.step.before);
+            moved.step.before = before;
             for (now, before) in moved.blades.iter_mut().zip(missed.blades) {
                 now[0][0] = before[0][0];
                 now[1][0] = before[1][0];
@@ -146,6 +150,8 @@ impl Windscreens {
         let panes = self.panes.iter().zip(landing);
         Some(GlassStep {
             anew: moved.step.anew,
+            cells: self.rain.cells(),
+            before: &moved.step.before,
             panes: panes
                 .map(|(pane, (landing, blades))| GlassPane {
                     mask: pane.mask.as_ref(),
