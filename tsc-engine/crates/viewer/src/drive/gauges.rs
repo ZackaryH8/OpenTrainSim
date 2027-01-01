@@ -75,6 +75,24 @@ fn show_grip(controls: &mut ControlSet) {
     controls.apply("Wheelslip", 1.0);
 }
 
+/// Writes a value of power unit `index` of an engine: into `name` for the first, `name`2, `name`3,
+/// ... for the others.
+fn write_unit(controls: &mut ControlSet, name: &str, index: usize, value: f32) {
+    match index {
+        0 => controls.apply(name, value),
+        _ => controls.apply(&format!("{name}{}", index + 1), value),
+    }
+}
+
+/// Writes how fast power unit `index` turns: `RPM` as it is, `RpmDial` as a part of its `max`
+/// (spec: `physics.md`, speedometer).
+fn show_rpm(controls: &mut ControlSet, index: usize, rpm: f32, max: f32) {
+    write_unit(controls, "RPM", index, rpm);
+    if max > 0.0 {
+        write_unit(controls, "RpmDial", index, rpm / max);
+    }
+}
+
 /// Moves the speed of a power unit on for `seconds` at this part of its engine's force.
 fn turn(rpm: f32, unit: &PowerUnit, effort: f32, speed: f32, seconds: f32) -> f32 {
     let target = if speed < unit.activation_speed * 0.447_04 {
@@ -121,6 +139,11 @@ impl Drive {
             if let Some(current) = current {
                 controls.apply("Ammeter", current);
             }
+            if let Some(Engine::Geared(engine)) = &car.engine {
+                for (index, unit) in engine.units.iter().enumerate() {
+                    show_rpm(controls, index, unit.rpm(), unit.max_rpm);
+                }
+            }
         }
     }
 }
@@ -150,10 +173,7 @@ impl Other {
             controls.apply("Current", effort * dials.max_current);
             for (index, (rpm, kind)) in unit.rpm.iter_mut().zip(&dials.units).enumerate() {
                 *rpm = turn(*rpm, kind, effort, speed.abs(), seconds);
-                match index {
-                    0 => controls.apply("RPM", *rpm),
-                    _ => controls.apply(&format!("RPM{}", index + 1), *rpm),
-                };
+                write_unit(controls, "RPM", index, *rpm);
             }
         }
     }
@@ -210,6 +230,19 @@ mod tests {
         let mut controls = ControlSet::new(vec![wheelslip]);
         show_grip(&mut controls);
         assert_eq!(controls.value("Wheelslip"), Some(1.0));
+    }
+
+    #[test]
+    fn each_power_unit_writes_its_own_rpm_controls() {
+        let control = |name| controls::Setting::new(name, 0.0, 3000.0, 0.0);
+        let names = ["RPM", "RPM2", "RpmDial", "RpmDial2"];
+        let mut controls = ControlSet::new(names.map(control).to_vec());
+        show_rpm(&mut controls, 0, 800.0, 1600.0);
+        show_rpm(&mut controls, 1, 1200.0, 1600.0);
+        assert_eq!(controls.value("RPM"), Some(800.0));
+        assert_eq!(controls.value("RPM2"), Some(1200.0));
+        assert_eq!(controls.value("RpmDial"), Some(0.5));
+        assert_eq!(controls.value("RpmDial2"), Some(0.75));
     }
 
     #[test]
