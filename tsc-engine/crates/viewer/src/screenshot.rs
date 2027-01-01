@@ -86,6 +86,9 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
     if seated {
         press_arrows(args, &mut content, &mut rig);
     }
+    if let Some(route) = content.route_mut() {
+        route.look_from_train();
+    }
     // `--time` runs the train too.
     run_for(args, &mut content, &mut rig);
     // A camera given on the command line stays exactly there.
@@ -113,6 +116,11 @@ pub fn run(args: &Args, output: &Path) -> Result<()> {
         content.update(&mut renderer, &camera, true);
     }
 
+    if let Some(route) = content.route_mut() {
+        /// Seconds after which a chimney's smoke is all there.
+        const LIT: f64 = 30.0;
+        route.light_chimneys(LIT);
+    }
     let target = target(&device, SIZE);
     let view = target.create_view(&Default::default());
     content.draw(&mut renderer, &view, SIZE, &camera, args.time);

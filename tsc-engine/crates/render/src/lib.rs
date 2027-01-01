@@ -20,6 +20,7 @@ mod precipitation;
 mod renderer;
 mod shade;
 mod sky;
+mod smoke;
 mod stages;
 mod texture;
 mod water;
@@ -43,5 +44,6 @@ pub use renderer::{
 };
 pub use shade::Shade;
 pub use sky::{Dome, OpenSky, OpenSkyArt, Sky, SkySprite, Star};
+pub use smoke::{Puff, PuffArt, PuffGroup, PuffLight, Smoke};
 pub use texture::GpuTexture;
 pub use water::Water;

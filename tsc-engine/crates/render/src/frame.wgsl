@@ -27,6 +27,8 @@ struct Frame {
     fill_colours: array<vec3f, 2>,
     // The tile the camera is in, and where in it: metres from its south-west corner and up.
     eye_tile: vec2i,
+    // Metres ahead where the fog begins and where it hides everything, without deferred mode.
+    fog_range: vec2f,
     eye: vec3f,
     // From a place relative to the camera to where its cloud shadow is in `cloud_shadow_map`.
     cloud_shadow: array<vec4f, 2>,

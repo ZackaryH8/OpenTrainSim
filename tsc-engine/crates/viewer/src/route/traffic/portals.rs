@@ -73,6 +73,7 @@ impl Train {
             let number = stock.number;
             self.others.push(stock);
             let other = self.others.len() - 1;
+            drive.set_manned(other, due.is_some());
             self.settle(other);
             self.take_signals(Some(other));
             if let Some((service, _)) = due {

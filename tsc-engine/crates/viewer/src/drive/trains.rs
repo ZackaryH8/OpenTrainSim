@@ -217,7 +217,8 @@ impl Drive {
             return;
         };
         train.awake = true;
-        for unit in &train.fleet {
+        for unit in &mut train.fleet {
+            unit.start_engine(train.manned);
             unit.object.borrow_mut().state.near_camera = true;
             unit.load_script(&mut self.host, ScriptKind::Engine);
         }

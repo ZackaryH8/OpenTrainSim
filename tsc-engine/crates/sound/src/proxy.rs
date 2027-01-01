@@ -239,6 +239,8 @@ pub struct ProxyControl {
     pub revision: Revision,
     /// Metres from the listener at which the control is awake.
     pub activation_distance: f32,
+    /// Metres from one chuff to the next, for a `cSteamAudioControl`.
+    pub chuff_spacing: Option<f32>,
     pub sounds: Vec<Sound>,
     pub curves: Vec<Curve>,
     pub chains: Vec<Chain>,
@@ -377,6 +379,13 @@ impl<'a> Reader<'a> {
                 None => Revision::Legacy,
             },
             activation_distance: f(e, "ActivationDistance").unwrap_or(0.0),
+            chuff_spacing: (&*e.name == "cSteamAudioControl").then(|| {
+                let cylinders = lookup::value(e, "NumberOfCylinders").and_then(lookup::integer);
+                let cylinders = cylinders.unwrap_or(2).clamp(1, 100) as f32;
+                let wheel = f(e, "DriveWheelDiameter").unwrap_or(1.8288);
+                // Each cylinder twice a turn.
+                (std::f32::consts::PI * wheel / (2.0 * cylinders)).max(0.01)
+            }),
             sounds: sound_items
                 .iter()
                 .map(|s| self.sound(s, &group_ids))
@@ -625,6 +634,24 @@ mod tests {
         assert_eq!(o.trigger, Trigger::ValueDecreasePast);
         assert_eq!(o.sound, Some(1));
         assert!(o.play_state.allows(true) && !o.play_state.allows(false));
+    }
+
+    #[test]
+    fn a_steam_engine_chuffs_by_its_wheels() {
+        let spacing = |fields: &str| {
+            let xml = format!(
+                r#"<kLoud-cProxyControlLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta">
+                <ProxyControl><cSteamAudioControl>{fields}</cSteamAudioControl></ProxyControl>
+                </kLoud-cProxyControlLoader>"#
+            );
+            ProxyControl::read(xml.as_bytes()).unwrap().chuff_spacing
+        };
+        let three = r#"<DriveWheelDiameter d:type="sFloat32">2</DriveWheelDiameter>
+            <NumberOfCylinders d:type="sInt32">3</NumberOfCylinders>"#;
+        assert!((spacing(three).unwrap() - std::f32::consts::PI / 3.0).abs() < 1e-5);
+        assert!((spacing("").unwrap() - 1.4363).abs() < 1e-3);
+        let diesel = ProxyControl::read(XML.as_bytes()).unwrap();
+        assert_eq!(diesel.chuff_spacing, None);
     }
 
     #[test]

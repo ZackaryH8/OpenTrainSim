@@ -124,7 +124,7 @@ impl Uploader {
 }
 
 impl Uploader {
-    fn with_white<'a>(&'a self, first: &'a GpuTexture) -> [&'a GpuTexture; 4] {
+    pub(crate) fn with_white<'a>(&'a self, first: &'a GpuTexture) -> [&'a GpuTexture; 4] {
         [first, &self.white, &self.white, &self.white]
     }
 }

@@ -430,6 +430,7 @@ impl Surroundings {
             background,
             fog_colour: fog.colour,
             fog_density: if depth > 0.0 { 1.0 / depth } else { 0.0 },
+            fog_range: [fog.start, fog.end],
             night: is_night(&self.sky, self.time),
             sky: Some(sky),
         }

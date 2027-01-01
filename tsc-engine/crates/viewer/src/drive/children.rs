@@ -17,6 +17,8 @@ pub(super) struct Children {
     playing: Vec<(usize, String)>,
     /// Where they are, with nothing moved.
     places: Places,
+    /// The emitters among them, by their place in the list.
+    emitters: Vec<(usize, Arc<world::EmitterSpec>)>,
 }
 
 /// How a child stands in what holds it.
@@ -81,6 +83,22 @@ impl script::Follower for Places {
 }
 
 impl Children {
+    pub fn list(&self) -> &[Child] {
+        &self.list
+    }
+
+    pub fn get(&self, child: usize) -> Option<&Child> {
+        self.list.get(child)
+    }
+
+    /// The emitters, each with its place in the list and its matrix to the vehicle at rest.
+    pub fn emitters(&self) -> Vec<(usize, Mat4, Arc<world::EmitterSpec>)> {
+        let emitters = self.emitters.iter();
+        emitters
+            .map(|(child, spec)| (*child, self.places.to_vehicle(*child), spec.clone()))
+            .collect()
+    }
+
     /// Tells a vehicle of this kind what it holds. Each child that has a model has its own nodes
     /// and animations: the game gives each its own renderer (`cSceneryRender::Lua_ActivateNode`
     /// works on the one `Call("child:...")` reaches).
@@ -89,6 +107,15 @@ impl Children {
         object.children = Some(self.list.clone());
         if !self.places.carriers.is_empty() {
             object.follower = Some(Box::new(self.places.clone()));
+        }
+        for (child, spec) in &self.emitters {
+            let child = &self.list[*child];
+            let key = script::child_key(Some(&self.list), &child.path, &child.name);
+            let emitter = script::Emitter {
+                rate: spec.rate,
+                ..Default::default()
+            };
+            object.emitters.insert(key, emitter);
         }
         let models = self
             .list
@@ -112,11 +139,6 @@ impl Children {
     }
 }
 
-/// The emission rate an emitter starts with. The game puts 0.0001 where the blueprint has 0.
-fn emitter_rate(rate: f32) -> f32 {
-    if rate == 0.0 { 0.0001 } else { rate }
-}
-
 /// The key of a child in [`VehicleObject::parts`].
 fn part_key(list: &[Child], child: &Child) -> String {
     script::child_key(Some(list), &child.path, &child.name).to_ascii_lowercase()
@@ -136,6 +158,7 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
         stands: Vec<Stand>,
         /// The models with children on their nodes: whose each is, and its nodes.
         carriers: Vec<(Option<usize>, Nodes)>,
+        emitters: Vec<(usize, Arc<world::EmitterSpec>)>,
     }
 
     impl Found<'_> {
@@ -200,6 +223,8 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
                 }
                 self.path.push(index);
                 let this = self.list.len();
+                let emitter = inner.emitter.clone().map(Arc::new);
+                self.emitters.extend(emitter.map(|spec| (this, spec)));
                 self.list.push(Child {
                     name: child.name,
                     kind,
@@ -207,7 +232,7 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
                     path: self.path.clone(),
                     place: [0.0; 3],
                     light: inner.light.as_ref().map(light_defaults),
-                    emitter_rate: inner.emission_rate.map(emitter_rate),
+                    emitter_rate: inner.emitter.as_ref().map(|emitter| emitter.rate),
                 });
                 self.above.push(child.blueprint);
                 self.add(inner, Some(this));
@@ -239,6 +264,7 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
         path: Vec::new(),
         stands: Vec::new(),
         carriers: Vec::new(),
+        emitters: Vec::new(),
     };
     found.add(object, None);
     let mut list = found.list;
@@ -258,6 +284,7 @@ pub(super) fn children_of(library: &Library, path: &Path) -> Option<Children> {
         list: list.into(),
         animations: found.animations,
         places,
+        emitters: found.emitters,
         playing: found.playing,
     })
 }
@@ -415,6 +442,7 @@ mod tests {
             animations: vec![(0, "Drive".to_owned(), Arc::new(animation))],
             playing: vec![(0, "Drive".to_owned())],
             places: Places::default(),
+            emitters: Vec::new(),
         };
         let mut object = VehicleObject::new(ControlSet::new(Vec::new()));
         children.give(&mut object, &mut 1);
@@ -451,7 +479,6 @@ mod tests {
         };
         let spot = light_defaults(&spec);
         assert_eq!(spot.cone, Some([45.0, 30.0]));
-        assert_eq!((emitter_rate(0.0), emitter_rate(20.0)), (0.0001, 20.0));
     }
 
     fn part(name: &str, path: &[usize]) -> Child {
@@ -472,6 +499,7 @@ mod tests {
             animations: Vec::new(),
             playing: Vec::new(),
             places,
+            emitters: Vec::new(),
         };
         let mut object = VehicleObject::new(controls::ControlSet::new(Vec::new()));
         children.give(&mut object, &mut 1);

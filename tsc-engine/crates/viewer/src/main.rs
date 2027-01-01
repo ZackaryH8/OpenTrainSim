@@ -13,6 +13,7 @@ mod coupler;
 mod cursor;
 mod dash;
 mod drive;
+mod fittings;
 mod fleet;
 mod frontend;
 mod garage;

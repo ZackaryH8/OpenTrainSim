@@ -11,6 +11,7 @@ mod setup;
 use std::path::{Path, PathBuf};
 
 use assets::Library;
+use particles::Quality;
 use render::{Antialiasing, Overlay, Renderer};
 use winit::keyboard::KeyCode;
 
@@ -385,6 +386,12 @@ impl Ui {
                 let options = PassengerOptions::of_level(level.rem_euclid(levels) as usize);
                 settings.passengers = options.unwrap_or_default();
             }
+            18 => {
+                let levels = Quality::LEVELS.len() as i32;
+                let level = settings.smoke.level() as i32 + step;
+                let quality = Quality::of_level(level.rem_euclid(levels) as usize);
+                settings.smoke = quality.unwrap_or_default();
+            }
             _ => {
                 let volume = if row == 12 {
                     &mut settings.volume
@@ -503,7 +510,7 @@ impl Ui {
 
 /// Rows of the settings page; the last is the game's folder.
 const ROWS: usize = FOLDER_ROW + 1;
-const FOLDER_ROW: usize = 18;
+const FOLDER_ROW: usize = 19;
 
 /// A page's card in the middle of the window, with its title and a Done button. Returns the
 /// left, top and width of the room inside.
@@ -578,6 +585,10 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
         (
             "People on platforms",
             PassengerOptions::LEVELS[settings.passengers.level()].to_owned(),
+        ),
+        (
+            "Smoke and steam",
+            Quality::LEVELS[settings.smoke.level()].to_owned(),
         ),
     ];
     for (index, (label, value)) in rows.into_iter().enumerate() {

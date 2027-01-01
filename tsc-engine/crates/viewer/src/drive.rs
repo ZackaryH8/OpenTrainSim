@@ -3,7 +3,7 @@
 //! This file holds the `Drive` type and what ties the parts together. The children: `vehicle` builds
 //! the cars from blueprints, `children` finds what they hold, `input` turns keys and the mouse into
 //! control changes, `brakes` runs the brake system and AWS, `cargo` the freight and fuel, `doors` the
-//! passenger doors, and `report` what the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
+//! passenger doors, `exhaust` the smoke, and `report` what the driver reads. `scenario` has what the scenario asks of the train and its script, and `conduct`
 //! watches how well it is driven. `unit` is one vehicle's scripted half, `trains` the trains
 //! the player does not drive and `gauges` what their engines show, and `hearing` what the camera hears.
 
@@ -42,6 +42,7 @@ mod cargo;
 mod children;
 mod conduct;
 mod doors;
+mod exhaust;
 mod gauges;
 pub mod headlights;
 mod hearing;
@@ -59,6 +60,7 @@ pub(crate) use children::{CabChild, cab_children};
 use children::{Children, children_of};
 pub use conduct::Around;
 use conduct::{Cause, Conduct};
+use exhaust::{Exhaust, Exhausts};
 use gauges::Dials;
 use saving::objects;
 use trains::Other;
@@ -442,11 +444,12 @@ impl Drive {
         // The game's own `io.open` reads loose files only, from its folder.
         let finder = library.clone();
         host.set_file_finder(move |path| finder.find(&in_assets(path)));
-        let fleet = vehicles
+        let mut fleet = vehicles
             .iter()
             .enumerate()
             .map(|(index, own)| opener.unit(own, (index == driver).then(|| vehicle.clone())))
             .collect::<Result<Vec<_>>>()?;
+        fleet.iter_mut().for_each(|unit| unit.start_engine(true));
         // Before the scripts, which may send messages along the train as they start.
         host.set_consist(fleet.iter().map(Unit::listed));
         let mut scripted = false;

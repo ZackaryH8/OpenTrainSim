@@ -32,7 +32,7 @@ impl Train {
             .and_then(|loco| assets::read_file(loco).ok())
             .map(|bytes| text_geometry(library, &bytes, false))
             .unwrap_or_default();
-        let kit = lamps::Kit::new(library.clone(), renderer.uploader().clone());
+        let kit = Kit::new(library.clone(), renderer.uploader().clone());
         let follower = TrackFollower {
             ribbon,
             at: 0.0,
@@ -81,7 +81,7 @@ impl Train {
                         .loco
                         .as_deref()
                         .and_then(|loco| assets::read_file(loco).ok())
-                        .map(|bytes| kit.in_blueprint(&bytes))
+                        .map(|bytes| kit.lights(&bytes))
                         .unwrap_or_default(),
                 }],
             },
@@ -140,7 +140,7 @@ impl Train {
             read_track(route, library, changes)?;
         let mut builder = Builder {
             library,
-            kit: lamps::Kit::new(library.clone(), renderer.uploader().clone()),
+            kit: Kit::new(library.clone(), renderer.uploader().clone()),
             garage: Garage::new(renderer.uploader()),
             now: true,
             renderer,
@@ -309,7 +309,7 @@ fn driven_as(train: &fleet::Train) -> Vec<Vehicle> {
 struct Builder<'a> {
     library: &'a Arc<Library>,
     renderer: &'a mut Renderer,
-    kit: lamps::Kit,
+    kit: Kit,
     garage: Garage,
     /// The models go on the GPU at once, not when the camera comes near.
     now: bool,
@@ -399,7 +399,7 @@ impl Builder<'_> {
             views: read_views(library, &vehicle.blueprint),
             lamps: bytes
                 .as_deref()
-                .map(|bytes| self.kit.in_blueprint(bytes))
+                .map(|bytes| self.kit.lights(bytes))
                 .unwrap_or_default(),
         }
     }
@@ -421,7 +421,8 @@ impl Builder<'_> {
                 }
                 let service = consist.driver.as_ref().map(|driver| driver.service.any());
                 let service = (service.unwrap_or_default(), class_of(consist), of.order);
-                Some((train, vehicles, (place?, service)))
+                let manned = consist.driver.is_some();
+                Some((train, vehicles, (place?, service, manned)))
             })
             .collect();
         let (vehicles, places): (Vec<_>, Vec<_>) = on_track
@@ -430,8 +431,13 @@ impl Builder<'_> {
             .unzip();
         let there = drive.add_trains(&vehicles);
         let opened = places.into_iter().zip(there).filter(|(_, there)| *there);
+        let opened: Vec<_> = opened.collect();
+        for (index, ((_, (.., manned)), _)) in opened.iter().enumerate() {
+            drive.set_manned(index, *manned);
+        }
+        let opened = opened.into_iter();
         let stocks = opened.zip(1..).map(
-            |(((train, (place, (service, class, order))), _), number)| Stock {
+            |(((train, (place, (service, class, order), _)), _), number)| Stock {
                 number,
                 service: service.to_owned(),
                 class,

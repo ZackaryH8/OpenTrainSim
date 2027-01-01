@@ -110,6 +110,27 @@ fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Co
         .collect()
 }
 
+/// How the steam sound of an engine has it puff.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chuffs {
+    /// Metres from one to the next.
+    pub apart: f32,
+    /// Metres from the camera within which the sound runs, and the engine puffs with it.
+    pub heard: f32,
+}
+
+/// The chuffs of each steam sound of an engine.
+pub fn chuffs(library: &Library, path: &Path) -> Vec<Chuffs> {
+    let all = components(library, path, &mut Controls::default());
+    let chuffs = all.iter().filter_map(|sound| {
+        Some(Chuffs {
+            apart: sound.control.chuff_spacing?,
+            heard: sound.control.activation_distance,
+        })
+    });
+    chuffs.collect()
+}
+
 /// Where a bogie's axles are, metres forwards of its middle.
 pub(super) fn axle_offsets(library: &Library, id: &BlueprintId) -> Vec<f32> {
     let Some(bytes) = library.read_blueprint(&id.provider, &id.product, &id.path) else {

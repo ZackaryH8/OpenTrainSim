@@ -72,6 +72,13 @@ impl Camera {
         )
     }
 
+    /// Tells whether any part of a sphere may be in a picture `aspect` times as wide as it is high,
+    /// by its middle relative to the camera and its radius.
+    pub fn sees(&self, aspect: f32) -> impl Fn(Vec3, f32) -> bool + use<> {
+        let view = View::new(self, aspect);
+        move |centre, radius| view.sees(centre, radius)
+    }
+
     /// From positions relative to the camera to clip space. Depth is 1 at the near plane
     /// and 0 at infinity, which keeps it precise at long range.
     pub(crate) fn view_projection(&self, aspect: f32) -> Mat4 {

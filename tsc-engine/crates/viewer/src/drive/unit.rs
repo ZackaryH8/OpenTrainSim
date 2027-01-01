@@ -20,6 +20,7 @@ pub struct Unit {
     pub(super) loads: Vec<Load>,
     /// The speed of each power unit while the computer drives.
     pub(super) rpm: Vec<f32>,
+    pub(super) exhaust: Exhaust,
 }
 
 /// What a vehicle's blueprint file gives every vehicle of its kind.
@@ -29,6 +30,7 @@ pub(super) struct Opened {
     pub sim_script: Option<String>,
     pub stores: Stores,
     pub dials: Dials,
+    pub exhausts: Exhausts,
     /// What it holds, and the animations of each of those.
     children: Option<Children>,
     wheels: Vec<(String, f32)>,
@@ -65,8 +67,10 @@ impl Opener {
         }
         let library = &self.library;
         let (car, blueprint, sim_script, stores, dials) = open_car(library, path)?;
+        let children = children_of(library, path);
         let opened = Rc::new(Opened {
-            children: children_of(library, path),
+            exhausts: Exhausts::of(library, path, children.as_ref()),
+            children,
             doorways: doorways_of(path),
             wheels: wheels_of(library, &blueprint),
             couplings: blueprint
@@ -150,6 +154,10 @@ impl Opener {
             axes: Mat3::IDENTITY,
             path: vehicle.blueprint.clone(),
             rpm: opened.dials.units.iter().map(|u| u.idle_rpm).collect(),
+            exhaust: Exhaust::new(
+                &opened.exhausts,
+                opened.children.as_ref().map_or(&[], Children::list),
+            ),
             loads: loads(&opened.stores.holds, vehicle.cargo.as_ref()),
             opened,
         })

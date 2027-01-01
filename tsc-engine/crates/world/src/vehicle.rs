@@ -27,6 +27,8 @@ use brakes::*;
 pub struct VehicleBlueprint {
     /// An engine, not a wagon or a tender.
     pub engine: bool,
+    /// The game leaves the engine's emitters to its script (`ScriptDrivenParticles`).
+    pub scripted_emitters: bool,
     /// Tonnes. 0 if the file does not say.
     pub mass: f32,
     pub drag: f32,
@@ -287,6 +289,7 @@ impl VehicleBlueprint {
             let body = vehicle.object("RailVehicleComponent")?;
             Ok(Self {
                 engine: vehicle.class() == "cEngineBlueprint",
+                scripted_emitters: body.find_text("ScriptDrivenParticles") == Some("eTrue"),
                 mass: body.f32("Mass")?,
                 drag: body.f32("DragCoefficient")?,
                 rolling_friction: body.f32("RollingFrictionCoefficient")?,

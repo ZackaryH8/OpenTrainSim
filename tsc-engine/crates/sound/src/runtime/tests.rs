@@ -38,6 +38,7 @@ fn control() -> ProxyControl {
         class: "cGenericAudioControl".into(),
         revision: Revision::Version2,
         activation_distance: 100.0,
+        chuff_spacing: None,
         sounds: vec![sound(true), sound(false)],
         curves: vec![Curve {
             name: "c".into(),

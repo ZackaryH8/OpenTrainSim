@@ -76,6 +76,7 @@ impl Content {
         }
         let mut route = RouteView::open(args, renderer)?;
         route.set_passengers(args.passengers);
+        route.set_smoke(args.smoke);
         if args.consist.is_some() || args.scenario.is_some() {
             start_from_args(&mut route, args, renderer)?;
         }

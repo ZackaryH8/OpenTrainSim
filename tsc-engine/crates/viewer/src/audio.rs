@@ -18,6 +18,7 @@ pub use cars::AudioVehicle;
 use crowd::CrowdSound;
 pub use crowd::PlatformCrowd;
 use parts::Controls;
+pub use parts::{Chuffs, chuffs};
 use samples::Samples;
 pub use train::{TrainSound, Under};
 

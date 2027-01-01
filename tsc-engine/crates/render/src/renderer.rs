@@ -26,6 +26,7 @@ use crate::model::{
 use crate::precipitation::{Particles, Precipitation};
 use crate::shade::{self, GpuShade, MAX_SHADES, Shade};
 use crate::sky::{OpenSkyArt, SkySprite};
+use crate::smoke::{Smoke, SmokePipelines};
 use crate::texture;
 use crate::water::{self, Water, Waters};
 
@@ -80,7 +81,8 @@ struct FrameUniform {
     shade_count: u32,
     fill_directions: [[f32; 4]; 2],
     fill_colours: [[f32; 4]; 2],
-    eye_tile: [i32; 4],
+    eye_tile: [i32; 2],
+    fog_range: [f32; 2],
     eye: [f32; 4],
     /// From a place to that of its cloud shadow.
     cloud_shadow: [[f32; 4]; 2],
@@ -112,6 +114,7 @@ pub struct Scene<'a> {
     pub shades: &'a [Shade],
     pub flares: &'a [Flare<'a>],
     pub precipitation: Option<&'a Precipitation>,
+    pub smoke: Option<&'a Smoke>,
     pub meadow: Option<&'a Meadow>,
     pub waters: &'a [Water],
     /// The layers in an open sky, the farthest first.
@@ -271,6 +274,7 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     flares: Flares,
     particles: Particles,
+    smoke: SmokePipelines,
     flora: Flora,
     waters: Waters,
     skies: Skies,
@@ -382,11 +386,19 @@ impl Renderer {
             antialiasing.samples,
         );
         let particles = Particles::new(&device, format, &frame_layout, antialiasing.samples);
+        let smoke = SmokePipelines::new(
+            &device,
+            format,
+            &frame_layout,
+            &material_layout,
+            antialiasing.samples,
+        );
         let flora = Flora::new(&device, format, &frame_layout, antialiasing.samples);
         let waters = Waters::new(&device, &queue, format, &frame_layout, antialiasing.samples);
         Self {
             flares,
             particles,
+            smoke,
             flora,
             waters,
             skies,
@@ -462,6 +474,13 @@ impl Renderer {
                 antialiasing.samples,
             );
             self.particles.set_picture(picture);
+            self.smoke = SmokePipelines::new(
+                &self.uploader.device,
+                self.format,
+                &self.frame_layout,
+                &self.uploader.material_layout,
+                antialiasing.samples,
+            );
             let picture = self.flora.picture();
             self.flora = Flora::new(
                 &self.uploader.device,
@@ -656,7 +675,8 @@ impl Renderer {
             fill_directions: fill
                 .map(|light| light.towards.normalize_or_zero().extend(0.0).to_array()),
             fill_colours: fill.map(|light| pad(light.colour)),
-            eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
+            eye_tile,
+            fog_range: surroundings.fog_range,
             eye: pad(eye.to_array()),
             cloud_shadow: self.skies.shadow_rows(camera.position),
             lamps,
@@ -716,6 +736,11 @@ impl Renderer {
             .upload(&self.uploader.device, &self.uploader.queue, &flares.quads);
 
         self.particles.upload(&self.uploader, scene.precipitation);
+        let smoke = scene.smoke.filter(|smoke| !smoke.puffs.is_empty());
+        if let Some(smoke) = smoke {
+            let Uploader { device, queue, .. } = &self.uploader;
+            self.smoke.upload(device, queue, &smoke.puffs);
+        }
         self.flora.upload(&self.uploader, scene.meadow);
 
         if self
@@ -745,8 +770,8 @@ impl Renderer {
             Some(colour) => (colour, Some(scene_view)),
             None => (scene_view, None),
         };
-        // The ghosts of lens flares read the depths afterwards.
-        let depths_kept = in_lens || !flares.ghosts.is_empty();
+        // The ghosts of lens flares and the smoke read the depths afterwards.
+        let depths_kept = in_lens || !flares.ghosts.is_empty() || smoke.is_some();
         let begin = |encoder: &mut wgpu::CommandEncoder, part: Part| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -810,7 +835,7 @@ impl Renderer {
                 // Which lamps reach where is only known for the camera itself.
                 lamp_count: 0,
                 shade_count: 0,
-                eye_tile: [eye_tile[0], eye_tile[1], 0, 0],
+                eye_tile,
                 eye: pad(eye.to_array()),
                 camera_right: camera.right().extend(0.0).to_array(),
                 camera_up: camera.up().extend(0.0).to_array(),
@@ -872,6 +897,16 @@ impl Renderer {
             &flares,
         );
         self.post.run(&mut encoder, targets, view);
+        if let Some(smoke) = smoke {
+            self.smoke.draw(
+                &self.uploader.device,
+                &mut encoder,
+                &self.frame_bind_group,
+                [view, &targets.depth_read],
+                self.environment.fill.is_none(),
+                smoke,
+            );
+        }
         self.queue().submit([encoder.finish()]);
     }
 

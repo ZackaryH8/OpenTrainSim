@@ -26,6 +26,9 @@ pub struct Environment {
     pub fog_colour: [f32; 3],
     /// Of exponential fog, per metre; 0 for none.
     pub fog_density: f32,
+    /// Metres ahead where it begins and where it hides everything, for the smoke without deferred
+    /// mode, which is fogged evenly between them.
+    pub fog_range: [f32; 2],
     /// Whether it is night: models switch their `night` and `_day` parts with it.
     pub night: bool,
     /// What shows of the sky, once [`Renderer::set_sky_model`] has given it a shape.
@@ -45,6 +48,7 @@ impl Default for Environment {
             background: [0.62, 0.72, 0.82],
             fog_colour: [0.0; 3],
             fog_density: 0.0,
+            fog_range: [f32::MAX / 2.0, f32::MAX],
             night: false,
             sky: None,
         }

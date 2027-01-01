@@ -97,7 +97,7 @@ impl Source {
         let (track, blades, road_junctions) = self.track(tile);
         let mut objects = Vec::new();
         let mut sounds = Vec::new();
-        let mut lights = Vec::new();
+        let (mut lights, mut chimneys) = (Vec::new(), Vec::new());
         let (mut shelters, mut shades) = (Vec::new(), Vec::new());
         let mut groves = Vec::new();
         let mut waters = Vec::new();
@@ -116,7 +116,9 @@ impl Source {
             });
             groves.extend(self.plant(entity));
             sounds.extend(self.loader.sounds(entity));
-            lights.extend(self.lamps.placed(entity));
+            let (lit, smoking) = self.fittings.placed(entity);
+            lights.extend(lit);
+            chimneys.extend(smoking);
             if let Some((shelter, shade)) = self.shelter(entity) {
                 shelters.extend(shelter);
                 shades.extend(shade);
@@ -137,6 +139,7 @@ impl Source {
             moved: (blades, levers),
             sounds,
             lamps: lights,
+            chimneys,
             shelters,
             shades,
             groves,

@@ -1,5 +1,6 @@
 //! The command line: what to open and how, parsed into `Args`.
 
+use particles::Quality;
 use std::path::PathBuf;
 
 use glam::DVec3;
@@ -68,6 +69,7 @@ usage: viewer [options]                    choose a route and train in the windo
   --measure SECONDS          drive for this long without a window, and print how much GPU memory and
                              time that takes, and a fingerprint that tells whether trains moved alike
   --passengers off|0|1|2     people on the platforms, and how many; 2 without this
+  --smoke 0|1|2              how much smoke there is and how far away; 2 without this
   --fly METRES_PER_SECOND    with --measure: move the camera north from the train, to see tiles load
   --ui setup|pause|settings|controls|map|tasks
                              with --screenshot: the screen of the interface to show
@@ -141,6 +143,8 @@ pub struct Args {
     pub gpu_memory: Option<u64>,
     /// The people on platforms.
     pub passengers: PassengerOptions,
+    /// How much smoke there is.
+    pub smoke: Quality,
     /// The most pixels along a side of a texture.
     pub textures: Option<u32>,
     /// How long to measure without a window, seconds.
@@ -257,6 +261,7 @@ pub const FOV: f32 = BASE_FOV;
 /// `None` if the user asked for help.
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String> {
     let mut passengers = PassengerOptions::default();
+    let mut smoke = Quality::default();
     let (mut measure, mut fly, mut gpu_memory) = (None, 0.0, None);
     let mut textures = None;
     let (mut path, mut camera, mut hidden, mut screenshot) = (None, None, Vec::new(), None);
@@ -392,6 +397,11 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                     .and_then(PassengerOptions::of_level)
                     .ok_or_else(|| format!("--passengers is off or 0 to 2, not {text:?}"))?;
             }
+            "--smoke" => {
+                let text = value()?;
+                let level = text.parse().ok().and_then(Quality::of_level);
+                smoke = level.ok_or_else(|| format!("--smoke is 0 to 2, not {text:?}"))?;
+            }
             "--fly" => fly = parse_number("--fly", &value()?)?,
             "--screenshot" => screenshot = Some(value()?.into()),
             // Spelt as the game has it, and an angle it does not take is passed over as there.
@@ -446,6 +456,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         screenshot,
         gpu_memory,
         passengers,
+        smoke,
         textures,
         measure,
         fly,
@@ -648,6 +659,9 @@ mod tests {
         assert_eq!(level("a --passengers off"), Ok(0));
         assert_eq!(level("a --passengers 1"), Ok(2));
         assert!(level("a --passengers 3").is_err());
+        let smoke = |line: &str| parsed(line).map(|args| args.unwrap().smoke.level());
+        assert_eq!(smoke("a --smoke 1"), Ok(1));
+        assert!(smoke("a --smoke 3").is_err());
         assert!(level("a --passengers all").is_err());
     }
 

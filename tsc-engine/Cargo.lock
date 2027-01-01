@@ -2227,6 +2227,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "particles"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "world",
+]
+
+[[package]]
 name = "passengers"
 version = "0.1.0"
 dependencies = [
@@ -3341,6 +3349,7 @@ dependencies = [
  "environment",
  "glam",
  "image",
+ "particles",
  "passengers",
  "physics",
  "png",

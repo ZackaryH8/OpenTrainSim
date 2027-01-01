@@ -38,6 +38,7 @@ use crate::career::Career;
 use crate::coupler::{self, Couplers};
 use crate::dash;
 use crate::drive::{Drive, Opening, Places, Vehicle};
+use crate::fittings::{Chimney, Kit};
 use crate::fleet;
 use crate::garage::{Garage, Stored};
 use crate::gauge::Gauge;
@@ -80,6 +81,7 @@ mod saving;
 mod scenario;
 mod shunting;
 mod signs;
+mod smoke;
 mod sorting;
 mod source;
 mod stock;
@@ -96,6 +98,7 @@ use people::{People, Seated};
 pub use shunting::CouplingPick;
 use shunting::Shunting;
 use signs::*;
+use smoke::Smoke;
 use sorting::take_out;
 use source::*;
 use stock::Stock;
@@ -122,6 +125,7 @@ struct SceneryTile {
     moved: Moved,
     sounds: Vec<SceneSound>,
     lamps: Vec<lamps::Placed>,
+    chimneys: Vec<Chimney>,
     shelters: Vec<Shelter>,
     shades: Vec<Shade>,
     groves: Vec<Grove>,
@@ -222,6 +226,9 @@ pub struct RouteView {
     scenery_tiles: HashMap<Tile, Arc<Vec<Object>>>,
     /// The lights of the tiles in `scenery_tiles`.
     lamp_tiles: HashMap<Tile, Vec<lamps::Placed>>,
+    /// The emitters of those tiles.
+    chimney_tiles: HashMap<Tile, Vec<Chimney>>,
+    smoke: Smoke,
     /// What keeps rain and snow out in the tiles in `scenery_tiles`.
     shelter_tiles: HashMap<Tile, Vec<Shelter>>,
     shade_tiles: HashMap<Tile, Vec<Shade>>,
@@ -628,7 +635,7 @@ struct Source {
     route: Route,
     style: GroundStyle,
     loader: Loader,
-    lamps: lamps::Kit,
+    fittings: Kit,
     /// The scenery the route keeps apart from its tiles, by the tile it stands on.
     global: OnceLock<HashMap<Tile, Vec<Entity>>>,
     /// What stands beside the track.
@@ -693,7 +700,7 @@ impl RouteView {
             route,
             style,
             loader: Loader::new(library.clone(), renderer.uploader().clone()),
-            lamps: lamps::Kit::new(library.clone(), renderer.uploader().clone()),
+            fittings: Kit::new(library.clone(), renderer.uploader().clone()),
             global: OnceLock::new(),
             trackside: OnceLock::new(),
             ribbons: OnceLock::new(),
@@ -728,6 +735,8 @@ impl RouteView {
             ground_tiles: HashMap::new(),
             scenery_tiles: HashMap::new(),
             lamp_tiles: HashMap::new(),
+            chimney_tiles: HashMap::new(),
+            smoke: Smoke::default(),
             shelter_tiles: HashMap::new(),
             shade_tiles: HashMap::new(),
             grove_tiles: HashMap::new(),
@@ -1105,6 +1114,7 @@ impl RouteView {
                 }
             }
         }
+        self.blow_smoke(seconds);
         self.run_people(seconds);
         self.run_scenario(seconds);
         self.guide(seconds);
@@ -1293,12 +1303,15 @@ impl RouteView {
                     moved: (mut blades, mut levers),
                     sounds,
                     lamps,
+                    chimneys,
                     shelters,
                     shades,
                     groves,
                     waters,
                 }) => {
                     self.lamp_tiles.insert(tile, lamps);
+                    // Those of a tile that is loaded anew go on smoking.
+                    self.chimney_tiles.entry(tile).or_insert(chimneys);
                     self.shelter_tiles.insert(tile, shelters);
                     self.shade_tiles.insert(tile, shades);
                     self.grove_tiles.insert(tile, groves);
@@ -1339,6 +1352,7 @@ impl RouteView {
             take_out(&mut self.ground_tiles, keep),
             take_out(&mut self.scenery_tiles, keep),
             take_out(&mut self.lamp_tiles, keep),
+            take_out(&mut self.chimney_tiles, keep),
             take_out(&mut self.blades, keep),
             take_out(&mut self.grove_tiles, keep),
         );
@@ -1439,6 +1453,7 @@ impl RouteView {
                 train.load_interior(car, renderer);
             }
         }
+        self.gather_smoke(camera, size);
         for (model, _) in &self.crowd.models {
             renderer.prepare(model);
         }
@@ -1609,6 +1624,7 @@ impl RouteView {
             clouds: &clouds,
             cloud_shadows: self.surroundings.cloud_shadows(),
             precipitation: precipitation.as_ref(),
+            smoke: Some(self.smoke.drawn()),
             batches: &batches,
             stills: self.crowd.stills.as_ref(),
             groves: &groves,

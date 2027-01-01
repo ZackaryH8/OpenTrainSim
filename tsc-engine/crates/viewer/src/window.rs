@@ -314,6 +314,7 @@ impl View {
         let coupling = self.ui.settings.coupling();
         let levels = [self.ui.settings.brightness, self.ui.settings.contrast];
         let passengers = self.ui.settings.passengers;
+        let smoke = self.ui.settings.smoke;
         if let Some(route) = self.content.route_mut() {
             route.set_distance(self.args.distance);
             route.set_exit_on_spad(exit_on_spad);
@@ -322,6 +323,7 @@ impl View {
             route.set_sound_effects(sound_effects);
             route.set_levels(levels);
             route.set_passengers(passengers);
+            route.set_smoke(smoke);
         }
         self.dirty = true;
     }
@@ -363,6 +365,7 @@ impl View {
         route.set_sound_effects(self.ui.settings.sound_effects);
         route.set_levels([self.ui.settings.brightness, self.ui.settings.contrast]);
         route.set_passengers(self.ui.settings.passengers);
+        route.set_smoke(self.ui.settings.smoke);
         // They show the drive before.
         self.map = None;
         self.tasks = None;
