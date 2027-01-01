@@ -105,6 +105,7 @@ impl Train {
             speed: args.speed,
             cab: load_cab(drive.as_ref(), renderer),
             cab_pose: None,
+            windows: Windscreens::default(),
             cab_parts: args
                 .loco
                 .as_deref()
@@ -222,6 +223,7 @@ impl Train {
             speed: 0.0,
             cab: load_cab(Some(&drive), renderer),
             cab_pose: None,
+            windows: Windscreens::default(),
             cab_parts: train
                 .vehicles
                 .get(train.driver)

@@ -9,6 +9,7 @@ mod lighting;
 mod look;
 mod stand_in;
 mod weather;
+pub mod windscreen;
 
 pub use drift::{CloudDrift, TurnRate};
 pub use layers::{CloudTravel, SeenLayer, overcast};

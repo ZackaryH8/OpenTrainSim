@@ -39,6 +39,9 @@ pub struct WeatherType {
     pub fog: Option<Fog>,
     /// How long it takes to come in, in minutes.
     pub blend_in: f32,
+    /// How many more drops land on the windows, as a share of the most there can be. Only the
+    /// weathers of an extension have it.
+    pub glass_boost: f32,
     /// How much the clouds darken the light, 0 to 1.
     pub darkening: f32,
     /// How solid the wispy, thick and storm cloud layers of the sky are, 0 to 1.
@@ -195,6 +198,7 @@ fn read_type(object: View) -> Result<WeatherType, Error> {
         precipitation_speed: number("PrecipitationSpeed"),
         fog,
         blend_in: number("BlendInTime"),
+        glass_boost: number("GlassWeatherEffectBoost"),
         darkening: 0.0,
         cloud_alphas: [0.0; 3],
     })

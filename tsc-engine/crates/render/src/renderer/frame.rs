@@ -12,6 +12,8 @@ pub(super) struct Plan<'a> {
     pub solid: usize,
     /// How many are for those and what lies on the ground.
     pub over_ground: usize,
+    /// Where the glass begins that shows what is behind it.
+    pub glass: usize,
     pub instances: Vec<Instance>,
     /// The matrices of the bones of what is skinned: see [`Instance::extra`].
     pub bones: Vec<Mat4>,
@@ -190,11 +192,12 @@ pub(super) fn plan<'a>(
         &mut instances,
     );
 
-    let mut sorted = Vec::new();
+    let (mut sorted, mut panes) = (Vec::new(), Vec::new());
     for &(model, ref places) in &near {
         for draw in &model.draws {
             // What is partly faded shows what is behind it, so it is sorted whatever it is.
-            let sorts = |copy: &&Copy| draw.stage == Stage::Sorted || is_faded(copy);
+            let glass = draw.stage == Stage::Glass;
+            let sorts = |copy: &&Copy| glass || draw.stage == Stage::Sorted || is_faded(copy);
             for copy in places.iter().filter(sorts) {
                 if let Some(instance) = instance(model, draw, copy) {
                     let key = PipelineKey {
@@ -202,19 +205,23 @@ pub(super) fn plan<'a>(
                         ..draw.key
                     };
                     let away = model.sort_distance(draw, &copy.1);
-                    sorted.push((away, model, draw, key, instance));
+                    let list = if glass { &mut panes } else { &mut sorted };
+                    list.push((away, model, draw, key, instance));
                 }
             }
         }
     }
     // Stable, so that draws at the same distance keep the model's order.
     sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
+    panes.sort_by(|a, b| b.0.total_cmp(&a.0));
     // Wires leave no depth, so what does, like a fence, has to come before them or it would cover
     // the wires in front of it. Glass nearer than that goes over them.
     let writes = |entry: &(f32, &GpuModel, &GpuDraw, PipelineKey, Instance)| entry.3.depth_write;
     let before_wires = sorted.iter().rposition(writes).map_or(0, |last| last + 1);
-    for (number, (_, model, draw, key, instance)) in sorted.into_iter().enumerate() {
-        if number == before_wires {
+    let glass = calls.len() + sorted.len() + wires.len();
+    let (sorts, lasts) = (sorted.len(), sorted.into_iter().chain(panes));
+    for (number, (_, model, draw, key, instance)) in lasts.enumerate() {
+        if number == before_wires || number == sorts {
             calls.append(&mut wires);
         }
         let index = instances.len() as u32;
@@ -232,6 +239,7 @@ pub(super) fn plan<'a>(
         calls,
         solid,
         over_ground,
+        glass,
         instances,
         bones,
         lamp_list,
