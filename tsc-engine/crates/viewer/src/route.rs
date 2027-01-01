@@ -51,7 +51,7 @@ use crate::place;
 use crate::points::{Blade, Lever, Points};
 use crate::popup::{Next, Popups, Words};
 use crate::route_map::Chart;
-use crate::scenery::{Crowd, Loader, Object, SceneSound, without_copies};
+use crate::scenery::{Crowd, Loader, Object, Poses, SceneSound, without_copies};
 use crate::signals::{self, Signals};
 use crate::surroundings::{Shelter, Surroundings};
 use crate::timetable::Timetable;
@@ -246,6 +246,8 @@ pub struct RouteView {
     levers: HashMap<Tile, Vec<Lever>>,
     /// All of `scenery_tiles`, except those that `backstage` is still sorting in.
     crowd: Crowd,
+    /// Those of the crowd in the last frame, emptied.
+    poses: Poses<'static>,
     tufts: tufts::Tufts,
     backstage: Backstage,
     /// The tiles have changed since a crowd was last ordered.
@@ -769,6 +771,7 @@ impl RouteView {
             blades: HashMap::new(),
             levers: HashMap::new(),
             crowd: Crowd::default(),
+            poses: Poses::default(),
             tufts: tufts::Tufts::default(),
             backstage: Backstage::new(),
             crowd_is_old: false,
@@ -1518,12 +1521,12 @@ impl RouteView {
         renderer.set_environment(self.surroundings.environment(camera));
         renderer.set_detail(detail_at(self.distance));
         let tiles: Vec<_> = self.ground_tiles.values().flatten().collect();
-        let crowd_poses = self.crowd.poses();
+        let crowd_poses = self.crowd.poses(std::mem::take(&mut self.poses).emptied());
         let mut batches: Vec<_> = self
             .crowd
             .models
             .iter()
-            .zip(&crowd_poses)
+            .zip(crowd_poses.each())
             .map(|((model, placements), poses)| Batch {
                 model,
                 placements,
@@ -1680,6 +1683,7 @@ impl RouteView {
             flares: &flares,
         };
         renderer.render(target, size, camera, time, &scene);
+        self.poses = crowd_poses.emptied();
     }
 }
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
+use super::frame::{Turns, emptied};
 use super::{Batch, Call, Instance};
 use crate::camera::View;
 use crate::model::{GpuDraw, GpuModel, Placement, Stage, stretch};
@@ -37,6 +38,8 @@ pub(super) struct Still {
     pub count: usize,
     /// The most that one of them is enlarged.
     pub stretch: f32,
+    /// The model's [`full_reach`](GpuModel::full_reach).
+    pub reach: f32,
     groups: Vec<Group>,
 }
 
@@ -133,6 +136,7 @@ impl Still {
             first,
             count: placements.len(),
             stretch: most_stretched(placements),
+            reach: model.full_reach(),
             groups: Vec::new(),
         }
     }
@@ -221,12 +225,15 @@ impl Group {
     }
 }
 
-/// A group whose copies show alike, and the draws of the model that it shows.
-type Alike<'a> = (&'a Range<usize>, u64);
+/// A group whose copies show alike, the draws of the model that it shows, and how near it comes.
+type Alike<'a> = (&'a Range<usize>, u64, f32);
 
 /// The still copies that show in a frame.
+#[derive(Default)]
 pub(super) struct Standing<'a> {
-    alike: Vec<(&'a GpuModel, &'a Still, Vec<Alike<'a>>)>,
+    /// Models, and where their groups are in `groups`.
+    alike: Vec<(&'a GpuModel, &'a Still, Range<usize>)>,
+    groups: Vec<Alike<'a>>,
     /// The copies that have to be looked at one by one, by the number of the batch. Those of the
     /// batches without still copies are among them.
     pub apart: Vec<(usize, Range<usize>)>,
@@ -234,14 +241,24 @@ pub(super) struct Standing<'a> {
 }
 
 impl<'a> Standing<'a> {
-    /// `stills` are those of the first batches.
-    pub fn new(
+    /// An empty one with the memory of this one.
+    pub fn emptied<'b>(self) -> Standing<'b> {
+        Standing {
+            alike: emptied(self.alike),
+            groups: emptied(self.groups),
+            apart: emptied(self.apart),
+            copies: None,
+        }
+    }
+
+    /// Adds what shows in a frame. `stills` are those of the first batches.
+    pub fn find(
+        &mut self,
         view: &View,
         batches: &[Batch<'a>],
         stills: Option<&'a Stills>,
         night: bool,
-    ) -> Self {
-        let (mut alike, mut apart) = (Vec::new(), Vec::new());
+    ) {
         for (number, batch) in batches.iter().enumerate() {
             let still = stills.and_then(|stills| stills.of(number));
             // Poses move, hide or fade copies, which these cannot.
@@ -249,48 +266,55 @@ impl<'a> Standing<'a> {
                 still.count == batch.placements.len() && batch.poses.iter().all(Option::is_none)
             };
             let Some(still) = still.filter(rests) else {
-                apart.push((number, 0..batch.placements.len()));
+                self.apart.push((number, 0..batch.placements.len()));
                 continue;
             };
-            let reach = batch.model.full_reach();
-            let mut groups = Vec::new();
+            let first = self.groups.len();
             for group in &still.groups {
-                match group.shown(batch.model, reach, view, night) {
+                match group.shown(batch.model, still.reach, view, night) {
                     Shown::Not => {}
-                    Shown::Alike(draws) => groups.push((&group.copies, draws)),
-                    Shown::Apart => apart.push((number, group.copies.clone())),
+                    Shown::Alike(draws) => {
+                        let away = (group.centre - view.eye).as_vec3().length() - group.radius;
+                        self.groups.push((&group.copies, draws, away));
+                    }
+                    Shown::Apart => self.apart.push((number, group.copies.clone())),
                 }
             }
-            if !groups.is_empty() {
-                alike.push((batch.model, still, groups));
+            let found = first..self.groups.len();
+            if !found.is_empty() {
+                self.alike.push((batch.model, still, found));
             }
         }
-        Self {
-            alike,
-            apart,
-            copies: stills.map(|stills| &stills.copies),
-        }
+        self.copies = stills.map(|stills| &stills.copies);
     }
 
-    /// Adds the calls for the draws that are `wanted`. Groups that follow each other share one.
-    pub fn add_calls(&self, wanted: &dyn Fn(&GpuDraw) -> bool, calls: &mut Vec<Call<'a>>) {
+    /// Adds the calls for all that show alike. Groups that follow each other share one.
+    pub fn add_calls(&self, turns: &mut Turns<'a>) {
         let Some(copies) = self.copies else { return };
         for (model, still, groups) in &self.alike {
-            let draws = model.draws.iter().enumerate();
-            for (number, draw) in draws.filter(|(_, draw)| wanted(draw)) {
-                let shown = groups.iter().filter(|(_, draws)| draws >> number & 1 == 1);
-                let ranges = shown.filter_map(|(group, _)| still.instances(draw, group));
-                let mut last: Option<Range<u32>> = None;
-                for range in ranges {
+            let groups = &self.groups[groups.clone()];
+            for (number, draw) in model.draws.iter().enumerate() {
+                // All draws of these models are solid.
+                let Some(calls) = turns.of(draw) else {
+                    continue;
+                };
+                let shown = groups
+                    .iter()
+                    .filter(|(_, draws, _)| draws >> number & 1 == 1);
+                let ranges = shown
+                    .filter_map(|(group, _, away)| Some((still.instances(draw, group)?, *away)));
+                let call = |(range, away)| Call::still(model, draw, range, copies, away);
+                let mut last: Option<(Range<u32>, f32)> = None;
+                for (range, away) in ranges {
                     match &mut last {
-                        Some(last) if last.end == range.start => last.end = range.end,
-                        _ => {
-                            let done = last.replace(range);
-                            calls.extend(done.map(|done| Call::still(model, draw, done, copies)));
+                        Some((last, nearest)) if last.end == range.start => {
+                            last.end = range.end;
+                            *nearest = nearest.min(away);
                         }
+                        _ => calls.extend(last.replace((range, away)).map(call)),
                     }
                 }
-                calls.extend(last.map(|last| Call::still(model, draw, last, copies)));
+                calls.extend(last.map(call));
             }
         }
     }

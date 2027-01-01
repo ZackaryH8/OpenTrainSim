@@ -18,34 +18,34 @@ const PER_DOUBLING: f32 = 15.0 / 8.0;
 /// The part of an entry that counts the lamps, which are at most 256. The rest is where they begin.
 const COUNT_BITS: u32 = 9;
 
-/// The list for the shader: an entry for each part of the view, then the numbers of the lamps that
-/// can reach it, in the order of `lamps`.
-pub(crate) fn lamp_list(view: &View, lamps: &[GpuLamp]) -> Vec<u32> {
+/// Makes `list` the one for the shader: an entry for each part of the view, then the numbers of the
+/// lamps that can reach it, in the order of `lamps`.
+pub(crate) fn lamp_list(view: &View, lamps: &[GpuLamp], list: &mut Vec<u32>) {
     const PARTS: usize = ACROSS * DOWN * SLICES;
-    let mut list = vec![0_u32; PARTS];
+    list.clear();
+    list.resize(PARTS, 0);
     if lamps.is_empty() {
-        return list;
+        return;
     }
     for lamp in lamps {
         parts_reached(view, lamp, |part| list[part] += 1);
     }
-    // From how many each has to where the next one of it goes.
-    let mut next = Vec::with_capacity(PARTS);
+    // From how many each has to where they begin, with none there yet.
     let mut end = PARTS as u32;
-    for entry in &mut list {
+    for entry in &mut *list {
         let count = *entry;
-        *entry = end << COUNT_BITS | count;
-        next.push(end as usize);
+        *entry = end << COUNT_BITS;
         end += count;
     }
     list.resize(end as usize, 0);
     for (number, lamp) in (0..).zip(lamps) {
         parts_reached(view, lamp, |part| {
-            list[next[part]] = number;
-            next[part] += 1;
+            let entry = list[part];
+            let count = entry & ((1 << COUNT_BITS) - 1);
+            list[((entry >> COUNT_BITS) + count) as usize] = number;
+            list[part] = entry + 1;
         });
     }
-    list
 }
 
 /// Calls `found` with each part of the view that the lamp may reach, and perhaps some it does not.
@@ -120,6 +120,13 @@ mod tests {
             position_range: at.extend(range).to_array(),
             ..Default::default()
         }
+    }
+
+    fn lamp_list(view: &View, lamps: &[GpuLamp]) -> Vec<u32> {
+        // What an earlier frame left there makes no difference.
+        let mut list = vec![7; 9000];
+        super::lamp_list(view, lamps, &mut list);
+        list
     }
 
     /// What the shader does to find the lamps for a place.

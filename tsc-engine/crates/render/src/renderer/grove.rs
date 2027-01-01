@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
+use super::frame::Turns;
 use super::still::{Still, buffer};
 use super::{Call, Uploader};
 use crate::camera::View;
-use crate::model::{GpuDraw, GpuModel, Placement};
+use crate::model::{GpuDraw, GpuModel, Placement, Stage};
 
 /// How far each level of a grove that thins out reaches, in metres.
 const THINNING: [f32; 8] = [500.0, 750.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0];
@@ -71,18 +72,17 @@ impl Grove {
         &self.model
     }
 
-    /// The draws that show, all with the same copies.
-    fn shown(&self, view: &View, night: bool) -> Option<(impl Iterator<Item = &GpuDraw>, usize)> {
+    /// The draws that show, all with the same copies, how many those are and how near they come.
+    fn shown(
+        &self,
+        view: &View,
+        night: bool,
+    ) -> Option<(impl Iterator<Item = &GpuDraw>, usize, f32)> {
         let (low, high) = (self.bounds[0], self.bounds[1]);
         let (depth, count) = self.levels.at(view.eye, [low, high], self.still.count)?;
         let centre = ((low + high) / 2.0 - view.eye).as_vec3();
         let radius = ((high - low).length() / 2.0) as f32;
-        if count == 0
-            || !view.sees(
-                centre,
-                radius + self.model.full_reach() * self.still.stretch,
-            )
-        {
+        if count == 0 || !view.sees(centre, radius + self.still.reach * self.still.stretch) {
             return None;
         }
         let draws = self.model.draws.iter().zip(&self.planted);
@@ -90,26 +90,25 @@ impl Grove {
         Some((
             draws.filter(move |draw| self.model.shows_at(draw, depth, night)),
             count,
+            centre.length() - radius,
         ))
     }
 }
 
-/// Adds the calls for the draws of the groves that are `wanted`.
-pub(super) fn add_calls<'a>(
-    groves: &[&'a Grove],
-    view: &View,
-    night: bool,
-    wanted: &dyn Fn(&GpuDraw) -> bool,
-    calls: &mut Vec<Call<'a>>,
-) {
+/// Adds the calls for the groves.
+pub(super) fn add_calls<'a>(groves: &[&'a Grove], view: &View, night: bool, turns: &mut Turns<'a>) {
     for &grove in groves {
-        let Some((draws, count)) = grove.shown(view, night) else {
+        let Some((draws, count, away)) = grove.shown(view, night) else {
             continue;
         };
-        for draw in draws.filter(|draw| wanted(draw)) {
+        for draw in draws {
             let copies: Option<Range<u32>> = grove.still.instances(draw, &(0..count));
-            let call = copies.map(|copies| Call::still(&grove.model, draw, copies, &grove.copies));
-            calls.extend(call);
+            let call =
+                copies.map(|copies| Call::still(&grove.model, draw, copies, &grove.copies, away));
+            match turns.of(draw).filter(|_| draw.stage == Stage::Solid) {
+                Some(calls) => calls.extend(call),
+                None => turns.planted.extend(call),
+            }
         }
     }
 }

@@ -41,6 +41,7 @@ mod still;
 mod uploader;
 pub use environment::{Environment, Light};
 use flares::Flares;
+pub use frame::emptied;
 use frame::*;
 pub use grove::Grove;
 use pipelines::*;
@@ -190,6 +191,7 @@ impl Instance {
 }
 
 /// One draw call.
+#[derive(Clone)]
 struct Call<'a> {
     model: &'a GpuModel,
     draw: &'a GpuDraw,
@@ -198,6 +200,8 @@ struct Call<'a> {
     instances: std::ops::Range<u32>,
     /// The buffer the instances are in, where it is not the frame's.
     still: Option<&'a wgpu::Buffer>,
+    /// How near the first of its copies comes to the camera.
+    away: f32,
 }
 
 impl<'a> Call<'a> {
@@ -206,6 +210,7 @@ impl<'a> Call<'a> {
         draw: &'a GpuDraw,
         instances: std::ops::Range<u32>,
         copies: &'a wgpu::Buffer,
+        away: f32,
     ) -> Self {
         Self {
             model,
@@ -213,6 +218,7 @@ impl<'a> Call<'a> {
             key: draw.key,
             instances,
             still: Some(copies),
+            away,
         }
     }
 }
@@ -280,6 +286,8 @@ pub struct Renderer {
     skies: Skies,
     environment: Environment,
     instances: wgpu::Buffer,
+    /// That of the last frame, emptied.
+    plan: Plan<'static>,
     antialiasing: Antialiasing,
     detail: Detail,
     /// The most samples for each pixel the GPU can take.
@@ -403,6 +411,7 @@ impl Renderer {
             waters,
             skies,
             instances: instance_buffer(&device, 1024),
+            plan: Plan::default(),
             uploader: Uploader::new(device, queue, material_layout, pipelines),
             format,
             frame_layout,
@@ -695,20 +704,22 @@ impl Renderer {
         self.queue()
             .write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
 
-        let Plan {
-            calls,
-            solid,
-            over_ground,
-            instances,
-            bones,
-            lamp_list,
-        } = plan(
+        let plan = plan(
+            std::mem::take(&mut self.plan).emptied(),
             &seen,
             scene.batches,
             (scene.stills, scene.groves),
             self.environment.night,
             &lamps[..lamp_count as usize],
         );
+        let Plan {
+            calls,
+            instances,
+            bones,
+            lamp_list,
+            ..
+        } = &plan;
+        let (solid, over_ground) = (plan.solid, plan.over_ground);
         // Few models ever fade, so theirs are made when one first does.
         for call in calls.iter().filter(|call| call.key.faded) {
             self.uploader.pipelines.prepare(call.key);
@@ -725,19 +736,19 @@ impl Renderer {
             self.bind_frame();
         }
         self.queue()
-            .write_buffer(&self.lamp_list, 0, bytemuck::cast_slice(&lamp_list));
+            .write_buffer(&self.lamp_list, 0, bytemuck::cast_slice(lamp_list));
         if size_of_val(bones.as_slice()) as u64 > self.bones.size() {
             self.bones = bone_buffer(self.device(), bones.len().next_power_of_two());
             self.bind_frame();
         }
         self.queue()
-            .write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
+            .write_buffer(&self.bones, 0, bytemuck::cast_slice(bones));
         let needed = size_of_val(instances.as_slice()) as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(self.device(), instances.len().next_power_of_two());
         }
         self.queue()
-            .write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
+            .write_buffer(&self.instances, 0, bytemuck::cast_slice(instances));
 
         let flares = lamp::plan_flares(&seen, size.0 as f32 / size.1 as f32, scene.flares);
         self.flares
@@ -916,6 +927,7 @@ impl Renderer {
             );
         }
         self.queue().submit([encoder.finish()]);
+        self.plan = plan.emptied();
     }
 
     fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {
@@ -931,6 +943,7 @@ impl Renderer {
             key,
             instances,
             still,
+            ..
         } in calls
         {
             let same = pipeline_set.filter(|(set, _)| set == key);

@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -405,6 +406,14 @@ pub struct Crowd {
     texted: HashMap<usize, TextModel>,
     /// The copies that nothing ever moves, of `models`.
     pub stills: Option<Stills>,
+}
+
+/// Where the nodes of each copy of each model of a [`Crowd`] are.
+#[derive(Default)]
+pub struct Poses<'a> {
+    all: Vec<Option<&'a NodePose>>,
+    /// Where those of each model are in `all`.
+    of: Vec<Range<usize>>,
 }
 
 /// A model of one object that scripts write text on.

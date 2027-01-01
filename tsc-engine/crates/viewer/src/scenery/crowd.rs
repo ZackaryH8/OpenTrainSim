@@ -262,29 +262,48 @@ impl Crowd {
         }
     }
 
-    /// Where the nodes of each placement of each model are, in the order of `models`. Nothing for a
-    /// model whose copies are all as it has them.
-    pub fn poses(&self) -> Vec<Vec<Option<&NodePose>>> {
-        self.models
-            .iter()
-            .zip(&self.moving)
-            .enumerate()
-            .map(|(at, ((_, placements), moving))| {
-                let (hands, dressed) = (self.hands.get(&at), self.dressed.get(&at));
-                // Most scenery stands still.
-                if moving.is_empty() && hands.is_none() && dressed.is_none() {
-                    return Vec::new();
-                }
-                (0..placements.len())
-                    .map(|placement| {
-                        let dressed = dressed.and_then(|copies| copies.get(&placement));
-                        let moving = moving.get(placement).and_then(Option::as_ref);
-                        let moving = moving.map(|moving| &moving.pose);
-                        dressed.or(moving).or(hands)
-                    })
-                    .collect()
-            })
-            .collect()
+    /// Where the nodes of each copy are. `poses` is empty, and gives its memory.
+    pub fn poses<'a>(&'a self, mut poses: Poses<'a>) -> Poses<'a> {
+        poses.of.resize(self.models.len(), 0..0);
+        // Most scenery stands still, so only the models that do not are looked up.
+        let moving = self.moving.iter().enumerate();
+        let moving = moving.filter_map(|(at, moving)| (!moving.is_empty()).then_some(at));
+        let posed = self.hands.keys().chain(self.dressed.keys()).copied();
+        for at in moving.chain(posed) {
+            let Some((_, placements)) = self.models.get(at) else {
+                continue;
+            };
+            if !poses.of[at].is_empty() {
+                continue;
+            }
+            let (hands, dressed) = (self.hands.get(&at), self.dressed.get(&at));
+            let moving = &self.moving[at];
+            let first = poses.all.len();
+            poses.all.extend((0..placements.len()).map(|placement| {
+                let dressed = dressed.and_then(|copies| copies.get(&placement));
+                let moving = moving.get(placement).and_then(Option::as_ref);
+                let moving = moving.map(|moving| &moving.pose);
+                dressed.or(moving).or(hands)
+            }));
+            poses.of[at] = first..poses.all.len();
+        }
+        poses
+    }
+}
+
+impl<'a> Poses<'a> {
+    /// Those of each model, in the order of [`Crowd::models`]. None for a model whose copies are all
+    /// as it has them.
+    pub fn each(&self) -> impl Iterator<Item = &[Option<&'a NodePose>]> {
+        self.of.iter().map(|of| &self.all[of.clone()])
+    }
+
+    /// An empty one with the memory of this one.
+    pub fn emptied<'b>(self) -> Poses<'b> {
+        Poses {
+            all: render::emptied(self.all),
+            of: render::emptied(self.of),
+        }
     }
 }
 
