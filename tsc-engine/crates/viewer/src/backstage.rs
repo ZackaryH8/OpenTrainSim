@@ -39,7 +39,7 @@ impl Cast {
 
 enum Order {
     /// The number of the order, which its crowd has too.
-    Crowd(u64, Cast),
+    Crowd(u64, Box<Cast>),
     Do(Box<dyn FnOnce() + Send>),
 }
 
@@ -101,7 +101,7 @@ impl Backstage {
     pub fn order(&mut self, cast: Cast) {
         self.last += 1;
         self.busy = true;
-        self.send(Order::Crowd(self.last, cast));
+        self.send(Order::Crowd(self.last, Box::new(cast)));
     }
 
     /// The crowd that was ordered, if it is made, and the time it was made for.
