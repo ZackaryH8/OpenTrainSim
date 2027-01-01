@@ -25,6 +25,8 @@ the original. There is no clean-room split (dropped 2026-12-19). This repo is pu
 
 - Any confirmed behaviour in a `draft` or later spec can be implemented now.
 - DIFFERENCES.md lists where we differ from the original on purpose. It overrides the specs.
+- **Never implement anything from ENHANCEMENTS.md**, not even groundwork for it. It only holds ideas; the
+  owner has to name one before any work on it starts.
 - If neither the spec nor a short look in IDA settles it, make a reasonable assumption, mark it
   `// ASSUMPTION(Qnn): ...` matching an entry in QUESTIONS.md, and carry on.
 - Carry on into the next TODO item while it makes sense.
