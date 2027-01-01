@@ -128,6 +128,7 @@ fn reads_a_vehicle() {
           <Mass d:type="sFloat32">44.2</Mass>
           <DragCoefficient d:type="sFloat32">5</DragCoefficient>
           <RollingFrictionCoefficient d:type="sFloat32">0.00232</RollingFrictionCoefficient>
+          <AnimatedBodyNodeName d:type="cDeltaString">seat</AnimatedBodyNodeName>
         </cEngineComponentBlueprint></RailVehicleComponent>
         <EngineSimulationContainer><cEngineSimContainerBlueprint><EngineSimFile>
           <iBlueprintLibrary-cAbsoluteBlueprintID><BlueprintSetID>
@@ -140,6 +141,7 @@ fn reads_a_vehicle() {
     let vehicle = VehicleBlueprint::read(xml.as_bytes()).unwrap();
     assert_eq!(vehicle.mass, 44.2);
     assert_eq!(vehicle.rolling_friction, 0.00232);
+    assert_eq!(vehicle.body_node, "seat");
     assert_eq!(vehicle.engine_simulation.unwrap().path, r"a\b.xml");
 }
 

@@ -12,7 +12,7 @@ mod seat;
 
 use std::f32::consts::FRAC_PI_2;
 
-use glam::{DVec3, Mat3, Vec3};
+use glam::{DVec3, Mat3, Mat4, Vec3};
 use render::{Camera, Placement};
 use saves::Archive;
 use world::{CabCamera, HeadOutCamera};
@@ -108,6 +108,9 @@ pub struct Vehicle {
     /// The front and the back end, each as metres along the vehicle from its origin and metres up
     /// (`FrontPivotX/Y`, `BackPivotX/Y`): where the coupling camera looks.
     pub ends: [[f32; 2]; 2],
+    /// What its animations did to the node the head hangs on, in the vehicle's axes: nothing for
+    /// most vehicles.
+    pub body_moved: Mat4,
     pub cab: Option<CabCamera>,
     pub passenger: Option<CabCamera>,
     pub head_out: Option<HeadOutCamera>,
@@ -609,6 +612,7 @@ pub(crate) mod test {
             width: 2.8,
             length: 20.0,
             ends: [[10.0, 0.0], [-10.0, 0.0]],
+            body_moved: Mat4::IDENTITY,
             cab: None,
             passenger: None,
             head_out: None,

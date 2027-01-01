@@ -199,6 +199,7 @@ impl RunningGear {
         Self {
             body,
             ahead: vehicle.collision_centre_x,
+            body_node: vehicle.body_node,
             bogies,
             collision: [
                 vehicle.collision_centre,

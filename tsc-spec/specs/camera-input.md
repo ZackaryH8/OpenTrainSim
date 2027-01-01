@@ -125,6 +125,15 @@ In both views the eye rides a small rigid body in the vehicle's physics (`cPhysi
   inside it.
 * The body is in the same physics world as the vehicle, so both move on the same clock, and the pose is interpolated for
   drawing. A head moved by the frame time over a vehicle moved in fixed steps is thrown about.
+* The vehicle's `AnimatedBodyNodeName` names a node of its own (outside) model, on an animated model by the start of the
+  name. Each physics step `M = node to model now · (node to model at rest)⁻¹` is worked out, parents included, and
+  the five joints are fixed to the vehicle at `M · point` instead of `point`. No name or no such node: `M` is the
+  identity. The head is made at `M · cameraOffset`, turned with `M`; when `M` changes later the joints pull it to the
+  new place within about a second. (*static*: node and rest pose `cRailVehicle::RefreshLightsAndAttachMatrix_o8`
+  0x180C07747, `M` `cRailVehicle::CalcNodeChainMatrix` 0x180C0AAD0, joints `PhysXCar::updateCameraManequinJoints`
+  0x180B7CD50, start `PhysXCar::addCameraManequin` 0x180B7D950.)
+  A driver's seat named this way, which the script raises in `OnCameraEnter`, lifts the eye 0.14 m and moves it forward
+  0.05 m on entering the cab.
 * TrackIR, when present, adds its own rotation and offset on top.
 * `cRailVehicle::ApplyLateralSway` (a sideways wobble from 10 m/s) has no callers, so nothing in the game does it.
 
