@@ -4,14 +4,17 @@
 //! addresses are in the spec.
 //!
 //! This file holds the types and the per-update loop. The children: `controls` sets the listener,
-//! volumes and controllers, `proxies` runs each proxy's sounds, and `voices` plays and mixes instances.
+//! volumes and controllers, `proxies` runs each proxy's sounds, and `voices` plays instances. The
+//! mixing itself is in `mixing`, here or on a thread of its own, and is told what changes.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::dav::Sample;
 use crate::efx::{LowPass, Occlusion, Reverb};
-use crate::mixer::{Limiter, Route, Send, Voice};
+use crate::mixer::{Route, Send, Voice};
+use crate::mixing::{Change, Link, Mixer, Playing, link};
 use crate::proxy::{
     Condition, GroupAction, ModifierKind, PlayState, ProxyControl, Revision, Sound, SoundKind,
     Trigger,
@@ -108,6 +111,13 @@ pub struct ProxyId(usize);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstanceId(u64);
 
+#[cfg(test)]
+impl InstanceId {
+    pub(crate) fn numbered(number: u64) -> Self {
+        Self(number)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stats {
     pub proxies: usize,
@@ -153,15 +163,29 @@ struct Instance {
     mod_volume: f32,
     mod_pitch: f32,
     importance: f32,
-    voice: Voice,
+    stereo: bool,
+    /// Whether a loop has an outro to play when it is stopped.
+    outro: bool,
+    /// It was stopped at once. It may still be fading out, but counts as gone.
+    cut: bool,
+    /// Set by the mixer once it has run out.
+    ended: Arc<AtomicBool>,
     /// Fixed volume for sounds without a control (dialogue, interface).
     direct: bool,
     /// Seconds-free handle for tests and for `Player` names.
     sound_name: String,
     route: Route,
     pitch: f32,
+    /// The route and the pitch the mixer has.
+    told: (Route, f32),
     /// Sent through the effects: the play state is not INSIDE alone (IDA `0x180d151e0`).
     efx: bool,
+}
+
+impl Instance {
+    fn finished(&self) -> bool {
+        self.cut || self.ended.load(Ordering::Acquire)
+    }
 }
 
 pub struct SoundSystem {
@@ -182,19 +206,20 @@ pub struct SoundSystem {
     effects: bool,
     /// What the sounds send to now, if anything.
     reverb: Option<Reverb>,
-    /// The reverb that sounds. It goes on when nothing is sent to it any more.
-    room: Option<ReverbUnit>,
-    wet: Vec<Four>,
+    /// Whether the mixer has a reverb. It goes on when nothing is sent to it any more.
+    has_room: bool,
     proxies: Vec<Option<Proxy>>,
     instances: Vec<Instance>,
-    /// What was cut and is still fading out. It counts as gone.
-    fading: Vec<Instance>,
-    limiter: Limiter,
     next_instance: u64,
+    link: Link,
+    /// Until it mixes on a thread of its own.
+    mixer: Option<Mixer>,
+    held: bool,
 }
 
 impl SoundSystem {
     pub fn new(config: Config, source: Box<dyn SampleSource>) -> Self {
+        let (link, mixer) = link(config.sample_rate);
         Self {
             rng: config.seed,
             config,
@@ -219,14 +244,22 @@ impl SoundSystem {
             occlusion: None,
             effects: false,
             reverb: None,
-            room: None,
-            wet: Vec::new(),
+            has_room: false,
             proxies: Vec::new(),
             instances: Vec::new(),
-            fading: Vec::new(),
-            limiter: Limiter::default(),
             next_instance: 1,
+            link,
+            mixer: Some(mixer),
+            held: false,
         }
+    }
+
+    /// One whose mixer is run by the test.
+    #[cfg(test)]
+    pub(crate) fn apart(config: Config, source: Box<dyn SampleSource>) -> (Self, Mixer) {
+        let mut system = Self::new(config, source);
+        let mixer = system.mixer.take().expect("it has just been made");
+        (system, mixer)
     }
 
     pub fn config(&self) -> Config {
@@ -264,7 +297,7 @@ impl SoundSystem {
     // ------------------------------------------------------------------ frame
 
     /// Moves the sound system on by `dt` seconds of simulation time: the proxies decide what
-    /// plays, then what plays is brought up to date.
+    /// plays, then what plays is brought up to date. Ends a [`hold`](Self::hold).
     pub fn update(&mut self, dt: f32) {
         self.time += f64::from(dt);
         // IDA `cSoundManager` per-frame update: the fade moves by the frame time; the control
@@ -287,11 +320,46 @@ impl SoundSystem {
             self.update_proxy(ProxyId(i));
         }
         self.update_instances();
+        if std::mem::take(&mut self.held) {
+            self.link.push(Change::Hold(false));
+        }
+        self.link.flush();
     }
 
-    // ------------------------------------------------------------------ instances
-
     // ------------------------------------------------------------------ mixing
+
+    /// From now on, mixes on a thread of its own and plays that, until this is dropped.
+    pub fn play(&mut self) {
+        if let Some(mixer) = self.mixer.take() {
+            crate::playback::start(mixer, self.config.sample_rate);
+        }
+    }
+
+    /// Renders `out.len() / 2` frames of interleaved stereo and moves the sounds on. Silence once it
+    /// [plays](Self::play) itself.
+    pub fn render(&mut self, out: &mut [f32]) {
+        match &mut self.mixer {
+            Some(mixer) => {
+                self.link.flush();
+                mixer.take_changes();
+                mixer.render(out);
+            }
+            None => out.fill(0.0),
+        }
+    }
+
+    /// Silences everything and leaves it where it is until the next update.
+    pub fn hold(&mut self) {
+        if !std::mem::replace(&mut self.held, true) {
+            self.link.push(Change::Hold(true));
+            self.link.flush();
+        }
+    }
+
+    /// How loud everything is played, 0 to 1.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.link.push(Change::Volume(volume));
+    }
 }
 
 /// Whether a sound component is brought up to date this frame (IDA `cSoundManager` update): with

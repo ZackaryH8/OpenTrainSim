@@ -12,21 +12,28 @@ pub(crate) struct Queue {
     /// Silent until this many frames are queued, so that one late block is not heard as many gaps.
     prime: usize,
     priming: bool,
+    /// The most frames the device has asked for at once.
+    asked: usize,
 }
 
 impl Queue {
     pub(crate) fn new(mixer_rate: u32, device_rate: u32) -> Self {
         Self {
-            frames: VecDeque::new(),
+            frames: VecDeque::with_capacity(mixer_rate as usize / 4),
             step: f64::from(mixer_rate) / f64::from(device_rate),
             at: 0.0,
             prime: mixer_rate as usize / 25,
             priming: true,
+            asked: 0,
         }
     }
 
     pub(crate) fn len(&self) -> usize {
         self.frames.len()
+    }
+
+    pub(crate) fn asked(&self) -> usize {
+        self.asked
     }
 
     /// Adds interleaved stereo samples.
@@ -55,6 +62,8 @@ impl Queue {
     /// others are silent, and a mono device gets both mixed.
     pub(crate) fn fill(&mut self, out: &mut [f32], channels: usize) {
         out.fill(0.0);
+        let asked = (out.len() / channels.max(1)) as f64 * self.step;
+        self.asked = self.asked.max(asked.ceil() as usize);
         self.priming &= self.frames.len() < self.prime;
         if self.priming {
             return;

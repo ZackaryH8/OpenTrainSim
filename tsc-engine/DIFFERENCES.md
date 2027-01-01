@@ -23,6 +23,9 @@ Agreed: 2026-12-18. Status: implemented in `physics::Consist` (speed set to 0 un
 - **Software mixer**, not OpenAL (no development files on the build machine). Distance gain, Doppler, panning,
   resampling, the cab's low-pass and the reverb give what the game's `OpenAL64.dll` renders (compared, sound.md). A loop
   fades in over 5 ms, and a cut sound out over 5 ms.
+- **Mixing thread:** the frame thread decides what plays and sends the changes to a thread that mixes and plays at the
+  pace of the device, so a slow frame is not heard: what sounds goes on as it last was. After 2 s without an
+  update (a hidden window, a hang), and while the drive is paused, everything is silent and stays where it is.
 - **Panning:** done by our mixer with the gains of the game's own OpenAL Soft 1.20.1 on stereo output
   without HRTF (sound.md, "Output"); the original leaves it to the device, so a player with HRTF or
   surround hears it differently.

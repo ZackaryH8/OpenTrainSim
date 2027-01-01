@@ -3049,6 +3049,7 @@ name = "sound"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "rustix 1.1.6",
  "serz",
 ]
 

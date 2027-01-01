@@ -867,6 +867,13 @@ impl Drive {
         }
     }
 
+    /// Silences the sound until the next [`listen`](Self::listen).
+    pub fn hold_sound(&mut self) {
+        if let Some(audio) = &mut self.audio {
+            audio.hold();
+        }
+    }
+
     /// Turns the sound effects on or off: see [`Audio::set_effects`].
     pub fn set_sound_effects(&mut self, on: bool) {
         if let Some(audio) = &mut self.audio {

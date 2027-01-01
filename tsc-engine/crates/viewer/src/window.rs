@@ -663,6 +663,8 @@ impl View {
             self.run_hud(seconds);
             self.run(seconds);
             self.run_map(seconds);
+        } else if let Some(drive) = self.content.drive_mut() {
+            drive.hold_sound();
         }
         self.run_tasks(seconds);
         let shows_the_drive = self.ui.shows_the_drive();

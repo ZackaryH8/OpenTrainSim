@@ -5,11 +5,18 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use crate::output::to_i16;
 
+/// Bytes the pipe to the player holds. `write` waits while it is full, so this much is how far behind
+/// the sound is at least: 85 ms, two of the largest reads of `pw-cat`. Linux gives four times as
+/// much.
+const PIPE: usize = 16 * 1024;
+
 /// Plays raw 16-bit stereo through whichever of `pw-cat`, `paplay` or `aplay` is installed. The
 /// machine this is built on has no sound-library development files, so nothing is linked.
 pub struct Player {
     child: Child,
     stdin: Option<ChildStdin>,
+    /// The samples as the player takes them.
+    bytes: Vec<u8>,
 }
 
 impl Player {
@@ -48,7 +55,16 @@ impl Player {
             {
                 Ok(mut child) => {
                     let stdin = child.stdin.take();
-                    return Ok(Self { child, stdin });
+                    if let Some(stdin) = &stdin
+                        && let Err(error) = rustix::pipe::fcntl_setpipe_size(stdin, PIPE)
+                    {
+                        eprintln!("sound: it will be late ({error})");
+                    }
+                    return Ok(Self {
+                        child,
+                        stdin,
+                        bytes: Vec::new(),
+                    });
                 }
                 Err(e) => last = e,
             }
@@ -60,11 +76,10 @@ impl Player {
         let Some(stdin) = self.stdin.as_mut() else {
             return Err(io::ErrorKind::BrokenPipe.into());
         };
-        let mut buf = Vec::with_capacity(samples.len() * 2);
-        for s in samples {
-            buf.extend_from_slice(&to_i16(*s).to_le_bytes());
-        }
-        stdin.write_all(&buf)
+        self.bytes.clear();
+        let bytes = samples.iter().flat_map(|s| to_i16(*s).to_le_bytes());
+        self.bytes.extend(bytes);
+        stdin.write_all(&self.bytes)
     }
 
     /// Lets what was written finish playing.

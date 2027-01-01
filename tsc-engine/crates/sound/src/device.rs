@@ -7,26 +7,35 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, Stream};
 
 use crate::feed::{Feed, Shared, lock};
+use crate::playback::duration;
 use crate::queue::Queue;
 
-pub struct Player(Feed<Stream>);
+pub struct Player {
+    feed: Feed<Stream>,
+    rate: u32,
+}
 
 impl Player {
     /// Plays interleaved stereo at `rate`. With no device yet, or none any more, what is written
     /// is dropped until there is one, so this and `write` do not fail.
     pub fn start(rate: u32) -> io::Result<Self> {
-        Ok(Self(Feed::new(rate as usize / 10, move || open(rate))))
+        // Little, as it is how far behind the sound is, but more than the queue starts with.
+        let feed = Feed::new(rate as usize / 20, move || open(rate));
+        Ok(Self { feed, rate })
     }
 
-    /// Queues the samples, first waiting while the device has enough.
+    /// Queues the samples, first waiting while the device has enough. With no device, waits as long as
+    /// they would have sounded.
     pub fn write(&mut self, samples: &[f32]) -> io::Result<()> {
-        self.0.write(samples);
+        if !self.feed.write(samples) {
+            std::thread::sleep(duration(samples.len() / 2, self.rate));
+        }
         Ok(())
     }
 
     /// Lets what was written finish playing.
     pub fn finish(self) -> io::Result<()> {
-        self.0.finish();
+        self.feed.finish();
         Ok(())
     }
 }

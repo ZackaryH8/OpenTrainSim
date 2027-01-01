@@ -107,8 +107,10 @@ impl SoundSystem {
     pub fn set_effects(&mut self, on: bool) {
         self.effects = on;
         if !on {
-            self.room = None;
-        } else if self.room.is_none() {
+            if std::mem::take(&mut self.has_room) {
+                self.link.push(Change::Room(None));
+            }
+        } else if !self.has_room {
             self.tune_room();
         }
     }
@@ -126,10 +128,13 @@ impl SoundSystem {
 
     fn tune_room(&mut self) {
         let Some(reverb) = &self.reverb else { return };
-        match &mut self.room {
-            Some(room) => room.tune(reverb),
-            None => self.room = Some(ReverbUnit::new(reverb, self.config.sample_rate as f32)),
-        }
+        let change = if std::mem::replace(&mut self.has_room, true) {
+            Change::Tune(*reverb)
+        } else {
+            let room = ReverbUnit::new(reverb, self.config.sample_rate as f32);
+            Change::Room(Some(Box::new(room)))
+        };
+        self.link.push(change);
     }
 
     /// Which bank chains act on a proxy's sounds. See [`Proxy`]'s `mask`.
@@ -276,8 +281,6 @@ impl SoundSystem {
     }
 
     pub fn is_playing(&self, id: InstanceId) -> bool {
-        self.instances
-            .iter()
-            .any(|i| i.id == id && !i.voice.finished())
+        self.instances.iter().any(|i| i.id == id && !i.finished())
     }
 }

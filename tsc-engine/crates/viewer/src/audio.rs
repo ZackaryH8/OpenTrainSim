@@ -4,13 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::mpsc::{SyncSender, sync_channel};
 
 use assets::Library;
 use glam::{DVec3, Mat3};
 use script::VehicleObject;
 use signalling::{Look, PlacedSound};
-use sound::{Config, EaxReverb, Listener, Occlusion, Player, ProxyId, SoundSystem};
+use sound::{Config, EaxReverb, Listener, Occlusion, ProxyId, SoundSystem};
 use world::{BlueprintId, Guid, SoundPlace};
 
 use crate::placed_sound::{Cycle, PlacedSounds};
@@ -73,11 +72,6 @@ pub struct Audio {
     reverb: Option<BlueprintId>,
     /// Seconds run since the last frame of sound.
     seconds: f32,
-    /// Samples owed from earlier frames, so the output keeps real time.
-    owed: f64,
-    /// Of everything, 0 to 1.
-    volume: f32,
-    output: Option<SyncSender<Vec<f32>>>,
 }
 
 fn read_occlusion(library: &Library, id: Option<&BlueprintId>) -> Option<Occlusion> {
@@ -108,24 +102,7 @@ impl Audio {
         let mut controls = Controls::default();
         let own = TrainSound::new(library, vehicles, &mut controls);
         system.set_cab_occlusion(read_occlusion(library, occlusion));
-        let output = match Player::start(config.sample_rate) {
-            Ok(mut player) => {
-                let (send, receive) = sync_channel::<Vec<f32>>(16);
-                std::thread::spawn(move || {
-                    while let Ok(block) = receive.recv() {
-                        if player.write(&block).is_err() {
-                            break;
-                        }
-                    }
-                    let _ = player.finish();
-                });
-                Some(send)
-            }
-            Err(error) => {
-                eprintln!("sound: no way to play it ({error})");
-                None
-            }
-        };
+        system.play();
         println!(
             "sound: {} sound components and {} bogies on {} vehicles",
             own.count(),
@@ -144,9 +121,6 @@ impl Audio {
             dialogue: Vec::new(),
             reverb: None,
             seconds: 0.0,
-            owed: 0.0,
-            volume: 1.0,
-            output,
         })
     }
 
@@ -237,7 +211,7 @@ impl Audio {
     pub fn set_volumes(&mut self, [all, ambient]: [f32; 2]) {
         // The game only tells its sounds the first, and none of them listen to it.
         self.desk.system.set_master_volume(all);
-        self.volume = all;
+        self.desk.system.set_volume(all);
         self.desk.system.set_ambient_volume(ambient);
     }
 
@@ -298,9 +272,15 @@ impl Audio {
         train.silence(&mut self.desk);
     }
 
-    /// Brings the sound up to date with the driven train as it is heard from the camera, and sends it
-    /// out. `inside` is the vehicle whose cab (`true`) or passenger view (`false`) the camera is
-    /// in, and `vehicles` are front to back, each with its right, up and forward in the world.
+    /// Silences everything until the next [`listen`](Self::listen), where it goes on: the drive is
+    /// paused.
+    pub fn hold(&mut self) {
+        self.desk.system.hold();
+    }
+
+    /// Brings the sound up to date with the driven train as it is heard from the camera. `inside` is
+    /// the vehicle whose cab (`true`) or passenger view (`false`) the camera is in, and `vehicles` are
+    /// front to back, each with its right, up and forward in the world.
     pub fn listen(
         &mut self,
         camera: &render::Camera,
@@ -326,21 +306,8 @@ impl Audio {
         self.placed
             .update(&mut self.desk.system, camera.position, seconds);
         self.crowd.update(&mut self.desk.system, camera.position);
-        self.desk.system.update(seconds);
         self.start_lines();
-        let rate = f64::from(self.desk.system.config().sample_rate);
-        self.owed += f64::from(seconds) * rate;
-        let frames = (self.owed as usize).min((rate / 5.0) as usize);
-        self.owed -= self.owed.floor();
-        let mut block = vec![0.0; frames * 2];
-        self.desk.system.render(&mut block);
-        for sample in &mut block {
-            *sample *= self.volume;
-        }
-        if let Some(output) = &self.output {
-            // Dropped when the player has not caught up.
-            let _ = output.try_send(block);
-        }
+        self.desk.system.update(seconds);
     }
 }
 

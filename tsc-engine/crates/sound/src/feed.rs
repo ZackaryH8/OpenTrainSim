@@ -22,7 +22,8 @@ pub(crate) struct Feed<S> {
     playing: Option<Opened<S>>,
     /// When opening last failed.
     failed: Option<Instant>,
-    /// Most frames to hold before `write` waits.
+    /// Frames to hold before `write` waits. A device that takes many at once gets twice as many as
+    /// that.
     limit: usize,
     stalled: Duration,
     retry: Duration,
@@ -62,21 +63,23 @@ impl<S> Feed<S> {
     }
 
     /// Queues interleaved stereo samples, first waiting while the device has enough. They are
-    /// dropped while there is no device.
-    pub(crate) fn write(&mut self, samples: &[f32]) {
+    /// dropped while there is no device: then it does not wait, and returns false.
+    pub(crate) fn write(&mut self, samples: &[f32]) -> bool {
         if self.playing.is_none() && self.failed.is_none_or(|at| at.elapsed() >= self.retry) {
             self.reopen();
         }
         let Some((_, shared)) = &self.playing else {
-            return;
+            return false;
         };
         let limit = self.limit;
-        if let Some(mut queue) = wait(shared, self.stalled, |queue| queue.len() < limit) {
+        let has_room = |queue: &Queue| queue.len() < limit.max(2 * queue.asked());
+        if let Some(mut queue) = wait(shared, self.stalled, has_room) {
             queue.push(samples);
-            return;
+            return true;
         }
         eprintln!("sound: the device stopped, opening it again");
         self.playing = None;
+        false
     }
 
     /// Lets what was written finish playing.
@@ -165,6 +168,20 @@ mod tests {
         feed.write(&[0.0; 4]);
         assert_eq!(tries.load(Ordering::Relaxed), 2);
         assert_eq!(queued(&last), 2);
+    }
+
+    #[test]
+    fn a_device_that_takes_much_at_once_gets_more() {
+        let (mut feed, _, last) = feed(1);
+        assert!(feed.write(&[0.0; 20]));
+        // Three times what is held otherwise.
+        let shared = last.lock().unwrap().clone().unwrap();
+        lock(&shared.0).fill(&mut [0.0; 60], 2);
+        for _ in 0..5 {
+            assert!(feed.write(&[0.0; 20]));
+        }
+        assert_eq!(queued(&last), 60);
+        assert!(!feed.write(&[0.0; 20]));
     }
 
     #[test]

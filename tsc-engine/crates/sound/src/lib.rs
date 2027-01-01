@@ -1,5 +1,5 @@
 //! The sound system (spec: `tsc-spec/specs/sound.md`): samples, sound control files, the
-//! controller-driven runtime that decides what plays, and a software mixer.
+//! controller-driven runtime that decides what plays, and a software mixer with a thread of its own.
 
 mod curve;
 mod dav;
@@ -9,9 +9,11 @@ mod efx;
 #[cfg(any(windows, target_os = "macos", test))]
 mod feed;
 mod mixer;
+mod mixing;
 mod output;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod pipe;
+mod playback;
 mod proxy;
 #[cfg(any(windows, target_os = "macos", test))]
 mod queue;
@@ -34,10 +36,4 @@ pub use proxy::{
 pub use runtime::{
     Config, InstanceId, Listener, ProxyId, SampleSource, SoundSystem, SourceState, Stats,
     component_due,
-};
-
-/// The viewer writes to the player from a thread of its own.
-const _: fn() = || {
-    fn sendable<T: Send>() {}
-    sendable::<Player>();
 };

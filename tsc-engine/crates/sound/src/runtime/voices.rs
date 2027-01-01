@@ -1,4 +1,4 @@
-//! Playing instances: building one, giving it a voice, refreshing its gains each update, and mixing.
+//! Playing instances: building one, giving it a voice, and refreshing its gains each update.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -25,6 +25,15 @@ impl SoundSystem {
             pitch = (2f32.powf(r) * pitch).max(0.0);
         }
         let id = InstanceId(self.next_instance);
+        let stereo = sample.channels >= 2;
+        let outro = !sample.parts().outro.is_empty();
+        let voice = Voice::new(sample, sound.looped);
+        let ended = Arc::new(AtomicBool::new(voice.finished()));
+        let route = Route {
+            gains: [[0.0; 2]; 2],
+            filter: LowPass::NONE,
+            send: None,
+        };
         let mut instance = Instance {
             id,
             proxy,
@@ -38,24 +47,37 @@ impl SoundSystem {
             mod_volume: 1.0,
             mod_pitch: 1.0,
             importance: 0.0,
-            voice: Voice::new(sample, sound.looped),
+            stereo,
+            outro,
+            cut: false,
+            ended: ended.clone(),
             direct: false,
             sound_name: sound.name.clone(),
-            route: Route {
-                gains: [[0.0; 2]; 2],
-                filter: LowPass::NONE,
-                send: None,
-            },
+            route,
             pitch: 1.0,
+            told: (route, 1.0),
             efx: false,
         };
         self.refresh(&mut instance, true);
-        self.admit(instance)
+        let (route, pitch) = (instance.route, instance.pitch);
+        instance.told = (route, pitch);
+        self.admit(instance)?;
+        self.link.push(Change::Start(Some(Box::new(Playing {
+            id,
+            voice,
+            route,
+            pitch,
+            ended,
+        }))));
+        Some(id)
     }
 
     /// Gives an instance a voice, taking one from the least important sound if none is free.
     /// IDA `0x1807b1280`: a new sound that is less important than that one is the one that is lost.
     pub(super) fn admit(&mut self, instance: Instance) -> Option<InstanceId> {
+        if !self.link.has_room() {
+            return None;
+        }
         if self.instances.len() >= self.config.max_voices {
             let (lowest, importance) = self
                 .instances
@@ -66,9 +88,8 @@ impl SoundSystem {
             if instance.importance < importance {
                 return None;
             }
-            let mut lost = self.instances.remove(lowest);
-            lost.voice.cut();
-            self.fading.push(lost);
+            let lost = self.instances.remove(lowest);
+            self.link.push(Change::Cut(lost.id));
         }
         let id = instance.id;
         self.next_instance += 1;
@@ -80,10 +101,11 @@ impl SoundSystem {
     /// any other stops at once (IDA `0x1807b3160`).
     pub fn stop(&mut self, id: InstanceId) {
         if let Some(i) = self.instances.iter_mut().find(|i| i.id == id) {
-            if i.looped {
-                i.voice.stop_loop();
+            if i.looped && i.outro {
+                self.link.push(Change::StopLoop(id));
             } else {
-                i.voice.cut();
+                i.cut = true;
+                self.link.push(Change::Cut(id));
             }
         }
     }
@@ -113,11 +135,16 @@ impl SoundSystem {
     }
 
     pub(super) fn update_instances(&mut self) {
-        let gone = self.instances.extract_if(.., |i| i.voice.finished());
-        self.fading.extend(gone.filter(|i| i.voice.fading()));
+        self.instances.retain(|i| !i.finished());
         let mut instances = std::mem::take(&mut self.instances);
         for i in &mut instances {
             self.refresh(i, false);
+            let (route, pitch) = (i.route, i.pitch);
+            if i.told != (route, pitch) {
+                i.told = (route, pitch);
+                let id = i.id;
+                self.link.push(Change::Aim { id, route, pitch });
+            }
         }
         self.instances = instances;
     }
@@ -205,7 +232,7 @@ impl SoundSystem {
         // is straight ahead. Only a mono sample has a place: OpenAL Soft plays a stereo one as it
         // is, without distance, direction or Doppler shift.
         let mut toward = [0.0, 0.0, 1.0];
-        let mono = !i.voice.stereo();
+        let mono = !i.stereo;
         if mono && !i.direct && source.alive {
             let listener = self.listeners.first().copied().unwrap_or_default();
             // OpenAL's inverse-distance-clamped model. Version 2 controls leave the rest to
@@ -277,26 +304,6 @@ impl SoundSystem {
                 },
             }),
         };
-    }
-
-    /// Renders `out.len() / 2` frames of interleaved stereo and moves the sounds on.
-    pub fn render(&mut self, out: &mut [f32]) {
-        out.fill(0.0);
-        let rate = self.config.sample_rate as f32;
-        self.wet.clear();
-        self.wet.resize(out.len() / 2, [0.0; 4]);
-        for i in self.instances.iter_mut().chain(&mut self.fading) {
-            i.voice.mix_fx(out, &mut self.wet, &i.route, i.pitch, rate);
-        }
-        self.fading.retain(|i| i.voice.fading());
-        if let Some(room) = &mut self.room {
-            for (frame, sent) in out.as_chunks_mut::<2>().0.iter_mut().zip(&self.wet) {
-                let [left, right] = room.tick(*sent);
-                frame[0] += left;
-                frame[1] += right;
-            }
-        }
-        self.limiter.process(out, rate);
     }
 }
 
