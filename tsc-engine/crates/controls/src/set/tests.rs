@@ -170,7 +170,7 @@ fn combined_throttle_brake_reads_its_throttle_notch() {
 }
 
 #[test]
-fn asking_for_power_sets_the_throttle_notch_target() {
+fn asking_for_power_puts_the_lever_in_the_throttle_notch() {
     let lever = named(
         "CombinedThrottleBrake",
         0.0,
@@ -180,7 +180,7 @@ fn asking_for_power_sets_the_throttle_notch_target() {
     let mut set = ControlSet::new(vec![lever]);
     assert!(set.set_combined_throttle(0.75));
     // 1 - 0.75 = a quarter of the way through the notch: 0.5 + 0.25 * 0.5.
-    assert_eq!(set.target("CombinedThrottleBrake"), Some(0.625));
+    assert_eq!(set.value("CombinedThrottleBrake"), Some(0.625));
     assert!(!ControlSet::new(Vec::new()).set_combined_throttle(1.0));
 }
 

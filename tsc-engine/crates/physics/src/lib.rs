@@ -22,7 +22,7 @@ pub use brake_gear::{
 pub use comfort::Passenger;
 pub use consist::{
     Car, Consist, Contact, Controls, Coupler, DEFAULT_BRAKE, Diesel, Electric, EmergencyEvent,
-    Engine, Gear, GearUnit, Geared, Meeting, Resistance,
+    Engine, Gear, GearUnit, Geared, LOCO_BRAKE_CONTROL, Meeting, Resistance, TRAIN_BRAKE_CONTROL,
 };
 pub use curve::Curve;
 pub use dynamic_brake::DynamicBrake;

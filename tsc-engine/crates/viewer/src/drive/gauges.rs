@@ -3,7 +3,7 @@
 //! latter, so theirs are worked out from how the train moves (spec: `ai-traffic.md`, "What its
 //! engines show").
 
-use physics::{Car, Consist, Curve, Diesel, GearUnit, KILONEWTONS_PER_POUND_FORCE};
+use physics::{Car, Consist, Curve, Diesel, KILONEWTONS_PER_POUND_FORCE};
 use world::PowerUnit;
 
 use super::*;
@@ -53,16 +53,6 @@ impl Dials {
 
 const KILOWATTS_PER_HP: f32 = 0.7457;
 
-/// Writes how fast the power units turn into the controls named `name`, `name`2 and so on.
-fn show_units(controls: &mut ControlSet, name: &str, rpm: impl Iterator<Item = f32>) {
-    for (index, rpm) in rpm.enumerate() {
-        match index {
-            0 => controls.apply(name, rpm),
-            _ => controls.apply(&format!("{name}{}", index + 1), rpm),
-        };
-    }
-}
-
 /// How a train without the player moves, and what it is made of.
 #[derive(Debug, Clone, Copy)]
 struct Haul {
@@ -107,6 +97,24 @@ fn show_grip(controls: &mut ControlSet) {
     controls.apply("Wheelslip", 1.0);
 }
 
+/// Writes a value of power unit `index` of an engine: into `name` for the first, `name`2, `name`3,
+/// ... for the others.
+fn write_unit(controls: &mut ControlSet, name: &str, index: usize, value: f32) {
+    match index {
+        0 => controls.apply(name, value),
+        _ => controls.apply(&format!("{name}{}", index + 1), value),
+    }
+}
+
+/// Writes how fast power unit `index` turns: `RPM` as it is, `RpmDial` as a part of its `max`
+/// (spec: `physics.md`, speedometer).
+fn show_rpm(controls: &mut ControlSet, index: usize, rpm: f32, max: f32) {
+    write_unit(controls, "RPM", index, rpm);
+    if max > 0.0 {
+        write_unit(controls, "RpmDial", index, rpm / max);
+    }
+}
+
 /// Moves the speed of a power unit on for `seconds` at this part of its engine's force.
 fn turn(rpm: f32, unit: &PowerUnit, effort: f32, speed: f32, seconds: f32) -> f32 {
     let target = unit.aim(effort, speed);
@@ -145,14 +153,18 @@ impl Drive {
             }
             let mut object = unit.object.borrow_mut();
             let controls = &mut object.controls;
-            for name in ["RPM", "RpmDial"] {
-                match &car.engine {
-                    Some(Engine::Diesel(_)) => show_units(controls, name, unit.rpm.iter().copied()),
-                    Some(Engine::Geared(it)) => {
-                        show_units(controls, name, it.units.iter().map(GearUnit::rpm));
+            match &car.engine {
+                Some(Engine::Diesel(_)) => {
+                    for (index, (rpm, kind)) in unit.rpm.iter().zip(&dials.units).enumerate() {
+                        show_rpm(controls, index, *rpm, kind.max_rpm);
                     }
-                    _ => {}
                 }
+                Some(Engine::Geared(engine)) => {
+                    for (index, unit) in engine.units.iter().enumerate() {
+                        show_rpm(controls, index, unit.rpm(), unit.max_rpm);
+                    }
+                }
+                _ => {}
             }
             controls.apply("Speedometer", speed);
             controls.apply("SpeedometerMPH", speed * 2.236_936);
@@ -189,10 +201,10 @@ impl Other {
             let controls = &mut object.controls;
             controls.apply("TractiveEffort", if speed < 0.0 { -force } else { force });
             controls.apply("Current", effort * dials.max_current);
-            for (rpm, kind) in unit.rpm.iter_mut().zip(&dials.units) {
+            for (index, (rpm, kind)) in unit.rpm.iter_mut().zip(&dials.units).enumerate() {
                 *rpm = turn(*rpm, kind, effort, speed.abs(), seconds);
+                write_unit(controls, "RPM", index, *rpm);
             }
-            show_units(controls, "RPM", unit.rpm.iter().copied());
         }
     }
 }
@@ -282,6 +294,19 @@ mod tests {
         let mut controls = ControlSet::new(vec![wheelslip]);
         show_grip(&mut controls);
         assert_eq!(controls.value("Wheelslip"), Some(1.0));
+    }
+
+    #[test]
+    fn each_power_unit_writes_its_own_rpm_controls() {
+        let control = |name| controls::Setting::new(name, 0.0, 3000.0, 0.0);
+        let names = ["RPM", "RPM2", "RpmDial", "RpmDial2"];
+        let mut controls = ControlSet::new(names.map(control).to_vec());
+        show_rpm(&mut controls, 0, 800.0, 1600.0);
+        show_rpm(&mut controls, 1, 1200.0, 1600.0);
+        assert_eq!(controls.value("RPM"), Some(800.0));
+        assert_eq!(controls.value("RPM2"), Some(1200.0));
+        assert_eq!(controls.value("RpmDial"), Some(0.5));
+        assert_eq!(controls.value("RpmDial2"), Some(0.75));
     }
 
     #[test]

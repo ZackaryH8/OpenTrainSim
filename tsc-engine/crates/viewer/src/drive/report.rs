@@ -6,7 +6,7 @@ use crate::hud_mouse::HudLever;
 impl Drive {
     /// What the instruments show.
     pub fn gauges(&self) -> Gauges {
-        let levers = Controls::read(&self.controls());
+        let levers = self.levers();
         Gauges {
             speed: self.consist.speed(),
             throttle: levers.throttle,
@@ -29,7 +29,7 @@ impl Drive {
     }
 
     pub fn status(&self) -> String {
-        let levers = Controls::read(&self.controls());
+        let levers = self.levers();
         let reverser = match levers.reverser {
             r if r > 0.0 => "forwards",
             r if r < 0.0 => "backwards",
@@ -53,7 +53,7 @@ impl Drive {
 
     /// What the HUD shows of the train.
     pub fn reading(&self) -> Reading {
-        let levers = Controls::read(&self.controls());
+        let levers = self.levers();
         let controls = self.controls();
         let lever = |name: Option<&str>| {
             let name = name?;

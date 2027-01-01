@@ -2,7 +2,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use glam::Vec3;
+use glam::{Mat4, Vec3, Vec4};
 use render::Camera;
 use world::{CabCamera, Viewpoint};
 
@@ -235,6 +235,9 @@ impl Seat {
                 now: half_turn(step.now),
                 ..step
             });
+            // The same movement, seen from the axes turned round.
+            let round = Mat4::from_diagonal(Vec4::new(-1.0, 1.0, -1.0, 1.0));
+            vehicle.body_moved = round * vehicle.body_moved * round;
         }
         let vehicle = &Vehicle {
             place: self
@@ -348,6 +351,28 @@ mod tests {
         assert_eq!(back.position.z, -ahead.position.z);
         // Looking its own way again.
         assert!(back.forward().dot(ahead.forward()) < -0.999);
+    }
+
+    #[test]
+    fn a_raised_seat_moves_the_same_way_in_the_cab_at_the_back() {
+        let mut train = train();
+        train[0].cab.as_mut().unwrap().sway = world::Sway {
+            spring: [0.1; 3],
+            damping: [0.01; 3],
+        };
+        let moved = Vec3::new(0.01, 0.14, 0.05);
+        for turned in [false, true] {
+            train[0].cab_turned = turned;
+            let mut place = |by| {
+                train[0].body_moved = Mat4::from_translation(by);
+                let mut seat = Seat::default();
+                seat.change_to(0, turned);
+                let camera = seat.update(0.0, Held::default(), &scene(&train), cab);
+                camera.unwrap().position
+            };
+            let by = (place(moved) - place(Vec3::ZERO)).as_vec3();
+            assert!(by.abs_diff_eq(moved, 1e-5), "{turned}: {by}");
+        }
     }
 
     #[test]

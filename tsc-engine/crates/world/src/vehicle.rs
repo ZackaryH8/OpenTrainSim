@@ -103,6 +103,9 @@ pub struct VehicleBlueprint {
     pub coupling_audio: String,
     /// Its own driver's HUD, if it has one.
     pub hud: HudFiles,
+    /// The node of its model that the head in a view hangs on (`AnimatedBodyNodeName`), such as a
+    /// driver's seat that goes up and down. Empty for none.
+    pub body_node: String,
     /// How much the cab shuts the outside sound out (`CabOcclusion` of the interior interface).
     pub cab_occlusion: Option<BlueprintId>,
 }
@@ -422,6 +425,10 @@ impl VehicleBlueprint {
                     .to_owned(),
                 coupling_audio: body
                     .find_text("CouplingAudioControlName")
+                    .unwrap_or_default()
+                    .to_owned(),
+                body_node: body
+                    .find_text("AnimatedBodyNodeName")
                     .unwrap_or_default()
                     .to_owned(),
                 animations: animations::read(vehicle, vehicle.find("ControlContainerComponent")),

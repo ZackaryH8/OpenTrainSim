@@ -73,7 +73,11 @@ fields from the brake blueprint's +96 getter (`MaxSystemPressure` for the train 
 ## The lever layer: control value → handle state → lever fraction (`0x180bfa210`, `0x180bf9670`)
 
 1. Read the control named by `CabControlName`: its notch identifier and the position `p` inside the notch
-   (controls.md, "Notch state").
+   (controls.md, "Notch state"). It need not be the lever the driver moves: a vehicle may name a
+   virtual control that its script sets, and leave its `TrainBrakeControl` to be read only by the script.
+   `EmergencyBrake` and `EmergencyStopReset` go to the named control too. One the vehicle lacks reads as the
+   notch `CONTROL NOT FOUND` with `p` = 0 (0x180badc00), so state 0 with the brake off. A dual brake uses the
+   control of its air half (0x180bfaa00).
 2. Look the identifier up in this table; not found gives state 0 (and the name is kept for diagnostics):
    0 Direct, 1 MaxQuickRelease, 2 HoldLapped, 3 Hold, 4 SelfLapped, 5 NeutralHandleOff, 6 MinimalReduction,
    7 FullService, 8 Suppression, 9 Emergency, 10 GraduatedQuickRelease, 11 Release, 12 ReleaseLapped, 13 EPApply,
@@ -274,15 +278,18 @@ the ammeter only. With several `DynamicBrakesSystem` entries the last wins. Exam
 
 - **Power cut**: with `CylinderPressureForBrakeToCutPower` > 0, traction is 0 while the train or loco cylinder
   is above it (0x180bfe620, 0x180bff7b0).
-- **Diesel**: with the loco brake on and the throttle changed or above 0, `DynamicBrake` is set to 0.
+- **Diesel**: with the control of the loco brake's valve above 0 and the throttle changed or above 0,
+  `DynamicBrake` is set to 0. Without a loco brake valve this does not happen.
 - **Anti-slip**: with `AntiSlipBrakeCylinderPressure` > 0 and control `AntiSlip` > 0, both brakes'
   `TargetCylinderPressure` (a floor) is that value, else 0 (0x180bfcda0).
-- **`EmergencyBrake`** > 0 (0x180bfcda0, `applyEmergencyBrake` 0x180bf8530): the train brake's control and
-  `CombinedThrottleBrake` go to the first of these notches they have, at position 1: `Emergency`, `Apply`,
-  `GraduatedSelfLapLimited`, `…Holding`, `…KeepPressure`, `GraduatedSelfLap`, `EPApply`, `Direct`,
-  `ContinuousService` (0x180bfa520).
-- **`EmergencyStopReset`** > 0: set back to 0, throttle zeroed (combined throttle or `Regulator`), brake control
-  set to 0.
+- **`EmergencyBrake`** > 0 (0x180bfcda0, `applyEmergencyBrake` 0x180bf8530): the train brake's control goes
+  to the end (position 1) of the first of these notches it has: `Emergency`, `Apply`,
+  `GraduatedSelfLapLimitedHolding`, `GraduatedSelfLapLimited`, `GraduatedSelfLapLimitedKeepPressure`, `GraduatedSelfLap`, `EPApply`, `Direct`, `ContinuousService` (0x180bfa520, list set up at 0x18059ac10; `Emergency`
+  if it has none). `CombinedThrottleBrake` goes to its notch of the same name, if any. Both are there at once:
+  `SetCurrentNotch` writes the value as well as the target. Without a brake valve on the vehicle nothing moves.
+- **`EmergencyStopReset`** > 0: set back to 0, throttle zeroed (`CombinedThrottleBrake` if the vehicle has one, which
+  needs a brake valve to move; else `Regulator`), then the brake valve's control set to 0 in either case
+  (0x180bf9350).
 - **`SetBrakeFailureValue`** (0x180c123c0 → train brake `vf11` 0x180bea370): `BRAKE_FADE` and `BRAKE_LOCK`, any
   case; the train brake only.
 - **Gauges** (`registerPressureGauge`, 0x180bef8d0): each is registered as `<name>PSI`, `<name>BAR` and
@@ -350,7 +357,7 @@ blueprint and has an empty `Control`.
 |---|---|---|
 | `cEngineSimBrakeControl::getBrakeStateFromIdentifier` | 0x180bf9670 | identifier → state 0-22 |
 | `cEngineSimBrakeControl::getIrregularNotchedControlValue` | 0x180bf94a0 | identifier and position of the lever |
-| lever layer | 0x180bfa210 | state and lever fraction |
+| `cEngineSimBrakeControl::readLever` (the lever layer) | 0x180bfa210 | state and lever fraction |
 | handle valve | 0x180bf86d0 | pipe pressure per state |
 | air brake ctor / update | 0x180bf7270 / 0x180bf7380 | and the five steps named under the update section |
 | `cEngineSimBraking::calcBrakeForce` | 0x180bea860 | hand brake, fade, lock |
@@ -366,6 +373,9 @@ blueprint and has an empty `Control`.
 | `cEngineSimDualBraking` ctor / update | 0x180bfa5b0 / 0x180bfa880 | dual |
 | `cEngineSimVacuumBrake::update` | 0x180bfbc90 | vacuum |
 | `cEngineSimDynamicBrake` ctor / update | 0x180bfae80 / 0x180bfaf30 | dynamic |
+| `cEngineSimBrakeControl::applyEmergencyBrake` / `applySafetyBrake` / `releaseBrakeControl` | 0x180bf8530 / 0x180bf8600 / 0x180bf9350 | move the valve's control (blueprint +0x08, through the valve's +0x28) |
+| `cEngineSimBrakeControl::findEmergencyNotch` | 0x180bfa520 | the nine notches |
+| `cControlContainer::GetControlNotchState` | 0x180badc00 | notch of a control by name; `CONTROL NOT FOUND` |
 | `cEngineSimDieselOrElectricBase::updateBrakeControls` | 0x180bfcda0 | emergency, reset, anti-slip |
 | `cRailVehicle::setBrakeAssembly` | 0x180c08bd0 | builds the train (+128) or loco (+136) brake |
 | `cEngineSimComponent::applyBrake` | 0x180bcf650 | force to the axles |

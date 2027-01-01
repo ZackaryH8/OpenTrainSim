@@ -124,6 +124,11 @@ pub enum Engine {
     Geared(Geared),
 }
 
+/// What works the train brake of a vehicle whose blueprint names no control.
+pub const TRAIN_BRAKE_CONTROL: &str = "TrainBrakeControl";
+/// The same of the loco brake.
+pub const LOCO_BRAKE_CONTROL: &str = "EngineBrakeControl";
+
 /// One vehicle of a consist.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Car {
@@ -132,7 +137,7 @@ pub struct Car {
     /// Fuel and other cargo, tonnes. It has to be moved, but is no pull down a slope.
     pub cargo: f32,
     pub resistance: Resistance,
-    /// The force of the brake at `TrainBrakeControl` 1, kN per tonne (so m/s² on its own
+    /// The force of the brake with its control at 1, kN per tonne (so m/s² on its own
     /// mass): the `MaxForcePercentOfVehicleWeight` of the train brake, over 100.
     // ASSUMPTION(Q17): brake force = lever × percent/100 × mass in kN, no cylinder lag. The AP
     // Class 156 script's full service of 32.2 kN on 35.8 t at percent 90 fits it.
@@ -141,7 +146,7 @@ pub struct Car {
     pub brake_gear: Option<BrakeGear>,
     /// The locomotive's own brake (`LocoBrakeAssembly`).
     pub loco_gear: Option<BrakeGear>,
-    /// Where this vehicle's own `EngineBrakeControl` lever sits when nobody drives it: its
+    /// Where the lever of this vehicle's own loco brake sits when nobody drives it: its
     /// default. Every loco with a loco brake works its own valve from it (spec: brakes).
     pub loco_lever: Option<controls::BrakeLever>,
     pub dynamic_brake: Option<DynamicBrake>,
@@ -158,6 +163,21 @@ pub struct Car {
 }
 
 impl Car {
+    /// The control that works the train brake: the one the brake's blueprint names, which need not
+    /// be the lever the driver moves (spec: brakes, "The lever layer").
+    pub fn train_brake_control(&self) -> &str {
+        let gear = self.brake_gear.as_ref();
+        gear.and_then(|gear| gear.control.as_deref())
+            .unwrap_or(TRAIN_BRAKE_CONTROL)
+    }
+
+    /// The control that works the loco brake.
+    pub fn loco_brake_control(&self) -> &str {
+        let gear = self.loco_gear.as_ref();
+        gear.and_then(|gear| gear.control.as_deref())
+            .unwrap_or(LOCO_BRAKE_CONTROL)
+    }
+
     fn keep(&mut self, archive: &mut Archive) {
         archive.value("cargo", &mut self.cargo);
         let gear = self.brake_gear.iter_mut();
@@ -179,11 +199,11 @@ pub struct Controls {
     pub throttle: f32,
     /// `Reverser`: only the sign counts, positive forwards.
     pub reverser: f32,
-    /// `TrainBrakeControl`, 0 (off) to 1 (full).
+    /// [`Car::train_brake_control`], 0 (off) to 1 (full).
     pub brake: f32,
-    /// The brake valve's handle state and fraction, if the vehicle has a `TrainBrakeControl`.
+    /// The brake valve's handle state and fraction, if the vehicle has that control.
     pub brake_lever: Option<controls::BrakeLever>,
-    /// The loco brake valve's handle (`EngineBrakeControl`).
+    /// The loco brake valve's handle ([`Car::loco_brake_control`]).
     pub loco_lever: Option<controls::BrakeLever>,
     /// `DynamicBrake`, 0 to 1.
     pub dynamic_brake: f32,
@@ -192,21 +212,22 @@ pub struct Controls {
 }
 
 impl Controls {
-    /// The levers as the vehicle's control set has them now: the power asked for
-    /// (`ControlSet::throttle_fraction`), `TrainBrakeControl` and `Reverser`. A vehicle without one has it at rest (no power, brake off,
-    /// neutral).
-    pub fn read(set: &controls::ControlSet) -> Self {
-        let lever = |name| {
+    /// The levers as the control set of the driven `car` has them now: the power asked for
+    /// (`ControlSet::throttle_fraction`), the controls of its brakes and `Reverser`. A vehicle
+    /// without one has it at rest (no power, brake off, neutral).
+    pub fn read(set: &controls::ControlSet, car: Option<&Car>) -> Self {
+        let train_brake = car.map_or(TRAIN_BRAKE_CONTROL, Car::train_brake_control);
+        let loco_brake = car.map_or(LOCO_BRAKE_CONTROL, Car::loco_brake_control);
+        let lever = |name: &str| {
             set.setting(name)
                 .and_then(|s| Some(controls::read_brake_lever(s, set.value(name)?)))
         };
         Self {
             throttle: set.throttle_fraction(),
             reverser: set.value("Reverser").unwrap_or(0.0),
-            brake: set.value("TrainBrakeControl").unwrap_or(0.0),
-            brake_lever: lever("TrainBrakeControl"),
-            // Stock locos (Class 47, BR 155) name their loco valve's control this.
-            loco_lever: lever("EngineBrakeControl"),
+            brake: set.value(train_brake).unwrap_or(0.0),
+            brake_lever: lever(train_brake),
+            loco_lever: lever(loco_brake),
             dynamic_brake: set.value("DynamicBrake").unwrap_or(0.0),
             anti_slip: set.value("AntiSlip").is_some_and(|v| v > 0.0),
         }

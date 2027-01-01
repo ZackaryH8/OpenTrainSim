@@ -125,6 +125,8 @@ pub struct BrakeGear {
     pub proportional: bool,
     /// Present on a vehicle with a driver's brake valve.
     pub valve: Option<Valve>,
+    /// The control that moves the valve (`CabControlName`), if the blueprint names one.
+    pub control: Option<String>,
 }
 
 impl BrakeGear {
@@ -190,6 +192,7 @@ impl BrakeGear {
             is_loco: false,
             proportional: false,
             valve: None,
+            control: None,
         }
     }
 

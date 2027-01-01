@@ -19,6 +19,7 @@ impl Train {
                 width,
                 length,
                 ends: car.gear.ends,
+                body_moved: body_moved(car),
                 cab: seated.and_then(Drive::cab).cloned(),
                 cab_turned: seated.is_some() && seen.rear,
                 passenger: car.views.passenger.clone(),
@@ -177,4 +178,17 @@ impl Train {
         }
         drawn
     }
+}
+
+/// What the animations did to the node that the head hangs on, in the vehicle's axes (spec:
+/// camera-input, head sway).
+fn body_moved(car: &TrainCar) -> Mat4 {
+    let nodes = car.model.as_ref().and_then(|model| model.nodes());
+    let (Some(nodes), Some(pose)) = (nodes, &car.pose) else {
+        return Mat4::IDENTITY;
+    };
+    let name = &car.gear.body_node;
+    let node = nodes.find_parent(name, true).filter(|_| !name.is_empty());
+    let rest = nodes.node_matrix(node, None);
+    nodes.node_matrix(node, Some(pose)) * rest.inverse()
 }

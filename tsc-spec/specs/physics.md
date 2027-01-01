@@ -45,8 +45,11 @@ numbers behave while moving and at rest, and what slows the train down.
    or braking. See Traction.
 6. **Speedometer**: the game writes `Speedometer` = `|speed|` (m/s), `SpeedometerMPH` = `|speed| · 2.23694`,
    `SpeedometerKPH` = `|speed| · 3.6`, `Accelerometer` (the consist's acceleration) and then the engine's own
-   dials (`Ammeter`; diesels `RPM`, `RPM2`, ... and `RpmDial`, `RpmDial2`, ...) into **every** engine of the train each tick, from that
+   dials (`Ammeter`, and for diesels the two below) into **every** engine of the train each tick, from that
    engine's own speed (*static*: `cEngineSimLocoBase::update` runs the engine's controller first thing).
+   Every diesel, geared and hydraulic ones too, writes for each power unit `RPM`, `RPM2`, ... = its RPM
+   (`cEngineSimDiesel::update` 0x180bffb40) and `RpmDial`, `RpmDial2`, ... = RPM / `MaxRpm`, so 0 to 1
+   (`cEngineSimDiesel::setDialValues` 0x180c008c0) (*static*).
    Scripts do not have to: the Just Trains S stock reads them, for its sounds and speed screen.
 7. **A stopped train does not reach zero.** See Edge cases.
 
