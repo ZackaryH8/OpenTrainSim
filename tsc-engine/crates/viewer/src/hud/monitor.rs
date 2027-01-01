@@ -151,7 +151,7 @@ impl Hud {
         for &(distance, mark) in &track.posts {
             let at = across(distance).round();
             let (icon, middle, aspect) = match mark {
-                Mark::Signal(_) => (SIGNAL, y + h * 0.225, 1.0),
+                Mark::Signal => (SIGNAL, y + h * 0.225, 1.0),
                 Mark::Limit(_) => (LIMIT, y + h * 0.075, 1.2),
                 Mark::Marker { .. } => continue,
             };

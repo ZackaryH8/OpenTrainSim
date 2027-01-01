@@ -499,7 +499,7 @@ mod tests {
                 at,
                 forward,
             };
-            let shown = |id| (id != Guid([3, 0])).then_some(hud::Mark::Signal(Some(0)));
+            let shown = |id| (id != Guid([3, 0])).then_some(hud::Mark::Signal);
             let rules = Rules::new();
             let ahead = marks_ahead(
                 &graph,

@@ -457,10 +457,8 @@ impl Train {
         profile.reverse();
         // Only signals trains stop at, as in the game (spec: hud, rule 27).
         let signal = |object| match &self.signals {
-            Some(signals) => signals
-                .is_stopping(object)
-                .then(|| hud::Mark::Signal(signals.aspect(object))),
-            None => Some(hud::Mark::Signal(None)),
+            Some(signals) => signals.is_stopping(object).then_some(hud::Mark::Signal),
+            None => Some(hud::Mark::Signal),
         };
         let ahead = marks_ahead(
             &self.graph,

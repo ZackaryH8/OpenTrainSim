@@ -12,8 +12,8 @@ pub struct Blob {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mark {
-    /// With its aspect: 0 clear, 1 warning, 2 stop.
-    Signal(Option<i32>),
+    /// A signal trains stop at. What it shows is left out, as in the game (spec: hud, rule 27).
+    Signal,
     /// The limit from here on, in the route's unit.
     Limit(i32),
     /// A marker of the route: its name's place in [`Track::names`], what it is and how far its
