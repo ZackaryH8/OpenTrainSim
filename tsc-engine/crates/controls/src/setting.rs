@@ -176,7 +176,7 @@ impl Setting {
     }
 
     /// The value that puts the control `within` (0 to 1) the way through the notch called
-    /// `name` (`cEngineSimCabControls::SetCurrentNotch`, which sets the target to this).
+    /// `name` (`cEngineSimCabControls::SetCurrentNotch`, which puts it there at once).
     pub fn notch_value(&self, name: &str, within: f32) -> Option<f32> {
         let index = self.identifiers.iter().position(|(n, _)| n == name)?;
         let start = self.identifiers[index].1;

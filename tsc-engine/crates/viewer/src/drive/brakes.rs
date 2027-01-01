@@ -77,14 +77,23 @@ impl Drive {
 
     /// What the engine does with the brake controls before they are read: the `EmergencyBrake`
     /// and `EmergencyStopReset` buttons, and power cancelling the dynamic brake while the loco
-    /// brake is on (IDA 0x180bfcda0, 0x180bff7b0).
+    /// brake is on (IDA 0x180bfcda0, 0x180bff7b0). A brake without a valve has no control to move
+    /// or read here.
     pub(super) fn work_brake_controls(&mut self) {
         let car = self.consist.cars.get(self.driver);
-        let train_brake = car.map_or(physics::TRAIN_BRAKE_CONTROL, Car::train_brake_control);
-        let loco_brake = car.map_or(physics::LOCO_BRAKE_CONTROL, Car::loco_brake_control);
+        let train_brake = car.and_then(|car| match &car.brake_gear {
+            Some(gear) => gear.control.as_deref(),
+            // A kind of brake that is not read: the stand-in works on the usual lever.
+            None => Some(physics::TRAIN_BRAKE_CONTROL),
+        });
+        let loco_brake = car
+            .and_then(|car| car.loco_gear.as_ref())
+            .and_then(|gear| gear.control.as_deref());
         let mut object = self.vehicle.borrow_mut();
         let controls = &mut object.controls;
-        if controls.value("EmergencyBrake").is_some_and(|v| v > 0.0) {
+        if controls.value("EmergencyBrake").is_some_and(|v| v > 0.0)
+            && let Some(train_brake) = train_brake
+        {
             brake_hardest(controls, train_brake);
         }
         if controls
@@ -92,13 +101,12 @@ impl Drive {
             .is_some_and(|v| v > 0.0)
         {
             controls.set_value("EmergencyStopReset", 0.0);
-            if !controls.set_combined_throttle(0.0) {
-                controls.set_value("Regulator", 0.0);
-                controls.set_value(train_brake, 0.0);
-            }
+            reset_after_stop(controls, train_brake);
         }
         let throttle = controls.throttle_fraction();
-        let loco_brake = controls.value(loco_brake).unwrap_or(0.0);
+        let loco_brake = loco_brake
+            .and_then(|name| controls.value(name))
+            .unwrap_or(0.0);
         let diesel = self
             .consist
             .cars
@@ -159,17 +167,36 @@ impl Drive {
     }
 }
 
-/// Moves the control of the train brake, and the combined lever, to its emergency notch.
+/// Moves the control of the train brake to its emergency notch, and the combined lever to its
+/// notch of the same name, if it has one (IDA 0x180bf8530).
 pub(super) fn brake_hardest(controls: &mut ControlSet, train_brake: &str) {
+    let notch = controls
+        .setting(train_brake)
+        .and_then(|setting| {
+            let mut notches = EMERGENCY_NOTCHES.into_iter();
+            notches.find(|notch| setting.notch_value(notch, 1.0).is_some())
+        })
+        .unwrap_or(EMERGENCY_NOTCHES[0]);
     for name in [train_brake, "CombinedThrottleBrake"] {
-        let target = controls.setting(name).and_then(|setting| {
-            EMERGENCY_NOTCHES
-                .iter()
-                .find_map(|notch| setting.notch_value(notch, 1.0))
-        });
+        let target = controls
+            .setting(name)
+            .and_then(|setting| setting.notch_value(notch, 1.0));
         if let Some(target) = target {
             controls.set_value(name, target);
         }
+    }
+}
+
+/// What `EmergencyStopReset` does: no power, then the control of the train brake to 0, also on a
+/// vehicle with a combined lever, which only moves if there is a brake valve.
+pub(super) fn reset_after_stop(controls: &mut ControlSet, train_brake: Option<&str>) {
+    if !controls.exists("CombinedThrottleBrake") {
+        controls.set_value("Regulator", 0.0);
+    } else if train_brake.is_some() {
+        controls.set_combined_throttle(0.0);
+    }
+    if let Some(train_brake) = train_brake {
+        controls.set_value(train_brake, 0.0);
     }
 }
 

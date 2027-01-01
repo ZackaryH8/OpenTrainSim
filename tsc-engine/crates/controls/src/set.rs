@@ -173,7 +173,7 @@ impl ControlSet {
 
     /// Asks for `fraction` of the power (0 to 1) as `cEngineSimBrakeControl::
     /// setCombinedThrottleBrakeValue` does: the `Throttle` notch of the combined lever, `1 -
-    /// fraction` of the way through it, becomes the target. `false` if there is no such lever.
+    /// fraction` of the way through it. It is there at once. `false` if there is no such lever.
     pub fn set_combined_throttle(&mut self, fraction: f32) -> bool {
         let Some(c) = self.find("CombinedThrottleBrake") else {
             return false;
@@ -184,7 +184,7 @@ impl ControlSet {
         else {
             return false;
         };
-        self.set_target("CombinedThrottleBrake", target);
+        self.set_value("CombinedThrottleBrake", target);
         true
     }
 

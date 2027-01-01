@@ -727,6 +727,46 @@ fn the_emergency_brake_moves_the_control_of_the_train_brake() {
     super::brakes::brake_hardest(&mut set, "HiddenBrake");
     assert_eq!(set.value("HiddenBrake"), Some(1.0));
     assert_eq!(set.value("TrainBrakeControl"), Some(0.5));
+
+    // The combined lever goes to the notch the brake's control has, not to one of its own.
+    let combined = [("Apply", 0.0), ("Throttle", 0.5)];
+    let brake = |notch| {
+        let mut set = ControlSet::new(vec![
+            setting("HiddenBrake", &[("Release", 0.0), (notch, 0.6)]),
+            setting("CombinedThrottleBrake", &combined),
+        ]);
+        set.set_value("CombinedThrottleBrake", 0.75);
+        super::brakes::brake_hardest(&mut set, "HiddenBrake");
+        (set.value("HiddenBrake"), set.value("CombinedThrottleBrake"))
+    };
+    assert_eq!(brake("Apply"), (Some(1.0), Some(0.5)));
+    assert_eq!(brake("Emergency"), (Some(1.0), Some(0.75)));
+}
+
+#[test]
+fn a_reset_after_an_emergency_stop_releases_the_control_of_the_train_brake() {
+    let mut combined = controls::Setting::new("CombinedThrottleBrake", 0.0, 1.0, 0.0);
+    combined.identifiers = vec![("Apply".to_owned(), 0.0), ("Throttle".to_owned(), 0.5)];
+    let set = |settings| {
+        let mut set = ControlSet::new(settings);
+        for name in ["HiddenBrake", "CombinedThrottleBrake", "Regulator"] {
+            set.set_value(name, 0.7);
+        }
+        set
+    };
+    let plain = |name| controls::Setting::new(name, 0.0, 1.0, 0.0);
+
+    let mut with_combined = set(vec![plain("HiddenBrake"), combined]);
+    super::brakes::reset_after_stop(&mut with_combined, None);
+    assert_eq!(with_combined.value("CombinedThrottleBrake"), Some(0.7));
+    super::brakes::reset_after_stop(&mut with_combined, Some("HiddenBrake"));
+    assert_eq!(with_combined.value("HiddenBrake"), Some(0.0));
+    assert_eq!(with_combined.value("CombinedThrottleBrake"), Some(1.0));
+
+    let mut without = set(vec![plain("HiddenBrake"), plain("Regulator")]);
+    super::brakes::reset_after_stop(&mut without, None);
+    assert_eq!(without.value("HiddenBrake"), Some(0.7));
+    assert_eq!(without.value("Regulator"), Some(0.0));
 }
 
 /// Needs the game's files.

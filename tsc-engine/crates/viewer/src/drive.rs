@@ -100,8 +100,8 @@ pub struct Vehicle {
 const EMERGENCY_NOTCHES: [&str; 9] = [
     "Emergency",
     "Apply",
-    "GraduatedSelfLapLimited",
     "GraduatedSelfLapLimitedHolding",
+    "GraduatedSelfLapLimited",
     "GraduatedSelfLapLimitedKeepPressure",
     "GraduatedSelfLap",
     "EPApply",
