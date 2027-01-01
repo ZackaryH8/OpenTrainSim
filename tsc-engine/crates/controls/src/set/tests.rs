@@ -446,3 +446,24 @@ fn a_linked_lever_settles_in_the_notches_of_what_it_drives() {
     set.release("L");
     assert!(!set.moving("L"));
 }
+
+#[test]
+fn the_first_push_button_decides_how_it_stops() {
+    let button = |auto_release| Lever {
+        button: true,
+        auto_release,
+        ..lever(1.0, Notches::None, false, false)
+    };
+    for (first, end) in [(true, 0.0), (false, 1.0)] {
+        // The plain lever before them has no say.
+        let setting = Setting::new("A", 0.0, 1.0, 0.0)
+            .with_lever(lever(1.0, Notches::None, false, false))
+            .with_lever(button(first))
+            .with_lever(button(!first));
+        let mut set = ControlSet::new(vec![setting]);
+        set.hold("A", 1.0);
+        run(&mut set, 0.1);
+        set.release("A");
+        assert_eq!(set.target("A"), Some(end));
+    }
+}
