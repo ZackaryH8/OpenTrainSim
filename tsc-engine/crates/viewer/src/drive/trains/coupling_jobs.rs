@@ -70,6 +70,7 @@ impl Drive {
             manned: false,
             last_speed: 0.0,
             sound: None,
+            sound_asked: None,
         });
         self.remake(other);
         true
@@ -81,6 +82,7 @@ impl Drive {
         train.able = able(&train.consist, &train.fleet);
         // Lit and heard anew.
         train.lit = None;
+        train.sound_asked = None;
         if let (Some(audio), Some(mut sound)) = (&mut self.audio, train.sound.take()) {
             audio.silence(&mut sound);
         }

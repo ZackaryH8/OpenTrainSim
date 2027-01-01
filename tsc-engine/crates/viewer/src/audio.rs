@@ -18,6 +18,7 @@ use crowd::CrowdSound;
 pub use crowd::PlatformCrowd;
 use parts::Controls;
 pub use parts::{Chuffs, chuffs};
+use reading::Reader;
 use samples::Samples;
 pub use train::{TrainSound, Under};
 
@@ -25,6 +26,7 @@ mod cars;
 mod crowd;
 mod dialogue;
 mod parts;
+mod reading;
 mod samples;
 mod train;
 
@@ -65,7 +67,9 @@ pub struct Audio {
     /// The people on the nearest platform.
     crowd: CrowdSound,
     /// What has been read of sounds so far.
-    controls: Controls,
+    controls: Arc<Controls>,
+    /// Reads the sounds of other trains.
+    reader: Reader,
     /// What the scenario's script plays.
     dialogue: Vec<dialogue::Line>,
     /// The reverb the track set last.
@@ -97,10 +101,10 @@ impl Audio {
         if std::env::var_os("NO_SOUND").is_some() {
             return None;
         }
-        let config = Config::default();
-        let mut system = SoundSystem::new(config, Box::new(Samples::new(library.clone())));
-        let mut controls = Controls::default();
-        let own = TrainSound::new(library, vehicles, &mut controls);
+        let mut system =
+            SoundSystem::new(Config::default(), Box::new(Samples::new(library.clone())));
+        let controls = Arc::<Controls>::default();
+        let own = TrainSound::new(library, vehicles, &controls);
         system.set_cab_occlusion(read_occlusion(library, occlusion));
         system.play();
         println!(
@@ -117,6 +121,7 @@ impl Audio {
             own,
             placed: PlacedSounds::default(),
             crowd: CrowdSound::default(),
+            reader: Reader::new(library.clone(), controls.clone()),
             controls,
             dialogue: Vec::new(),
             reverb: None,
@@ -133,9 +138,15 @@ impl Audio {
         &mut self.own
     }
 
-    /// The sound of another train, not heard yet.
-    pub fn train(&mut self, library: &Library, vehicles: &[AudioVehicle]) -> TrainSound {
-        TrainSound::new(library, vehicles, &mut self.controls)
+    /// Has the sound of another train read. [`take_train`](Self::take_train) has it later, under
+    /// the number returned.
+    pub fn order_train(&mut self, vehicles: Vec<AudioVehicle>) -> u64 {
+        self.reader.order(vehicles)
+    }
+
+    /// The sound of a train that has been read, not heard yet.
+    pub fn take_train(&mut self) -> Option<(u64, TrainSound)> {
+        self.reader.take()
     }
 
     /// The driven train is made up of other vehicles now: see [`TrainSound::regroup`].
@@ -145,8 +156,9 @@ impl Audio {
         vehicles: &[AudioVehicle],
         kept: &[Option<usize>],
     ) {
-        let (controls, desk) = (&mut self.controls, &mut self.desk);
-        self.own.regroup(library, controls, desk, vehicles, kept);
+        let desk = &mut self.desk;
+        self.own
+            .regroup(library, &self.controls, desk, vehicles, kept);
     }
 
     /// A coupling of the driven train was joined or undone: see [`TrainSound::coupling`].
@@ -192,8 +204,7 @@ impl Audio {
 
     /// Lets the people of a platform be heard, or none.
     pub fn set_crowd(&mut self, library: &Library, crowd: Option<PlatformCrowd>) {
-        let controls = &mut self.controls;
-        let load = |name: &str| controls.load(library, name);
+        let load = |name: &str| self.controls.load(library, name);
         self.crowd.set(&mut self.desk.system, crowd, load);
     }
 

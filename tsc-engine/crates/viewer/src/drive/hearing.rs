@@ -47,8 +47,14 @@ impl Drive {
         self.tell_camera(inside);
         self.tell_near(camera);
         let Some(audio) = &mut self.audio else { return };
-        // Reading the sounds of a train takes a moment: one a frame.
-        let mut read = false;
+        while let Some((number, sound)) = audio.take_train() {
+            let mut others = self.others.iter_mut();
+            // That of a train that is gone or made up anew is of no use.
+            if let Some(other) = others.find(|other| other.sound_asked == Some(number)) {
+                other.sound_asked = None;
+                other.sound = Some(sound);
+            }
+        }
         for other in &mut self.others {
             if !other.is_heard(camera) {
                 if let Some(mut sound) = other.sound.take() {
@@ -56,13 +62,8 @@ impl Drive {
                 }
                 continue;
             }
-            if other.sound.is_none() {
-                if read {
-                    continue;
-                }
-                read = true;
-                let vehicles: Vec<_> = other.fleet.iter().map(Unit::voice).collect();
-                other.sound = Some(audio.train(&self.opener.library, &vehicles));
+            if other.sound.is_none() && other.sound_asked.is_none() {
+                other.sound_asked = Some(audio.order_train(other.voices()));
             }
             let Some(sound) = &mut other.sound else {
                 continue;

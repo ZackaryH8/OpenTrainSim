@@ -1,6 +1,6 @@
 //! The vehicles, bogies and couplings of a train that is heard, as their sounds need them.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use assets::Library;
@@ -11,10 +11,10 @@ use world::VehicleBlueprint;
 use super::parts::{Component, Controls, axle_offsets};
 
 /// A vehicle to give a voice.
-pub struct AudioVehicle<'a> {
+pub struct AudioVehicle {
     /// Its blueprint file.
-    pub path: &'a Path,
-    pub blueprint: &'a VehicleBlueprint,
+    pub path: PathBuf,
+    pub blueprint: Arc<VehicleBlueprint>,
     /// Faces the back of the train.
     pub flipped: bool,
     /// An engine out of use (`DisabledEngine`).
@@ -79,10 +79,10 @@ pub struct Joint {
 }
 
 impl Car {
-    pub fn new(library: &Library, vehicle: &AudioVehicle, controls: &mut Controls) -> Self {
-        let blueprint = vehicle.blueprint;
+    pub fn new(library: &Library, vehicle: &AudioVehicle, controls: &Controls) -> Self {
+        let blueprint = &vehicle.blueprint;
         Self {
-            components: controls.components(library, vehicle.path),
+            components: controls.components(library, &vehicle.path),
             switched_on: false,
             engine: blueprint.engine_simulation.is_some(),
             disabled: vehicle.disabled,
@@ -107,9 +107,9 @@ pub fn bogies_of(
     library: &Library,
     car: usize,
     vehicle: &AudioVehicle,
-    controls: &mut Controls,
+    controls: &Controls,
 ) -> Vec<Bogie> {
-    let blueprint = vehicle.blueprint;
+    let blueprint = &vehicle.blueprint;
     let name = &blueprint.bogie_audio;
     let Some(control) = controls.load(library, name) else {
         return Vec::new();

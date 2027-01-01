@@ -43,11 +43,7 @@ pub struct TrainSound {
 
 impl TrainSound {
     /// `vehicles` are front to back.
-    pub(super) fn new(
-        library: &Library,
-        vehicles: &[AudioVehicle],
-        controls: &mut Controls,
-    ) -> Self {
+    pub(super) fn new(library: &Library, vehicles: &[AudioVehicle], controls: &Controls) -> Self {
         let mut cars = Vec::new();
         let mut bogies = Vec::new();
         for (index, vehicle) in vehicles.iter().enumerate() {
@@ -141,7 +137,7 @@ impl TrainSound {
     pub(super) fn regroup(
         &mut self,
         library: &Library,
-        controls: &mut Controls,
+        controls: &Controls,
         desk: &mut Desk,
         vehicles: &[AudioVehicle],
         kept: &[Option<usize>],

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use assets::Library;
 use glam::Vec3;
@@ -45,44 +45,49 @@ pub fn audible_from(place: SoundPlace, camera: Option<SoundPlace>) -> bool {
     }
 }
 
-/// What has been read of the vehicles' sounds so far.
+/// What has been read of the vehicles' sounds so far. Threads share it; none waits while another
+/// reads.
 #[derive(Default)]
 pub(super) struct Controls {
     /// The sound control files, by `ProxyName`. `None` for one that would not load.
-    read: BTreeMap<String, Option<Arc<ProxyControl>>>,
+    read: Mutex<BTreeMap<String, Option<Arc<ProxyControl>>>>,
     /// The sound components of each kind of vehicle, none of them running.
-    components: HashMap<PathBuf, Vec<Component>>,
+    components: Mutex<HashMap<PathBuf, Vec<Component>>>,
+}
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Controls {
-    pub fn load(&mut self, library: &Library, name: &str) -> Option<Arc<ProxyControl>> {
+    pub fn load(&self, library: &Library, name: &str) -> Option<Arc<ProxyControl>> {
         if name.is_empty() {
             return None;
         }
-        self.read
-            .entry(name.to_owned())
-            .or_insert_with(|| {
-                load_proxy(library, name)
-                    .map(Arc::new)
-                    .map_err(|error| eprintln!("sound {name}: {error}"))
-                    .ok()
-            })
-            .clone()
+        let known = lock(&self.read).get(name).cloned();
+        known.unwrap_or_else(|| {
+            let control = load_proxy(library, name)
+                .map(Arc::new)
+                .map_err(|error| eprintln!("sound {name}: {error}"))
+                .ok();
+            let mut read = lock(&self.read);
+            read.entry(name.to_owned()).or_insert(control).clone()
+        })
     }
 
     /// The sound components among a vehicle's children.
-    pub fn components(&mut self, library: &Library, path: &Path) -> Vec<Component> {
-        if let Some(known) = self.components.get(path) {
-            return known.clone();
-        }
-        let components = components(library, path, self);
-        self.components.insert(path.to_owned(), components.clone());
-        components
+    pub fn components(&self, library: &Library, path: &Path) -> Vec<Component> {
+        let known = lock(&self.components).get(path).cloned();
+        known.unwrap_or_else(|| {
+            let components = components(library, path, self);
+            lock(&self.components).insert(path.to_owned(), components.clone());
+            components
+        })
     }
 }
 
 /// The sound components among a vehicle's children.
-fn components(library: &Library, path: &Path, controls: &mut Controls) -> Vec<Component> {
+fn components(library: &Library, path: &Path, controls: &Controls) -> Vec<Component> {
     let blueprint = assets::read_file(path)
         .ok()
         .and_then(|bytes| ObjectBlueprint::read(&bytes).ok());
@@ -121,7 +126,7 @@ pub struct Chuffs {
 
 /// The chuffs of each steam sound of an engine.
 pub fn chuffs(library: &Library, path: &Path) -> Vec<Chuffs> {
-    let all = components(library, path, &mut Controls::default());
+    let all = components(library, path, &Controls::default());
     let chuffs = all.iter().filter_map(|sound| {
         Some(Chuffs {
             apart: sound.control.chuff_spacing?,

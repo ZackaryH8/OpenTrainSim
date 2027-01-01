@@ -26,7 +26,7 @@ pub struct Unit {
 /// What a vehicle's blueprint file gives every vehicle of its kind.
 pub(super) struct Opened {
     pub car: Car,
-    pub blueprint: VehicleBlueprint,
+    pub blueprint: Arc<VehicleBlueprint>,
     pub sim_script: Option<String>,
     pub stores: Stores,
     pub dials: Dials,
@@ -78,7 +78,7 @@ impl Opener {
                 .each_ref()
                 .map(|end| read_coupling(library, end.as_ref()?)),
             car,
-            blueprint,
+            blueprint: Arc::new(blueprint),
             sim_script,
             stores,
             dials,

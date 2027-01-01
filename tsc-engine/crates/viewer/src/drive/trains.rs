@@ -29,9 +29,16 @@ pub(super) struct Other {
     pub last_speed: f32,
     /// What it sounds like, while it is heard.
     pub sound: Option<TrainSound>,
+    /// The number of its sound while that is being read.
+    pub sound_asked: Option<u64>,
 }
 
 impl Other {
+    /// What the sound needs of its vehicles.
+    pub fn voices(&self) -> Vec<AudioVehicle> {
+        self.fleet.iter().map(Unit::voice).collect()
+    }
+
     /// Gives its scripts the speed of each vehicle.
     pub fn tell_speeds(&self) {
         for (index, unit) in self.fleet.iter().enumerate() {
@@ -194,6 +201,7 @@ impl Drive {
             manned: false,
             last_speed: 0.0,
             sound: None,
+            sound_asked: None,
         })
     }
 
@@ -212,6 +220,10 @@ impl Drive {
     /// first update of the controls moves them all to their defaults, whatever a script did before
     /// (spec: `controls.md`, rule 3a), so the AP Class 365 that is loaded on the move would never
     /// get its tail lamps off. It is told that it stands until that is over.
+    ///
+    /// They are all loaded in one frame, though that takes a few milliseconds: a message along the
+    /// train (`SendConsistMessage`) is lost on a vehicle whose script is not there yet, so none may
+    /// have its first `Update` before the last has had its `Initialise`.
     pub fn wake(&mut self, other: usize) {
         let Some(train) = self.others.get_mut(other).filter(|train| !train.awake) else {
             return;
@@ -227,6 +239,10 @@ impl Drive {
         } else {
             train.settling = 2;
             train.tell_speeds();
+        }
+        // Ahead of when it is heard, or coupled to the driven train.
+        if let Some(audio) = &mut self.audio {
+            train.sound_asked = Some(audio.order_train(train.voices()));
         }
         self.show_log();
     }
@@ -496,6 +512,7 @@ impl Drive {
             manned: false,
             last_speed: 0.0,
             sound: None,
+            sound_asked: None,
         });
         let first = if ahead { at } else { 0 };
         let sounds: Vec<_> = (first..first + self.fleet.len()).map(Some).collect();
@@ -547,10 +564,10 @@ impl Opened {
 
 impl Unit {
     /// What the sound needs of it.
-    pub(super) fn voice(&self) -> AudioVehicle<'_> {
+    pub(super) fn voice(&self) -> AudioVehicle {
         AudioVehicle {
-            path: &self.path,
-            blueprint: &self.opened.blueprint,
+            path: self.path.clone(),
+            blueprint: self.opened.blueprint.clone(),
             flipped: self.flipped,
             disabled: self.object.borrow().state.is_dead,
         }
