@@ -77,6 +77,11 @@ impl Drive {
         self.desk.input.grabbed()
     }
 
+    /// Whether the mouse holds a lever in the cab, which moves with it.
+    pub fn cab_dragging(&self) -> bool {
+        self.desk.input.dragging()
+    }
+
     /// The tooltip for `node` of the cab model.
     pub fn cab_hover(&self, node: &str) -> Option<&str> {
         self.desk.input.hover(node, &self.controls())

@@ -489,18 +489,19 @@ impl View {
             self.cursors.show(&self.window, shape);
             return;
         }
-        let held = self
+        // A button held does not follow the mouse, so the tooltips go on as if nothing were held.
+        let dragging = self
             .content
             .drive_mut()
-            .is_some_and(|drive| drive.cab_grabbed());
+            .is_some_and(|drive| drive.cab_dragging());
         // What is behind the task list is out of reach, but a lever held stays in hand.
-        if !held && self.on_tasks() {
+        if !dragging && self.on_tasks() {
             self.tooltip = None;
             self.cursors.show(&self.window, Shape::Arrow);
             return;
         }
         let (at, aspect) = self.pointer_at();
-        if held {
+        if dragging {
             if let Some(drive) = self.content.drive_mut() {
                 drive.cab_drag(at);
             }

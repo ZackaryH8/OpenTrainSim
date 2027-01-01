@@ -123,7 +123,9 @@ Cursor files (`kWin::cGameCursor::cGameCursor`): index 0 is the Windows arrow; 1
 10. So `AnalogInputSensitivity` is a speed limit in shares of the range per second. The factor 20
     means a mouse movement of 1/20 of the window covers the whole range if the limit allows it.
     Notches are ignored while dragging.
-11. While dragging, the cursor is the closed hand (14).
+11. While a lever is dragged, the cursor is the closed hand (14). A held button (types 5 and 6) is not dragged:
+    `CabMouseDrag` answers no for it, so mouse moves go on to rule 13 (0x180ef7310). The closed hand its press set
+    lasts until the first move.
 
 ### Letting go
 12. On release of the left button, the grabbed element is let go and nothing is grabbed any more:
@@ -135,7 +137,7 @@ Cursor files (`kWin::cGameCursor::cGameCursor`): index 0 is the Windows arrow; 1
     - Release with nothing grabbed does nothing.
 
 ### Hovering
-13. While nothing is grabbed, each mouse move runs rules 1-4 without the enabled test. If a node
+13. While no lever is grabbed, each mouse move runs rules 1-4 without the enabled test. If a node
     matches an element whose control exists, the hover text is the first non-empty one of:
     the control's `LocalisedControlName` in the current language, the same string's second form
     (*guess*: the fallback language), `BriefDescription`, `DetailedDescription`. `ControlName` is

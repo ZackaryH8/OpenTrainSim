@@ -39,6 +39,14 @@ impl CabInput {
         self.held.is_some()
     }
 
+    /// Whether what the mouse holds follows it: a lever does, a button does not.
+    pub fn dragging(&self) -> bool {
+        self.held.is_some_and(|(index, _)| {
+            let movement = self.elements[index].movement;
+            !matches!(movement, Movement::PushButton | Movement::PushAndHold)
+        })
+    }
+
     /// The node of the cab model that works a control.
     pub fn node_of(&self, control: &str) -> Option<&str> {
         let mut elements = self.elements.iter();
@@ -231,6 +239,7 @@ mod tests {
         input.press(Some("throttle"), [0.5; 2], &mut vehicle);
         assert!(!vehicle.controls.moving("Throttle"));
         input.drag([0.5, 0.504], &mut vehicle);
+        assert!(input.dragging());
         input.release(&mut vehicle);
         assert!(!input.grabbed());
         assert_eq!(vehicle.controls.target("Throttle"), Some(0.0));
@@ -258,7 +267,7 @@ mod tests {
         assert_eq!(vehicle.controls.target("Door"), Some(0.0));
 
         input.press(Some("horn"), [0.5; 2], &mut vehicle);
-        assert!(input.grabbed());
+        assert!(input.grabbed() && !input.dragging());
         assert_eq!(vehicle.controls.target("Horn"), Some(1.0));
         input.release(&mut vehicle);
         assert_eq!(vehicle.controls.target("Horn"), Some(0.0));
