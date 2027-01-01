@@ -19,6 +19,16 @@ impl Random {
         self.step() as f32 / 32767.0
     }
 
+    /// 0 to 255.
+    pub fn byte(&mut self) -> u8 {
+        (self.step() & 255) as u8
+    }
+
+    /// An angle from 0 to half a turn, in radians.
+    pub fn half_turn(&mut self) -> f32 {
+        self.step() as f32 / 65_535.0 * std::f32::consts::TAU
+    }
+
     /// One of 0 to 3.
     pub fn quarter(&mut self) -> u8 {
         (self.step() & 3) as u8

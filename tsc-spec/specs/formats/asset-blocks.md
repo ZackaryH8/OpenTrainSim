@@ -1,7 +1,10 @@
-# Irregular asset blocks (areas of trees and grass)
+# Asset blocks (areas of trees and grass)
 
-Status: from IDA (static analysis); fields also seen in files. No block is among this install's loose files, so nothing here was compared
-with the running game. The blueprint is `Editor\Irregular asset block.xml` (`cIrregularAssetBlockBlueprint`). It has no model: the placed
+Status: from IDA (static analysis); fields also seen in files. The rectangular blocks were compared with a picture of the running game:
+the same hill is wooded and the same clearings and rows of trees show. Single plants were not compared.
+
+There are two kinds: an area with any outline (**irregular**), described first, and a [rectangle](#rectangular-blocks), which is how most
+forests are made. The irregular blueprint is `Editor\Irregular asset block.xml` (`cIrregularAssetBlockBlueprint`). It has no model: the placed
 `cDynamicEntity` carries a `cIrregularAssetBlockComponent` that outlines an area to be filled when the tile is loaded.
 
 ## Fields
@@ -36,6 +39,32 @@ with the running game. The blueprint is `Editor\Irregular asset block.xml` (`cIr
 6. Planted is only the geometry of the blueprint's own `cSceneryRenderBlueprint`, no children. At most 8 materials are looked at, first those
    of the first model and then those of the second. Those whose name begins with "shadow" and those with a `FrameAlphaMode` are left out.
 
+## Rectangular blocks
+The blueprint is a `cAssetBlockBlueprint` and has no model either; the placed object carries a `cAssetBlockComponent`. Its fields are those
+above, but for these:
+
+| Field | Meaning | Without it |
+|---|---|---|
+| `Width`, `Length` | W and L: metres along the object's X and Z. The origin is the middle | with no `Width`, this and the density are the blueprint's `Width`, `Height` and `Density` |
+| `Distribution` | `UniformRandom`, `Random` or `AngularRandom` | `UniformRandom` |
+| `Density` | as above | 0 |
+
+It has no `Point`, `Triangulation`, `Area` or `TriangleArea`. What is not said here is as for an irregular block. s and r are as in rule 2; b is
+the lowest byte of s >> 16 (0–255).
+
+1. n = floor(W · L · `Density` / 1e6 + 0.5); none below 1.
+2. Where a plant stands, before its `Offset`:
+   - `Random`: two numbers, x = (r1 − 0.5) W, z = (r2 − 0.5) L.
+   - `AngularRandom`: two numbers, a = 2π · 32767 r2 / 65535, x = cos a · (r1 − 0.5) W, z = sin a · (r1 − 0.5) L: an ellipse, denser in the middle.
+   - `UniformRandom`: a grid of cells with the side h = ½ √(W L / n), so nx = floor(W / h + 0.5) by nz = floor(L / h + 0.5). The steps are
+     dx = W / (nx + 1) and dz = L / (nz + 1). Each four cells in a row, counted along X first, get one plant, and so do the one to three left
+     over: nx · nz / 4 plants rounded up, not n. Three numbers: the lowest two bits of the first say which of the four, at column i and
+     row k; x = i dx − (W/2 − dx) − 256 dx / (512 − b2), and z the same with k, dz, L and b3. The number that `Offset` goes by is that of the plant.
+3. Then two more numbers for each: it is 1 + (b − 128) · `ScaleVariance` / 255 times as high, so higher or lower by up to half the variance,
+   and turned by 2π · 32767 r / 65535, which is never more than half a turn.
+
+In the engine: a block with no `Width` has no plants (none of 31990 in one large route is without).
+
 ## Detail
 One level goes for the whole block. It is the first whose distance D puts the camera inside the box around the plants' origins grown by D on
 every side, up and down too; if none does, the block is not drawn. The box is not turned with the object. `DetailViewDistance`, zoom and
@@ -48,6 +77,9 @@ In the engine: a block with `Seed` −1 is the same each time; `CastShadows` doe
 ## IDA references
 | Rule | Function | Address |
 |---|---|---|
+| Rectangular: defaults, blueprint's size | constructor; `preSetup` | `0x1809b5a00`; `0x1809b5b30` |
+| Rectangular: 1, and the sets of copies | | `0x1809b82d0` |
+| Rectangular: 2, 3 | `UniformRandom`; `Random`; `AngularRandom` | `0x1809b8dc0`; `0x1809b95c0`; `0x1809b9c80` |
 | Defaults | constructor | `0x1809cb630` |
 | `Seed` −1 | `preSetup` | `0x1809cbf20` |
 | 1, 5, 6 | builds the sets of copies | `0x1809d13d0` |
