@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: [windscreen-rain](../windscreen-rain.md)
 
 ## Registered by
 - Cab controls (`cControlContainer`; access: `Call("GetWiperValue")`; IDB `cControlContainer::Lua_GetWiperValue`)
@@ -21,7 +21,7 @@ Subsystem: (tbd)
 | 1 | number | 0-1 | normalised animation position |
 
 ## Behaviour
-(tbd)
+The time of the animation that moves the blade (`SlaveToAnimationA` or `B` of the pair) over its length.
 
 ## Timing
 (tbd)
@@ -36,4 +36,5 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced.
 
 ## Open questions
+- The first index of pair and blade. The compiled scripts that name one with a constant pass 0 for both.
 - Arguments and returns are not traced, only that the name is offered.

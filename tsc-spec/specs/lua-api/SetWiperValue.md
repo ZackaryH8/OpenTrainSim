@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: [windscreen-rain](../windscreen-rain.md)
 
 ## Registered by
 - Cab controls (`cControlContainer`; access: `Call("SetWiperValue")`; IDB `cControlContainer::Lua_SetWiperValue`)
@@ -21,7 +21,7 @@ Subsystem: (tbd)
 |---|---|---|---|
 
 ## Behaviour
-(tbd)
+Moves that animation to the value times its length. Vehicles whose wipers a script moves use it.
 
 ## Timing
 (tbd)
@@ -36,4 +36,5 @@ Confidence: doc
 Name: registered in GameManagerVC64.dll. Trace: offered by Cab controls (S02 captures); no call traced.
 
 ## Open questions
+- The first index of pair and blade. The compiled scripts that name one with a constant pass 0 for both.
 - Arguments and returns are not traced, only that the name is offered.

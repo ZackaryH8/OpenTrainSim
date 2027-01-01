@@ -3,7 +3,7 @@
 Status: draft
 Script types: engine (inferred, unconfirmed)
 Direction: called by script
-Subsystem: (tbd)
+Subsystem: [windscreen-rain](../windscreen-rain.md)
 
 ## Registered by
 - Cab controls (`cControlContainer`; access: `Call("GetWiperPairCount")`; IDB `cControlContainer::Lua_GetWiperPairCount`)
@@ -19,7 +19,7 @@ Subsystem: (tbd)
 | 1 | number | - | number of wiper pairs |
 
 ## Behaviour
-(tbd)
+The number of `cWiperPair`s in the vehicle's `WiperPairs`, 0 to 4 in the installed vehicles.
 
 ## Timing
 (tbd)

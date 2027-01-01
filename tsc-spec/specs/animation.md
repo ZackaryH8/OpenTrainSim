@@ -116,7 +116,6 @@ The tool that makes wipers writes a texture (`.ace`, square grid) that says, per
 each of two wipers last covers it. It steps through the wiper animation in 2048 steps j = 0…2047 and
 fills each wiper's shape with t = 65535 − round(65534 · j / 2048), later steps drawing over earlier
 ones. A pixel no wiper reaches stays 65535. Wiper 1's t is stored in red (low byte) and green (high
-byte); wiper 2's in blue (low) and alpha (high). Which shader reads it, and how it compares t with the
-animation position (`GetWiperValue`), is not yet looked up; `TrainGlassWeatherEffects.fx` is the
-likely one (see the TS12 guide in `dev/Docs`, "wiper mask").
+byte); wiper 2's in blue (low) and alpha (high). The simulation of the water on the glass
+reads it, not the shader that draws the glass: see [windscreen-rain](windscreen-rain.md), rule 7.
 

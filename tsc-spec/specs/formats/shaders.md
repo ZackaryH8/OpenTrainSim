@@ -50,7 +50,7 @@ with no sRGB conversion.
 | `PrelitViewSpaceOffset` | texture · vertex colour; corners placed as for flora. Glows of lamps | diffuse | colour, UV 0, UV 1 |
 | `PrelitPerpAxisViewSpaceOffset` | as above, but turns only around the normal n: corners move by UV 1 x along normalize(n × p), p = position from the camera | diffuse | normal, colour, UV 0, UV 1 |
 | `…UVOffset` (older shaders) | as without the ending, with moving texture coordinates ([geopcdx.md](geopcdx.md), Animated materials) | diffuse | as without the ending |
-| `TrainGlassWeatherEffects.fx` | lit, alpha blended, no Z write, no reflection; raindrops bend what is behind and lower the alpha | diffuse, raindrop normals | normal, UV 0 |
+| `TrainGlassWeatherEffects.fx` | lit, alpha blended, no Z write, no reflection; raindrops bend what is behind and lower the alpha ([windscreen-rain](../windscreen-rain.md)) | diffuse, raindrop normals | normal, UV 0 |
 | `StencilShadow.fx`, `TrainShadowOnly.fx` | not visible; shapes for casting shadows | | |
 
 Relatives of `TrainBumpSpecEnvMask.fx`. "· a" means scaled by diffuse alpha. `TrainBump…` has a normal map
