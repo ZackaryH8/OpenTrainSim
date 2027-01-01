@@ -108,8 +108,8 @@ impl Head {
     /// `vehicle`, hung at `seat` (metres in its axes). Returns the vehicle as the head sees it:
     /// what is fixed in that frame moves and tilts with the head.
     ///
-    /// `hung` is how far what the links are fixed to has moved in the vehicle. The head starts at
-    /// `seat` all the same, and the links bring it there.
+    /// `hung` is how far what the links are fixed to has moved in the vehicle. The head starts
+    /// there, turned with it; when it moves later, the links bring the head along.
     ///
     /// The clock is the physics', not the frames': a frame in which the vehicle has not stepped
     /// must not look like a stop, nor one with two steps like a jolt.
@@ -125,6 +125,8 @@ impl Head {
             return *vehicle;
         }
         let turn = Quat::from_mat3(&vehicle.axes).normalize();
+        let hangs = hung.transform_point3(seat);
+        let hung = Quat::from_mat4(hung).normalize();
         match self.was {
             // Not stepped since: the head has not moved either.
             Some((.., at)) if clock == at => {}
@@ -132,15 +134,13 @@ impl Head {
                 let seconds = (clock - at) as f32;
                 // Both with the links where they are now: what moves them in the vehicle is not
                 // the vehicle's speed, which would throw the head.
-                let hangs = hung.transform_point3(seat);
-                let hung = Quat::from_mat4(hung).normalize();
                 let from = origin + (from_turn * hangs).as_dvec3();
                 let place = vehicle.position + (turn * hangs).as_dvec3();
                 let moved = (place - from).as_vec3() / seconds;
                 let body = self.body.get_or_insert(Body {
-                    position: origin + (from_turn * seat).as_dvec3(),
+                    position: from,
                     velocity: moved,
-                    turn: from_turn,
+                    turn: from_turn * hung,
                     spin: Vec3::ZERO,
                 });
                 let steps = (seconds / STEP).ceil().max(1.0);
@@ -169,12 +169,17 @@ impl Head {
                 self.was = Some((vehicle.position, turn, clock));
             }
         }
-        let Some(body) = self.body else {
-            return *vehicle;
+        // Without a body yet, where it will start.
+        let (position, turn) = match self.body {
+            Some(body) => (body.position, body.turn),
+            None => (
+                vehicle.position + (turn * hangs).as_dvec3(),
+                (turn * hung).normalize(),
+            ),
         };
-        let axes = Mat3::from_quat(body.turn);
+        let axes = Mat3::from_quat(turn);
         Placement {
-            position: body.position - (axes * seat).as_dvec3(),
+            position: position - (axes * seat).as_dvec3(),
             axes,
             palettes: [0; 2],
         }
@@ -337,29 +342,38 @@ mod tests {
     fn a_seat_that_goes_up_lifts_the_head_gently() {
         let raised = Mat4::from_translation(Vec3::new(0.0, 0.14, 0.01));
         let at = |t: f32| DVec3::new(0.0, 0.0, f64::from(40.0 * t));
-        // Raised while looking, and raised already when the head comes in.
-        for mut head in [Head::default(), {
-            let mut head = Head::default();
-            drive(&mut head, 0.0, 1.0, at);
-            head
-        }] {
-            let began = head.was.map_or(0.0, |(.., clock)| clock as f32 + FRAME);
-            let soon = drive_hung(&mut head, &raised, began, 2.0 * FRAME, at);
-            assert!((0.0..0.07).contains(&soon.y), "{soon}");
-            let mut highest = 0.0_f32;
-            for part in 0..20 {
-                let from = began + 3.0 * FRAME + part as f32 * 13.0 * FRAME;
-                let offset = drive_hung(&mut head, &raised, from, 12.0 * FRAME, at);
-                highest = highest.max(offset.y);
-            }
-            let end = began + 263.0 * FRAME;
-            let settled = drive_hung(&mut head, &raised, end, 1.0, at);
-            // Less than twice as far: sprung from rest, not thrown.
-            assert!(highest < 0.28, "{highest}");
-            assert!(
-                settled.abs_diff_eq(Vec3::new(0.0, 0.14, 0.01), 2e-3),
-                "{settled}"
-            );
+        let mut head = Head::default();
+        drive(&mut head, 0.0, 1.0, at);
+        let began = 1.0 + FRAME;
+        let soon = drive_hung(&mut head, &raised, began, 2.0 * FRAME, at);
+        assert!((0.0..0.07).contains(&soon.y), "{soon}");
+        let mut highest = 0.0_f32;
+        for part in 0..20 {
+            let from = began + 3.0 * FRAME + part as f32 * 13.0 * FRAME;
+            let offset = drive_hung(&mut head, &raised, from, 12.0 * FRAME, at);
+            highest = highest.max(offset.y);
+        }
+        let end = began + 263.0 * FRAME;
+        let settled = drive_hung(&mut head, &raised, end, 1.0, at);
+        // Less than twice as far: sprung from rest, not thrown.
+        assert!(highest < 0.28, "{highest}");
+        assert!(
+            settled.abs_diff_eq(Vec3::new(0.0, 0.14, 0.01), 2e-3),
+            "{settled}"
+        );
+    }
+
+    #[test]
+    fn the_head_starts_where_the_seat_already_is() {
+        let hung =
+            Mat4::from_rotation_translation(Quat::from_rotation_y(0.2), Vec3::new(0.0, 0.14, 0.01));
+        let moved = hung.transform_point3(SEAT) - SEAT;
+        let at = |t: f32| DVec3::new(0.0, 0.0, f64::from(40.0 * t));
+        let mut head = Head::default();
+        // From the first sight of it on, through the making of the body and after.
+        for frame in 0..30 {
+            let offset = drive_hung(&mut head, &hung, frame as f32 * FRAME, 0.0, at);
+            assert!(offset.abs_diff_eq(moved, 2e-3), "{frame}: {offset}");
         }
     }
 
