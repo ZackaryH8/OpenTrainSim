@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use assets::{Library, Texture};
+use assets::{Animation, Library, Texture};
 use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
 use gpu_memory::Gauge;
 use render::{
@@ -431,6 +431,9 @@ struct CabPart {
     secondary: HashMap<String, String>,
     /// For a digital clock, which shows the time without a script: whether it has seconds.
     clock: Option<bool>,
+    /// For an analogue clock, which moves its hands without a script: the hour hand's animation,
+    /// then the minute hand's. Empty for anything else.
+    hands: Vec<Option<Arc<Animation>>>,
     /// The primary and secondary text the model shows.
     texts: [Option<String>; 2],
     /// The model as its file has it.

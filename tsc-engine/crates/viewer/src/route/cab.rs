@@ -152,6 +152,16 @@ fn load_cab_parts(library: &Library, bytes: &[u8], uploader: &Uploader) -> Vec<C
                     let mut names = textures.map(|name| name.to_ascii_lowercase());
                     names.any(|name| name.contains("secondarynumber_"))
                 });
+                let hands = match &part.clock {
+                    Some(world::Clock::Analog(names)) => names
+                        .iter()
+                        .map(|name| match library.read_animation(name) {
+                            Some(Ok(animation)) => Some(Arc::new(animation)),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 let mesh = (place.len() == 1).then(|| PickMesh::new(&source));
                 let blank = Lettered::new(model, source);
                 let set = |field| named_texture_set(library, &bytes, field).unwrap_or_default();
@@ -168,6 +178,7 @@ fn load_cab_parts(library: &Library, bytes: &[u8], uploader: &Uploader) -> Vec<C
                     primary,
                     secondary,
                     clock,
+                    hands,
                     texts: [None, None],
                     pose: blank.model().nodes().rest_pose(),
                     mesh,

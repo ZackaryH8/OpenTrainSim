@@ -41,6 +41,77 @@ fn hands_turn_with_the_time_of_day() {
     assert!((seconds - 0.75).abs() < 1e-6);
 }
 
+/// A clock's hand: one node, turned a full circle over `duration` seconds, with a key every
+/// thirtieth of a second as the game's animations have them.
+fn hand(node: &str, duration: f32) -> Option<Arc<Animation>> {
+    let keys = (duration * 30.0) as usize + 1;
+    let rotations = (0..keys)
+        .map(|key| {
+            let angle = std::f32::consts::TAU * key as f32 / (keys - 1) as f32;
+            let (sin, cos) = (angle / 2.0).sin_cos();
+            assets::RotationKey {
+                quaternion: [0.0, 0.0, sin, cos],
+                negate: false,
+            }
+        })
+        .collect();
+    Some(Arc::new(Animation {
+        name: node.into(),
+        duration,
+        tracks: vec![assets::Track {
+            node: node.into(),
+            mirrored: false,
+            translations: Vec::new(),
+            rotations,
+        }],
+    }))
+}
+
+#[test]
+fn analogue_clock_hands_move_with_the_time_of_day() {
+    // A cab's clock: the hour and minute hands are nodes of the model, at rest at twelve.
+    let nodes = Nodes::new(&assets::Model {
+        materials: Vec::new(),
+        transforms: ["clockhou", "clockmin"]
+            .map(|name| assets::Transform {
+                name: name.into(),
+                parent: None,
+                local: glam::Mat4::IDENTITY.to_cols_array(),
+            })
+            .into(),
+        vertex_buffers: Vec::new(),
+        indices: Vec::new(),
+        draws: Vec::new(),
+        min: [0.0; 3],
+        max: [0.0; 3],
+    });
+    let hands = [hand("clockhou", 12.0), hand("clockmin", 1.0)];
+    let rest = nodes.rest_pose();
+
+    let mut at_twelve = rest.clone();
+    set_hands(&nodes, &mut at_twelve, &hands, 12 * 3600);
+    assert_eq!(
+        at_twelve, rest,
+        "at twelve the hands are where the model has them"
+    );
+
+    let mut at_1541 = rest.clone();
+    set_hands(&nodes, &mut at_1541, &hands, 15 * 3600 + 41 * 60);
+    assert_ne!(
+        at_1541, rest,
+        "at 15:41 the hands must have moved off twelve"
+    );
+
+    // The face has twelve hours, so 15:41 and 3:41 put the hands in the same places, and 9:20
+    // does not.
+    let mut at_0341 = rest.clone();
+    set_hands(&nodes, &mut at_0341, &hands, 3 * 3600 + 41 * 60);
+    assert_eq!(at_0341, at_1541);
+    let mut at_0920 = rest.clone();
+    set_hands(&nodes, &mut at_0920, &hands, 9 * 3600 + 20 * 60);
+    assert_ne!(at_0920, at_1541);
+}
+
 #[test]
 fn digital_clocks_write_hours_with_minutes_and_seconds() {
     assert_eq!(clock_texts(0), ["0000", "00"]);

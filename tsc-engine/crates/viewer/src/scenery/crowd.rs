@@ -112,7 +112,12 @@ impl Crowd {
         for (at, placement, animation) in self.levers.get(&object).into_iter().flatten() {
             let model = &self.models[*at].0;
             let mut pose = model.nodes().rest_pose();
-            apply(model, &mut pose, animation, ratio * animation.duration);
+            apply(
+                model.nodes(),
+                &mut pose,
+                animation,
+                ratio * animation.duration,
+            );
             model.nodes().solve(&mut pose);
             let dressed = self.dressed.entry(*at).or_default();
             dressed.insert(*placement, pose);
@@ -231,7 +236,12 @@ impl Crowd {
                     continue;
                 }
                 moving.time = (moving.time + seconds) % length;
-                apply(model, &mut moving.pose, &moving.animation, moving.time);
+                apply(
+                    model.nodes(),
+                    &mut moving.pose,
+                    &moving.animation,
+                    moving.time,
+                );
                 model.nodes().solve(&mut moving.pose);
             }
         }
@@ -252,11 +262,7 @@ impl Crowd {
                         .hands
                         .entry(*at)
                         .or_insert_with(|| model.nodes().rest_pose());
-                    for (animation, turn) in hands.iter().zip(turns(second)) {
-                        let Some(animation) = animation else { continue };
-                        apply(model, pose, animation, turn * animation.duration);
-                    }
-                    model.nodes().solve(pose);
+                    set_hands(model.nodes(), pose, hands, second);
                 }
             }
         }
@@ -318,16 +324,31 @@ pub(super) fn turns(second: u32) -> [f32; 3] {
 }
 
 /// Puts a model's nodes where an animation has them at `time`.
-pub(super) fn apply(model: &GpuModel, nodes: &mut NodePose, animation: &Animation, time: f32) {
-    for pose in animation.sample(time) {
-        model.nodes().pose_node(
-            nodes,
-            pose.node,
-            pose.translation.map(Vec3::from),
-            pose.rotation.map(glam::Quat::from_array),
-            Some(Vec3::splat(if pose.mirrored { -1.0 } else { 1.0 })),
+pub(super) fn apply(nodes: &Nodes, pose: &mut NodePose, animation: &Animation, time: f32) {
+    for sample in animation.sample(time) {
+        nodes.pose_node(
+            pose,
+            sample.node,
+            sample.translation.map(Vec3::from),
+            sample.rotation.map(glam::Quat::from_array),
+            Some(Vec3::splat(if sample.mirrored { -1.0 } else { 1.0 })),
         );
     }
+}
+
+/// Poses the hands of a clock where `second` of the day has them, and solves the pose. The hour
+/// hand's animation comes first, then the minute hand's, and then a second hand's if there is one.
+pub(crate) fn set_hands(
+    nodes: &Nodes,
+    pose: &mut NodePose,
+    hands: &[Option<Arc<Animation>>],
+    second: u32,
+) {
+    for (animation, turn) in hands.iter().zip(turns(second)) {
+        let Some(animation) = animation else { continue };
+        apply(nodes, pose, animation, turn * animation.duration);
+    }
+    nodes.solve(pose);
 }
 
 /// Where in its animation an object starts: anywhere in the first minute, as the game chooses

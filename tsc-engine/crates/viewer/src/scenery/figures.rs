@@ -93,7 +93,7 @@ impl Figure {
             Some((clip.sample(round(clip, time)).collect::<Vec<_>>(), share))
         });
         match (self.clip(playing.clip), before) {
-            (Some(clip), None) => apply(model, &mut pose, clip, round(clip, playing.time)),
+            (Some(clip), None) => apply(model.nodes(), &mut pose, clip, round(clip, playing.time)),
             (Some(clip), Some((before, share))) => {
                 for (at, now) in clip.sample(round(clip, playing.time)).enumerate() {
                     // Clips of one skeleton mostly have the same nodes in the same order.

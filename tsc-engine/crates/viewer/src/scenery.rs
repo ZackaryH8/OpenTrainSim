@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use crate::placed_sound::Cycle;
 use assets::{Animation, Library, Model, Outline};
 use glam::{Mat3, Mat4, Quat, Vec3};
-use render::{GpuModel, GpuTexture, NodePose, PickMesh, Placement, Stills, Uploader};
+use render::{GpuModel, GpuTexture, NodePose, Nodes, PickMesh, Placement, Stills, Uploader};
 use signalling::{Look, PlacedSound};
 use world::{
     BlueprintId, Clock, Entity, Guid, JunctionProperties, ObjectBlueprint, SectionBlueprint,
@@ -26,6 +26,7 @@ use crate::route::named_texture_set;
 mod crowd;
 mod digits;
 mod figures;
+pub(crate) use crowd::set_hands;
 pub(crate) use digits::clock_texts;
 mod models;
 mod sections;

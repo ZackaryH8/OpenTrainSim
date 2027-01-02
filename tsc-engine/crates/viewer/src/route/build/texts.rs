@@ -19,6 +19,9 @@ impl Train {
         let texts = drive.texts(None, seen);
         let children = drive.children(None, seen);
         for part in &mut self.cab_parts {
+            if !part.hands.is_empty() {
+                crate::scenery::set_hands(part.model.nodes(), &mut part.pose, &part.hands, second);
+            }
             // Without characters to write with, the model stays as it is.
             let mute = part.primary.is_empty() && part.secondary.is_empty();
             let wanted = if let Some(seconds) = part.clock {
