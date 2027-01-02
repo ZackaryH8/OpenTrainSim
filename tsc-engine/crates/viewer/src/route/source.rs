@@ -579,7 +579,8 @@ impl Source {
             .map(|ribbon| (ribbon.id, ribbon.properties))
             .collect();
         let rules = read_rules(&properties, self.loader.library());
-        let texts = sign_texts(&properties, &rules);
+        let mut texts = sign_texts(&properties, &rules);
+        texts.extend(milepost_texts(&properties));
         let items = properties
             .into_values()
             .flatten()

@@ -1,4 +1,5 @@
-//! What speed signs show: the limits of the track where they stand (signalling.md "Plate text").
+//! What speed signs show (the limits of the track where they stand, signalling.md "Plate text")
+//! and what mileposts show: their numbers.
 
 use super::*;
 use crate::track_ahead::SignBeside;
@@ -44,6 +45,27 @@ pub(super) fn sign_texts(
             {
                 let (primary, secondary) = sign_limits(ribbon, rules, property.from);
                 texts.insert(entity.id, (primary.to_string(), secondary.to_string()));
+            }
+        }
+    }
+    texts
+}
+
+/// The text of every milepost on the track that has a number, by the milepost's object: its board
+/// shows the number and nothing beside it. A milepost without a number keeps what it had.
+pub(super) fn milepost_texts(properties: &Properties) -> HashMap<Guid, (String, String)> {
+    let mut texts = HashMap::new();
+    for ribbon in properties.values() {
+        for property in ribbon {
+            if let PropertyKind::Item {
+                class,
+                entity,
+                distance: Some(distance),
+                ..
+            } = &property.kind
+                && class == "Milepost"
+            {
+                texts.insert(entity.id, (distance.to_string(), String::new()));
             }
         }
     }
@@ -159,5 +181,59 @@ mod tests {
             range(0.0, 200.0, limit(60, 0)),
         ];
         assert_eq!(sign_limits(&ribbon, &rules(), 20.0), (0, 0));
+    }
+
+    fn entity(id: u64) -> world::Entity {
+        world::Entity {
+            id: Guid([id, 0]),
+            name: String::new(),
+            blueprint: None,
+            reskin: None,
+            placement: None,
+            child_matrices: vec![],
+            saved_light: None,
+            planting: None,
+            volume: None,
+            darkness: None,
+            tunnel: None,
+            palettes: None,
+            water: None,
+        }
+    }
+
+    fn item(class: &str, id: u64, distance: Option<i32>) -> Property {
+        Property {
+            from: 50.0,
+            to: 50.0,
+            kind: PropertyKind::Item {
+                class: class.into(),
+                entity: Box::new(entity(id)),
+                link: None,
+                label: None,
+                title: Box::default(),
+                distance,
+                wait_time: 0,
+                forward: true,
+                signal: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_milepost_shows_its_number_and_nothing_beside_it() {
+        let ribbon = [
+            item("Milepost", 1, Some(12)),
+            item("Milepost", 2, None),
+            item("SpeedLimitSign", 3, Some(99)),
+            item("Milepost", 4, Some(0)),
+        ];
+        let properties: Properties = HashMap::from([(Guid([9, 0]), ribbon.to_vec())]);
+        let texts = milepost_texts(&properties);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts[&Guid([1, 0])], ("12".to_owned(), String::new()));
+        // A number of 0 is still a number: it is written, not left as the blank board's "0".
+        assert_eq!(texts[&Guid([4, 0])], ("0".to_owned(), String::new()));
+        assert!(!texts.contains_key(&Guid([2, 0])));
+        assert!(!texts.contains_key(&Guid([3, 0])));
     }
 }
