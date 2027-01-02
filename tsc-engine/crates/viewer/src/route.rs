@@ -682,7 +682,7 @@ struct Source {
     waters: Mutex<HashMap<BlueprintId, Option<WaterBlueprint>>>,
 }
 
-/// What stands beside the track, by tile, and what each speed sign among it shows.
+/// What stands beside the track, by tile, and what each speed sign and milepost among it shows.
 struct Trackside {
     tiles: HashMap<Tile, Vec<Entity>>,
     texts: HashMap<Guid, (String, String)>,
