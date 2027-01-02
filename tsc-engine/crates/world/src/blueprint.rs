@@ -216,8 +216,14 @@ impl ObjectBlueprint {
             let geometry = parts()
                 .filter(|_| !marker)
                 // The model of an editor render part is what only the editor shows, such as the
-                // camera icon where a scenario places a cinematic camera.
-                .filter(|part| part.class() != "cEditorSceneryRenderBlueprint")
+                // camera icon where a scenario places a cinematic camera. A volume is one too
+                // (IDA: it derives from it): its model is the handle to size it by.
+                .filter(|part| {
+                    !matches!(
+                        part.class(),
+                        "cEditorSceneryRenderBlueprint" | "cVolumeBlueprint"
+                    )
+                })
                 .find_map(|part| part.find_text("GeometryID"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned);
@@ -658,6 +664,16 @@ mod tests {
             <GeometryID>P\Q\[00]icon_camera</GeometryID>
             </cEditorSceneryRenderBlueprint></RenderComponent>
             </cCinematicCameraBlueprint></Blueprint></cBlueprintLoader>"#;
+        let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
+        assert_eq!(blueprint.geometry, None);
+    }
+
+    #[test]
+    fn the_handle_of_a_volume_is_not_drawn() {
+        let xml = r#"<cBlueprintLoader><Blueprint><cScreenSpaceDecalBlueprint>
+            <VolumeComponent><cVolumeBlueprint><GeometryID>P\Q\[00]handle</GeometryID>
+            </cVolumeBlueprint></VolumeComponent>
+            </cScreenSpaceDecalBlueprint></Blueprint></cBlueprintLoader>"#;
         let blueprint = ObjectBlueprint::read(xml.as_bytes()).unwrap();
         assert_eq!(blueprint.geometry, None);
     }
